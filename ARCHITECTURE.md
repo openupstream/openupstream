@@ -2001,6 +2001,15 @@ Decisions table once it is settled.
     ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)): customer
     containers stay under gVisor alone.
 
+34. **How many call records a Key may have** (decision 169). A row per
+    call at the rate limit is 50 to 100 million rows a month for one
+    Service and Key, in the control plane's Database (about 8 GB for 20
+    calls a second around the clock). Candidates: a cap of rows per Key
+    with the oldest going first, one row per caller, context and minute for
+    `ok` calls above some rate, a table partitioned by day so a day is
+    dropped at once, or a Database of its own for the records. Until it is
+    settled the cleanup deletes in batches (200,000 rows a pass).
+
 33. **Billing Keys** (decision 167). Not billed in version 1. Candidates:
     a price per Key and month, as AWS KMS has, or per 10,000 calls; the
     call records already count them.
@@ -2310,7 +2319,9 @@ Decisions table once it is settled.
     the cleanup deletes them after 30 days. A call on a name that is no
     Key of the Project is not recorded. The limits are token buckets in
     each replica's memory (`limit.ts`): 20 calls a second with a burst of
-    40 per Service or Job and Key name, and for callers without a valid
+    40 per Service or Job and Key name, 100 a second with a burst of 200
+    per Service or Job over all names (so changing the name buys nothing),
+    and for callers without a valid
     token 1 a second with a burst of 10 per source address; calls above
     the first are counted and written once a minute as one `rate-limited`
     row per caller, Key and operation. `@openupstream/sdk/keys` is the

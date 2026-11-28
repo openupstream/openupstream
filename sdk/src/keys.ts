@@ -38,6 +38,8 @@ export interface KeysOptions {
      */
     readonly retries?: number;
     readonly retryDelayMs?: number;
+    /** How long one attempt may take before it counts as not connected (10 s by default). */
+    readonly timeoutMs?: number;
 }
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,6 +51,7 @@ export function keys(options: KeysOptions = {}) {
     const readToken = options.readToken ?? ((path: string) => readFile(path, 'utf8'));
     const retries = options.retries ?? 5;
     const retryDelayMs = options.retryDelayMs ?? 1000;
+    const timeoutMs = options.timeoutMs ?? 10_000;
 
     const call = async <T>(key: string, operation: 'encrypt' | 'decrypt', body: unknown): Promise<KeysResult<T>> => {
         const url = env[KEYS_URL_ENV];
@@ -66,6 +69,8 @@ export function keys(options: KeysOptions = {}) {
                         method: 'POST',
                         headers: { authorization: `Bearer ${token.trim()}`, 'content-type': 'application/json' },
                         body: JSON.stringify(body),
+                        // A connection that is accepted but never answered must not hold the caller for good.
+                        signal: AbortSignal.timeout(timeoutMs),
                     }),
                 )
                 .then(

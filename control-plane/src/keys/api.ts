@@ -40,12 +40,15 @@ export type KeyOperation = 'encrypt' | 'decrypt';
 
 /**
  * What a caller may send, counted in this replica's memory (./limit.ts):
- * `calls` per Service or Job and Key name, whatever the outcome and whether
- * or not the Key exists, checked before anything is read; `refusals` per
- * source address, for callers without a valid token. `limited` is told of
- * each call above the limit, to count it for the record.
+ * `callers` per Service or Job across every Key name, so changing the name
+ * buys nothing; `calls` per Service or Job and Key name, whatever the
+ * outcome and whether or not the Key exists; both checked before anything
+ * is read. `refusals` per source address, for callers without a valid
+ * token. `limited` is told of each call above a limit, to count it for the
+ * record.
  */
 export interface KeyApiLimits {
+    readonly callers: RateLimiter;
     readonly calls: RateLimiter;
     readonly refusals: RateLimiter;
     readonly limited: (caller: KeyCaller, name: string, operation: KeyOperation) => void;
@@ -53,6 +56,8 @@ export interface KeyApiLimits {
 
 /** 20 calls a second with a burst of 40 per Service or Job and Key name, on each replica. */
 export const CALL_LIMIT: RateLimit = { perSecond: 20, burst: 40 };
+/** 100 calls a second with a burst of 200 per Service or Job over all Key names, on each replica: five Keys at their full rate. */
+export const CALLER_LIMIT: RateLimit = { perSecond: 100, burst: 200 };
 /** Refused tokens per source address: a pod with a wrong token learns it at once and has no reason to go on. */
 export const REFUSAL_LIMIT: RateLimit = { perSecond: 1, burst: 10 };
 
@@ -323,7 +328,9 @@ async function handle(api: KeyApi, req: IncomingMessage, res: ServerResponse): P
         refusals.note(api.log, { kind: 'not-a-service-or-job', username: reviewed.value.username });
         return send(res, { status: 401, body: { error: 'invalid token' } });
     }
-    if (api.limits !== undefined && !api.limits.calls.take(`${caller.projectId}/${caller.holder}/${caller.id}/${name}`)) {
+    const who = `${caller.projectId}/${caller.holder}/${caller.id}`;
+    // The caller's own bucket first: a call it refuses takes nothing from the Key's.
+    if (api.limits !== undefined && (!api.limits.callers.take(who) || !api.limits.calls.take(`${who}/${name}`))) {
         api.limits.limited(caller, name, operation);
         return send(res, tooMany);
     }

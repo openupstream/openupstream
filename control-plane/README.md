@@ -344,7 +344,8 @@ Every call on a Key of the caller's Project is recorded (`src/keys/calls.ts`)
 before it is answered, and fails if the record cannot be written. A
 Service or Job may make 20 calls a second per Key name, with a burst of
 40, counted in each replica's memory (`src/keys/limit.ts`), so at most
-twice that with two replicas; above it the answer is 429, and the calls
+twice that with two replicas, and 100 a second with a burst of 200 over
+all Key names together; above either the answer is 429, and the calls
 are counted and written once a minute as one `rate-limited` record.
 Callers without a valid token get 1 call a second with a burst of 10 per
 source address, then 429.

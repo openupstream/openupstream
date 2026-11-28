@@ -38,7 +38,7 @@ import { garageStorage } from './garage.js';
 import { migrate } from './db/migrate.js';
 import { tokenReviewAuthenticator } from './internal/auth.js';
 import { createInternalServer } from './internal/server.js';
-import { CALL_LIMIT, REFUSAL_LIMIT, createKeyApiServer, rememberingAuthenticator } from './keys/api.js';
+import { CALLER_LIMIT, CALL_LIMIT, REFUSAL_LIMIT, createKeyApiServer, rememberingAuthenticator } from './keys/api.js';
 import { limitedCalls, recordKeyCall } from './keys/calls.js';
 import { rateLimiter } from './keys/limit.js';
 import { keyForCall, openKeyMaterial } from './keys/store.js';
@@ -201,7 +201,7 @@ async function main(): Promise<void> {
         keyForCall: (caller, name) => keyForCall(pool, caller, name),
         openMaterial: (projectId, keyId, version) => openKeyMaterial(pool, config.value.kek, projectId, keyId, version),
         record: (call) => recordKeyCall(pool, call),
-        limits: { calls: rateLimiter(CALL_LIMIT), refusals: rateLimiter(REFUSAL_LIMIT), limited: limited.note },
+        limits: { callers: rateLimiter(CALLER_LIMIT), calls: rateLimiter(CALL_LIMIT), refusals: rateLimiter(REFUSAL_LIMIT), limited: limited.note },
         log,
     });
     keys.listen(config.value.keysPort);
@@ -277,7 +277,6 @@ async function main(): Promise<void> {
         internal.close();
         keys.close();
         clearInterval(limitedFlush);
-        void limited.flush();
         metrics.close();
         waitlistServer?.close();
     });
@@ -296,6 +295,8 @@ async function main(): Promise<void> {
             ? []
             : [runExclusively('metering', pool, METERING_LOCK, () => meteringPass({ pool, prometheus: prometheusClient(prometheusUrl), storage, log }), interval, stop.signal, log)]),
     ]);
+    // What was counted since the last minute's flush, before the pool goes.
+    await limited.flush();
     await pool.end();
 }
 

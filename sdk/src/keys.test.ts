@@ -85,3 +85,21 @@ test('without a grant the container has no identity, and a value that is too lar
     assert.deepEqual([large.error.kind, sent.length], ['status', 0]);
     assert.match(large.error.message, /at most 4096 bytes/);
 });
+
+test('an attempt that is never answered ends at its timeout and is tried again', async () => {
+    let attempts = 0;
+    const client = keys({
+        env,
+        retries: 1,
+        retryDelayMs: 1,
+        timeoutMs: 20,
+        readToken: async () => 't',
+        fetch: (_url, init) => {
+            attempts += 1;
+            return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error)));
+        },
+    });
+    const result = await client.encrypt('main', 'x');
+    assert.ok(!result.ok);
+    assert.deepEqual([result.error.kind, attempts], ['unreachable', 2]);
+});

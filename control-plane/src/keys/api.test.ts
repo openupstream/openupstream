@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Authenticate } from '../internal/auth.js';
 import { err, ok } from '../result.js';
-import { CALL_LIMIT, KEY_API_LIMITS, type KeyApi, REFUSAL_LIMIT, REFUSAL_LOG_MS, REVIEW_MEMORY_MS, type RecordedCall, callerOf, createKeyApiServer, keyCall, refusalLog, rememberingAuthenticator } from './api.js';
+import { CALLER_LIMIT, CALL_LIMIT, KEY_API_LIMITS, type KeyApi, REFUSAL_LIMIT, REFUSAL_LOG_MS, REVIEW_MEMORY_MS, type RecordedCall, callerOf, createKeyApiServer, keyCall, refusalLog, rememberingAuthenticator } from './api.js';
 import { rateLimiter } from './limit.js';
 import type { CallableKey, KeyCaller } from './store.js';
 
@@ -277,6 +277,7 @@ test('over HTTP: a caller gets its burst, then 429, counted but not recorded one
         authenticate: async (token) => (tokens[token] === undefined ? err({ kind: 'unauthenticated', reason: 'unknown' }) : ok({ username: tokens[token] })),
         record: async (entry) => void records.push(entry),
         limits: {
+            callers: rateLimiter(CALLER_LIMIT, () => now),
             calls: rateLimiter(CALL_LIMIT, () => now),
             refusals: rateLimiter(REFUSAL_LIMIT, () => now),
             limited: (caller, name, operation) => void limitedNotes.push(`${caller.id === apiService ? 'api' : 'worker'} ${name} ${operation}`),
@@ -298,6 +299,16 @@ test('over HTTP: a caller gets its burst, then 429, counted but not recorded one
     assert.equal(await send('/v1/keys/main/encrypt', 'worker-token'), 403);
     now += 1000;
     assert.equal(await send('/v1/keys/main/encrypt', 'api-token'), 200, 'a second later there are tokens again');
+
+    // Changing the Key name buys nothing: the caller has a bucket of its own across all names.
+    now += 60_000;
+    const named: number[] = [];
+    for (let n = 0; n < CALLER_LIMIT.burst + 4; n++) {
+        named.push(await send(`/v1/keys/name-${n}/encrypt`, 'api-token'));
+    }
+    assert.deepEqual([named.filter((status) => status === 404).length, named.filter((status) => status === 429).length], [CALLER_LIMIT.burst, 4]);
+    assert.equal(await send('/v1/keys/main/encrypt', 'worker-token'), 403, 'another caller is not affected');
+    now += 60_000;
 
     // Refused tokens are limited per source address, before anything is checked.
     const refused: number[] = [];

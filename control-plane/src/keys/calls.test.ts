@@ -97,6 +97,12 @@ test('records older than 30 days are deleted, and all of a Key with it', async (
     await db.pool.query(`update key_calls set called_at = now() - interval '31 days' where key_id = $1`, [keyId]);
     await recordKeyCall(db.pool, call(api, keyId, { context: { user: 'recent' } }));
     await db.pool.query(`update key_calls set called_at = now() - interval '29 days' where key_id = $1 and context->>'user' = 'recent'`, [keyId]);
+    for (const user of ['a', 'b', 'c', 'd']) {
+        await recordKeyCall(db.pool, call(api, keyId, { context: { user } }));
+    }
+    await db.pool.query(`update key_calls set called_at = now() - interval '40 days' where key_id = $1 and context->>'user' in ('a', 'b', 'c', 'd')`, [keyId]);
+    // In batches: two statements of two rows each take four of the five old rows, the next pass the rest.
+    assert.equal(await purgeOldKeyCalls(db.pool, 2, 2), 4);
     assert.ok((await purgeOldKeyCalls(db.pool)) >= 1);
     assert.deepEqual((await listKeyCalls(db.pool, projectId, keyId, 10))?.map((entry) => entry.context?.['user']), ['recent']);
     await db.pool.query('delete from keys where id = $1', [keyId]);

@@ -60,10 +60,26 @@ export async function listKeyCalls(db: Db, projectId: string, keyId: string, lim
     return rows.map(toCall);
 }
 
-/** Deletes the records older than the retention. Returns how many. */
-export async function purgeOldKeyCalls(db: Db): Promise<number> {
-    const purged = await db.query(`delete from key_calls where called_at < now() - interval '${KEY_CALL_LIMITS.retentionDays} days'`);
-    return purged.rowCount ?? 0;
+/** Rows one delete statement of the purge takes, and statements per pass: a busy Key ages out millions of rows a day. */
+export const PURGE_BATCH = 10_000;
+export const PURGE_BATCHES = 20;
+
+/**
+ * Deletes records older than the retention, in batches so that no single
+ * statement runs long; what is left after PURGE_BATCHES goes with the next
+ * pass. Returns how many were deleted.
+ */
+export async function purgeOldKeyCalls(db: Db, batch: number = PURGE_BATCH, batches: number = PURGE_BATCHES): Promise<number> {
+    const purgeBatch = async (done: number, left: number): Promise<number> => {
+        const purged = await db.query(
+            `delete from key_calls where id in
+                 (select id from key_calls where called_at < now() - interval '${KEY_CALL_LIMITS.retentionDays} days' order by called_at limit $1)`,
+            [batch],
+        );
+        const count = purged.rowCount ?? 0;
+        return count < batch || left <= 1 ? done + count : purgeBatch(done + count, left - 1);
+    };
+    return purgeBatch(0, batches);
 }
 
 /**
