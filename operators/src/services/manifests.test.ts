@@ -297,6 +297,7 @@ test('a Service with a grant on a Key runs as a ServiceAccount of its own with a
     assert.equal(account?.metadata.labels?.['openupstream.io/component'], 'services', 'so a withdrawn grant prunes it');
     const pod = (granted.find((o) => o.kind === 'Deployment')?.['spec'] as { template: { spec: Record<string, unknown> & { containers: Record<string, unknown>[] } } }).template.spec;
     assert.equal(pod['serviceAccountName'], name);
+    assert.equal(pod['serviceAccount'], name, 'both names, so withdrawing the grant removes both');
     assert.equal(pod['automountServiceAccountToken'], false, 'still no token for the Kubernetes API');
     assert.deepEqual(pod['volumes'], [
         { name: 'openupstream-token', projected: { sources: [{ serviceAccountToken: { audience: 'openupstream-keys', expirationSeconds: 3600, path: 'token' } }] } },

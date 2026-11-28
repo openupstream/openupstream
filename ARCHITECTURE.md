@@ -989,7 +989,10 @@ digest (#55).
   the Job has no schedule, with the pod rules of a Service (gVisor, image
   by digest, requests = limits, no ServiceAccount token, `envFrom`
   `project-secrets`, the Databases' URLs, the egress policy), in the Job's
-  Site by preference.
+  Site by preference. A Service or Job with a grant on a Key is the one
+  exception to "no ServiceAccount token": it runs as a ServiceAccount of
+  its own, bound to no role, with a token that only the key API accepts
+  (decision 168, "Keys").
   It carries the spec version of the row (`jobSpecVersion` in the sdk);
   until it carries the current one the Job is `deploying` and a run is
   refused with 409, so no run starts from an old template. A run is never
@@ -1193,7 +1196,10 @@ page.
   on, Traefik's hostPort rewrites such a connection to Traefik's pod
   address before the policy sees it, so the policy also allows Traefik's
   pods by selector, on their ports 8000 and 8443 only (decision 104). The
-  same egress applies to a Job's runs (`job-egress`). The nodes' own
+  same egress applies to a Job's runs (`job-egress`). One part of the
+  control plane is allowed too: its pods on the key API's port, 8084
+  (decision 168), which the platform Project's namespace admits from
+  Project namespaces (`key-api-from-projects`). The nodes' own
   addresses, where the Kubernetes API, kubelet and etcd listen, are left
   out too and allowed on TCP 80 and 443 only (decision 105): the Services
   and Jobs operators list the Nodes on every pass and watch them, so a

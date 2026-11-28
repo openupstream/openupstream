@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Authenticate } from '../internal/auth.js';
 import { err, ok } from '../result.js';
-import { type KeyApi, REVIEW_MEMORY_MS, callerOf, createKeyApiServer, keyCall, rememberingAuthenticator } from './api.js';
+import { KEY_API_LIMITS, type KeyApi, REFUSAL_LOG_MS, REVIEW_MEMORY_MS, callerOf, createKeyApiServer, keyCall, refusalLog, rememberingAuthenticator } from './api.js';
 import type { CallableKey, KeyCaller } from './store.js';
 
 const projectId = '11111111-1111-4111-8111-111111111111';
@@ -200,4 +200,34 @@ test('over HTTP: two routes and nothing else, POST only, small JSON bodies only'
     assert.deepEqual([get.status, get.headers.get('allow')], [405, 'POST']);
     assert.equal((await post('/v1/keys/main/encrypt', 'api-token', '{not json')).status, 400);
     assert.equal((await post('/v1/keys/main/encrypt', 'api-token', JSON.stringify({ plaintext: 'A'.repeat(17 * 1024) }))).status, 400);
+});
+
+test('a Key deleted between the two reads of a call: 409, not an error', async () => {
+    const { api } = fake();
+    const racing: KeyApi = { ...api, openMaterial: async () => err({ kind: 'pending-deletion' }) };
+    assert.equal((await keyCall(racing, asApi, 'main', 'encrypt', { plaintext: b64('x') })).status, 409);
+    const { ciphertext } = (await keyCall(api, asJob, 'main', 'encrypt', { plaintext: b64('x') })).body as { ciphertext: string };
+    assert.equal((await keyCall(racing, asWorker, 'main', 'decrypt', { ciphertext })).status, 409);
+});
+
+test('refused tokens are logged once per interval with their count, not one line each', () => {
+    let now = 50_000;
+    const lines: Record<string, unknown>[] = [];
+    const refusals = refusalLog(() => now);
+    const log = (entry: Record<string, unknown>) => lines.push(entry);
+    for (let n = 0; n < 1000; n++) {
+        refusals.note(log, { kind: 'unauthenticated' });
+    }
+    assert.deepEqual(lines.map((line) => line['count']), [1]);
+    now += REFUSAL_LOG_MS;
+    refusals.note(log, { kind: 'unauthenticated' });
+    assert.deepEqual(lines.map((line) => line['count']), [1, 1000]);
+});
+
+test('the server drops slow and idle connections long before Node would, and caps how many it holds', () => {
+    assert.deepEqual(
+        [server.headersTimeout, server.requestTimeout, server.keepAliveTimeout, server.maxConnections],
+        [KEY_API_LIMITS.headersTimeoutMs, KEY_API_LIMITS.requestTimeoutMs, KEY_API_LIMITS.keepAliveTimeoutMs, KEY_API_LIMITS.maxConnections],
+    );
+    assert.ok(KEY_API_LIMITS.requestTimeoutMs <= 10_000 && KEY_API_LIMITS.maxConnections <= 5_000);
 });

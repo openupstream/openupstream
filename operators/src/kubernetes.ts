@@ -156,10 +156,19 @@ const KEYS_TOKEN_VOLUME = 'openupstream-token';
  * API's audience that the kubelet renews. `automountServiceAccountToken`
  * stays false on the pod, so it still holds no token the Kubernetes API
  * accepts.
+ *
+ * The pod names its ServiceAccount in both fields Kubernetes has for it.
+ * The API server fills the deprecated `serviceAccount` from the other one,
+ * and fills `serviceAccountName` back from it when only that one is taken
+ * away: a pod template that merely stopped naming its ServiceAccount would
+ * keep it, and its pods could not start once the ServiceAccount is pruned
+ * (seen on the Incus dev cluster, 2026-11-28). Applying both lets the
+ * apply that withdraws the identity remove both.
  */
 export const keyIdentity = (serviceAccount: string) => ({
     pod: {
         serviceAccountName: serviceAccount,
+        serviceAccount,
         volumes: [
             {
                 name: KEYS_TOKEN_VOLUME,

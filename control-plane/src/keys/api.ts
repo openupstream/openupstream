@@ -91,6 +91,7 @@ const invalid = (message: string): Reply => ({ status: 400, body: { error: messa
 /** One answer for every ciphertext that does not decrypt, so it does not say whether the context, the Key or the data was wrong. */
 const cannotDecrypt: Reply = { status: 400, body: { error: 'cannot decrypt: the ciphertext, its Key or the context does not match' } };
 const notFound: Reply = { status: 404, body: { error: 'not found' } };
+const pendingDeletion = (name: string): Reply => ({ status: 409, body: { error: `the Key ${name} is pending deletion` } });
 
 const allows = (access: CallableKey['access'], operation: KeyOperation): boolean => access === 'both' || access === operation;
 
@@ -104,7 +105,7 @@ export async function keyCall(api: KeyApi, caller: KeyCaller, name: string, oper
         return { status: 403, body: { error: `this ${caller.holder === 'service' ? 'Service' : 'Job'} has no grant to ${operation} with the Key ${name}` } };
     }
     if (key.state !== 'active') {
-        return { status: 409, body: { error: `the Key ${name} is pending deletion` } };
+        return pendingDeletion(name);
     }
     if (operation === 'encrypt') {
         const input = encryptInput.safeParse(body);
@@ -122,6 +123,10 @@ export async function keyCall(api: KeyApi, caller: KeyCaller, name: string, oper
         }
         const material = await api.openMaterial(caller.projectId, key.id, key.version);
         if (!material.ok) {
+            // Deleted between the two reads.
+            if (material.error.kind === 'pending-deletion') {
+                return pendingDeletion(name);
+            }
             throw new Error(`cannot open the Key's material: ${material.error.kind}`);
         }
         return { status: 200, body: { ciphertext: encrypt(material.value, key.id, key.version, plaintext, used) } };
@@ -139,6 +144,9 @@ export async function keyCall(api: KeyApi, caller: KeyCaller, name: string, oper
     if (!material.ok) {
         if (material.error.kind === 'not-found') {
             return cannotDecrypt;
+        }
+        if (material.error.kind === 'pending-deletion') {
+            return pendingDeletion(name);
         }
         throw new Error(`cannot open the Key's material: ${material.error.kind}`);
     }
@@ -173,6 +181,36 @@ const readBody = async (req: IncomingMessage): Promise<{ readonly json: unknown 
     }
 };
 
+/**
+ * Refused tokens, logged at most once per REFUSAL_LOG_MS with how many
+ * there were: a pod can send them as fast as it likes, and a line each
+ * would be its way to fill the log.
+ */
+export const REFUSAL_LOG_MS = 10_000;
+export const refusalLog = (now: () => number = Date.now) => {
+    let since = 0;
+    let count = 0;
+    return {
+        note(log: KeyApi['log'], error: unknown): void {
+            count += 1;
+            if (now() - since >= REFUSAL_LOG_MS) {
+                log?.({ msg: 'key api: tokens refused', count, last: error });
+                since = now();
+                count = 0;
+            }
+        },
+    };
+};
+const refusals = refusalLog();
+
+/**
+ * What a connection gets before it is dropped. The key API shares its
+ * process with the public and the internal API, and its callers are
+ * customers' containers: a slow or idle one must not hold a socket for
+ * Node's defaults of a minute for the headers and five for the request.
+ */
+export const KEY_API_LIMITS = { headersTimeoutMs: 5_000, requestTimeoutMs: 10_000, keepAliveTimeoutMs: 5_000, maxConnections: 2_000 } as const;
+
 async function handle(api: KeyApi, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const match = callPath.exec(new URL(req.url ?? '/', 'http://keys').pathname);
     const name = match?.[1];
@@ -190,14 +228,14 @@ async function handle(api: KeyApi, req: IncomingMessage, res: ServerResponse): P
     }
     const reviewed = await api.authenticate(token);
     if (!reviewed.ok) {
-        api.log?.({ msg: 'key api: authentication failed', error: reviewed.error });
+        refusals.note(api.log, reviewed.error);
         return reviewed.error.kind === 'review-failed'
             ? send(res, { status: 503, body: { error: 'cannot check the token now' } })
             : send(res, { status: 401, body: { error: 'invalid token' } });
     }
     const caller = callerOf(reviewed.value.username);
     if (caller === undefined) {
-        api.log?.({ msg: 'key api: not a Service or Job', username: reviewed.value.username });
+        refusals.note(api.log, { kind: 'not-a-service-or-job', username: reviewed.value.username });
         return send(res, { status: 401, body: { error: 'invalid token' } });
     }
     const body = await readBody(req);
@@ -208,7 +246,7 @@ async function handle(api: KeyApi, req: IncomingMessage, res: ServerResponse): P
 }
 
 export function createKeyApiServer(api: KeyApi): Server {
-    return createServer((req, res) => {
+    const server = createServer((req, res) => {
         handle(api, req, res).catch((error: unknown) => {
             api.log?.({ msg: 'key api: request failed', error: error instanceof Error ? error.message : String(error) });
             if (!res.headersSent) {
@@ -216,4 +254,9 @@ export function createKeyApiServer(api: KeyApi): Server {
             }
         });
     });
+    server.headersTimeout = KEY_API_LIMITS.headersTimeoutMs;
+    server.requestTimeout = KEY_API_LIMITS.requestTimeoutMs;
+    server.keepAliveTimeout = KEY_API_LIMITS.keepAliveTimeoutMs;
+    server.maxConnections = KEY_API_LIMITS.maxConnections;
+    return server;
 }

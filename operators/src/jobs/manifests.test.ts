@@ -189,6 +189,7 @@ test("a Job with a grant on a Key gets a ServiceAccount, and its runs the token 
     assert.equal(account?.metadata.labels?.['openupstream.io/component'], 'jobs');
     const pod = (specOf(granted.find((o) => o.kind === 'CronJob')).jobTemplate.spec.template.spec as unknown) as Record<string, unknown> & { containers: Record<string, unknown>[] };
     assert.equal(pod['serviceAccountName'], account?.metadata.name);
+    assert.equal(pod['serviceAccount'], account?.metadata.name, 'both names, so withdrawing the grant removes both');
     assert.equal(pod['automountServiceAccountToken'], false);
     assert.deepEqual(pod['volumes'], [
         { name: 'openupstream-token', projected: { sources: [{ serviceAccountToken: { audience: 'openupstream-keys', expirationSeconds: 3600, path: 'token' } }] } },
