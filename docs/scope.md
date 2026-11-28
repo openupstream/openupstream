@@ -62,6 +62,12 @@ deletes it all.
    request runs in a fresh instance with its own memory limit, CPU budget
    and deadline, in one shared runner (decision 159). Designed, the runner
    built; the API, `oup function` and billing are not built yet.
+9. **Keys**: encryption keys that never leave the platform. A Service or
+   Job encrypts and decrypts small values (up to 4096 bytes) through a
+   call, with a permission per Service for each direction, so the Service
+   that stores a customer's password need not be able to read it back.
+   Every call is recorded for 30 days. Software keys, not a hardware
+   security module. Designed, not built yet (decision 167).
 
 Billed by memory GB-h (configured limit), CPU-seconds, storage GB-h and
 egress GB (HTTP responses served to the internet). Copies in other Sites are

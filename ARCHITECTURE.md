@@ -1039,6 +1039,35 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
   ported), tested by `function-runner/test.sh`. Not built: the rest of
   Build order 8.
 
+### Keys
+
+Designed, not built (decisions 167 to 169,
+[ADR-0012](docs/adr/0012-keys.md)).
+
+- A Key is a symmetric key of a Project that never leaves the platform:
+  its Services and Jobs call the key API to encrypt and decrypt with it,
+  what AWS KMS does for ProjectMatch today. Its material (32 random bytes
+  per version) is stored in the control plane's Database under the
+  Project's data key, like a Secret's value, and no call returns it.
+- The key API is a third port of the control plane (8082), reached only
+  from customer pods: `POST /v1/keys/{name}/encrypt` and `…/decrypt`, with
+  a plaintext of at most 4096 bytes and an optional context of strings
+  that is authenticated and must be given again to decrypt. AES-256-GCM;
+  the ciphertext, `oupk1.<key id>.<version>.<data>`, is the customer's to
+  store. `rotate` adds a version, and old ciphertexts keep decrypting.
+  A deleted Key is kept 7 days, refusing calls, and can be restored.
+- A grant names a Service or a Job and a Key at `encrypt`, `decrypt` or
+  `both`. A Service or Job with a grant gets a ServiceAccount bound to no
+  role and its pods a projected token for the audience `openupstream-keys`,
+  valid an hour, which the key API checks with a TokenReview. The egress
+  policies allow the control plane's pods on that port. Members and
+  Account tokens cannot encrypt or decrypt.
+- Every call is recorded for 30 days (time, Key, Service or Job,
+  operation, outcome, context; never plaintext or ciphertext), read with
+  `oup key log`, and limited to 20 a second per Service or Job and Key on
+  each control plane replica. Calls above the limit are counted per
+  minute, not recorded one by one.
+
 ## Routing and domains
 
 - The routing table lives in the control plane: `Domain → [(path prefix →
@@ -1653,6 +1682,9 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 164 | The installation's admins see the platform Account's Project read-only: `GET /v1/admin/platform` (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes) returns its Database rows, each with its state as a customer's, `failedOver` (CloudNativePG's current primary outside the Home site) and its instance pods with their Site, and the Deployments `control-plane`, `madauth` and `dashboard` with their state (`running`, `deploying`, `degraded`, `down`, `absent`, `unknown`), replicas and pods with their Site, all read live from Kubernetes with the reads the control plane's ClusterRole already has; the dashboard's "Platform" page (`/platform`) shows it next to "Sites & nodes" with no buttons. SDK 0.10.0 adds `getPlatform` | admins as Members of the platform Account (the Project's ordinary pages); keeping the platform Project hidden | as Members, one wrong click on the ordinary pages could delete the control plane's or madAuth's Database, and every write route would have to guard the platform Project; hidden, a self-hoster has to leave the dashboard for `kubectl` to see whether the platform's own Databases are healthy. Costs: one more admin endpoint and page, and changes to the platform go through the install and the runbooks as before |
 | 165 | CORS rules of a Bucket are set through the S3 API (`PutBucketCors`, `GetBucketCors`, `DeleteBucketCors`) with the Bucket's own key, in S3's syntax, and kept by Garage alone. For that the key is an owner of its bucket in Garage, which changes decision 81's read and write only. An owner may do two more things there, delete the bucket and change its website settings: nginx in front of Garage (decision 134) refuses both, as they stay the control plane's (decisions 82 and 84). Buckets from before get owner from the cleanup, marked in `buckets.key_is_owner` | a CORS setting of the Bucket in our API, written through Garage's admin API (`UpdateBucket`, `corsRules`), with the key left as it was; both; owner keys without the guard | browsers upload straight to a Bucket with presigned URLs only if its CORS rules allow their origin, which nothing could set (found porting ProjectMatch, 2026-11-28). Customers get what every S3 tool, SDK and Terraform provider already speaks, as on Hetzner, R2, B2 and Spaces; one store, so nothing drifts, and `oup` or the dashboard can show and set the same rules later through the admin API. Costs: the guard is part of what keeps a Bucket's row and its bucket together, so its rules are tested (`infra/dev-cluster/scripts.test.mjs`) and match the request as sent, refusing bucket-level requests with a percent-encoded query key, and an update must restart nginx with them before the control plane makes keys owners: `garage.sh` rolls Garage's pods when nginx's configuration changes and runs before `platform.sh`; Garage's own behavior reaches the customer (origins match exactly or as `*`; documented in the Buckets guide) |
 | 166 | Customer containers run under gVisor only; there is no RuntimeClass that gives a pod a virtual machine of its own ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)) | Kata Containers with Cloud Hypervisor or QEMU as a second RuntimeClass a Service or Job may choose; runc with user namespaces | measured 2026-11-28 with ProjectMatch's 29 Playwright tests (2 CPUs, 3 GiB): without nesting runc 49–50 s, gVisor 65–67 s, Kata 86–87 s, and nested in the Incus dev cluster 52–54 s, 75–76 s and 105–110 s, QEMU like Cloud Hypervisor. Kata starts plain processes twice as fast as gVisor but a browser slower, holds a pod's whole memory limit plus several hundred MB on the node where gVisor takes 50-60 MB, and adds a guest kernel, a guest image and a hypervisor to keep patched. Costs: a browser runs about a third slower than without a sandbox, and software gVisor cannot run has no place |
+| 167 | Designed, not built ([ADR-0012](docs/adr/0012-keys.md); settles the key part of Open question 8): Keys, a ninth product. A Key is a symmetric key of a Project (AES-256-GCM, versions added by `rotate`) whose material stays in the control plane's Database under the Project's data key; Services and Jobs encrypt and decrypt at most 4096 bytes per call through the key API, a third port of the control plane, with an optional authenticated context. A deleted Key is kept 7 days and can be restored | Secrets limited to named Services with a key pair of the customer's; a Key Resource that hands the private key to granted Services; key pairs with the public key in the app; AWS KMS from the Service | with the key in a Service's environment, whoever takes over that Service keeps it and nothing records its use; the control plane already holds the envelope and runs in two Sites; symmetric calls are what the first customer's code does today |
+| 168 | Designed, not built ([ADR-0012](docs/adr/0012-keys.md)): a grant (decision 139) may name a Service or a Job as its holder and a Key as its Resource, at `encrypt`, `decrypt` or `both`. A Service or Job with a grant gets a ServiceAccount bound to no role and a projected token for the audience `openupstream-keys`, valid an hour, checked by the key API with a TokenReview (as decision 53); the egress policies allow the control plane's pods on the key API's port. An exception to decisions 93 and 104 | an Account token in the pod, as a Secret; a fixed token per Service in its environment; the caller's pod address | nothing for the customer to store or roll, a stolen token expires within the hour and ends with its pod, and no secret that every Service of the Project would receive |
+| 169 | Designed, not built ([ADR-0012](docs/adr/0012-keys.md)): every call of the key API, allowed or refused, is recorded for 30 days in the control plane's Database (time, Key and version, Service or Job, operation, outcome, context; never plaintext or ciphertext) and read with `GET …/keys/{id}/calls` and `oup key log`; a Service or Job may make 20 calls a second per Key on each control plane replica, and calls above that are counted per minute instead of recorded | counts and last use only; no record | after a Service was taken over the customer must be able to see what was decrypted; the limit bounds both the damage and the writes. Contexts are stored, so they are personal data the platform processes |
 
 ## Open questions
 
@@ -1715,8 +1747,10 @@ Decisions table once it is settled.
    undone for some days before its Kubernetes objects go. A deleted
    Database's backups are kept for the backup retention window (#60); that
    window's length, in days, is still to be set.
-8. **What ProjectMatch needs beyond v1**: an encrypt-only/decrypt-only key
-   split like its KMS setup, and alerting to replace its CloudWatch alarm.
+8. **What ProjectMatch needs beyond v1**: ~~an encrypt-only/decrypt-only key
+   split like its KMS setup~~ (designed as Keys, decisions 167 to 169,
+   [ADR-0012](docs/adr/0012-keys.md)), and alerting to replace its
+   CloudWatch alarm.
 9. ~~**Member roles.**~~ Settled by decisions 138 to 141
    ([ADR-0006](docs/adr/0006-invitations-roles-account-tokens.md)):
    `owner` and `developer` for the whole Account, grants on single
@@ -1954,6 +1988,10 @@ Decisions table once it is settled.
     workloads.**~~ Settled by decision 166
     ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)): customer
     containers stay under gVisor alone.
+
+33. **Billing Keys** (decision 167). Not billed in version 1. Candidates:
+    a price per Key and month, as AWS KMS has, or per 10,000 calls; the
+    call records already count them.
 
 ## Build order
 
@@ -2234,6 +2272,16 @@ Decisions table once it is settled.
    rebalancing restarts, not reproduced; a Service's `stopFirst` rollout (decision 161);
    Postgres major versions in the API and dashboard, the upgrade, and the
    end-of-life notice (decision 162).
+10. Keys (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)).
+    Designed, nothing built. Step 1: Keys in the control plane (rows,
+    versions under the Project's data key, create, rotate, delete with the
+    7 days, restore) and `oup key`. Step 2: grants to Services and Jobs,
+    their ServiceAccounts and projected tokens from the operators, the
+    egress exception, and the key API with its TokenReview. Step 3: the
+    call records, the rate limit, `oup key log`, the dashboard's page and
+    `keys.encrypt` and `keys.decrypt` in the sdk. Step 4: a demo app that
+    encrypts in one Service and decrypts in another, run on a dev cluster,
+    and the docs page.
 
 ### After v1: ProjectMatch
 
@@ -2254,6 +2302,8 @@ one CloudFront distribution, SSM/Secrets Manager, KMS. The mapping:
   published pages, hubs) a JSON value written at deploy.
 - SSM and Secrets Manager become Secrets. SES stays external. CloudWatch is
   dropped.
+- The KMS key for the listing-site passwords becomes a Key (decision 167):
+  the API's Service is granted `encrypt`, the apply worker `decrypt`.
 
 ### Gate before the first invoice
 
