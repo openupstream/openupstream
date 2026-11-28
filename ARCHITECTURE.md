@@ -199,6 +199,44 @@ whose nodes do not match it.
   until DNS changes. A front with an address that outlives a Site is the
   preferred way to shorten this after v1 (open question 2).
 
+### Updates and node maintenance
+
+How a new version reaches a running installation without customers
+noticing (decisions 160–163):
+
+- openupstream's own components (control plane, operators, dashboard,
+  billing service) are images: an update is a new digest, which Kubernetes
+  rolls out one pod at a time. The control plane, dashboard and madAuth run
+  two replicas, so one serves while the other is replaced. Old and new
+  versions run side by side during the rollout, against the same Database,
+  so a release's migrations must work with the release before it: expand
+  first, contract in a later release, e.g. add a column now and drop the
+  old one only once no running version reads it (decision 163).
+- Components from elsewhere (CloudNativePG, Traefik, Garage, cert-manager,
+  TopoLVM, the monitoring charts) are pinned and upgraded with their
+  manifests or charts, also one pod at a time. A new Postgres minor image
+  restarts each Database, standby first, then the primary in place
+  (decision 110), while the restart guard holds the clients' connections
+  (decision 156).
+- Nodes are updated in place (k3s, the operating system, gVisor), never
+  reinstalled, one at a time: out of DNS, primaries switched over with
+  their Pooler paused (before the cordon, which makes CloudNativePG switch
+  over by itself, without the pause), cordoned, single-replica Services
+  restarted elsewhere first, running Job runs waited for, drained,
+  updated, back, then primaries and pods moved back to their Sites
+  (`docs/runbooks/node-maintenance.md`; first run 2026-11-28 on the Incus
+  dev cluster, without the update itself: no failed API call or write
+  during the drain). Each Site has one node, so that is a planned Site
+  outage: what the failover test proves, with the moves made before
+  instead of after.
+- PodDisruptionBudgets (decision 160) keep a drain from stopping two pods
+  of one group at once: it waits until the first one's replacement is
+  ready.
+- What still means downtime: a Postgres major upgrade, minutes at a time
+  the customer picks (decision 162); a Service set to stop first, seconds
+  per deploy (decision 161); every k3s restart on a single-node
+  installation.
+
 ## Control plane (`control-plane/`)
 
 Node.js/TypeScript API. Owns the data model: Accounts, Members, Projects,
@@ -599,6 +637,17 @@ digest (#55).
 - Failback is a declarative switchover back to the Home site once it is
   healthy, done from a runbook, not automatically. Writes pause for about
   15 s.
+- Postgres versions (decision 162, designed, not built): a new minor
+  version comes with the platform's image, as a rolling restart. A
+  Database's major version is shown in the API, CLI and dashboard, next to
+  the newest one the platform offers, and changes only when the customer
+  asks. The upgrade is CloudNativePG's offline in-place one (`pg_upgrade
+  --link`): both instances stop for minutes, the standby is cloned again
+  afterwards, and a failed upgrade goes back to the old image without a
+  restore. Point-in-time recovery does not cross a major version, so the
+  new major's backups go to a folder of their own, with a base backup
+  right after. Before a major's end of life customers are told months
+  ahead, then upgraded in an announced window.
 - Storage is local NVMe through TopoLVM (`infra/topolvm`), as thick
   logical volumes in the volume group `openupstream` on each compute Site
   (decision 109), which lies on a RAID 1 of the server's two disks
@@ -868,7 +917,9 @@ digest (#55).
   preferred node affinity for its Site, so it moves to the other when that
   one fails; two or more have a hard topology spread over the compute
   Sites that leaves out a dark Site's tainted node (as in decision 46).
-  Rollouts start the new pod before stopping the old one (decision 146):
+  Rollouts start the new pod before stopping the old one (decision 146;
+  designed, not built: a Service may choose to stop first instead,
+  decision 161):
   an old pod with a port keeps serving for 5 s after it leaves its Service's
   endpoints (a `preStop` sleep, done by the kubelet), so Traefik has
   stopped sending to it before it gets SIGTERM, and every pod has 120 s
@@ -882,7 +933,9 @@ digest (#55).
   Job's run ends. Nothing a container writes there outlives its pod
   anyway; data belongs in a Database or a Bucket. The scheduler counts
   100 MiB of it per pod, so the limit is not reserved on the node's disk.
-  Pods mount no
+  A Service with two or more replicas also gets a PodDisruptionBudget
+  `svc-<id>` (decision 160), so draining a node stops one of its pods at a
+  time. Pods mount no
   ServiceAccount token, read `project-secrets` with `envFrom` and do not
   start before it exists; a version of the Project's Secrets on the pod
   template rolls the Service when they change. The control plane records
@@ -968,9 +1021,11 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
   Measured (2026-11-28, prototype): 39 MiB with one Function, 40 MiB with
   50 sharing a component, about 1.5 MiB more per distinct component, a
   request through the example to its Bucket in 0.4 ms.
-- Built: the runner and `examples/functions/site-router` (ProjectMatch's
-  CloudFront Function, ported), tested by `function-runner/test.sh`. Not
-  built: the rest of Build order 8.
+- Built: the runner, its image and manifests (`infra/function-runner`,
+  installed by `platform.sh` in the namespace `function-runner`), and
+  `examples/functions/site-router` (ProjectMatch's CloudFront Function,
+  ported), tested by `function-runner/test.sh`. Not built: the rest of
+  Build order 8.
 
 ## Routing and domains
 
@@ -1579,6 +1634,10 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 157 | Every Database has a read URL: a second Pooler of type `ro` (`db-<id>-pooler-ro`) to its standby, given to the Project's Services and Jobs as `DATABASE_READ_URL_<NAME>` and `DATABASE_READ_URL` and returned by the API as `readConnection` (SDK 0.9.0). It is for the second of two uses, the first being to read and write on the primary: queries that must not load the primary and may read data a moment old. While no standby is ready it fails (a new connection within about a second, a queued query after 30 s), and its connections to Postgres live 30 s. No new instances and no change to what a Database costs | CloudNativePG's `r` target, any instance (never empty, but half the reads stay on the primary); `ro` with a fallback to the primary while no standby is ready, switched by the operator (as Aiven's reads fail over to the primary); a URL per Site, or one that leads to the instance in the pod's own Site (Kubernetes' same-zone routing); further read replicas per Database, billed per instance, as [Render](https://render.com/docs/postgresql-read-replicas), [Supabase](https://supabase.com/docs/guides/platform/read-replicas) and Crunchy Bridge do; reads routed by themselves | the standby is paid for and answered nothing. [Aiven](https://aiven.io/docs/products/postgresql/howto/create-read-replica) lets a plan's standby answer reads the same way, and everyone gives the application a second connection string and leaves the choice of query to it. Failing keeps the one promise the URL makes, also while a Database runs on one instance after a failover, when a heavy report on the primary would hurt most; an application that wants its reads to survive that uses `DATABASE_URL` then. A URL per Site reads as the primary in the Home site, and a Service with pods in both Sites has one environment for all of them. Measured on the dev cluster (2026-11-28, figures in the Postgres section): reads only from the standby, 20 to 130 ms behind a writer writing every 100 ms, the primary's writer untouched by all of it. Costs: every read crosses to the other Site, a round trip not yet measured for the servers (decision 119); reads are behind the primary, so not for reading back one's own write; for about 35 s after a failover or switchover the instance that became primary still answers reads (PgBouncer keeps a connection until it is 30 s old; without that limit, for up to an hour); the read URL is down for as long as a Site is, since CloudNativePG cannot build a standby anywhere else; a query waits up to 30 s before it fails, and a restart of the standby longer than that fails reads instead of delaying them; connections are opened anew every 30 s, across Sites; two more PgBouncer pods per Database, which request no memory or CPU (as the first two) and whose CPU seconds are metered to the Database like the first two's, so "no change to what a Database costs" holds but for those; the 30 s in the queue also count the wait for a free connection in the pool, so with more reports at once than the pool has connections a read can fail although the standby is up; rolling it out restarts every Service once, for the new variables; a single node has no standby, so the URL never answers there: the variables and `readConnection` name a Service that does not exist, and a client gets a name-resolution error (`docs/self-hosting.md`); more read capacity than one standby needs further instances (Open question 28); Services' environment was checked in tests only, not on the cluster |
 | 158 | The alert `DatabaseMemoryResizePending` fires when an instance's Postgres container has run for 10 minutes with another memory limit than its pod asks for: `kube_pod_container_resource_limits` (kube-state-metrics, what the pod asks for) against `container_spec_memory_limit_bytes` (the kubelet, what the container runs with). For the second metric the monitoring's values restate the chart's relabelings for the kubelet's container metrics, with the rule that drops every `container_spec_*` narrowed to the other five | the kubelet's `kubelet_pod_pending_resizes{reason="deferred"}`, which is scraped already; a metric of the control plane's for every Database that reads `resizing` too long; the kubelet's metric as a second alert | a grow the API accepted that its node has no room for (two requests took the same room) is deferred by the kubelet with no time limit: the pod keeps its old memory, CloudNativePG calls the Cluster healthy, and the row and the bill have the new size, with nobody told. Provoked on the dev cluster (2026-11-28) by filling the standby's node between the API's check and the operator's pass: the pod read `PodResizePending`, reason `Deferred`, the API `resizing`; the rule matched that pod alone, fired after its 10 minutes, and cleared once the room was back and the resize went through. The kubelet's own metric showed it as well, but names only the node, not the Database, and is marked alpha. Comparing the two limits needs no new code and also shows a resize that hangs for another reason. Costs: the chart's list of relabelings is copied, so it must be compared again when the chart's version changes; one more series per container (248 on the dev cluster); the alert reaches the operator of the platform, not the customer, who sees `resizing`; an infeasible resize is not this alert's: CloudNativePG recreates such a pod, which stays Pending and is `DatabaseMissingStandby`'s |
 | 159 | Functions: a Route may target a Function, a `wasi:http/proxy` component (WASI 0.2) of the Project, which answers each request itself and reaches the Project's Buckets and Services it names as origins (`http://<name>/`) and public internet addresses; one shared runner of our own (`function-runner/`, Rust on wasmtime) serves every Project's Functions, a fresh instance per request with a memory limit, a CPU budget in 1 ms epoch ticks and a deadline, WASI without files and sockets, outgoing addresses checked after the DNS lookup, its pods under gVisor and reached only from Traefik ([ADR-0010](docs/adr/0010-functions.md)) | declarative rules per Route or Garage's website rules; a runner pod per Project (Node.js, Go or Rust); an http-wasm middleware in Traefik; V8 isolates (workerd); Envoy with proxy-wasm; wasmCloud | any CloudFront Function or Lambda@Edge case gets a home, ported to any language that builds a component, ProjectMatch's routing function first; a pod per Project costs 135-230 MB of node memory with gVisor's 64 MiB each, a shared runner about 1.5 MiB per distinct component; Traefik loads plugins only at startup; workerd is no sandbox on its own; proxy-wasm has no per-request CPU budget. Costs: Rust as a second language, and one process holding every running Function's Secrets |
+| 160 | Every group of pods that must stay up while a node drains gets a PodDisruptionBudget with `maxUnavailable: 1` and `unhealthyPodEvictionPolicy: AlwaysAllow`: each customer Service with two or more replicas (`svc-<id>`, written and pruned by the Services operator), the control plane, dashboard and madAuth (next to their Deployments), Prometheus, Alertmanager and Loki (chart values), CoreDNS and the CloudNativePG operator (`infra/dev-cluster/operators.sh`). Databases keep CloudNativePG's own (`enablePDB`, on by default), which switch a primary over when its node is cordoned. Built and run on the Incus dev cluster 2026-11-28: the Services operator writes and prunes its budgets, and a drain kept one of two replicas running | none; `minAvailable: 1`; a budget for single replicas too | without one, a drain may stop the second replica while the first one's replacement is still starting; `minAvailable: 1` blocks the drain of a single replica forever, `maxUnavailable: 1` never does; `AlwaysAllow` lets a crash-looping pod go, so no customer's broken Service blocks a node's maintenance ([Kubernetes: disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)) |
+| 161 | A Service's rollout is `overlap` (the default, as today: the new pod starts before the old one stops) or `stopFirst` (Kubernetes `Recreate`: the old pods stop, then the new ones start, so seconds of downtime per deploy and per node maintenance), a field of the Service in the API, CLI and dashboard. Designed, not built | overlap only, with the app's own lock where it must run once; stop first by default for single replicas | overlap is not slower than stopping first: the old pod's shutdown (up to 120 s, decision 146) runs after the new one is ready. But some apps must never run twice, such as a bot polling one chat or a scheduler without a lock; as [Fly.io](https://fly.io/docs/reference/configuration/) (`strategy = "immediate"`), [Railway](https://docs.railway.com/reference/deployments) (overlap seconds) and [Heroku](https://devcenter.heroku.com/articles/preboot) (Preboot) let a customer choose |
+| 162 | A Database's Postgres major version is shown in the API, CLI and dashboard with the newest one offered, and is upgraded only when the customer asks (a button, an API call), by CloudNativePG's offline in-place upgrade (`pg_upgrade --link`); new Databases get the newest major; minor versions follow the platform's image without asking (decision 110). Backups of the new major go to a folder of their own, with a base backup right after. Before a major's end of life (PostgreSQL supports each for five years) customers are told months ahead in the dashboard and by e-mail, then upgraded in an announced window. Designed, not built | upgrading majors without asking; logical replication into a new Database (online, but new connection details and more moving parts); end-of-life majors kept with a warning, or for a surcharge like [AWS RDS Extended Support](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/extended-support.html) | a major upgrade means minutes of downtime and can change behaviour, so the customer picks the time, as on [Supabase](https://supabase.com/docs/guides/platform/upgrading) and [Heroku](https://devcenter.heroku.com/articles/heroku-postgres-version-support), which also upgrade after notice at end of life; carrying two or three majors keeps the images and CloudNativePG versions we support few, and no Database runs without security fixes ([PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)) |
+| 163 | Platform updates reach a running installation without downtime: our own components roll one pod at a time, a release's migrations work with the release before it (expand, then contract in a later release), and nodes are updated in place, one at a time, by `docs/runbooks/node-maintenance.md` (first run 2026-11-28, without the update itself), never reinstalled | maintenance windows with downtime; migrations as a separate step before the rollout; replacing nodes with new ones (immutable images) | old and new replicas share one Database during a rollout; replacing a node needs a spare server per Site and a new copy of every Database volume on it, while an in-place update keeps the volumes and needs only the moves the failover test already proves |
 | 164 | The installation's admins see the platform Account's Project read-only: `GET /v1/admin/platform` (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes) returns its Database rows, each with its state as a customer's, `failedOver` (CloudNativePG's current primary outside the Home site) and its instance pods with their Site, and the Deployments `control-plane`, `madauth` and `dashboard` with their state (`running`, `deploying`, `degraded`, `down`, `absent`, `unknown`), replicas and pods with their Site, all read live from Kubernetes with the reads the control plane's ClusterRole already has; the dashboard's "Platform" page (`/platform`) shows it next to "Sites & nodes" with no buttons. SDK 0.10.0 adds `getPlatform` | admins as Members of the platform Account (the Project's ordinary pages); keeping the platform Project hidden | as Members, one wrong click on the ordinary pages could delete the control plane's or madAuth's Database, and every write route would have to guard the platform Project; hidden, a self-hoster has to leave the dashboard for `kubectl` to see whether the platform's own Databases are healthy. Costs: one more admin endpoint and page, and changes to the platform go through the install and the runbooks as before |
 
 ## Open questions
@@ -1867,6 +1926,15 @@ Decisions table once it is settled.
     concurrent requests per Function, answered 503 beyond it, or a
     per-Project share of the runner's threads; and how many runner
     replicas, scaled by what.
+31. **Automating node maintenance.** `docs/runbooks/node-maintenance.md`
+    is done by hand for now. Rancher's
+    [system-upgrade-controller](https://github.com/rancher/system-upgrade-controller)
+    upgrades k3s one node at a time (cordon, drain, upgrade, uncordon), and
+    [kured](https://kured.dev/docs/) reboots nodes after operating system
+    updates, one at a time; neither takes a node out of DNS, restarts
+    single-replica Services first or switches primaries back. Open: whether
+    to adopt them once the runbook has run a few times, and `dns.sh`
+    leaving out cordoned nodes, so step 2 becomes a script.
 
 ## Build order
 
@@ -2101,27 +2169,52 @@ Decisions table once it is settled.
    own keep CloudNativePG's password; the guard pausing a failback
    switchover by itself; an in-place restart of Postgres for a changed
    parameter, not tried; dropping our own `app` password again once CloudNativePG's issue 11676 is fixed in a release we run.
-
 7. Read scaling (decision 157). Done on the dev cluster (2026-11-28): every
    Database has a read URL on its standby; the run found that PgBouncer
    queued reads for two minutes without a standby and kept reading from a
    standby that had been promoted, both limited to 30 s now. Open: the
    round trip between the real Sites; further read replicas and reads in
    the Home site (Open question 28).
-
 8. Functions (decision 159, [ADR-0010](docs/adr/0010-functions.md)). Step 1
    done locally (2026-11-28): the runner, with its limits, egress check,
    reload and log capture, and `examples/functions/site-router`; its tests
-   run in CI (`function-runner/test.sh`). Next: the runner's image and
-   manifests (Deployment, NetworkPolicy, gVisor); the Function in the
+   run in CI (`function-runner/test.sh`). Step 2 done locally
+   (2026-11-28): the image (`function-runner/Dockerfile`, distroless,
+   uid 65532) and `infra/function-runner/function-runner.yaml`, which
+   `platform.sh` applies: a Deployment of two replicas in two compute Sites
+   under gVisor with a read-only root filesystem, ready only once a
+   configuration has loaded, and a SIGTERM that lets every open
+   connection finish its response in flight; its configuration created
+   empty once and left to the operator; NetworkPolicies admitting only
+   Traefik and letting it reach DNS, Garage's website endpoint, Traefik's
+   pods and the internet without the private ranges. Tested on k3s 1.36 in
+   Docker with runc in place of gVisor and stand-ins for Traefik, Garage
+   and a Project's Service: a Function served through its Garage origin,
+   the Service and other namespaces refused by the policies, a changed
+   ConfigMap picked up after 47 s (the kubelet's sync), a deleted pod gone
+   in 6 s. Not yet run under gVisor or on a dev cluster. Next: the
+   Function in the
    control plane (`POST …/functions` with its component, limits and
    origins, the component kept in a platform Bucket by digest, a Route
    targeting a Function); the Functions operator writing the runner's
-   ConfigMap with each Function's Secrets, an IngressRoute and Middleware
-   per Route and website access for origin Buckets; metering (Open
+   ConfigMap with each Function's Secrets and the nodes' addresses, the
+   components, an IngressRoute and Middleware per Route, website access
+   for origin Buckets, and the runner's NetworkPolicy additions (the
+   nodes' addresses on 80 and 443 only, a Project's Services it names as
+   origins, admitted by a policy in that Project's namespace); metering (Open
    question 29); the log stream; `oup function deploy`, the SDK and the
    dashboard; then ProjectMatch's site on the Incus dev cluster behind
    `site-router`.
+9. Updates without downtime (decisions 160–163). PodDisruptionBudgets
+   built, and `docs/runbooks/node-maintenance.md` run once on the Incus dev
+   cluster (2026-11-28) for one compute node: no API call and no write
+   failed during the drain; the run found that a cordon makes
+   CloudNativePG switch over without pausing the Pooler (6 s of failed
+   writes), so primaries move before the cordon now. Open: a run with the
+   update itself (k3s, a reboot); one 504 from the API during the
+   rebalancing restarts, not reproduced; a Service's `stopFirst` rollout (decision 161);
+   Postgres major versions in the API and dashboard, the upgrade, and the
+   end-of-life notice (decision 162).
 
 ### After v1: ProjectMatch
 

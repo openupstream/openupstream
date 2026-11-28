@@ -1,0 +1,185 @@
+# The Functions runner (ARCHITECTURE.md, "Functions"; ADR-0010): one
+# Deployment serving every Project's Functions, in a namespace of its own,
+# since it runs customer code. Two replicas in two different compute Sites
+# (min(2, compute Sites), ADR-0007), under gVisor as a second wall around
+# wasmtime's sandbox.
+#
+# Its configuration, the ConfigMap function-runner-config, is not part of
+# this file: platform.sh creates it empty once, and the Functions operator
+# owns it from then on (Build order 8), so applying this file again never
+# takes a Function away. The runner reads it again within 2 s of a change.
+#
+# The image is pinned by digest when applied (infra/dev-cluster/platform.sh).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: function-runner
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: function-runner
+  namespace: function-runner
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: function-runner
+  namespace: function-runner
+  labels: {app.kubernetes.io/name: function-runner}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: function-runner}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: function-runner}
+    spec:
+      serviceAccountName: function-runner
+      runtimeClassName: gvisor
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: openupstream.io/compute-site, operator: In, values: ["true"]}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: function-runner}
+      # Above the runner's own SHUTDOWN_GRACE (25 s) plus the preStop pause.
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: runner
+          image: ghcr.io/openupstream/function-runner:main
+          env:
+            - {name: FUNCTIONS_CONFIG, value: /config/functions.json}
+            - {name: LISTEN, value: "0.0.0.0:8080"}
+          ports:
+            - {name: http, containerPort: 8080}
+          # Ready once a configuration has loaded; alive while it answers.
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+            failureThreshold: 6
+          lifecycle:
+            # Traefik keeps sending to a pod for a moment after it is told
+            # to stop; the runner stops accepting only after this.
+            preStop:
+              sleep: {seconds: 5}
+          # Requests run in instances of up to 512 MB each (config.rs), so
+          # the limit bounds how many large ones a replica holds at once.
+          # Open question 30 decides admission per Function.
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            # The components the configuration names; the Functions
+            # operator decides how they get here (Build order 8).
+            - {name: components, mountPath: /components}
+      volumes:
+        - name: config
+          configMap: {name: function-runner-config}
+        - name: components
+          emptyDir: {sizeLimit: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: function-runner
+  namespace: function-runner
+spec:
+  selector: {app.kubernetes.io/name: function-runner}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: function-runner
+  namespace: function-runner
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: function-runner}
+---
+# Only Traefik reaches the runner: a Function's Route comes through an
+# ExternalName Service in its Project's namespace, and Traefik names the
+# Function in x-oup-function, which no one else may set.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: function-runner-ingress
+  namespace: function-runner
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+# Where the runner connects: DNS, Garage's website endpoint (a Function's
+# Bucket origins), Traefik's pods (the platform's public hostnames, rewritten
+# by the node's hostPort as for a customer pod, decision 104) and the
+# internet without the private and reserved ranges, as a Service's egress
+# (EGRESS_EXCEPT_V4 and _V6 in operators/src/kubernetes.ts: change them
+# together). The runner's own check (function-runner/src/egress.rs) is what
+# keeps one Project's Function off another's origins. Not here yet, since a
+# static file cannot list them: the nodes' own addresses, open on 80 and 443
+# only (decision 105), and the Project Services a Function names; the
+# Functions operator adds both (Build order 8). Until then no Function runs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: function-runner-egress
+  namespace: function-runner
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: garage}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: garage}}
+      ports:
+        - {port: 3902, protocol: TCP}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports:
+        - {port: 8000, protocol: TCP}
+        - {port: 8443, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+                     192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4]
+        - ipBlock:
+            cidr: ::/0
+            except: ["::/127", fc00::/7, fe80::/10, ff00::/8, 64:ff9b::/96]

@@ -29,10 +29,14 @@ impl Drop for Runner {
 
 impl Runner {
     fn start(config: &serde_json::Value) -> Runner {
+        Runner::start_with_text(&config.to_string())
+    }
+
+    fn start_with_text(config: &str) -> Runner {
         let directory = std::env::temp_dir().join(format!("function-runner-test-{}", free_port()));
         std::fs::create_dir_all(&directory).unwrap();
         let config_path = directory.join("functions.json");
-        std::fs::write(&config_path, config.to_string()).unwrap();
+        std::fs::write(&config_path, config).unwrap();
         let address: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_function-runner"))
             .env("FUNCTIONS_CONFIG", &config_path)
@@ -318,4 +322,69 @@ fn loads_a_component_replaced_at_the_same_path() {
     runner.wait_for(|log| log.matches("configuration loaded").count() >= 2, "the reload");
     assert_eq!(runner.get("swap", "/env").status, 500, "site-router without SITE_RULES");
     let _ = std::fs::remove_file(&path);
+}
+
+fn probe(runner: &Runner, path: &str) -> String {
+    let mut stream = TcpStream::connect(runner.address).unwrap();
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    raw
+}
+
+#[test]
+fn answers_the_health_probes_without_a_function() {
+    let runner = Runner::start(&config(origin()));
+    for path in ["/healthz", "/livez"] {
+        let raw = probe(&runner, path);
+        assert!(raw.starts_with("HTTP/1.1 200") && raw.ends_with("ok\n"), "{path}: {raw}");
+    }
+}
+
+#[test]
+fn is_not_ready_until_a_configuration_loads() {
+    let runner = Runner::start_with_text("{not json");
+    assert!(probe(&runner, "/healthz").starts_with("HTTP/1.1 503"), "not ready");
+    assert!(probe(&runner, "/livez").starts_with("HTTP/1.1 200"), "but alive");
+
+    std::fs::write(&runner.config, config(origin()).to_string()).unwrap();
+    runner.wait_for(|log| log.contains("configuration loaded"), "the fixed configuration");
+    assert!(probe(&runner, "/healthz").starts_with("HTTP/1.1 200"), "ready now");
+}
+
+#[test]
+fn lets_running_requests_finish_on_sigterm() {
+    let mut runner = Runner::start(&config(origin()));
+    let address = runner.address;
+    // An idle keep-alive connection, as Traefik keeps them: it must not hold
+    // the runner up until the grace period ends.
+    let mut idle = TcpStream::connect(address).unwrap();
+    write!(idle, "GET /env HTTP/1.1\r\nHost: x\r\nx-oup-function: misbehave\r\n\r\n").unwrap();
+    let mut first = [0u8; 512];
+    let _ = idle.read(&mut first).unwrap();
+    let slow = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(stream, "GET /sleep HTTP/1.1\r\nHost: x\r\nx-oup-function: misbehave\r\nConnection: close\r\n\r\n").unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        raw
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let pid = runner.child.id().to_string();
+    assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+
+    let answer = slow.join().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 504"), "the running request ran to its deadline: {answer}");
+    assert!(answer.ends_with("The function took too long.\n"), "its whole body: {answer}");
+    assert!(answer.to_ascii_lowercase().contains("connection: close"), "and the connection closes: {answer}");
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = runner.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "the runner did not exit");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status:?}");
+    assert!(runner.log().contains(r#""msg":"stopping","requests":1"#), "{}", runner.log());
 }

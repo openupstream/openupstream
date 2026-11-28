@@ -244,7 +244,9 @@ and its Images workflow done). The DatabaseConfig is `database-config.json`,
 with the cluster's layout added.
 madAuth sends real e-mails through SES; `MAIL=log ./platform.sh` writes
 them to the sidecar's log instead. It also installs the CPU agent and the
-bandwidth agent on the compute nodes. The bandwidth agent lowers the
+bandwidth agent on the compute nodes, and the Functions runner in the
+namespace `function-runner` (decision 159), with an empty configuration
+until the Functions operator exists. The bandwidth agent lowers the
 customer pods' limits while a node's uplink is above 80% of its speed,
 which it reads from the node's network interface: set `UPLINK_MBIT` (for
 all nodes, in Mbit/s) where the interface reports none, as on a VM, or

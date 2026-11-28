@@ -6,3 +6,4 @@ infra/dev-cluster/.state
 .git
 .claude
 **/out
+**/target
