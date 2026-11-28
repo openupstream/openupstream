@@ -97,6 +97,7 @@ what the control plane sees.
 | Route | |
 | --- | --- |
 | `GET /v1/login` | no token needed: `{issuer, clientId}`, where `oup login` signs in with the device grant; 404 without `CLI_CLIENT_ID` |
+| `GET /v1/admin/platform` | the platform Account's Project, read-only (decision 164): `{account, project, databases, components, sites}`; each Database with its `state`, `failedOver` and `instances` (`{name, site, running, primary}`), the Deployments `control-plane`, `madauth`, `dashboard` with `state`, `replicas`, `availableReplicas` and `instances`, all read live from Kubernetes. Only madAuth's role `admin`, signed in: 403 for anyone else, an API key or an Account token; 503 when the nodes cannot be read |
 | `GET /v1/accounts` | the caller's Accounts, each with its `holds` and the caller's `role` in it |
 | `POST /v1/accounts` | `{name}` → 201: a new Account, the caller its first Member and owner |
 | `GET /v1/accounts/{id}/members` | the Members with their `role` (`owner`, `developer`, or null) and `grants` (`{databaseId, databaseName, projectId, projectName, access}`), for owners and developers; a Member without a role gets only themselves; 404 for anyone else |

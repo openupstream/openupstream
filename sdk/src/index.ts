@@ -8,7 +8,7 @@
  * The API surface is defined here first and implemented in control-plane/.
  */
 
-export const SDK_VERSION = '0.8.0';
+export const SDK_VERSION = '0.10.0';
 
 export * from './model.js';
 export * from './internal.js';
@@ -35,6 +35,7 @@ import type {
     LogEntry,
     LogQuery,
     NodesReport,
+    PlatformReport,
     AccountToken,
     AccountTokenInput,
     AccountTokenPatch,
@@ -202,6 +203,11 @@ export class OpenUpstreamClient {
     /** Names a Site, or removes its name with null; only for madAuth's `admin` role, signed in (ADR-0009). */
     setSiteDescription(site: string, input: SiteDescriptionInput): Promise<ApiResult<SiteDetails>> {
         return this.#call('PUT', `/v1/admin/sites/${encodeURIComponent(site)}`, input);
+    }
+
+    /** The platform's own Project, read-only: its Databases and components; only for madAuth's `admin` role, signed in (decision 164). */
+    getPlatform(): Promise<ApiResult<PlatformReport>> {
+        return this.#call('GET', '/v1/admin/platform');
     }
 
     listProjects(): Promise<ApiResult<Project[]>> {

@@ -8,7 +8,9 @@ single-replica Services restart in the other Site. A self-hosted
 installation runs in Sites of its own choosing, two compute Sites or more
 (decision 150); `oup sites` and the dashboard list them, and the
 dashboard's "Sites & nodes" page shows its admins every node and what is
-wrong with their Site labels (decision 153).
+wrong with their Site labels (decision 153), and its "Platform" page,
+read-only, the health of the platform's own Databases and components and
+the Site each runs in (decision 164).
 
 ## Offered
 

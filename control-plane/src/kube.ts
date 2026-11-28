@@ -40,6 +40,8 @@ export interface ClusterStatus {
     readonly resizingVolumes?: number;
     /** CloudNativePG's phase, e.g. `Cluster in healthy state` or DISK_FULL_PHASE. */
     readonly phase?: string | undefined;
+    /** The pod CloudNativePG runs the primary in (`status.currentPrimary`); undefined before it chose one. */
+    readonly currentPrimary?: string | undefined;
 }
 
 /**
@@ -302,7 +304,13 @@ interface ClusterObject {
     kind: string;
     metadata: { name: string; namespace: string };
     spec?: { instances?: number; resources?: { limits?: { memory?: string } }; storage?: { size?: string } };
-    status?: { readyInstances?: number; conditions?: { type: string; status: string }[]; resizingPVC?: string[]; phase?: string };
+    status?: {
+        readyInstances?: number;
+        conditions?: { type: string; status: string }[];
+        resizingPVC?: string[];
+        phase?: string;
+        currentPrimary?: string;
+    };
 }
 
 interface ObjectStoreObject {
@@ -460,6 +468,7 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
                 storageGb: quantityIn(cluster.spec?.storage?.size, 'Gi'),
                 resizingVolumes: cluster.status?.resizingPVC?.length ?? 0,
                 phase: cluster.status?.phase,
+                currentPrimary: cluster.status?.currentPrimary,
             });
         },
         podsResizing: async (namespace, name, memoryMb) => {
