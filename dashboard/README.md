@@ -46,6 +46,10 @@ What it does now:
     arguments and variables are given to `oup` (decision 129).
   - Secrets: names with the time their value was set, delete. A value is
     set with `oup secret set`, never typed into the page (decision 129).
+  - Keys (decisions 167 to 169): each with its version, state and the
+    Services and Jobs that may encrypt or decrypt with it, and behind
+    "Calls" its newest 50 calls (when, who, the outcome, the context;
+    never a value). Read only: Keys are managed with `oup key`.
   - Logs of a Service and of a run: a live tail (decision 131), open only
     while its "Logs" is and the tab is looked at; the newest 2000 lines.
   - Buckets: list with the S3 endpoint and the addresses Routes serve them
