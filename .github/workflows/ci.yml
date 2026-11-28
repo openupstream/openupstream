@@ -32,3 +32,13 @@ jobs:
       - run: npm test
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
+  function-runner:
+    # The Functions runner and its components are Rust (decision 159), built
+    # with the toolchain rust-toolchain.toml pins, through the rustup that
+    # GitHub's runner image ships.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: function-runner/test.sh

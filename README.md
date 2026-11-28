@@ -19,9 +19,10 @@ The whole platform lives in this repository; the hosted service at
 | **Object storage** | S3-compatible buckets, every object stored in three sites | storage GB-h, egress GB |
 | **Static sites** | A public bucket served at your domain, SPA fallback, TLS | through object storage |
 | **Containers** | Your image from any registry as an HTTP service, cron job or one-off job, sandboxed with gVisor | CPU-seconds, memory GB-h, egress GB |
+| **Functions** (being built) | Your WebAssembly component answering a route's requests: rewrite, redirect, answer, call your buckets, services and the internet | not decided yet |
 
 Resources live in projects (e.g. staging and production) under one account.
-Everything behind one routing table: `domain → (path prefix → bucket | service)`.
+Everything behind one routing table: `domain → (path prefix → bucket | service | function)`.
 
 Not offered, on purpose: queues (use `SELECT … FOR UPDATE SKIP LOCKED` on your
 Postgres), transactional mail, DNS, CDN. See [docs/scope.md](docs/scope.md).
@@ -35,8 +36,9 @@ website/         openupstream.com: a page per product and the docs under /docs (
 cli/             `oup` command line tool
 sdk/             @openupstream/sdk, TypeScript client used by cli and dashboard
 operators/       Kubernetes reconcilers (routing table → IngressRoutes, database → CloudNativePG)
+function-runner/ Rust: runs every Project's Functions (WebAssembly components, wasmtime)
 images/          Dockerfiles for our own images (Postgres, PgBouncer)
-examples/        Demo apps that prove each build step (notes, spa-api, worker)
+examples/        Demo apps that prove each build step (notes, spa-api, worker, functions/)
 infra/           The cluster itself: install scripts, Helm values, Garage config
 docs/            Architecture, decision records (adr/), runbooks
 ```
@@ -50,6 +52,7 @@ docs/            Architecture, decision records (adr/), runbooks
 - Traefik + cert-manager for ingress and TLS
 - CloudNativePG for customer databases, backups to Hetzner Object Storage
 - Garage for object storage
+- wasmtime for Functions, in one shared runner written in Rust
 - Usage events in Postgres, rated monthly by the control plane; invoices
   through lexoffice, payments through Mollie (card, PayPal or SEPA Direct Debit)
 - madAuth for sign-in and API keys

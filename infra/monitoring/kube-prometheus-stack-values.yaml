@@ -132,7 +132,7 @@ alertmanager:
             send_resolved: false
     templates:
       - /etc/alertmanager/config/*.tmpl
-  # A drain stops one replica at a time (ARCHITECTURE.md, decision 159);
+  # A drain stops one replica at a time (ARCHITECTURE.md, decision 160);
   # maxUnavailable instead of the chart's minAvailable, which would block
   # the drain of a single node's only replica.
   podDisruptionBudget: &budget

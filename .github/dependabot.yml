@@ -1,5 +1,6 @@
 # Proposes updates of the actions pinned by SHA in .github/workflows
-# (AGENTS.md, "Coding guidelines"), as PRs that are reviewed like any other.
+# (AGENTS.md, "Coding guidelines") and of the Functions runner's crates,
+# wasmtime above all (ADR-0010), as PRs that are reviewed like any other.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -9,3 +10,13 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  - package-ecosystem: cargo
+    directories:
+      - /function-runner
+      - /function-runner/tests/guests/misbehave
+      - /examples/functions/site-router
+    schedule:
+      interval: weekly
+    groups:
+      wasmtime:
+        patterns: ['wasmtime*']

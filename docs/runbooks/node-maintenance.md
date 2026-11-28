@@ -3,7 +3,7 @@
 Takes one node out of service, does the work and puts it back: a k3s
 upgrade, operating system updates and a reboot, a hardware repair. The
 other nodes carry the load meanwhile (ARCHITECTURE.md, "Sites and failure
-handling", decision 162). Nodes are never reinstalled for this; a new
+handling", decision 163). Nodes are never reinstalled for this; a new
 operating system release is the exception, and even then it is done one
 node at a time like this.
 
@@ -127,7 +127,7 @@ kubectl get pods -A -l openupstream.io/component=services --field-selector spec.
 ```
 
 Wait until these rollouts are done (`kubectl -n <ns> rollout status
-deployment svc-<id>`). A Service set to stop first (decision 160) gets no
+deployment svc-<id>`). A Service set to stop first (decision 161) gets no
 replacement: it is down for its restart, as on every deploy.
 
 ### Runs of Jobs

@@ -32,7 +32,7 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [create, patch, list, delete]
-  # One per Service with two or more replicas (decision 159).
+  # One per Service with two or more replicas (decision 160).
   - apiGroups: [policy]
     resources: [poddisruptionbudgets]
     verbs: [create, patch, list, delete]

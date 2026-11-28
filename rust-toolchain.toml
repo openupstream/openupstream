@@ -1,0 +1,7 @@
+# The Rust of the Functions runner and its components (decision 159), the
+# only Rust in this repository. Bumped by hand, with wasmtime's minimum in
+# mind; `rustup toolchain install` in CI reads it.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+targets = ["wasm32-wasip2"]

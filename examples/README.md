@@ -133,3 +133,33 @@ against any Postgres:
 DATABASE_URL=postgres://… npx tsx examples/worker/server.ts
 DATABASE_URL=postgres://… npx tsx examples/worker/enqueue.ts 20
 ```
+
+## functions/site-router
+
+A Function (decision 159, [ADR-0010](../docs/adr/0010-functions.md)) in
+Rust: ProjectMatch's CloudFront Function, which routes a prerendered site's
+paths to its files, ported. The logic is `src/lib.rs`, a pure function with
+its tests; the site's data comes from the environment variable `SITE_RULES`:
+
+```json
+{
+  "routes": { "/": "/de/index.html", "/profile": "/index.html" },
+  "redirects": { "/posts": "/posts/de" },
+  "pages": { "/posts": ["de", "en"] },
+  "hubs": ["/projekte"],
+  "notFound": [{ "prefix": "/", "href": "/", "label": "Projectmatch" }]
+}
+```
+
+A path with an extension is fetched from the origin `site` (the
+Function's Bucket; `ORIGIN` names another) as it is; an app route from its
+file; a published page or a one-segment path below a hub from
+`<path>/index.html`; a trailing slash redirects to the path without it;
+everything else is a real 404 page. It builds to a 333 KB component:
+
+```bash
+cargo build --release --target wasm32-wasip2
+```
+
+`function-runner/test.sh` builds it and runs it in the runner against a
+stand-in Bucket. Not deployable with `oup` yet (Build order 8).

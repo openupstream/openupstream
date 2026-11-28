@@ -5,7 +5,7 @@ the EU; today everything runs in Germany, in three Sites at three providers
 (Falkenstein, Frankfurt region, Nuremberg). Losing any one of them does not
 stop your Databases or Buckets, nor Services with two or more replicas;
 single-replica Services restart in the other Site. Updates of the
-platform and its nodes do not stop them either (decision 162). A self-hosted
+platform and its nodes do not stop them either (decision 163). A self-hosted
 installation runs in Sites of its own choosing, two compute Sites or more
 (decision 150); `oup sites` and the dashboard list them, and the
 dashboard's "Sites & nodes" page shows its admins every node and what is
@@ -45,12 +45,20 @@ deletes it all.
    one, unless the Service is set to stop first (for apps that must never
    run twice). Each pod has 2 GiB of scratch disk and 300 Mbit/s each
    way, less while its node's uplink is nearly full.
-5. **Routing**: `Domain → [(path prefix → Bucket | Service)]` per Project,
+5. **Routing**: `Domain → [(path prefix → Bucket | Service | Function)]` per Project,
    automatic TLS. Every Project gets a default hostname; custom domains are
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
 6. **Secrets**: encrypted key-value store injected as environment variables.
 7. **Log stream**: a live tail of a Service's or job's output.
+8. **Functions**: code of the customer's that answers a Route's requests
+   itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
+   component (`wasi:http/proxy`, from Rust, Go, JavaScript, Python and
+   more) that may rewrite, redirect, answer, call the Project's Buckets
+   and Services by name and the internet, and read or write bodies. Each
+   request runs in a fresh instance with its own memory limit, CPU budget
+   and deadline, in one shared runner (decision 159). Designed, the runner
+   built; the API, `oup function` and billing are not built yet.
 
 Billed by memory GB-h (configured limit), CPU-seconds, storage GB-h and
 egress GB (HTTP responses served to the internet). Copies in other Sites are

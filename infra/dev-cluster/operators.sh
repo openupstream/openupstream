@@ -68,7 +68,7 @@ kubectl -n kube-system scale deployment coredns --replicas="$SITE_REPLICAS" >/de
 kubectl -n kube-system rollout status deployment coredns --timeout=5m
 
 # A drain stops one of them at a time, the next only once the first one's
-# replacement is ready (ARCHITECTURE.md, decision 159). A pod that is not
+# replacement is ready (ARCHITECTURE.md, decision 160). A pod that is not
 # ready may always go, so a broken one never blocks a drain.
 budget() { # namespace, name, pod labels
   kubectl -n "$1" apply -f - >/dev/null <<EOF
