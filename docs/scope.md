@@ -40,7 +40,7 @@ deletes it all.
    Service (HTTP), Cron job, One-off job. gVisor sandbox. Scales 1..N, no
    scale-to-zero. Each pod has 2 GiB of scratch disk and 300 Mbit/s each
    way, less while its node's uplink is nearly full.
-5. **Routing**: `Domain → [(path prefix → Bucket | Service)]` per Project,
+5. **Routing**: `Domain → [(path prefix → Bucket | Service | Function)]` per Project,
    automatic TLS. Every Project gets a default hostname; custom domains are
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.

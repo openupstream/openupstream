@@ -964,9 +964,12 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
 ## Routing and domains
 
 - The routing table lives in the control plane: `Domain → [(path prefix →
-  Bucket | Service)]`. A Domain belongs to exactly one Project and its Routes
-  target only that Project's Buckets and Services, so ingress never crosses
-  namespaces.
+  Bucket | Service | Function)]` (a Function: decision 158, not built
+  yet). A Domain belongs to exactly one Project and its Routes target only
+  that Project's Buckets, Services and Functions, so ingress never crosses
+  namespaces. A Function's Route reaches the shared runner the way a
+  Bucket's reaches Garage, through an ExternalName Service in the
+  Project's namespace.
 - Every Project gets a default hostname under a separate customer domain,
   `openupstream.app` (#68), that is on the Public Suffix List, so one
   Project's site cannot set cookies for another's. The hostname is
