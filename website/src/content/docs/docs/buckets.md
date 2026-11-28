@@ -75,6 +75,40 @@ Unlike a Database's URL, a Bucket's key is not put into the environment:
 store the endpoint and the key as [Secrets](/docs/secrets/) to hand them
 to your containers.
 
+## Uploads from the browser (CORS)
+
+A page on your own domain may send requests to a Bucket, such as an upload
+to a presigned URL, only if the Bucket's CORS rules allow the page's
+origin. A new Bucket has no rules. Set them with the Bucket's key and any
+S3 tool, in S3's own syntax:
+
+```sh
+aws s3api put-bucket-cors --bucket acme-uploads --cors-configuration '{
+  "CORSRules": [{
+    "AllowedOrigins": ["https://app.example.com", "http://localhost:5173"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type"],
+    "ExposeHeaders": ["ETag"]
+  }]
+}'
+```
+
+`get-bucket-cors` shows the rules and `delete-bucket-cors` removes them.
+
+- An origin matches exactly or as `*`; a pattern such as
+  `https://*.example.com` matches nothing.
+- List every request header the page sends in `AllowedHeaders`. An upload
+  with a `Content-Type` such as `application/pdf` needs `content-type`.
+- `MaxAgeSeconds` is stored and not sent, so browsers cache a preflight for
+  their own default time.
+- When signing the URL with a recent AWS SDK, create the client with
+  `requestChecksumCalculation: 'WHEN_REQUIRED'`: otherwise the URL names a
+  checksum of an empty body and the upload is refused (`InvalidDigest`).
+
+The Bucket's key cannot delete the Bucket or change its website settings
+through the S3 API: both answer `AccessDenied`. Delete a Bucket as below;
+a [Route](/docs/domains/) makes it a website.
+
 ## Limits
 
 - A single request has to finish within 60 seconds. Upload large files in

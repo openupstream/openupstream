@@ -7,6 +7,8 @@ export interface FakeStorage extends ObjectStorage {
     readonly buckets: Map<string, GarageBucket & { objects: number; bytes?: number }>;
     /** Buckets served as websites: Garage bucket id → SPA fallback. */
     readonly websites: Map<string, boolean>;
+    /** Keys made owners of their bucket: Garage bucket ids. */
+    readonly owners: string[];
     /** Keys deleted. */
     readonly deletedKeys: string[];
     /** Every call, e.g. `create shop-assets`. */
@@ -21,6 +23,7 @@ export function fakeStorage(): FakeStorage {
     const fake: FakeStorage = {
         buckets: new Map(),
         websites: new Map(),
+        owners: [],
         deletedKeys: [],
         calls: [],
         down: false,
@@ -37,6 +40,11 @@ export function fakeStorage(): FakeStorage {
             if (fake.down) return err('Garage unreachable');
             const found = findById(bucketId);
             return found === undefined ? err(`Garage answered 404 NoSuchBucket: ${bucketId}`) : ok(found[1].bytes ?? 0);
+        },
+        allowOwner: async ({ bucketId }) => {
+            if (fake.down) return err('Garage unreachable');
+            fake.owners.push(bucketId);
+            return ok(undefined);
         },
         secretOf: async (accessKeyId) => {
             if (fake.down) return err('Garage unreachable');

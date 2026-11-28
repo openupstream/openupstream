@@ -35,8 +35,9 @@ deletes it all.
 2. **Object storage**: S3-compatible Buckets (Garage), every object stored in
    three Sites. Reads and writes keep working when one Site is down. Each
    Bucket has an access key of its own and is reached at its own hostname,
-   `<bucket>.s3.openupstream.app`. Deleting a Bucket deletes its objects;
-   nothing is kept.
+   `<bucket>.s3.openupstream.app`. CORS rules are set through the S3 API,
+   so browsers can upload with presigned URLs. Deleting a Bucket deletes
+   its objects; nothing is kept.
 3. **Static sites**: a public Bucket served at a Domain through the routing
    table, below any path prefix, SPA fallback, cache headers set by
    `oup site deploy`, compression. A feature of object storage, not a
