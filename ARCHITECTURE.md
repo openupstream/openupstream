@@ -1966,6 +1966,7 @@ Decisions table once it is settled.
     | `npm ci` of the workspace | 56 s | 63 s | 126 s |
     | A loop in Node.js, CPU only | 11.9 s | 13.7 s | 12.6 s |
     | Starting 3,000 processes (`/bin/true`) | 2.1 s | 9.5 s | 11.8 s |
+    | Ten starts of headless Chromium (`about:blank`) | 6.5 s | 14.9 s | 24.5 s |
 
     So Kata was the slowest there, but that cluster's nodes are virtual
     machines themselves: a Kata guest is nested, where every page fault of
@@ -1987,6 +1988,17 @@ Decisions table once it is settled.
       two are not tested.
     - Start. A Kata pod was ready 6 s after it was created, a gVisor pod
       after 1 s (image on the node).
+    - The node's virtualization. The Incus VMs get the host's CPU with
+      AMD-V, nested paging and the nested features the host's KVM offers
+      (`npt`, `nrip_save`, `vgif`, `vnmi`, `tsc_scale`; `kvm_amd` in the
+      VM runs with `nested=1` and `npt=Y`), so nothing is switched off
+      that would explain the difference.
+    - Settings tried on the nested node. `idle=poll` in the guest's kernel
+      parameters made it slower (3,000 processes in 16.0 s, ten Chromium
+      starts in 32.5 s): the idle vCPUs spend the pod's CPU limit. Huge
+      pages for the guest's memory (`enable_hugepages`) could not be
+      tested: the node gave only 480 of the 1,700 pages asked for, and
+      the guest started without them.
     Open: the same test on a production server, where the guest is not
     nested (the OVHcloud server, decision 119), before deciding whether a
     Service or Job may choose this class; gVisor's KVM platform on that
