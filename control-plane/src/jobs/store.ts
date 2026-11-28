@@ -205,6 +205,7 @@ interface OperatorRow extends Row {
     project_created_at: Date;
     site: Site;
     databases: RowDatabase[];
+    key_access: boolean;
 }
 
 /**
@@ -217,7 +218,8 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
         `select ${columns('j.')},
                 p.name as project_name, p.account_id, p.created_at as project_created_at,
                 ${siteOf('j', '$2')} as site,
-                ${databasesOf('j')} as databases
+                ${databasesOf('j')} as databases,
+                exists (select 1 from key_grants kg where kg.job_id = j.id) as key_access
          from jobs j join projects p on p.id = j.project_id
          where p.deleted_at is null and ($1::uuid is null or j.project_id = $1)
          order by j.project_id, j.created_at, j.id`,
@@ -249,6 +251,7 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
                 pinnedImage: pinnedImage(image.value, job.imageDigest),
                 site: row.site,
                 databases: row.databases,
+                keyAccess: row.key_access,
             },
         ];
     });

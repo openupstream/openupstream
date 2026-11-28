@@ -238,6 +238,7 @@ interface OperatorRow extends Row {
     site: Site;
     secrets_version: string;
     databases: RowDatabase[];
+    key_access: boolean;
 }
 
 /**
@@ -252,7 +253,8 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 p.name as project_name, p.account_id, p.created_at as project_created_at,
                 ${siteOf('s', '$2')} as site,
                 coalesce(p.secrets_version, '') as secrets_version,
-                ${databasesOf('s')} as databases
+                ${databasesOf('s')} as databases,
+                exists (select 1 from key_grants kg where kg.service_id = s.id) as key_access
          from services s join projects p on p.id = s.project_id
          where p.deleted_at is null and ($1::uuid is null or s.project_id = $1)
          order by s.project_id, s.created_at, s.id`,
@@ -282,6 +284,7 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 site: row.site,
                 secretsVersion: row.secrets_version,
                 databases: row.databases,
+                keyAccess: row.key_access,
             },
         ];
     });

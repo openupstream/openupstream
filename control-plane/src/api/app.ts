@@ -12,6 +12,7 @@ import {
     ACCOUNT_TOKEN_ROLES,
     API_KEY_SCOPES,
     BUCKET_NAME,
+    KEY_ACCESS,
     SITE_ID,
     type Site,
     DATABASE_ACCESS_LEVELS,
@@ -109,7 +110,7 @@ import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { syncProjectSecrets } from '../secrets/render.js';
 import { deleteSecret, listSecrets, openProjectValue, putSecret, sealProjectValue } from '../secrets/store.js';
-import { createKey, getKey, listKeys, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
+import { createKey, deleteKeyGrant, getKey, listKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
 import {
     type ServiceChanges,
     createService,
@@ -284,6 +285,8 @@ const domainInput = z.strictObject({
 const keyInput = z.strictObject({
     name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
 });
+
+const keyGrantInput = z.strictObject({ access: z.enum(KEY_ACCESS) });
 
 const secretValueInput = z.strictObject({
     value: z
@@ -1667,6 +1670,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 case 'pending-deletion':
                 case 'not-pending-deletion':
                 case 'too-many-versions':
+                case 'holder-not-found':
                 case 'sealing':
                     throw new Error(`cannot create the Key: ${created.error.kind}`);
             }
@@ -1705,6 +1709,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 case 'name-taken':
                 case 'too-many':
                 case 'held':
+                case 'holder-not-found':
                 case 'not-pending-deletion':
                 case 'sealing':
                     throw new Error(`cannot rotate the Key: ${rotated.error.kind}`);
@@ -1736,12 +1741,55 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 case 'too-many':
                 case 'too-many-versions':
                 case 'held':
+                case 'holder-not-found':
                 case 'pending-deletion':
                 case 'sealing':
                     throw new Error(`cannot restore the Key: ${restored.error.kind}`);
             }
         }
         return c.json(restored.value);
+    });
+
+    // Grants on a Key (decision 168): which Services and Jobs of the Project
+    // may encrypt or decrypt with it through the key API. Members cannot.
+    app.put('/v1/projects/:projectId/keys/:keyId/grants/:holderId', async (c) => {
+        const found = await keyProjectOf(c);
+        const holderId = c.req.param('holderId');
+        if (found === undefined) {
+            return c.json(notFound, 404);
+        }
+        const input = keyGrantInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const granted = UUID.test(holderId)
+            ? await putKeyGrant(pool, found.project.id, found.id, holderId, input.data.access)
+            : ({ ok: false, error: { kind: 'holder-not-found' } } as const);
+        if (!granted.ok) {
+            switch (granted.error.kind) {
+                case 'not-found':
+                    return c.json(notFound, 404);
+                case 'holder-not-found':
+                    return c.json({ error: 'no Service or Job with that id in the Project' }, 404);
+                case 'pending-deletion':
+                    return c.json({ error: 'the Key is pending deletion; restore it first' }, 409);
+                case 'name-taken':
+                case 'too-many':
+                case 'too-many-versions':
+                case 'held':
+                case 'not-pending-deletion':
+                case 'sealing':
+                    throw new Error(`cannot grant the Key: ${granted.error.kind}`);
+            }
+        }
+        return c.json(granted.value);
+    });
+
+    app.delete('/v1/projects/:projectId/keys/:keyId/grants/:holderId', async (c) => {
+        const found = await keyProjectOf(c);
+        const holderId = c.req.param('holderId');
+        const deleted = found !== undefined && UUID.test(holderId) && (await deleteKeyGrant(pool, found.project.id, found.id, holderId));
+        return deleted ? c.body(null, 204) : c.json(notFound, 404);
     });
 
     /**

@@ -989,7 +989,10 @@ digest (#55).
   the Job has no schedule, with the pod rules of a Service (gVisor, image
   by digest, requests = limits, no ServiceAccount token, `envFrom`
   `project-secrets`, the Databases' URLs, the egress policy), in the Job's
-  Site by preference.
+  Site by preference. A Service or Job with a grant on a Key is the one
+  exception to "no ServiceAccount token": it runs as a ServiceAccount of
+  its own, bound to no role, with a token that only the key API accepts
+  (decision 168, "Keys").
   It carries the spec version of the row (`jobSpecVersion` in the sdk);
   until it carries the current one the Job is `deploying` and a run is
   refused with 409, so no run starts from an old template. A run is never
@@ -1042,16 +1045,20 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
 ### Keys
 
 Designed (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)). Built
-so far: managing Keys (`GET`, `POST …/keys`, `…/rotate`, `DELETE`,
-`…/restore`, `oup key`; Build order 10, step 1). Not built: the key API,
-grants and the call records, so nothing can encrypt or decrypt yet.
+so far (Build order 10, steps 1 and 2): managing Keys (`GET`, `POST
+…/keys`, `…/rotate`, `DELETE`, `…/restore`, `oup key`), grants to
+Services and Jobs (`PUT`, `DELETE …/keys/{id}/grants/{service or job id}`,
+`oup key grant`, `oup key revoke`), their pods' identity and the key API
+(`control-plane/src/keys/api.ts`). Not built: the call records and the
+rate limit, the sdk's `keys.encrypt` and `keys.decrypt`, the dashboard's
+page.
 
 - A Key is a symmetric key of a Project that never leaves the platform:
   its Services and Jobs call the key API to encrypt and decrypt with it,
   what AWS KMS does for ProjectMatch today. Its material (32 random bytes
   per version) is stored in the control plane's Database under the
   Project's data key, like a Secret's value, and no call returns it.
-- The key API is a third port of the control plane (8082), reached only
+- The key API is a port of the control plane of its own (8084), reached only
   from customer pods: `POST /v1/keys/{name}/encrypt` and `…/decrypt`, with
   a plaintext of at most 4096 bytes and an optional context of strings
   that is authenticated and must be given again to decrypt. AES-256-GCM;
@@ -1189,7 +1196,10 @@ grants and the call records, so nothing can encrypt or decrypt yet.
   on, Traefik's hostPort rewrites such a connection to Traefik's pod
   address before the policy sees it, so the policy also allows Traefik's
   pods by selector, on their ports 8000 and 8443 only (decision 104). The
-  same egress applies to a Job's runs (`job-egress`). The nodes' own
+  same egress applies to a Job's runs (`job-egress`). One part of the
+  control plane is allowed too: its pods on the key API's port, 8084
+  (decision 168), which the platform Project's namespace admits from
+  Project namespaces (`key-api-from-projects`). The nodes' own
   addresses, where the Kubernetes API, kubelet and etcd listen, are left
   out too and allowed on TCP 80 and 443 only (decision 105): the Services
   and Jobs operators list the Nodes on every pass and watch them, so a
@@ -2275,14 +2285,25 @@ Decisions table once it is settled.
    Postgres major versions in the API and dashboard, the upgrade, and the
    end-of-life notice (decision 162).
 10. Keys (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)).
-    Step 1 built (2026-11-28), tested against Postgres in Docker, not yet
-    on a cluster: Keys in the control plane (`control-plane/src/keys`:
+    Step 1 built (2026-11-28), tested against Postgres in Docker and run
+    on the Incus dev cluster the same day (every `oup key` verb): Keys in
+    the control plane (`control-plane/src/keys`:
     rows, versions sealed under the Project's data key, create, rotate,
     delete with the 7 days, restore, the cleanup's erasing) and `oup key`.
-    A Key cannot be used yet: nothing encrypts or decrypts with it before
-    step 2. Step 2: grants to Services and Jobs,
-    their ServiceAccounts and projected tokens from the operators, the
-    egress exception, and the key API with its TokenReview. Step 3: the
+    Step 2 built (2026-11-28): grants to Services and Jobs (`key_grants`),
+    which the operators' rows carry as `keyAccess`; for those the Services
+    and the Jobs operator apply a ServiceAccount and a projected token
+    (their ClusterRoles gained `serviceaccounts`), and every Project's
+    egress policy allows the control plane's pods on 8084; the key API with
+    its TokenReview, remembered a minute, and `oup key grant` and `revoke`.
+    Run on the Incus dev cluster (2026-11-28) with two Jobs under gVisor
+    calling it with `curl`: one encrypted, the other decrypted with the
+    same context; a wrong context got the 400, the wrong direction a 403,
+    a ciphertext from before a rotation still decrypted. Found there: a
+    pod's connection in its first second is refused, until the network
+    policies of the control plane's node know the new pod's address, so a
+    caller retries a refused connection (the sdk's client will, step 3).
+    Step 3: the
     call records, the rate limit, `oup key log`, the dashboard's page and
     `keys.encrypt` and `keys.decrypt` in the sdk. Step 4: a demo app that
     encrypts in one Service and decrypts in another, run on a dev cluster,

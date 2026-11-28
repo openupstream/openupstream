@@ -32,6 +32,11 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [create, patch, list, delete]
+  # One per Service or Job with a grant on a Key, bound to no role: its pods'
+  # identity towards the key API (decision 168).
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, patch, list, delete]
   # One per Service with two or more replicas (decision 160).
   - apiGroups: [policy]
     resources: [poddisruptionbudgets]

@@ -179,6 +179,7 @@ spec:
             - {name: internal, containerPort: 8081}
             - {name: waitlist, containerPort: 8082}
             - {name: metrics, containerPort: 8083}
+            - {name: keys, containerPort: 8084}
           readinessProbe:
             httpGet: {path: /v1/health, port: http}
             periodSeconds: 5
@@ -214,6 +215,7 @@ spec:
     - {name: http, port: 8080, targetPort: http}
     - {name: internal, port: 8081, targetPort: internal}
     - {name: waitlist, port: 8082, targetPort: waitlist}
+    - {name: keys, port: 8084, targetPort: keys}
 ---
 # The platform Project's namespace is isolated like every Project's (the
 # operators' NetworkPolicy project-isolation); this one also admits the
@@ -233,6 +235,26 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: openupstream-system}
       ports:
         - {port: 8081, protocol: TCP}
+---
+# The key API (decision 168): the pods of every Project's Services and Jobs
+# may reach it, on its port only. Their own egress policies allow the same;
+# who they are and what they may do is checked per call.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: key-api-from-projects
+  namespace: project-00000000-0000-4000-8000-000000000002
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: control-plane}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - {key: openupstream.io/project-id, operator: Exists}
+      ports:
+        - {port: 8084, protocol: TCP}
 ---
 # Prometheus reads the Site checks (ADR-0008) on the metrics port, and
 # nothing else of the control plane.

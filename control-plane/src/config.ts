@@ -2,7 +2,7 @@
  * The control plane's settings, from its environment (control-plane/deploy).
  * Every problem is reported at once, before anything starts.
  */
-import { DNS_LABEL, PLATFORM, UUID, projectNamespace } from '@openupstream/sdk';
+import { DNS_LABEL, KEYS_PORT, PLATFORM, UUID, projectNamespace } from '@openupstream/sdk';
 import { BACKUP_ENDPOINT, CLUSTER_PREFIX } from './backups.js';
 import { retentionInterval } from './cleanup.js';
 import type { GarageConfig } from './garage.js';
@@ -15,6 +15,8 @@ export interface Config {
     readonly internalPort: number;
     /** Where Prometheus reads the Site checks (src/metrics.ts). */
     readonly metricsPort: number;
+    /** The key API's (decision 167), reachable from Project namespaces only. */
+    readonly keysPort: number;
     readonly allowedCallers: ReadonlySet<string>;
     /** ServiceAccounts that may read Accounts and place or lift Holds: the billing service. None by default. */
     readonly billingCallers: ReadonlySet<string>;
@@ -179,8 +181,9 @@ export function configFrom(env: Env): Result<Config, string[]> {
     const publicPort = port(env['PORT'], 8080);
     const internalPort = port(env['INTERNAL_PORT'], 8081);
     const metricsPort = port(env['METRICS_PORT'], 8083);
-    if (publicPort === undefined || internalPort === undefined || metricsPort === undefined) {
-        problems.push('PORT, INTERNAL_PORT and METRICS_PORT must be port numbers');
+    const keysPort = port(env['KEYS_PORT'], KEYS_PORT);
+    if (publicPort === undefined || internalPort === undefined || metricsPort === undefined || keysPort === undefined) {
+        problems.push('PORT, INTERNAL_PORT, METRICS_PORT and KEYS_PORT must be port numbers');
     }
     const newAccountHolds = list(env['NEW_ACCOUNT_HOLDS']);
     if (!newAccountHolds.every((reason) => DNS_LABEL.test(reason))) {
@@ -201,6 +204,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         publicPort === undefined ||
         internalPort === undefined ||
         metricsPort === undefined ||
+        keysPort === undefined ||
         kek === undefined ||
         !kek.ok
     ) {
@@ -211,6 +215,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         port: publicPort,
         internalPort,
         metricsPort,
+        keysPort,
         allowedCallers: new Set(list(env['ALLOWED_CALLERS'] ?? DEFAULT_ALLOWED_CALLERS.join(','))),
         billingCallers: new Set(list(env['BILLING_CALLERS'])),
         routesCallers: new Set(list(env['ROUTES_CALLERS'] ?? DEFAULT_ROUTES_CALLERS.join(','))),

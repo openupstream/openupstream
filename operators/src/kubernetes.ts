@@ -4,7 +4,16 @@
  */
 import {
     COMPUTE_SITE_LABEL,
+    CONTROL_PLANE_NAME,
     DEFAULT_SITE_LABEL,
+    KEYS_AUDIENCE,
+    KEYS_PORT,
+    KEYS_TOKEN_DIRECTORY,
+    KEYS_TOKEN_FILE,
+    KEYS_TOKEN_FILE_ENV,
+    KEYS_TOKEN_SECONDS,
+    KEYS_URL_ENV,
+    PLATFORM,
     QUORUM_ONLY_TAINT as QUORUM_ONLY_TAINT_KEY,
     ZONE_LABEL,
     type DatabaseConnection,
@@ -14,6 +23,7 @@ import {
     databaseAppSecret,
     databaseConnection,
     databaseReadConnection,
+    keysUrl,
     projectNamespace as namespaceOf,
 } from '@openupstream/sdk';
 import type { NodeBlocks } from './nodes.js';
@@ -135,6 +145,50 @@ export const databaseMetricsPolicyFor = (projectId: Id) => ({
             },
         ],
     },
+});
+
+/** The volume that holds a pod's token for the key API. */
+const KEYS_TOKEN_VOLUME = 'openupstream-token';
+
+/**
+ * What the pods of a Service or Job with a Key grant get (decision 168): a
+ * ServiceAccount of their own, bound to no role, and a token for the key
+ * API's audience that the kubelet renews. `automountServiceAccountToken`
+ * stays false on the pod, so it still holds no token the Kubernetes API
+ * accepts.
+ *
+ * The pod names its ServiceAccount in both fields Kubernetes has for it.
+ * The API server fills the deprecated `serviceAccount` from the other one,
+ * and fills `serviceAccountName` back from it when only that one is taken
+ * away: a pod template that merely stopped naming its ServiceAccount would
+ * keep it, and its pods could not start once the ServiceAccount is pruned
+ * (seen on the Incus dev cluster, 2026-11-28). Applying both lets the
+ * apply that withdraws the identity remove both.
+ */
+export const keyIdentity = (serviceAccount: string) => ({
+    pod: {
+        serviceAccountName: serviceAccount,
+        serviceAccount,
+        volumes: [
+            {
+                name: KEYS_TOKEN_VOLUME,
+                projected: { sources: [{ serviceAccountToken: { audience: KEYS_AUDIENCE, expirationSeconds: KEYS_TOKEN_SECONDS, path: KEYS_TOKEN_FILE } }] },
+            },
+        ],
+    },
+    container: { volumeMounts: [{ name: KEYS_TOKEN_VOLUME, mountPath: KEYS_TOKEN_DIRECTORY, readOnly: true }] },
+    env: [
+        { name: KEYS_URL_ENV, value: keysUrl() },
+        { name: KEYS_TOKEN_FILE_ENV, value: `${KEYS_TOKEN_DIRECTORY}/${KEYS_TOKEN_FILE}` },
+    ],
+});
+
+/** The ServiceAccount such pods run as: it has no role, and only names the Service or Job to the key API. */
+export const keyServiceAccount = (projectId: Id, name: string, labels: Readonly<Record<string, string>>) => ({
+    apiVersion: 'v1',
+    kind: 'ServiceAccount',
+    metadata: { name, namespace: namespaceOf(projectId), labels: { ...labels } },
+    automountServiceAccountToken: false,
 });
 
 /**
@@ -302,6 +356,16 @@ export const customerEgressPolicy = (
             {
                 to: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': INGRESS_NAMESPACE } }, podSelector: { matchLabels: { ...INGRESS_POD_LABELS } } }],
                 ports: INGRESS_POD_PORTS.map((port) => ({ port, protocol: 'TCP' })),
+            },
+            // The key API (decision 168): the control plane's pods, on that port only.
+            {
+                to: [
+                    {
+                        namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': namespaceOf(PLATFORM.project.id) } },
+                        podSelector: { matchLabels: { 'app.kubernetes.io/name': CONTROL_PLANE_NAME } },
+                    },
+                ],
+                ports: [{ port: KEYS_PORT, protocol: 'TCP' }],
             },
             {
                 to: [

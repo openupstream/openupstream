@@ -281,3 +281,64 @@ test('a worker gets the same 120 s to finish its work, but no preStop sleep: no 
     assert.equal(pod.spec.terminationGracePeriodSeconds, 120);
     assert.equal(pod.spec.containers[0]?.lifecycle, undefined);
 });
+
+test('a Service with a grant on a Key runs as a ServiceAccount of its own with a token only the key API accepts; one without gets neither', () => {
+    const name = 'svc-22222222-2222-4222-8222-222222222222';
+    const plain = planServices([row()], NODE_BLOCKS);
+    assert.equal(plain.some((o) => o.kind === 'ServiceAccount'), false);
+    const plainPod = (plain.find((o) => o.kind === 'Deployment')?.['spec'] as { template: { spec: Record<string, unknown> } }).template.spec;
+    assert.equal(plainPod['serviceAccountName'], undefined);
+    assert.equal(plainPod['volumes'], undefined);
+
+    const granted = planServices([{ ...row(), keyAccess: true }], NODE_BLOCKS);
+    assert.deepEqual(granted.map((o) => o.kind), ['Namespace', 'NetworkPolicy', 'NetworkPolicy', 'ServiceAccount', 'Deployment', 'Service'], 'the ServiceAccount before the pods that run as it');
+    const account = granted.find((o) => o.kind === 'ServiceAccount');
+    assert.deepEqual([account?.metadata.name, account?.metadata.namespace, account?.['automountServiceAccountToken']], [name, namespace, false]);
+    assert.equal(account?.metadata.labels?.['openupstream.io/component'], 'services', 'so a withdrawn grant prunes it');
+    const pod = (granted.find((o) => o.kind === 'Deployment')?.['spec'] as { template: { spec: Record<string, unknown> & { containers: Record<string, unknown>[] } } }).template.spec;
+    assert.equal(pod['serviceAccountName'], name);
+    assert.equal(pod['serviceAccount'], name, 'both names, so withdrawing the grant removes both');
+    assert.equal(pod['automountServiceAccountToken'], false, 'still no token for the Kubernetes API');
+    assert.deepEqual(pod['volumes'], [
+        { name: 'openupstream-token', projected: { sources: [{ serviceAccountToken: { audience: 'openupstream-keys', expirationSeconds: 3600, path: 'token' } }] } },
+    ]);
+    const [container] = pod.containers;
+    assert.deepEqual(container?.['volumeMounts'], [{ name: 'openupstream-token', mountPath: '/var/run/secrets/openupstream', readOnly: true }]);
+    assert.deepEqual(container?.['env'], [
+        { name: 'OUP_KEYS_URL', value: 'http://control-plane.project-00000000-0000-4000-8000-000000000002.svc.cluster.local:8084' },
+        { name: 'OUP_KEYS_TOKEN_FILE', value: '/var/run/secrets/openupstream/token' },
+    ]);
+});
+
+test('the first and the last grant change the spec version, so the Service rolls; without one it is as before Keys', () => {
+    const annotations = (r: ServiceRow) => planServices([r], NODE_BLOCKS).find((o) => o.kind === 'Deployment')?.metadata.annotations;
+    assert.deepEqual(annotations({ ...row(), keyAccess: false }), annotations(row()));
+    assert.notDeepEqual(annotations({ ...row(), keyAccess: true }), annotations(row()));
+});
+
+test("Service pods reach the control plane's pods on the key API's port only", () => {
+    const policy = planServices([row()], NODE_BLOCKS).find((o) => o.metadata.name === 'service-egress');
+    const rules = (policy?.['spec'] as { egress: { to: Record<string, unknown>[]; ports?: unknown }[] }).egress;
+    const keys = rules.filter((rule) => JSON.stringify(rule.to).includes('control-plane'));
+    assert.deepEqual(keys, [
+        {
+            to: [
+                {
+                    namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'project-00000000-0000-4000-8000-000000000002' } },
+                    podSelector: { matchLabels: { 'app.kubernetes.io/name': 'control-plane' } },
+                },
+            ],
+            ports: [{ port: 8084, protocol: 'TCP' }],
+        },
+    ]);
+});
+
+test("a Service that lost its grant loses its ServiceAccount, after its Deployment no longer runs as it", async () => {
+    const name = 'svc-22222222-2222-4222-8222-222222222222';
+    const { kube, removed } = fakeKube([{ apiVersion: 'v1', kind: 'ServiceAccount', namespace, name }]);
+    await reconcileServices(kube, [row()], NODE_BLOCKS);
+    assert.deepEqual(removed, [`ServiceAccount ${name}`]);
+    const kept = fakeKube([{ apiVersion: 'v1', kind: 'ServiceAccount', namespace, name }]);
+    await reconcileServices(kept.kube, [{ ...row(), keyAccess: true }], NODE_BLOCKS);
+    assert.deepEqual(kept.removed, []);
+});

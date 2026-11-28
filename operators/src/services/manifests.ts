@@ -40,6 +40,8 @@ import {
     customerEgressPolicy,
     customerResources,
     databaseEnv,
+    keyIdentity,
+    keyServiceAccount,
     projectNamespace,
     projectObjectsFor,
     requireComputeSite,
@@ -66,6 +68,8 @@ export const PRUNED_KINDS = [
     { apiVersion: 'policy/v1', kind: 'PodDisruptionBudget' },
     { apiVersion: 'apps/v1', kind: 'Deployment' },
     { apiVersion: 'v1', kind: 'Service' },
+    // After the Deployment whose pods run as it (decision 168).
+    { apiVersion: 'v1', kind: 'ServiceAccount' },
     { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' },
 ] as const;
 
@@ -106,6 +110,9 @@ const placement = (row: ServiceRow, podLabels: Record<string, string>) =>
 
 const deployment = (row: ServiceRow): KubeObject => {
     const { project, service } = row;
+    // With a grant on a Key the pods can tell the key API which Service they are (decision 168).
+    const identity = row.keyAccess === true ? keyIdentity(serviceObjectName(service)) : undefined;
+    const env = [...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)), ...(identity?.env ?? [])];
     const podLabels = { ...labels(project.id), [SERVICE_ID_LABEL]: service.id, [SERVICE_NAME_LABEL]: service.name };
     return {
         apiVersion: 'apps/v1',
@@ -132,6 +139,7 @@ const deployment = (row: ServiceRow): KubeObject => {
                     automountServiceAccountToken: false,
                     enableServiceLinks: false,
                     imagePullSecrets: [{ name: PROJECT_REGISTRY_AUTH }],
+                    ...identity?.pod,
                     ...placement(row, podLabels),
                     containers: [
                         {
@@ -140,7 +148,8 @@ const deployment = (row: ServiceRow): KubeObject => {
                             // A worker has no port: nothing probes it (minReadySeconds below stands in).
                             ...(service.port === null ? {} : { ports: [{ name: 'http', containerPort: service.port, protocol: 'TCP' }] }),
                             envFrom: [{ secretRef: { name: PROJECT_SECRETS } }],
-                            ...(row.databases.length === 0 ? {} : { env: databaseEnv(row.project.id, row.databases) }),
+                            ...(env.length === 0 ? {} : { env }),
+                            ...identity?.container,
                             // CPU and memory are what is reserved and billed (memory_gb_hours); no Service takes another's CPU or the node's disk.
                             resources: customerResources(service),
                             ...(service.port === null ? {} : { readinessProbe: { tcpSocket: { port: 'http' }, periodSeconds: 5 } }),
@@ -193,8 +202,9 @@ const disruptionBudget = (row: ServiceRow): KubeObject => ({
 
 /**
  * Applied in this order, per Project: its namespace, NetworkPolicies, then
- * each Service's Deployment, its PodDisruptionBudget when it has two or
- * more replicas and, when it has a port, its Kubernetes Service.
+ * each Service's ServiceAccount when it has a grant on a Key, its
+ * Deployment, its PodDisruptionBudget when it has two or more replicas and,
+ * when it has a port, its Kubernetes Service.
  */
 export function planServices(rows: readonly ServiceRow[], nodes: NodeBlocks): KubeObject[] {
     const projects = [...new Map(rows.map((row) => [row.project.id, row.project])).values()];
@@ -204,6 +214,7 @@ export function planServices(rows: readonly ServiceRow[], nodes: NodeBlocks): Ku
             customerEgressPolicy(project.id, 'service-egress', SERVICES_COMPONENT, labels(project.id), nodes),
         ]),
         ...rows.flatMap((row) => [
+            ...(row.keyAccess === true ? [keyServiceAccount(row.project.id, serviceObjectName(row.service), { ...labels(row.project.id), [SERVICE_ID_LABEL]: row.service.id })] : []),
             deployment(row),
             ...(row.service.replicas < 2 ? [] : [disruptionBudget(row)]),
             ...(row.service.port === null ? [] : [kubernetesService(row, row.service.port)]),
