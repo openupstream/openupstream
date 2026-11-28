@@ -1,0 +1,172 @@
+//! The runner's configuration: which Functions exist, the component each one
+//! runs, its limits, its environment and the origins it may reach by name.
+//! In a cluster the Functions operator writes it into a ConfigMap; the runner
+//! reads it again whenever the file changes.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Highest memory one request's instance may grow to.
+pub const MAX_MEMORY_MB: u64 = 512;
+/// Highest CPU time one request may use.
+pub const MAX_CPU_MS: u64 = 60_000;
+/// Longest one request may take from start to the end of its response.
+pub const MAX_TIMEOUT_MS: u64 = 900_000;
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Config {
+    pub functions: BTreeMap<String, FunctionConfig>,
+    /// The cluster nodes' addresses (InternalIP and ExternalIP), which a
+    /// function reaches on ports 80 and 443 only, as a Service does
+    /// (decision 105). The Functions operator keeps the list current.
+    #[serde(default)]
+    pub node_addresses: Vec<std::net::IpAddr>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FunctionConfig {
+    /// The component (`wasi:http/proxy`), a path on the runner's disk.
+    pub component: PathBuf,
+    #[serde(default = "default_memory_mb")]
+    pub memory_mb: u64,
+    #[serde(default = "default_cpu_ms")]
+    pub cpu_ms: u64,
+    #[serde(default = "default_timeout_ms")]
+    pub timeout_ms: u64,
+    /// Environment of every instance: the Project's Secrets.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// The Project's Buckets and Services the function reaches as
+    /// `http://<name>/…`, by name; every other host is the internet.
+    #[serde(default)]
+    pub origins: BTreeMap<String, Origin>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Origin {
+    /// Where the runner connects, `host:port`, plain HTTP inside the cluster.
+    pub address: String,
+    /// The `Host` header sent there; the origin's name when absent. A
+    /// Bucket's website endpoint picks the Bucket by it.
+    #[serde(default)]
+    pub host: Option<String>,
+}
+
+const fn default_memory_mb() -> u64 {
+    64
+}
+const fn default_cpu_ms() -> u64 {
+    50
+}
+const fn default_timeout_ms() -> u64 {
+    30_000
+}
+
+/// Parses and checks the configuration file's text.
+pub fn parse(text: &str) -> Result<Config, String> {
+    let config: Config = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let problems: Vec<String> = config
+        .functions
+        .iter()
+        .flat_map(|(id, function)| problems_of(id, function))
+        .collect();
+    if problems.is_empty() {
+        Ok(config)
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
+fn problems_of(id: &str, function: &FunctionConfig) -> Vec<String> {
+    let limits = [
+        ("memoryMb", function.memory_mb, MAX_MEMORY_MB),
+        ("cpuMs", function.cpu_ms, MAX_CPU_MS),
+        ("timeoutMs", function.timeout_ms, MAX_TIMEOUT_MS),
+    ];
+    let limit_problems = limits
+        .into_iter()
+        .filter(|(_, value, max)| *value == 0 || value > max)
+        .map(|(name, value, max)| format!("function {id}: {name} {value} is not between 1 and {max}"));
+    let origin_problems = function
+        .origins
+        .keys()
+        .filter(|name| !is_origin_name(name))
+        .map(|name| format!("function {id}: origin name {name:?} is not lowercase letters, digits and dashes"));
+    let id_problem = (id.is_empty() || id.len() > 64).then(|| format!("function id {id:?} is not 1 to 64 characters"));
+    id_problem.into_iter().chain(limit_problems).chain(origin_problems).collect()
+}
+
+/// An origin's name is a single DNS label, so it can never be mistaken for a
+/// host on the internet, which always has a dot.
+pub fn is_origin_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_in_the_defaults() {
+        let config = parse(r#"{"functions":{"f1":{"component":"/c/f1.wasm"}}}"#).unwrap();
+        let function = &config.functions["f1"];
+        assert_eq!((function.memory_mb, function.cpu_ms, function.timeout_ms), (64, 50, 30_000));
+        assert!(function.origins.is_empty() && function.env.is_empty());
+    }
+
+    #[test]
+    fn reads_origins_and_env() {
+        let config = parse(
+            r#"{"functions":{"f1":{"component":"/c.wasm","env":{"A":"1"},
+                "origins":{"site":{"address":"garage-web:3902","host":"b1.web"}}}}}"#,
+        )
+        .unwrap();
+        let function = &config.functions["f1"];
+        assert_eq!(function.env["A"], "1");
+        assert_eq!(
+            function.origins["site"],
+            Origin { address: "garage-web:3902".into(), host: Some("b1.web".into()) }
+        );
+    }
+
+    #[test]
+    fn refuses_limits_out_of_range_and_bad_origin_names() {
+        let problems = parse(
+            r#"{"functions":{"f1":{"component":"/c.wasm","memoryMb":0,"cpuMs":60001,
+                "origins":{"my.site":{"address":"x:1"}}}}}"#,
+        )
+        .unwrap_err();
+        assert!(problems.contains("memoryMb 0"), "{problems}");
+        assert!(problems.contains("cpuMs 60001"), "{problems}");
+        assert!(problems.contains("\"my.site\""), "{problems}");
+    }
+
+    #[test]
+    fn reads_the_node_addresses() {
+        let config = parse(r#"{"functions":{},"nodeAddresses":["195.201.10.1","2a01:4f8::1"]}"#).unwrap();
+        assert_eq!(config.node_addresses, vec!["195.201.10.1".parse::<std::net::IpAddr>().unwrap(), "2a01:4f8::1".parse().unwrap()]);
+        assert!(parse(r#"{"functions":{},"nodeAddresses":["not an address"]}"#).is_err());
+    }
+
+    #[test]
+    fn refuses_unknown_fields() {
+        assert!(parse(r#"{"functions":{"f1":{"component":"/c.wasm","memory":1}}}"#).is_err());
+    }
+
+    #[test]
+    fn origin_names_are_single_labels() {
+        assert!(is_origin_name("site"));
+        assert!(is_origin_name("api-2"));
+        for name in ["", "Site", "a.b", "-a", "a-", "a_b"] {
+            assert!(!is_origin_name(name), "{name}");
+        }
+    }
+}

@@ -97,9 +97,20 @@ One execution of a Job, scheduled or started through the API, from start
 to completion.
 _Avoid_: execution, invocation
 
+**Function**:
+A Project's WebAssembly component that answers the requests of a Route
+itself, each request in a fresh instance with limits of its own. It may
+call its origins and the internet.
+_Avoid_: edge function, lambda, worker
+
+**Origin**:
+A Bucket or Service of the same Project that a Function names and reaches
+by that name.
+_Avoid_: backend, upstream
+
 **Secret**:
-A named value stored encrypted and handed to a Project's Services and jobs
-as an environment variable.
+A named value stored encrypted and handed to a Project's Services, jobs and
+Functions as an environment variable.
 
 ## Routing
 
@@ -110,8 +121,8 @@ ownership the Account has proven.
 _Avoid_: host, vhost
 
 **Route**:
-One entry under a Domain: everything below a path prefix goes to a Bucket or
-a Service of the same Project.
+One entry under a Domain: everything below a path prefix goes to a Bucket, a
+Service or a Function of the same Project.
 
 **Routing table**:
 All Routes of all Domains. A Domain appears in it at most once.
