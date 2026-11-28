@@ -47,6 +47,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$(git rev-parse --show-toplevel)
 source ./lib.sh
+# This machine runs the repository's code below (step 1, madAuth's keys);
+# checked first, since load_layout may record a cluster id.
+check_build "$ROOT"
 load_layout
 load_domains
 IMAGE_TAG=${IMAGE_TAG:-$(git rev-parse HEAD)}
