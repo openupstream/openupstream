@@ -2279,8 +2279,9 @@ Decisions table once it is settled.
    Postgres major versions in the API and dashboard, the upgrade, and the
    end-of-life notice (decision 162).
 10. Keys (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)).
-    Step 1 built (2026-11-28), tested against Postgres in Docker, not yet
-    on a cluster: Keys in the control plane (`control-plane/src/keys`:
+    Step 1 built (2026-11-28), tested against Postgres in Docker and run
+    on the Incus dev cluster the same day (every `oup key` verb): Keys in
+    the control plane (`control-plane/src/keys`:
     rows, versions sealed under the Project's data key, create, rotate,
     delete with the 7 days, restore, the cleanup's erasing) and `oup key`.
     Step 2 built (2026-11-28): grants to Services and Jobs (`key_grants`),
@@ -2289,6 +2290,13 @@ Decisions table once it is settled.
     (their ClusterRoles gained `serviceaccounts`), and every Project's
     egress policy allows the control plane's pods on 8084; the key API with
     its TokenReview, remembered a minute, and `oup key grant` and `revoke`.
+    Run on the Incus dev cluster (2026-11-28) with two Jobs under gVisor
+    calling it with `curl`: one encrypted, the other decrypted with the
+    same context; a wrong context got the 400, the wrong direction a 403,
+    a ciphertext from before a rotation still decrypted. Found there: a
+    pod's connection in its first second is refused, until the network
+    policies of the control plane's node know the new pod's address, so a
+    caller retries a refused connection (the sdk's client will, step 3).
     Step 3: the
     call records, the rate limit, `oup key log`, the dashboard's page and
     `keys.encrypt` and `keys.decrypt` in the sdk. Step 4: a demo app that

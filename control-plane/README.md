@@ -335,7 +335,9 @@ which the Kubernetes API checks (a TokenReview, its answer remembered for
 `job-<job id>` in `project-<project id>`. The Services and Jobs operators
 give exactly the Services and Jobs with a grant such a ServiceAccount and
 mount the token at the path in `OUP_KEYS_TOKEN_FILE`, next to
-`OUP_KEYS_URL`. The grant is read on every call.
+`OUP_KEYS_URL`. The grant is read on every call. A caller retries a
+refused connection: in a pod's first second the network policies do not
+know its address yet.
 
 401 without a token the Kubernetes API accepts for that audience, or one of
 another ServiceAccount; 503 when the token cannot be checked now; 404 for

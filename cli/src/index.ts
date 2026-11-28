@@ -1006,7 +1006,10 @@ async function key(args: string[]): Promise<void> {
             const { id, what } = await holder();
             const granted = await client.putKeyGrant(project.id, (await named()).id, id, { access: access.value });
             return granted.ok
-                ? console.log(`${what[0]?.toUpperCase()}${what.slice(1)} may ${access.value === 'both' ? 'encrypt and decrypt' : access.value} with ${name}. Its first grant restarts a Service once, to give its pods their token.`)
+                ? console.log(
+                      `${what[0]?.toUpperCase()}${what.slice(1)} may ${access.value === 'both' ? 'encrypt and decrypt' : access.value} with ${name}.` +
+                          (values.service === undefined ? '' : ' Its first grant on any Key restarts the Service once, to give its pods their token.'),
+                  )
                 : fail(granted.error.message);
         }
         case 'revoke': {
