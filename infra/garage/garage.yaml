@@ -229,8 +229,12 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: garage}
-      # `kubectl exec` and `logs` mean Garage unless they name the other container.
-      annotations: {kubectl.kubernetes.io/default-container: garage}
+      annotations:
+        # `kubectl exec` and `logs` mean Garage unless they name the other container.
+        kubectl.kubernetes.io/default-container: garage
+        # nginx reads its configuration once, at start: a change of it rolls
+        # the pods, one at a time (infra/dev-cluster/garage.sh fills this in).
+        openupstream.io/s3-proxy-config-hash: "S3_PROXY_CONFIG_HASH"
     spec:
       serviceAccountName: garage
       # At most one node per Site, a non-compute Site's included.

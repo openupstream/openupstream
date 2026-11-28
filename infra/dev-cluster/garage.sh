@@ -53,8 +53,11 @@ kubectl -n garage get secret garage -o jsonpath='{.data.GARAGE_ADMIN_TOKEN}' | b
 # established gets a 429 from its discovery and joins only minutes later.
 kubectl apply -f "$ROOT/infra/garage/crd.yaml" >/dev/null
 kubectl wait crd/garagenodes.deuxfleurs.fr --for=condition=Established --timeout=1m >/dev/null
+# nginx's configuration as the manifest has it, up to the next document: a
+# change of it, e.g. of what it refuses (decision 164), restarts the pods.
+S3_PROXY_CONFIG_HASH=$(awk '/^  nginx.conf: \|$/ {on = 1} /^---$/ {on = 0} on' "$ROOT/infra/garage/garage.yaml" | shasum | cut -c1-16)
 sed -e "s#CUSTOMER_DOMAIN#$CUSTOMER_DOMAIN#g" -e "s#GARAGE_DATA_SIZE#$GARAGE_DATA_SIZE#g" -e "s#GARAGE_NODES#$GARAGE_NODES#g" \
-  "$ROOT/infra/garage/garage.yaml" |
+  -e "s#S3_PROXY_CONFIG_HASH#$S3_PROXY_CONFIG_HASH#g" "$ROOT/infra/garage/garage.yaml" |
   kubectl apply -f - >/dev/null
 # Not ready until the layout is applied (its health check needs a quorum),
 # so wait for the pods to run, not for the rollout.

@@ -17,8 +17,9 @@ storage" and "Static sites"; decisions 81 to 84).
   without a body, which some S3 clients sign (decision 134), and refuses
   what a Bucket's owner key may do besides CORS rules: `DeleteBucket` and
   the website settings (decision 164). Its
-  configuration is the ConfigMap `garage-s3-proxy`, mounted by `subPath`:
-  restart the pods after changing it.
+  configuration is the ConfigMap `garage-s3-proxy`, mounted by `subPath`,
+  so nginx reads it only at start: `garage.sh` puts a hash of it into the
+  pod template, and a change rolls the pods one at a time.
 - `s3-route.yaml`: the public S3 endpoint, `https://<bucket>.s3.<customer
   domain>` through Traefik, with one wildcard certificate. It goes to port
   3905, never to Garage's own 3900.

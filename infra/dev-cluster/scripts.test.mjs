@@ -590,4 +590,9 @@ test("nginx refuses what a Bucket's owner key may do besides CORS: deleting the 
         assert.ok(!refused(method, uri), `${method} ${uri} passes`);
     }
     assert.match(garage, /if \(\$s3_refused\) \{\s+return 403 /);
+    // nginx reads the rules at start only: garage.sh rolls the pods when they change.
+    assert.match(garage, /openupstream\.io\/s3-proxy-config-hash: "S3_PROXY_CONFIG_HASH"/);
+    const script = readFileSync(join(here, 'garage.sh'), 'utf8');
+    assert.match(script, /S3_PROXY_CONFIG_HASH=\$\(awk .*garage\.yaml" \| shasum/);
+    assert.match(script, /-e "s#S3_PROXY_CONFIG_HASH#\$S3_PROXY_CONFIG_HASH#g"/);
 });
