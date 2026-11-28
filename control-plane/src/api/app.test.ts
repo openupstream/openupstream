@@ -22,6 +22,7 @@ import {
     type ProjectUsage,
     type Route,
     type Key,
+    type KeyCall,
     type Secret,
     type ServiceDetails,
     type ServiceRow,
@@ -1984,6 +1985,31 @@ describe('Keys', () => {
         // Nothing may use a Key pending deletion, so nothing is granted it.
         await call('DELETE', path(`/${made.id}`), 'alice');
         assert.equal((await call('PUT', grant, 'alice', { access: 'both' })).status, 409);
+    });
+
+    test("a Key's calls are listed newest first with a limit, for the Project's Members only", async () => {
+        const made = await key(await call('POST', path(), 'alice', { name: 'logged' }));
+        const holderId = '00000000-0000-4000-8000-0000000000aa';
+        for (const user of ['1', '2', '3']) {
+            await db.pool.query(
+                `insert into key_calls (key_id, key_version, holder, holder_id, holder_name, operation, outcome, context) values ($1, 1, 'service', $2, 'api', 'encrypt', 'ok', $3)`,
+                [made.id, holderId, JSON.stringify({ user })],
+            );
+        }
+        const calls = path(`/${made.id}/calls`);
+        const listed = (await (await call('GET', calls, 'alice')).json()) as KeyCall[];
+        assert.deepEqual(listed.map((entry) => entry.context?.['user']), ['3', '2', '1']);
+        assert.deepEqual(
+            { holder: listed[0]?.holder, holderId: listed[0]?.holderId, holderName: listed[0]?.holderName, operation: listed[0]?.operation, outcome: listed[0]?.outcome, version: listed[0]?.version, calls: listed[0]?.calls },
+            { holder: 'service', holderId, holderName: 'api', operation: 'encrypt', outcome: 'ok', version: 1, calls: 1 },
+        );
+        const page = (await (await call('GET', `${calls}?limit=1&before=${listed[0]?.id}`, 'alice')).json()) as KeyCall[];
+        assert.deepEqual(page.map((entry) => entry.context?.['user']), ['2']);
+        assert.equal((await call('GET', `${calls}?limit=0`, 'alice')).status, 400);
+        assert.equal((await call('GET', `${calls}?limit=1001`, 'alice')).status, 400);
+        assert.equal((await call('GET', `${calls}?before=x`, 'alice')).status, 400);
+        assert.equal((await call('GET', calls, 'bob')).status, 404);
+        assert.equal((await call('GET', path('/00000000-0000-4000-8000-00000000ffff/calls'), 'alice')).status, 404);
     });
 
     test('an Account with a Hold creates no Key', async () => {

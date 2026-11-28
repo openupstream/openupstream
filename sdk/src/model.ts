@@ -821,7 +821,40 @@ export const KEY_CALL_LIMITS = {
     maxContextBytes: 1024,
     /** A request's body. */
     maxBodyBytes: 16 * 1024,
+    /** How long a call's record is kept (decision 169). */
+    retentionDays: 30,
+    /** Records one listing returns at most, and by default. */
+    maxListed: 1000,
+    defaultListed: 100,
 } as const;
+
+/**
+ * One call of the key API as its record has it (decision 169): who used the
+ * Key, for what and how it ended. Never a plaintext or a ciphertext.
+ */
+export interface KeyCall {
+    /** Grows with time; the `before` of the next page. */
+    id: string;
+    at: Timestamp;
+    holder: 'service' | 'job';
+    holderId: Id;
+    /** The Service's or Job's name when it called; null if it could not be read. */
+    holderName: string | null;
+    operation: 'encrypt' | 'decrypt';
+    /**
+     * `ok`; `forbidden` (no grant for the operation); `pending-deletion`;
+     * `invalid` (a body that is no such request); `cannot-decrypt` (another
+     * context, another Key or a changed ciphertext); `rate-limited` (calls
+     * above the limit, one record per minute with their number in `calls`).
+     */
+    outcome: 'ok' | 'forbidden' | 'pending-deletion' | 'invalid' | 'cannot-decrypt' | 'rate-limited';
+    /** The Key's version that encrypted or was asked to decrypt; null when the call did not get that far. */
+    version: number | null;
+    /** 1, or for `rate-limited` how many calls the record stands for. */
+    calls: number;
+    /** The context as sent, which is not secret and is stored; null when none could be read. */
+    context: Record<string, string> | null;
+}
 
 /** What a grant on a Key allows. Not ordered: `encrypt` does not include `decrypt`, nor the reverse. */
 export const KEY_ACCESS = ['encrypt', 'decrypt', 'both'] as const;

@@ -5,7 +5,8 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Authenticate } from '../internal/auth.js';
 import { err, ok } from '../result.js';
-import { KEY_API_LIMITS, type KeyApi, REFUSAL_LOG_MS, REVIEW_MEMORY_MS, callerOf, createKeyApiServer, keyCall, refusalLog, rememberingAuthenticator } from './api.js';
+import { CALLER_LIMIT, CALL_LIMIT, KEY_API_LIMITS, type KeyApi, REFUSAL_LIMIT, REFUSAL_LOG_MS, REVIEW_MEMORY_MS, type RecordedCall, callerOf, createKeyApiServer, keyCall, refusalLog, rememberingAuthenticator } from './api.js';
+import { rateLimiter } from './limit.js';
 import type { CallableKey, KeyCaller } from './store.js';
 
 const projectId = '11111111-1111-4111-8111-111111111111';
@@ -230,4 +231,93 @@ test('the server drops slow and idle connections long before Node would, and cap
         [KEY_API_LIMITS.headersTimeoutMs, KEY_API_LIMITS.requestTimeoutMs, KEY_API_LIMITS.keepAliveTimeoutMs, KEY_API_LIMITS.maxConnections],
     );
     assert.ok(KEY_API_LIMITS.requestTimeoutMs <= 10_000 && KEY_API_LIMITS.maxConnections <= 5_000);
+});
+
+test('every call on a Key is recorded before it is answered: who, the version, the outcome and the context, never the value', async () => {
+    const { api } = fake();
+    const records: RecordedCall[] = [];
+    const recording: KeyApi = { ...api, record: async (entry) => void records.push(entry) };
+    const { ciphertext } = (await keyCall(recording, asApi, 'main', 'encrypt', { plaintext: b64('hunter2'), context: { user: '42' } })).body as { ciphertext: string };
+    await keyCall(recording, asWorker, 'main', 'decrypt', { ciphertext, context: { user: '42' } });
+    await keyCall(recording, asWorker, 'main', 'decrypt', { ciphertext, context: { user: '43' } });
+    await keyCall(recording, asApi, 'main', 'decrypt', { ciphertext, context: { user: '42' } });
+    await keyCall(recording, asApi, 'main', 'encrypt', { plaintext: 'not base64!', context: { user: '42' } });
+    await keyCall({ ...fake('pending-deletion').api, record: recording.record as NonNullable<KeyApi['record']> }, asApi, 'main', 'encrypt', { plaintext: b64('x') });
+    await keyCall(recording, asApi, 'no-such-key', 'encrypt', { plaintext: b64('x') });
+    assert.deepEqual(
+        records.map((entry) => [entry.caller.id === apiService ? 'api' : 'worker', entry.operation, entry.outcome, entry.version, entry.context]),
+        [
+            ['api', 'encrypt', 'ok', 2, { user: '42' }],
+            ['worker', 'decrypt', 'ok', 2, { user: '42' }],
+            ['worker', 'decrypt', 'cannot-decrypt', 2, { user: '43' }],
+            ['api', 'decrypt', 'forbidden', null, { user: '42' }],
+            ['api', 'encrypt', 'invalid', null, { user: '42' }],
+            ['api', 'encrypt', 'pending-deletion', null, null],
+        ],
+        'a name that is no Key has no record to go into',
+    );
+    assert.ok(records.every((entry) => entry.keyId === keyId && entry.calls === 1));
+    const written = JSON.stringify(records);
+    assert.equal(written.includes(b64('hunter2')) || written.includes('hunter2') || written.includes(ciphertext), false);
+});
+
+test('a call whose record cannot be written fails, so nothing is decrypted without a trace', async () => {
+    const { api } = fake();
+    const { ciphertext } = (await keyCall(api, asJob, 'main', 'encrypt', { plaintext: b64('x') })).body as { ciphertext: string };
+    const failing: KeyApi = { ...api, record: async () => Promise.reject(new Error('database away')) };
+    await assert.rejects(keyCall(failing, asJob, 'main', 'decrypt', { ciphertext }), /database away/);
+});
+
+test('over HTTP: a caller gets its burst, then 429, counted but not recorded one by one; another caller and another Key are not affected', async () => {
+    let now = 0;
+    const records: RecordedCall[] = [];
+    const limitedNotes: string[] = [];
+    const limitedServer = createKeyApiServer({
+        ...fake().api,
+        authenticate: async (token) => (tokens[token] === undefined ? err({ kind: 'unauthenticated', reason: 'unknown' }) : ok({ username: tokens[token] })),
+        record: async (entry) => void records.push(entry),
+        limits: {
+            callers: rateLimiter(CALLER_LIMIT, () => now),
+            calls: rateLimiter(CALL_LIMIT, () => now),
+            refusals: rateLimiter(REFUSAL_LIMIT, () => now),
+            limited: (caller, name, operation) => void limitedNotes.push(`${caller.id === apiService ? 'api' : 'worker'} ${name} ${operation}`),
+        },
+    });
+    await new Promise<void>((resolve) => limitedServer.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(limitedServer.address() as AddressInfo).port}`;
+    const send = (path: string, token: string | undefined) =>
+        fetch(`${url}${path}`, { method: 'POST', headers: { ...(token === undefined ? {} : { authorization: `Bearer ${token}` }), 'content-type': 'application/json' }, body: JSON.stringify({ plaintext: b64('x') }) }).then((response) => response.status);
+    const statuses: number[] = [];
+    for (let n = 0; n < CALL_LIMIT.burst + 5; n++) {
+        statuses.push(await send('/v1/keys/main/encrypt', 'api-token'));
+    }
+    assert.deepEqual([statuses.filter((status) => status === 200).length, statuses.filter((status) => status === 429).length], [CALL_LIMIT.burst, 5]);
+    assert.equal(records.length, CALL_LIMIT.burst, 'only the served calls are records');
+    assert.deepEqual(limitedNotes, Array.from({ length: 5 }, () => 'api main encrypt'));
+    // The limit counts a name whether or not it is a Key, and is per caller and name.
+    assert.equal(await send('/v1/keys/other/encrypt', 'api-token'), 404);
+    assert.equal(await send('/v1/keys/main/encrypt', 'worker-token'), 403);
+    now += 1000;
+    assert.equal(await send('/v1/keys/main/encrypt', 'api-token'), 200, 'a second later there are tokens again');
+
+    // Changing the Key name buys nothing: the caller has a bucket of its own across all names.
+    now += 60_000;
+    const named: number[] = [];
+    for (let n = 0; n < CALLER_LIMIT.burst + 4; n++) {
+        named.push(await send(`/v1/keys/name-${n}/encrypt`, 'api-token'));
+    }
+    assert.deepEqual([named.filter((status) => status === 404).length, named.filter((status) => status === 429).length], [CALLER_LIMIT.burst, 4]);
+    assert.equal(await send('/v1/keys/main/encrypt', 'worker-token'), 403, 'another caller is not affected');
+    now += 60_000;
+
+    // Refused tokens are limited per source address, before anything is checked.
+    const refused: number[] = [];
+    for (let n = 0; n < REFUSAL_LIMIT.burst + 3; n++) {
+        refused.push(await send('/v1/keys/main/encrypt', n % 2 === 0 ? 'stolen' : undefined));
+    }
+    assert.deepEqual([refused.filter((status) => status === 401).length, refused.filter((status) => status === 429).length], [REFUSAL_LIMIT.burst, 3]);
+    assert.equal(await send('/v1/keys/main/encrypt', 'api-token'), 429, 'from that address even a good token waits');
+    now += 2000;
+    assert.equal(await send('/v1/keys/main/encrypt', 'api-token'), 200);
+    limitedServer.close();
 });

@@ -38,7 +38,9 @@ import { garageStorage } from './garage.js';
 import { migrate } from './db/migrate.js';
 import { tokenReviewAuthenticator } from './internal/auth.js';
 import { createInternalServer } from './internal/server.js';
-import { createKeyApiServer, rememberingAuthenticator } from './keys/api.js';
+import { CALLER_LIMIT, CALL_LIMIT, REFUSAL_LIMIT, createKeyApiServer, rememberingAuthenticator } from './keys/api.js';
+import { limitedCalls, recordKeyCall } from './keys/calls.js';
+import { rateLimiter } from './keys/limit.js';
 import { keyForCall, openKeyMaterial } from './keys/store.js';
 import { controlPlaneKube } from './kube.js';
 import { siteReader } from './sites.js';
@@ -187,10 +189,19 @@ async function main(): Promise<void> {
     internal.listen(config.value.internalPort);
 
     // The key API (decision 167): a pod's token is checked by the Kubernetes API, once a minute per pod.
+    // Calls above the rate limit are counted here and written once a minute (decision 169).
+    const limited = limitedCalls({
+        keyIdOf: async (caller, name) => (await keyForCall(pool, caller, name))?.id,
+        record: (call) => recordKeyCall(pool, call),
+        log,
+    });
+    const limitedFlush = setInterval(() => void limited.flush(), 60_000);
     const keys = createKeyApiServer({
         authenticate: rememberingAuthenticator(tokenReviewAuthenticator(kubeConfig, KEYS_AUDIENCE)),
         keyForCall: (caller, name) => keyForCall(pool, caller, name),
         openMaterial: (projectId, keyId, version) => openKeyMaterial(pool, config.value.kek, projectId, keyId, version),
+        record: (call) => recordKeyCall(pool, call),
+        limits: { callers: rateLimiter(CALLER_LIMIT), calls: rateLimiter(CALL_LIMIT), refusals: rateLimiter(REFUSAL_LIMIT), limited: limited.note },
         log,
     });
     keys.listen(config.value.keysPort);
@@ -265,6 +276,7 @@ async function main(): Promise<void> {
         server.close();
         internal.close();
         keys.close();
+        clearInterval(limitedFlush);
         metrics.close();
         waitlistServer?.close();
     });
@@ -283,6 +295,8 @@ async function main(): Promise<void> {
             ? []
             : [runExclusively('metering', pool, METERING_LOCK, () => meteringPass({ pool, prometheus: prometheusClient(prometheusUrl), storage, log }), interval, stop.signal, log)]),
     ]);
+    // What was counted since the last minute's flush, before the pool goes.
+    await limited.flush();
     await pool.end();
 }
 

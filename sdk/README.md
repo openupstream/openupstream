@@ -40,3 +40,28 @@ Environment `npm-release` until a maintainer approves the run on GitHub,
 then checks that the tag names the version, builds, tests and publishes
 with npm trusted publishing and provenance: no npm token exists anywhere
 (ARCHITECTURE.md, decision 80).
+
+## Keys from inside a container
+
+A Service or Job with a grant on a Key (`oup key grant`) encrypts and
+decrypts with `@openupstream/sdk/keys`, in Node:
+
+```ts
+import { keys } from '@openupstream/sdk/keys';
+
+const stored = await keys().encrypt('site-passwords', password, { user: userId });
+if (stored.ok) {
+    // stored.value is a string to keep anywhere; it names its Key and version.
+}
+const read = await keys().decryptText('site-passwords', ciphertext, { user: userId });
+```
+
+The context is optional, not secret and recorded with the call; the same
+one must be given to decrypt. A value has at most 4096 bytes. The client
+finds the platform through `OUP_KEYS_URL` and `OUP_KEYS_TOKEN_FILE`, which
+a container with a grant gets, reads the token on every call, and tries
+again while the connection is refused, as it is in a container's first
+second. Errors come back as `{ ok: false, error }` with a `kind` of
+`no-identity` (no grant on any Key), `unreachable` or `status` (403 without
+a grant for the operation, 404 for no such Key, 400 for what does not
+decrypt, 429 above 20 calls a second).

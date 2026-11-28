@@ -1049,9 +1049,9 @@ so far (Build order 10, steps 1 and 2): managing Keys (`GET`, `POST
 …/keys`, `…/rotate`, `DELETE`, `…/restore`, `oup key`), grants to
 Services and Jobs (`PUT`, `DELETE …/keys/{id}/grants/{service or job id}`,
 `oup key grant`, `oup key revoke`), their pods' identity and the key API
-(`control-plane/src/keys/api.ts`). Not built: the call records and the
-rate limit, the sdk's `keys.encrypt` and `keys.decrypt`, the dashboard's
-page.
+(`control-plane/src/keys/api.ts`), the call records with `oup key log`,
+the rate limits, and `@openupstream/sdk/keys` for use inside a container.
+Not built: the dashboard's page.
 
 - A Key is a symmetric key of a Project that never leaves the platform:
   its Services and Jobs call the key API to encrypt and decrypt with it,
@@ -2001,6 +2001,15 @@ Decisions table once it is settled.
     ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)): customer
     containers stay under gVisor alone.
 
+34. **How many call records a Key may have** (decision 169). A row per
+    call at the rate limit is 50 to 100 million rows a month for one
+    Service and Key, in the control plane's Database (about 8 GB for 20
+    calls a second around the clock). Candidates: a cap of rows per Key
+    with the oldest going first, one row per caller, context and minute for
+    `ok` calls above some rate, a table partitioned by day so a day is
+    dropped at once, or a Database of its own for the records. Until it is
+    settled the cleanup deletes in batches (200,000 rows a pass).
+
 33. **Billing Keys** (decision 167). Not billed in version 1. Candidates:
     a price per Key and month, as AWS KMS has, or per 10,000 calls; the
     call records already count them.
@@ -2303,9 +2312,27 @@ Decisions table once it is settled.
     pod's connection in its first second is refused, until the network
     policies of the control plane's node know the new pod's address, so a
     caller retries a refused connection (the sdk's client will, step 3).
-    Step 3: the
-    call records, the rate limit, `oup key log`, the dashboard's page and
-    `keys.encrypt` and `keys.decrypt` in the sdk. Step 4: a demo app that
+    Step 3 built (2026-11-28) but for the dashboard's page: every call on
+    a Key is a row in `key_calls` (`control-plane/src/keys/calls.ts`),
+    written before the call is answered, so a call whose record cannot be
+    written fails; `GET …/keys/{id}/calls` and `oup key log` read them, and
+    the cleanup deletes them after 30 days. A call on a name that is no
+    Key of the Project is not recorded. The limits are token buckets in
+    each replica's memory (`limit.ts`): 20 calls a second with a burst of
+    40 per Service or Job and Key name, 100 a second with a burst of 200
+    per Service or Job over all names (so changing the name buys nothing),
+    and for callers without a valid
+    token 1 a second with a burst of 10 per source address; calls above
+    the first are counted and written once a minute as one `rate-limited`
+    row per caller, Key and operation. `@openupstream/sdk/keys` is the
+    client for a container (`keys().encrypt`, `decrypt`, `decryptText`),
+    an entry point of its own because it reads the token file; it tries a
+    refused connection again. Run on the Incus dev cluster (2026-11-28):
+    `oup key log` listed a Job's `ok`, `forbidden` and `invalid` calls
+    with their contexts, and of 400 calls one Node process sent in
+    parallel 32 got 429 and appeared as two `rate-limited` rows, one per
+    replica. Open: the dashboard's page.
+    Step 4: a demo app that
     encrypts in one Service and decrypts in another, run on a dev cluster,
     and the docs page.
 

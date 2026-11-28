@@ -5,8 +5,9 @@
  * 0. deletes the waitlist's addresses nobody confirmed in time (decision
  *    86), first, so a failing later step does not keep them, marks the
  *    Postgres roles of expired Account tokens to be dropped (decision 144),
- *    and erases the Keys whose 7 days of pending deletion are over
- *    (decision 167);
+ *    erases the Keys whose 7 days of pending deletion are over (decision
+ *    167), and deletes the key API's records older than 30 days (decision
+ *    169);
  * 1. removes a deleted Database's Cluster, Pooler and ScheduledBackup (with
  *    the Cluster go its volumes); it records that only once the deletion is
  *    older than OPERATOR_GRACE, because an operator pass that fetched its
@@ -35,6 +36,7 @@ import type { BackupStore } from './backups.js';
 import type { ObjectStorage } from './garage.js';
 import type { ControlPlaneKube, ObjectRef } from './kube.js';
 import { dropExpiredTokenRoles } from './accounts/tokens.js';
+import { purgeOldKeyCalls } from './keys/calls.js';
 import { purgeDeletedKeys } from './keys/store.js';
 import { purgeUnconfirmed } from './waitlist/store.js';
 
@@ -225,6 +227,8 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     if (erased > 0) {
         deps.log({ msg: 'cleanup: Keys erased after their deletion wait', count: erased });
     }
+    // The key API's records are kept 30 days (decision 169).
+    await purgeOldKeyCalls(deps.pool);
     await removeRunningObjects(deps);
     await recordFinishedRestores(deps);
     await purgeExpiredDatabases(deps);

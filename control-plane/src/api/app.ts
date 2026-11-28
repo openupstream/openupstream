@@ -13,6 +13,7 @@ import {
     API_KEY_SCOPES,
     BUCKET_NAME,
     KEY_ACCESS,
+    KEY_CALL_LIMITS,
     SITE_ID,
     type Site,
     DATABASE_ACCESS_LEVELS,
@@ -110,6 +111,7 @@ import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { syncProjectSecrets } from '../secrets/render.js';
 import { deleteSecret, listSecrets, openProjectValue, putSecret, sealProjectValue } from '../secrets/store.js';
+import { listKeyCalls } from '../keys/calls.js';
 import { createKey, deleteKeyGrant, getKey, listKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
 import {
     type ServiceChanges,
@@ -287,6 +289,10 @@ const keyInput = z.strictObject({
 });
 
 const keyGrantInput = z.strictObject({ access: z.enum(KEY_ACCESS) });
+const keyCallsQuery = z.object({
+    limit: z.string().regex(/^\d{1,4}$/, 'a whole number').transform(Number).pipe(z.number().min(1).max(KEY_CALL_LIMITS.maxListed)).optional(),
+    before: z.string().regex(/^\d{1,18}$/, "a call's id").optional(),
+});
 
 const secretValueInput = z.strictObject({
     value: z
@@ -1748,6 +1754,17 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             }
         }
         return c.json(restored.value);
+    });
+
+    /** The record of a Key's calls (decision 169), newest first. */
+    app.get('/v1/projects/:projectId/keys/:keyId/calls', async (c) => {
+        const found = await keyProjectOf(c);
+        const query = keyCallsQuery.safeParse({ limit: c.req.query('limit'), before: c.req.query('before') });
+        if (!query.success) {
+            return c.json(invalid(query.error.issues), 400);
+        }
+        const calls = found === undefined ? undefined : await listKeyCalls(pool, found.project.id, found.id, query.data.limit ?? KEY_CALL_LIMITS.defaultListed, query.data.before);
+        return calls === undefined ? c.json(notFound, 404) : c.json(calls);
     });
 
     // Grants on a Key (decision 168): which Services and Jobs of the Project

@@ -203,6 +203,11 @@ oup site deploy dist --bucket my-site
   not be able to read it back. A Service's first grant restarts it once.
   `oup key revoke <name> --service <service>` takes the grant away; `oup
   key show <name>` lists them. People cannot encrypt or decrypt.
+- `oup key log <name> [--limit <n>] [--json]`: who encrypted and decrypted
+  with the Key, newest first: when, which Service or Job, the outcome, the
+  Key's version and the context. Kept 30 days; values are never recorded.
+  In Node, `@openupstream/sdk/keys` makes the calls: `const result = await
+  keys().encrypt('site-passwords', password, { user: id })`.
 - `oup bucket list`, `oup bucket create <name>`, `oup bucket show <name>`
   (S3 endpoint, region and access key id), `oup bucket delete <name>` (and
   every object in it; refused while a Route serves it). A Bucket's name is
