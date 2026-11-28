@@ -9,7 +9,8 @@ of its own. Traefik sends a Function's Route here with the Function's id in
 ## Configuration
 
 `FUNCTIONS_CONFIG` names a JSON file (a ConfigMap in the cluster), read again
-within 2 s whenever it changes; `LISTEN` the address, default `0.0.0.0:8080`.
+within 2 s whenever its text or one of the components it names changes;
+`LISTEN` the address, default `0.0.0.0:8080`.
 
 ```json
 {
@@ -25,7 +26,8 @@ within 2 s whenever it changes; `LISTEN` the address, default `0.0.0.0:8080`.
         "api": { "address": "svc-<id>.project-<id>:8080" }
       }
     }
-  }
+  },
+  "nodeAddresses": ["195.201.10.1", "2a01:4f8::1"]
 }
 ```
 
@@ -39,15 +41,20 @@ within 2 s whenever it changes; `LISTEN` the address, default `0.0.0.0:8080`.
   how a Bucket's website endpoint picks the Bucket.
 - Every other host is the internet: public unicast addresses only, checked
   after the DNS lookup. A single label that is no origin is never looked
-  up.
-- A component that fails to load keeps its last version; a file that does
-  not parse keeps the last good configuration. Functions running the same
+  up. `nodeAddresses`, the cluster nodes' InternalIPs and ExternalIPs, are
+  reachable on 80 and 443 only, as for a Service (decision 105), so a
+  node's public address does not open its API server, kubelet or etcd.
+- A component that fails to load keeps its last version, with the
+  Function's new settings; a file that does not parse keeps the last good
+  configuration. Functions running the same
   component share one compilation.
 
 Answers of its own: 404 for an unknown Function, 502 when the function
 fails (a trap, its CPU budget or memory used up) before answering, 504 when
 it passes its deadline before answering. A request's stdout and stderr go
-to the log after it, one JSON line each with the Function's id.
+to the log after it, one JSON line each with the Function's id; past 64 KiB
+each the rest is dropped and counted (`droppedBytes`), never an error for
+the function.
 
 ## Building and testing
 

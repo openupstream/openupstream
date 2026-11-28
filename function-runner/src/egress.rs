@@ -4,9 +4,30 @@
 //! does. A function reaches only public unicast addresses, and its Project's
 //! own origins by name (`send.rs`). The address is checked after the DNS
 //! lookup and the connection goes to exactly that address, so a name that
-//! resolves to a private address (DNS rebinding) is refused too.
+//! resolves to a private address (DNS rebinding) is refused too. The
+//! cluster nodes' own addresses are public where a provider gives nodes a
+//! public IP, so they are refused too, but on 80 and 443, the ingress:
+//! their API server, kubelet and etcd ports must stay out of reach, as for
+//! a Service (decision 105).
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+/// Ports of a node that a function may reach: the ingress.
+const NODE_PORTS: [u16; 2] = [80, 443];
+
+/// Whether a function may connect to this address and port.
+pub fn may_connect(address: SocketAddr, node_addresses: &[IpAddr]) -> bool {
+    let ip = canonical(address.ip());
+    is_public(ip) && (!node_addresses.iter().any(|node| canonical(*node) == ip) || NODE_PORTS.contains(&address.port()))
+}
+
+/// An IPv4-mapped IPv6 address as the IPv4 address it is.
+fn canonical(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        IpAddr::V4(_) => ip,
+    }
+}
 
 /// Whether a function may connect to this address.
 pub fn is_public(ip: IpAddr) -> bool {
@@ -84,6 +105,17 @@ mod tests {
         ] {
             assert!(!public(address), "{address}");
         }
+    }
+
+    #[test]
+    fn keeps_functions_off_the_nodes_but_for_the_ingress() {
+        let nodes: Vec<IpAddr> = vec!["195.201.10.1".parse().unwrap(), "2a01:4f8::1".parse().unwrap()];
+        let may = |address: &str| may_connect(address.parse().unwrap(), &nodes);
+        assert!(may("195.201.10.1:443") && may("195.201.10.1:80") && may("[2a01:4f8::1]:443"));
+        assert!(!may("195.201.10.1:6443") && !may("195.201.10.1:10250") && !may("[2a01:4f8::1]:2379"));
+        assert!(!may("[::ffff:195.201.10.1]:6443"), "the mapped form is the same node");
+        assert!(may("195.201.10.2:6443"), "another public host, any port");
+        assert!(!may("10.0.0.1:443"), "a private address on any port");
     }
 
     #[test]

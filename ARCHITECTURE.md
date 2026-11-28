@@ -948,7 +948,8 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
   (default 50 ms, at most 60 s, counted in 1 ms ticks the guest runs
   through) and a deadline (default 30 s, at most 15 minutes); no files
   and no sockets, its only way out the runner's outgoing HTTP, which
-  checks the address after the DNS lookup.
+  checks the address after the DNS lookup and lets it reach the nodes'
+  own addresses on 80 and 443 only (decision 105).
 - Its environment is the Project's Secrets; a request's stdout and stderr
   go to the runner's log, marked with the Function's id.
 - The runner reads its Functions from a JSON file (a ConfigMap) and again

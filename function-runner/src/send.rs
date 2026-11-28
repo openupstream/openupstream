@@ -6,13 +6,13 @@
 //! connection is opened differently, to the one address that was checked.
 
 use crate::config::Origin;
-use crate::egress::is_public;
+use crate::egress::may_connect;
 use http::header::HOST;
 use http::uri::Scheme;
 use http::{HeaderValue, Uri};
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -26,9 +26,11 @@ type SendFuture = Box<dyn Future<Output = Result<(http::Response<WasiBody>, IoFu
 const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The hooks of one request's instance: its function's origins.
+/// The hooks of one request's instance: its function's origins and the
+/// nodes' addresses it may reach only on the ingress's ports.
 pub struct Hooks {
     pub origins: Arc<BTreeMap<String, Origin>>,
+    pub node_addresses: Arc<Vec<IpAddr>>,
 }
 
 /// Where an outgoing request goes.
@@ -71,6 +73,7 @@ impl WasiHttpHooks for Hooks {
     ) -> SendFuture {
         drop(fut);
         let target = target_of(request.uri(), &self.origins);
+        let node_addresses = self.node_addresses.clone();
         Box::new(async move {
             let connect_timeout = options.and_then(|o| o.connect_timeout).unwrap_or(DEFAULT_TIMEOUT);
             match target? {
@@ -84,7 +87,7 @@ impl WasiHttpHooks for Hooks {
                     exchange(stream, request, options).await
                 }
                 Target::Internet { host, port, tls } => {
-                    let stream = connect_public(&host, port, connect_timeout).await?;
+                    let stream = connect_public(&host, port, connect_timeout, &node_addresses).await?;
                     if tls {
                         let name = rustls::pki_types::ServerName::try_from(host).map_err(Error::InvalidDnsNameError)?;
                         let connector = tokio_rustls::TlsConnector::from(TLS_CONFIG.clone());
@@ -107,14 +110,20 @@ static TLS_CONFIG: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
     Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth())
 });
 
-/// Looks the host up and connects to the first public address it has.
-async fn connect_public(host: &str, port: u16, connect_timeout: Duration) -> Result<TcpStream, Error> {
+/// Looks the host up and connects to the first address it has that a
+/// function may reach.
+async fn connect_public(
+    host: &str,
+    port: u16,
+    connect_timeout: Duration,
+    node_addresses: &[IpAddr],
+) -> Result<TcpStream, Error> {
     let addresses: Vec<SocketAddr> = tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host((host, port)))
         .await
         .map_err(|_| Error::DnsTimeout)?
         .map_err(|_| Error::DnsError { rcode: None, info_code: None })?
         .collect();
-    let allowed: Vec<SocketAddr> = addresses.iter().copied().filter(|a| is_public(a.ip())).collect();
+    let allowed: Vec<SocketAddr> = addresses.iter().copied().filter(|a| may_connect(*a, node_addresses)).collect();
     if addresses.is_empty() {
         return Err(Error::DestinationNotFound);
     }
@@ -213,7 +222,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_hosts_that_resolve_to_private_addresses() {
         for host in ["127.0.0.1", "localhost", "10.0.0.1", "169.254.169.254"] {
-            let result = connect_public(host, 80, Duration::from_secs(1)).await;
+            let result = connect_public(host, 80, Duration::from_secs(1), &[]).await;
             assert!(matches!(result, Err(Error::DestinationIpProhibited)), "{host}");
         }
     }

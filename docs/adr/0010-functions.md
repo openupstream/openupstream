@@ -58,19 +58,25 @@ removes the header before the function sees it.
   origin, every other host only to a public unicast address. The check
   runs after the DNS lookup and the connection goes to that address, so a
   name resolving to a private address is refused too; a single label that
-  is no origin is never looked up (`kubernetes`, `garage`). The runner's
+  is no origin is never looked up (`kubernetes`, `garage`). The cluster
+  nodes' own addresses, public where a provider gives nodes a public IP,
+  are reachable on 80 and 443 only, as for a Service (decision 105). The
+  runner's
   NetworkPolicy has to let it reach Garage and every Project's Services,
   so this check, not the policy, keeps one Project's function from
   another Project's Service. The runner's pods run under gVisor as a
   second wall, and accept connections only from Traefik.
 - **Environment** is the Project's Secrets, as for a Service.
-- **Logs.** A request's stdout and stderr (64 KiB each) are written to the
-  runner's log after it, a line each, marked with the Function's id, for
-  the Project's log stream.
+- **Logs.** A request's stdout and stderr are written to the runner's log
+  after it, a line each, marked with the Function's id, for the Project's
+  log stream. Past 64 KiB each the rest is dropped and counted: a failing
+  stdout would make most languages' print panic.
 - **Configuration.** The runner reads one JSON file, a ConfigMap written by
-  a Functions operator, and reads it again when it changes. A component
-  that fails to load keeps its last version; a file that does not parse
-  keeps the last good one.
+  a Functions operator with the Functions and the nodes' addresses, and
+  reads it again when its text or a component it names changes. A
+  component that fails to load keeps its last version, with the
+  Function's new settings; a file that does not parse keeps the last good
+  one.
 - **Languages.** Whatever compiles to a `wasi:http/proxy` component: Rust
   ([wstd](https://github.com/bytecodealliance/wstd)), Go
   (TinyGo, target `wasip2`), JavaScript

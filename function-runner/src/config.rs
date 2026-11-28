@@ -18,6 +18,11 @@ pub const MAX_TIMEOUT_MS: u64 = 900_000;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
     pub functions: BTreeMap<String, FunctionConfig>,
+    /// The cluster nodes' addresses (InternalIP and ExternalIP), which a
+    /// function reaches on ports 80 and 443 only, as a Service does
+    /// (decision 105). The Functions operator keeps the list current.
+    #[serde(default)]
+    pub node_addresses: Vec<std::net::IpAddr>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -142,6 +147,13 @@ mod tests {
         assert!(problems.contains("memoryMb 0"), "{problems}");
         assert!(problems.contains("cpuMs 60001"), "{problems}");
         assert!(problems.contains("\"my.site\""), "{problems}");
+    }
+
+    #[test]
+    fn reads_the_node_addresses() {
+        let config = parse(r#"{"functions":{},"nodeAddresses":["195.201.10.1","2a01:4f8::1"]}"#).unwrap();
+        assert_eq!(config.node_addresses, vec!["195.201.10.1".parse::<std::net::IpAddr>().unwrap(), "2a01:4f8::1".parse().unwrap()]);
+        assert!(parse(r#"{"functions":{},"nodeAddresses":["not an address"]}"#).is_err());
     }
 
     #[test]

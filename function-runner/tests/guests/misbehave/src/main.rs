@@ -19,6 +19,12 @@ async fn main(request: Request<Body>) -> Result<Response<Body>, Error> {
             eprintln!("a line on stderr");
             Ok(Response::new("logged\n".into()))
         }
+        "/shout" => {
+            for _ in 0..2_000 {
+                println!("{}", "x".repeat(99));
+            }
+            Ok(Response::new("shouted\n".into()))
+        }
         "/echo" => {
             let bytes = request.into_body().bytes_contents().await?;
             Ok(Response::new(bytes.into()))

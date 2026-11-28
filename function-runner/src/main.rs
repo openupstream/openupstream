@@ -6,6 +6,7 @@
 
 mod config;
 mod egress;
+mod output;
 mod send;
 
 use bytes::Bytes;
@@ -24,7 +25,6 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::net::TcpListener;
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
-use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::io::TokioIo;
 use wasmtime_wasi_http::p2::bindings::ProxyPre;
@@ -74,6 +74,16 @@ struct Runner {
     engine: Engine,
     linker: Linker<Instance>,
     functions: RwLock<Arc<Functions>>,
+    node_addresses: RwLock<Arc<Vec<std::net::IpAddr>>>,
+}
+
+/// What the configuration was last loaded from: the file's text and the
+/// modification times of the components it names, so a component replaced
+/// at the same path is loaded again too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    text: [u8; 32],
+    components: Vec<Option<SystemTime>>,
 }
 
 fn main() -> Result<(), String> {
@@ -94,7 +104,12 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
     // no files, and no sockets.
     wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(|e| e.to_string())?;
     wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker).map_err(|e| e.to_string())?;
-    let runner = Arc::new(Runner { engine, linker, functions: RwLock::new(Arc::new(BTreeMap::new())) });
+    let runner = Arc::new(Runner {
+        engine,
+        linker,
+        functions: RwLock::new(Arc::new(BTreeMap::new())),
+        node_addresses: RwLock::new(Arc::new(Vec::new())),
+    });
 
     let ticker = runner.engine.clone();
     std::thread::spawn(move || loop {
@@ -102,12 +117,12 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
         ticker.increment_epoch();
     });
 
-    let mut modified = reload(&runner, &config_path, None);
+    let mut stamp = reload(&runner, &config_path, None);
     let watcher = runner.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(RELOAD_INTERVAL).await;
-            modified = reload(&watcher, &config_path, modified);
+            stamp = reload(&watcher, &config_path, stamp);
         }
     });
 
@@ -133,25 +148,34 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
     }
 }
 
-/// Reads the configuration again when the file changed since `modified`.
-/// A Function whose component cannot be loaded keeps its last version.
-fn reload(runner: &Runner, path: &Path, modified: Option<SystemTime>) -> Option<SystemTime> {
-    let now = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    if now.is_some() && now == modified {
-        return modified;
-    }
+/// Reads the configuration again when its text or one of its components
+/// changed since `last`. A Function whose component cannot be loaded keeps
+/// its last component, with its new settings.
+fn reload(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
             log(serde_json::json!({ "msg": "cannot read the configuration", "path": path, "error": e.to_string() }));
-            return modified;
+            return last;
         }
     };
-    let config = match config::parse(&text) {
+    let parsed = config::parse(&text);
+    let components = parsed.as_ref().map_or_else(
+        |_| Vec::new(),
+        |config| {
+            let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            config.functions.values().map(|function| modified(&function.component)).collect()
+        },
+    );
+    let stamp = Stamp { text: Sha256::digest(text.as_bytes()).into(), components };
+    if last.as_ref() == Some(&stamp) {
+        return last;
+    }
+    let config = match parsed {
         Ok(config) => config,
         Err(e) => {
             log(serde_json::json!({ "msg": "configuration refused", "error": e }));
-            return now;
+            return Some(stamp);
         }
     };
     let previous = runner.functions.read().expect("lock").clone();
@@ -166,13 +190,16 @@ fn reload(runner: &Runner, path: &Path, modified: Option<SystemTime>) -> Option<
             Ok(loaded) => Some((id, Arc::new(loaded))),
             Err(e) => {
                 log(serde_json::json!({ "msg": "cannot load the function", "function": id, "error": e }));
-                previous.get(&id).cloned().map(|kept| (id, kept))
+                previous.get(&id).map(|kept| {
+                    (id, Arc::new(loaded(&function, kept.pre.clone(), kept.digest)))
+                })
             }
         })
         .collect();
     log(serde_json::json!({ "msg": "configuration loaded", "functions": functions.len() }));
+    *runner.node_addresses.write().expect("lock") = Arc::new(config.node_addresses);
     *runner.functions.write().expect("lock") = Arc::new(functions);
-    now
+    Some(stamp)
 }
 
 /// Loads the Function's component, compiling it unless `compiled` has it.
@@ -193,7 +220,12 @@ fn load(
             pre
         }
     };
-    Ok(Loaded { config: function.clone(), digest, pre, origins: Arc::new(function.origins.clone()) })
+    Ok(loaded(function, pre, digest))
+}
+
+/// A Function ready to serve with these settings and this component.
+fn loaded(function: &config::FunctionConfig, pre: ProxyPre<Instance>, digest: [u8; 32]) -> Loaded {
+    Loaded { config: function.clone(), digest, pre, origins: Arc::new(function.origins.clone()) }
 }
 
 async fn handle(runner: &Runner, mut req: Request<Incoming>) -> Response<HyperOutgoingBody> {
@@ -210,8 +242,8 @@ async fn handle(runner: &Runner, mut req: Request<Incoming>) -> Response<HyperOu
 
     let started = Instant::now();
     let cpu_ticks = Arc::new(AtomicU64::new(0));
-    let stdout = MemoryOutputPipe::new(OUTPUT_CAPACITY);
-    let stderr = MemoryOutputPipe::new(OUTPUT_CAPACITY);
+    let stdout = output::CappedOutput::new(OUTPUT_CAPACITY);
+    let stderr = output::CappedOutput::new(OUTPUT_CAPACITY);
     let env: Vec<(&String, &String)> = function.config.env.iter().collect();
     let wasi = WasiCtx::builder()
         .envs(&env)
@@ -223,7 +255,8 @@ async fn handle(runner: &Runner, mut req: Request<Incoming>) -> Response<HyperOu
         .socket_addr_check(|_, _| Box::pin(async { false }))
         .build();
     let limits = StoreLimitsBuilder::new().memory_size((function.config.memory_mb as usize) << 20).build();
-    let hooks = send::Hooks { origins: function.origins.clone() };
+    let node_addresses = runner.node_addresses.read().expect("lock").clone();
+    let hooks = send::Hooks { origins: function.origins.clone(), node_addresses };
     let mut store = Store::new(
         &runner.engine,
         Instance { wasi, http: WasiHttpCtx::new(), table: ResourceTable::new(), hooks, limits },
@@ -269,8 +302,8 @@ async fn handle(runner: &Runner, mut req: Request<Incoming>) -> Response<HyperOu
             "cpuMs": cpu_ticks.load(Ordering::Relaxed),
             "outcome": outcome.describe(),
         }));
-        log_output(&id, "stdout", &stdout.contents());
-        log_output(&id, "stderr", &stderr.contents());
+        log_output(&id, "stdout", stdout.contents());
+        log_output(&id, "stderr", stderr.contents());
         outcome
     });
 
@@ -316,9 +349,12 @@ fn log(entry: serde_json::Value) {
 }
 
 /// The function's own output, a log line per line, marked with its id so the
-/// Project's log stream can pick it out.
-fn log_output(id: &str, stream: &str, output: &Bytes) {
-    String::from_utf8_lossy(output)
+/// Project's log stream can pick it out, and how much was dropped past the cap.
+fn log_output(id: &str, stream: &str, (kept, dropped): (Bytes, u64)) {
+    String::from_utf8_lossy(&kept)
         .lines()
         .for_each(|line| log(serde_json::json!({ "function": id, "stream": stream, "line": line })));
+    if dropped > 0 {
+        log(serde_json::json!({ "function": id, "stream": stream, "droppedBytes": dropped }));
+    }
 }

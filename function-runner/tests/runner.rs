@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 /// A running runner, killed when dropped.
 struct Runner {
     child: Child,
+    directory: PathBuf,
     address: SocketAddr,
     config: PathBuf,
     log: Arc<Mutex<String>>,
@@ -22,6 +23,7 @@ impl Drop for Runner {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 
@@ -46,7 +48,7 @@ impl Runner {
                 sink.lock().unwrap().push_str(&format!("{line}\n"));
             }
         });
-        let runner = Runner { child, address, config: config_path, log };
+        let runner = Runner { child, directory, address, config: config_path, log };
         runner.wait_for(|log| log.contains("\"listening\""), "the runner to listen");
         runner
     }
@@ -234,6 +236,9 @@ fn passes_requests_and_environment_but_not_the_function_header() {
     assert!(runner.request("misbehave", "POST", "/echo", "ping pong").body() == "ping pong");
 
     assert!(runner.get("misbehave", "/log").raw.contains("logged"));
+    let shout = runner.get("misbehave", "/shout");
+    assert_eq!((shout.status, shout.body().as_str()), (200, "shouted\n"), "200 KB of output past the 64 KiB kept");
+    runner.wait_for(|log| log.contains(r#""droppedBytes":134464"#), "the dropped output counted");
     runner.wait_for(
         |log| log.contains(r#""function":"misbehave","line":"a line on stdout","stream":"stdout""#),
         "the function's output in the log",
@@ -297,4 +302,20 @@ fn picks_up_a_changed_configuration() {
     std::fs::write(&runner.config, "{not json").unwrap();
     runner.wait_for(|log| log.contains("configuration refused"), "the refusal");
     assert!(runner.get("again", "/env").body() == "hello again", "a broken file keeps the last good one");
+}
+
+#[test]
+fn loads_a_component_replaced_at_the_same_path() {
+    let origin = origin();
+    let mut config = config(origin);
+    let path = std::env::temp_dir().join(format!("function-runner-swap-{}.wasm", free_port()));
+    std::fs::copy(component("MISBEHAVE_WASM"), &path).unwrap();
+    config["functions"]["swap"] = serde_json::json!({ "component": path.to_str().unwrap() });
+    let runner = Runner::start(&config);
+    assert_eq!(runner.get("swap", "/env").status, 200, "misbehave answers /env");
+
+    std::fs::copy(component("SITE_ROUTER_WASM"), &path).unwrap();
+    runner.wait_for(|log| log.matches("configuration loaded").count() >= 2, "the reload");
+    assert_eq!(runner.get("swap", "/env").status, 500, "site-router without SITE_RULES");
+    let _ = std::fs::remove_file(&path);
 }
