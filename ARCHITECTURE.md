@@ -219,7 +219,8 @@ noticing (decisions 157–160):
   (decision 156).
 - Nodes are updated in place (k3s, the operating system, gVisor), never
   reinstalled, one at a time: out of DNS, cordoned, single-replica Services
-  restarted elsewhere first, drained, updated, back, and the primaries
+  restarted elsewhere first, primaries switched over with their Pooler
+  paused, running Job runs waited for, drained, updated, back, and the primaries
   switched back to their Home site
   (`docs/runbooks/node-maintenance.md`, a draft until its first run). Each
   Site has one node, so that is a planned Site outage: what the failover
