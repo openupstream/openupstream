@@ -52,7 +52,7 @@ deletes it all.
    more) that may rewrite, redirect, answer, call the Project's Buckets
    and Services by name and the internet, and read or write bodies. Each
    request runs in a fresh instance with its own memory limit, CPU budget
-   and deadline, in one shared runner (decision 158). Designed, the runner
+   and deadline, in one shared runner (decision 159). Designed, the runner
    built; the API, `oup function` and billing are not built yet.
 
 Billed by memory GB-h (configured limit), CPU-seconds, storage GB-h and

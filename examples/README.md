@@ -136,7 +136,7 @@ DATABASE_URL=postgres://… npx tsx examples/worker/enqueue.ts 20
 
 ## functions/site-router
 
-A Function (decision 158, [ADR-0010](../docs/adr/0010-functions.md)) in
+A Function (decision 159, [ADR-0010](../docs/adr/0010-functions.md)) in
 Rust: ProjectMatch's CloudFront Function, which routes a prerendered site's
 paths to its files, ported. The logic is `src/lib.rs`, a pure function with
 its tests; the site's data comes from the environment variable `SITE_RULES`:
