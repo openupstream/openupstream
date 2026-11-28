@@ -13,14 +13,6 @@ which is why it lives in the monorepo.
   starts; `runtimeclass.yaml` is the RuntimeClass `gvisor`, scheduled only
   on nodes labelled `openupstream.io/gvisor=true` (ARCHITECTURE.md,
   decision 90).
-- `kata/` — Kata Containers with Cloud Hypervisor, a virtual machine per
-  pod, under test and used by no operator (ARCHITECTURE.md, Open question
-  32): `install.sh` puts the needed part of a pinned release into
-  `/opt/kata` on a node with `/dev/kvm` and adds the handler `kata-clh`
-  as a file of its own that k3s's containerd configuration imports;
-  `runtimeclass.yaml` is the RuntimeClass `kata`, scheduled only on nodes
-  labelled `openupstream.io/kata=true`
-  (`kubectl label node <node> openupstream.io/kata=true`).
 - `topolvm/` — TopoLVM, the Databases' local volumes: thick logical
   volumes in the volume group `openupstream` on the compute Sites
   (`values.yaml`), made by `vgcreate.sh` from a block device

@@ -881,7 +881,9 @@ digest (#55).
 - Three modes: Service (HTTP, 1..N replicas, no scale-to-zero), Cron job,
   One-off job (started through the API only).
 - Under the `gvisor` RuntimeClass. Plain runc with untrusted images is not
-  acceptable on shared nodes.
+  acceptable on shared nodes, and a virtual machine per pod (Kata
+  Containers) was measured and not taken: slower for a browser and more
+  memory per pod (decision 166).
 - Services with two or more replicas are spread across the compute Sites;
   single-replica Services run in the Home site of the Project's Databases.
 - A Service is a row in the control plane (#92): `POST …/services` with its
@@ -1650,6 +1652,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 163 | Platform updates reach a running installation without downtime: our own components roll one pod at a time, a release's migrations work with the release before it (expand, then contract in a later release), and nodes are updated in place, one at a time, by `docs/runbooks/node-maintenance.md` (first run 2026-11-28, without the update itself), never reinstalled | maintenance windows with downtime; migrations as a separate step before the rollout; replacing nodes with new ones (immutable images) | old and new replicas share one Database during a rollout; replacing a node needs a spare server per Site and a new copy of every Database volume on it, while an in-place update keeps the volumes and needs only the moves the failover test already proves |
 | 164 | The installation's admins see the platform Account's Project read-only: `GET /v1/admin/platform` (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes) returns its Database rows, each with its state as a customer's, `failedOver` (CloudNativePG's current primary outside the Home site) and its instance pods with their Site, and the Deployments `control-plane`, `madauth` and `dashboard` with their state (`running`, `deploying`, `degraded`, `down`, `absent`, `unknown`), replicas and pods with their Site, all read live from Kubernetes with the reads the control plane's ClusterRole already has; the dashboard's "Platform" page (`/platform`) shows it next to "Sites & nodes" with no buttons. SDK 0.10.0 adds `getPlatform` | admins as Members of the platform Account (the Project's ordinary pages); keeping the platform Project hidden | as Members, one wrong click on the ordinary pages could delete the control plane's or madAuth's Database, and every write route would have to guard the platform Project; hidden, a self-hoster has to leave the dashboard for `kubectl` to see whether the platform's own Databases are healthy. Costs: one more admin endpoint and page, and changes to the platform go through the install and the runbooks as before |
 | 165 | CORS rules of a Bucket are set through the S3 API (`PutBucketCors`, `GetBucketCors`, `DeleteBucketCors`) with the Bucket's own key, in S3's syntax, and kept by Garage alone. For that the key is an owner of its bucket in Garage, which changes decision 81's read and write only. An owner may do two more things there, delete the bucket and change its website settings: nginx in front of Garage (decision 134) refuses both, as they stay the control plane's (decisions 82 and 84). Buckets from before get owner from the cleanup, marked in `buckets.key_is_owner` | a CORS setting of the Bucket in our API, written through Garage's admin API (`UpdateBucket`, `corsRules`), with the key left as it was; both; owner keys without the guard | browsers upload straight to a Bucket with presigned URLs only if its CORS rules allow their origin, which nothing could set (found porting ProjectMatch, 2026-11-28). Customers get what every S3 tool, SDK and Terraform provider already speaks, as on Hetzner, R2, B2 and Spaces; one store, so nothing drifts, and `oup` or the dashboard can show and set the same rules later through the admin API. Costs: the guard is part of what keeps a Bucket's row and its bucket together, so its rules are tested (`infra/dev-cluster/scripts.test.mjs`) and match the request as sent, refusing bucket-level requests with a percent-encoded query key, and an update must restart nginx with them before the control plane makes keys owners: `garage.sh` rolls Garage's pods when nginx's configuration changes and runs before `platform.sh`; Garage's own behavior reaches the customer (origins match exactly or as `*`; documented in the Buckets guide) |
+| 166 | Customer containers run under gVisor only; there is no RuntimeClass that gives a pod a virtual machine of its own ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)) | Kata Containers with Cloud Hypervisor or QEMU as a second RuntimeClass a Service or Job may choose; runc with user namespaces | measured 2026-11-28 with ProjectMatch's 29 Playwright tests (2 CPUs, 3 GiB): without nesting runc 49–50 s, gVisor 65–67 s, Kata 86–87 s, and nested in the Incus dev cluster 52–54 s, 75–76 s and 105–110 s, QEMU like Cloud Hypervisor. Kata starts plain processes twice as fast as gVisor but a browser slower, holds a pod's whole memory limit plus several hundred MB on the node where gVisor takes 50-60 MB, and adds a guest kernel, a guest image and a hypervisor to keep patched. Costs: a browser runs about a third slower than without a sandbox, and software gVisor cannot run has no place |
 
 ## Open questions
 
@@ -1947,87 +1950,10 @@ Decisions table once it is settled.
     to adopt them once the runbook has run a few times, and `dns.sh`
     leaving out cordoned nodes, so step 2 becomes a script.
 
-32. **A virtual machine per pod for browser and other syscall-heavy
-    workloads.** gVisor answers every system call in user space, which a
-    browser pays for: ProjectMatch's scraper tests (29 offline Playwright
-    tests, a headed Chromium per test on xvfb) take about half as long
-    again under gVisor as under runc. A second RuntimeClass, `kata` (Kata
-    Containers 4.4.0 with Cloud Hypervisor, `infra/kata`), runs a pod in
-    its own virtual machine instead. It is installed by hand on a node
-    that has `/dev/kvm`, is not part of the dev clusters' `up.sh`, and no
-    operator uses it. Measured on the Incus dev cluster (2026-11-28,
-    `oup-site-2`, one pod at a time with 2 CPUs and 3 GiB, requests equal
-    to limits, the image `mcr.microsoft.com/playwright:v1.60.0-noble`):
-
-    | | runc | gVisor | Kata, Cloud Hypervisor | Kata, QEMU |
-    | --- | --- | --- | --- | --- |
-    | The 29 tests, one worker (three runs) | 52–54 s | 75–76 s | 105–110 s | 106–109 s |
-    | The 29 tests, four workers | 43 s | 61 s | 70 s | 74 s |
-    | `npm ci` of the workspace | 56 s | 63 s | 126 s | 124 s |
-    | A loop in Node.js, CPU only | 11.9 s | 13.7 s | 12.6 s | not run |
-    | Starting 3,000 processes (`/bin/true`) | 2.1 s | 9.5 s | 11.8 s | 11.8 s |
-    | Ten starts of headless Chromium (`about:blank`) | 6.5 s | 14.9 s | 24.5 s | 27.9 s |
-
-    The QEMU column is Kata's other hypervisor from the same release
-    (`configuration-qemu-runtime-rs.toml`), installed for this test only
-    and removed again: it is as slow, so the hypervisor is not the cause.
-    The same suite as a One-off job through the API (`oup job run`, the
-    public Playwright image, 2 CPUs and 3,072 MB on `site-2`, the sources
-    fetched from a Bucket's Route) ran as in the gVisor column: 75–77 s
-    with one worker, 62 s with four, `npm ci` in 64 s.
-
-    A Kata guest on that cluster is nested: its nodes are virtual
-    machines themselves. So the three were run again without nesting,
-    in a privileged Incus container on the same machine (the host's
-    kernel 7.0 and its `/dev/kvm`, k3s, gVisor and Kata installed in the
-    container by the same scripts, the same pod size):
-
-    | | runc | gVisor | Kata, Cloud Hypervisor |
-    | --- | --- | --- | --- |
-    | The 29 tests, one worker (three runs) | 49–50 s | 65–67 s | 86–87 s |
-    | The 29 tests, four workers | 40 s | 53 s | 60 s |
-    | `npm ci` of the workspace | 53 s | 58 s | 61 s |
-    | A loop in Node.js, CPU only | 12.1 s | 13.0 s | 12.1 s |
-    | Starting 3,000 processes (`/bin/true`) | 1.9 s | 10.5 s | 5.3 s |
-    | Ten starts of headless Chromium (`about:blank`) | 5.1 s | 11.3 s | 16.0 s |
-
-    Nesting cost Kata about a fifth of the suite's time and half of
-    `npm ci`'s, but also without it Kata is slower than gVisor for this
-    suite: about three quarters longer than runc, gVisor a third. Kata
-    starts plain processes twice as fast as gVisor and a browser slower.
-    The shared file system is not what the browser waits for: started
-    from a copy in the guest's memory, ten starts took 15.9 s instead of
-    17.2 s. With 4 CPUs instead of 2 the copy took 10.3 s and the one on
-    virtiofs still 17.2 s. What the rest is spent on is not found.
-    Also measured, on the cluster's node:
-    - Memory. An idle Kata pod (busybox, 512 MiB) held 154 MB on the node,
-      against gVisor's 50-60 MB. The guest keeps what it has touched,
-      page cache included, so the test pod held its whole 3 GiB and about
-      260 MB beyond that, plus about 190 MB of the node's reclaimable
-      kernel memory for the files virtiofsd had open. With the 160 Mi of
-      overhead that Kata's own RuntimeClasses reserve, the node's kernel
-      killed Cloud Hypervisor during `npm ci` (out of memory in the pod's
-      cgroup) and the pod failed; with 768 Mi it ran. Values between the
-      two are not tested.
-    - Start. A Kata pod was ready 6 s after it was created, a gVisor pod
-      after 1 s (image on the node).
-    - The node's virtualization. The Incus VMs get the host's CPU with
-      AMD-V, nested paging and the nested features the host's KVM offers
-      (`npt`, `nrip_save`, `vgif`, `vnmi`, `tsc_scale`; `kvm_amd` in the
-      VM runs with `nested=1` and `npt=Y`), so nothing is switched off
-      that would explain the difference.
-    - Settings tried on the nested node. `idle=poll` in the guest's kernel
-      parameters made it slower (3,000 processes in 16.0 s, ten Chromium
-      starts in 32.5 s): the idle vCPUs spend the pod's CPU limit. Huge
-      pages for the guest's memory (`enable_hugepages`) could not be
-      tested: the node gave only 480 of the 1,700 pages asked for, and
-      the guest started without them.
-    Open: whether a class like this is worth having at all, since it
-    does not make a browser faster than gVisor does and costs more
-    memory; it would be for what gVisor cannot run. Not tried: gVisor's
-    KVM platform on hardware, a block device instead of virtiofs for the
-    container's files (needs another snapshotter in k3s's containerd),
-    huge pages for the guest, and a production server's CPU.
+32. ~~**A virtual machine per pod for browser and other syscall-heavy
+    workloads.**~~ Settled by decision 166
+    ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)): customer
+    containers stay under gVisor alone.
 
 ## Build order
 
