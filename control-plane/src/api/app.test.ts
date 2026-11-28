@@ -934,7 +934,8 @@ describe('Account tokens', () => {
         assert.notEqual(fresh.secret, token.secret);
         assert.equal(fresh.expiresAt.slice(0, 10), inDays(60).slice(0, 10));
         const overlap = new Date(fresh.previousSecretValidUntil ?? 0).getTime() - Date.now();
-        assert.ok(overlap > 23 * 3_600_000 && overlap <= 24 * 3_600_000, 'the old secret has 24 hours left');
+        // The Database's clock sets it, not this machine's: a minute of difference between the two is allowed.
+        assert.ok(overlap > 23 * 3_600_000 && overlap <= 24 * 3_600_000 + 60_000, 'the old secret has 24 hours left');
         assert.equal((await withSecret(token.secret, 'GET', '/v1/projects')).status, 200, 'the old secret still works');
         const after = (await (await withSecret(fresh.secret, 'POST', `/v1/projects/${shop}/databases/${orders.id}/proxy`, { access: 'read' })).json()) as DatabaseProxy;
         assert.deepEqual([after.user, after.password], [before.user, before.password], 'the same Postgres role');
