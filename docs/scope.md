@@ -45,6 +45,14 @@ deletes it all.
    ingress hostname, which gets them a certificate of their own.
 6. **Secrets**: encrypted key-value store injected as environment variables.
 7. **Log stream**: a live tail of a Service's or job's output.
+8. **Functions**: code of the customer's that answers a Route's requests
+   itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
+   component (`wasi:http/proxy`, from Rust, Go, JavaScript, Python and
+   more) that may rewrite, redirect, answer, call the Project's Buckets
+   and Services by name and the internet, and read or write bodies. Each
+   request runs in a fresh instance with its own memory limit, CPU budget
+   and deadline, in one shared runner (decision 157). Designed, the runner
+   built; the API, `oup function` and billing are not built yet.
 
 Billed by memory GB-h (configured limit), CPU-seconds, storage GB-h and
 egress GB (HTTP responses served to the internet). Copies in other Sites are

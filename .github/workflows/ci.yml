@@ -32,3 +32,13 @@ jobs:
       - run: npm test
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
+  function-runner:
+    # The Functions runner and its components are Rust (decision 157), built
+    # with the rustup that GitHub's runner image ships, plus the
+    # wasm32-wasip2 target for the components.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install stable --profile minimal --target wasm32-wasip2 && rustup default stable
+      - run: function-runner/test.sh

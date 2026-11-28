@@ -1,0 +1,300 @@
+//! End to end: the runner binary serving the example `site-router` and the
+//! test guest `misbehave` (tests/guests), with a stand-in for a Bucket's
+//! website endpoint. `./test.sh` builds both components and sets
+//! `SITE_ROUTER_WASM` and `MISBEHAVE_WASM`.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// A running runner, killed when dropped.
+struct Runner {
+    child: Child,
+    address: SocketAddr,
+    config: PathBuf,
+    log: Arc<Mutex<String>>,
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Runner {
+    fn start(config: &serde_json::Value) -> Runner {
+        let directory = std::env::temp_dir().join(format!("function-runner-test-{}", free_port()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let config_path = directory.join("functions.json");
+        std::fs::write(&config_path, config.to_string()).unwrap();
+        let address: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_function-runner"))
+            .env("FUNCTIONS_CONFIG", &config_path)
+            .env("LISTEN", address.to_string())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let log = Arc::new(Mutex::new(String::new()));
+        let stderr = child.stderr.take().unwrap();
+        let sink = log.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                sink.lock().unwrap().push_str(&format!("{line}\n"));
+            }
+        });
+        let runner = Runner { child, address, config: config_path, log };
+        runner.wait_for(|log| log.contains("\"listening\""), "the runner to listen");
+        runner
+    }
+
+    fn wait_for(&self, condition: impl Fn(&str) -> bool, what: &str) {
+        let start = Instant::now();
+        while !condition(&self.log.lock().unwrap()) {
+            assert!(start.elapsed() < Duration::from_secs(30), "waited too long for {what}; log:\n{}", self.log());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn log(&self) -> String {
+        self.log.lock().unwrap().clone()
+    }
+
+    fn get(&self, function: &str, path: &str) -> Answer {
+        self.request(function, "GET", path, "")
+    }
+
+    fn request(&self, function: &str, method: &str, path: &str, body: &str) -> Answer {
+        let mut stream = TcpStream::connect(self.address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: www.example.test\r\nx-oup-function: {function}\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        let status = raw.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        Answer { status, raw }
+    }
+}
+
+#[derive(Debug)]
+struct Answer {
+    status: u16,
+    raw: String,
+}
+
+impl Answer {
+    /// The body, with a chunked transfer coding undone.
+    fn body(&self) -> String {
+        let body = self.raw.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+        if !self.header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+            return body.to_string();
+        }
+        let mut rest = body;
+        let mut decoded = String::new();
+        while let Some((size, after)) = rest.split_once("\r\n") {
+            let size = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+            if size == 0 {
+                break;
+            }
+            decoded.push_str(&after[..size]);
+            rest = &after[size + 2..];
+        }
+        decoded
+    }
+
+    fn header(&self, name: &str) -> Option<String> {
+        let head = self.raw.split("\r\n\r\n").next().unwrap_or_default();
+        head.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim().to_string())
+        })
+    }
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn component(variable: &str) -> String {
+    std::env::var(variable).unwrap_or_else(|_| panic!("{variable} is not set; run ./test.sh"))
+}
+
+/// A stand-in for a Bucket's website endpoint: a few files, the `Host` it was
+/// asked for echoed in `x-seen-host`, 404 for everything else.
+fn origin() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            std::thread::spawn(move || serve_file(stream));
+        }
+    });
+    address
+}
+
+fn serve_file(mut stream: TcpStream) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line).unwrap();
+    let headers: Vec<String> = reader
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let host = headers
+        .iter()
+        .find_map(|h| h.strip_prefix("host: ").or_else(|| h.strip_prefix("Host: ")))
+        .unwrap_or("")
+        .to_string();
+    let path = request_line.split(' ').nth(1).unwrap_or("/");
+    let (status, body) = match path {
+        "/de/index.html" => ("200 OK", "<h1>Startseite</h1>"),
+        "/index.html" => ("200 OK", "<div id=app></div>"),
+        "/posts/de/index.html" => ("200 OK", "<h1>Analysen</h1>"),
+        "/assets/app.js" => ("200 OK", "console.log(1)"),
+        _ => ("404 Not Found", "NoSuchKey"),
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nx-seen-host: {host}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+fn site_rules() -> String {
+    serde_json::json!({
+        "routes": {"/": "/de/index.html", "/profile": "/index.html"},
+        "redirects": {"/posts": "/posts/de"},
+        "pages": {"/posts": ["de"]},
+        "hubs": ["/projekte"],
+        "notFound": [{"prefix": "/", "href": "/", "label": "Projectmatch"}]
+    })
+    .to_string()
+}
+
+fn config(origin: SocketAddr) -> serde_json::Value {
+    serde_json::json!({
+        "functions": {
+            "site": {
+                "component": component("SITE_ROUTER_WASM"),
+                "env": {"SITE_RULES": site_rules()},
+                "origins": {"site": {"address": origin.to_string(), "host": "bucket-1.web.garage"}}
+            },
+            "misbehave": {
+                "component": component("MISBEHAVE_WASM"),
+                "memoryMb": 32,
+                "cpuMs": 100,
+                "timeoutMs": 1000,
+                "env": {"GREETING": "hi"},
+                "origins": {"site": {"address": origin.to_string()}}
+            }
+        }
+    })
+}
+
+#[test]
+fn routes_a_site_through_its_bucket() {
+    let runner = Runner::start(&config(origin()));
+
+    let home = runner.get("site", "/");
+    assert_eq!(home.status, 200, "{home:?}");
+    assert!(home.raw.contains("<h1>Startseite</h1>"));
+    assert_eq!(home.header("x-seen-host").as_deref(), Some("bucket-1.web.garage"), "the Bucket is picked by Host");
+
+    assert!(runner.get("site", "/profile").raw.contains("<div id=app>"));
+    assert!(runner.get("site", "/posts/de").raw.contains("<h1>Analysen</h1>"));
+    assert!(runner.get("site", "/assets/app.js").raw.contains("console.log(1)"));
+
+    let slash = runner.get("site", "/profile/");
+    assert_eq!((slash.status, slash.header("location").as_deref()), (301, Some("/profile")));
+    let posts = runner.get("site", "/posts");
+    assert_eq!((posts.status, posts.header("location").as_deref()), (301, Some("/posts/de")));
+
+    let missing = runner.get("site", "/nope");
+    assert_eq!(missing.status, 404);
+    assert!(missing.raw.contains("Projectmatch"), "{missing:?}");
+    let ungenerated = runner.get("site", "/projekte/gone-1");
+    assert_eq!(ungenerated.status, 404, "the Bucket's 404 for a page never generated");
+}
+
+#[test]
+fn passes_requests_and_environment_but_not_the_function_header() {
+    let runner = Runner::start(&config(origin()));
+    assert_eq!(runner.get("nobody", "/").status, 404);
+    assert!(runner.get("misbehave", "/env").body() == "hi");
+    assert!(runner.get("misbehave", "/headers").raw.contains("function header seen: false"));
+    assert!(runner.request("misbehave", "POST", "/echo", "ping pong").body() == "ping pong");
+
+    assert!(runner.get("misbehave", "/log").raw.contains("logged"));
+    runner.wait_for(
+        |log| log.contains(r#""function":"misbehave","line":"a line on stdout","stream":"stdout""#),
+        "the function's output in the log",
+    );
+}
+
+#[test]
+fn stops_a_function_that_uses_up_its_cpu_memory_or_time() {
+    let runner = Runner::start(&config(origin()));
+
+    let started = Instant::now();
+    assert_eq!(runner.get("misbehave", "/spin").status, 502);
+    assert!(started.elapsed() < Duration::from_secs(1), "stopped by the CPU budget, before the deadline");
+    runner.wait_for(|log| log.contains("used up its CPU budget of 100 ms"), "the CPU budget in the log");
+
+    assert_eq!(runner.get("misbehave", "/grow").status, 502, "256 MB is above its 32 MB");
+
+    let started = Instant::now();
+    assert_eq!(runner.get("misbehave", "/sleep").status, 504);
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(900) && waited < Duration::from_secs(3), "{waited:?}");
+
+    assert!(runner.get("misbehave", "/env").body() == "hi", "the runner keeps serving");
+}
+
+#[test]
+fn keeps_functions_off_private_addresses_and_cluster_names() {
+    let origin = origin();
+    let runner = Runner::start(&config(origin));
+
+    let by_name = runner.get("misbehave", "/fetch?url=http://site/index.html");
+    assert!(by_name.raw.contains("status 200"), "its own origin, by name: {by_name:?}");
+
+    for (url, error) in [
+        (format!("http://{origin}/index.html"), "DestinationIpProhibited"),
+        ("http://localhost/".to_string(), "DestinationNotFound"), // a single label, never looked up
+        ("http://169.254.169.254/latest/meta-data".to_string(), "DestinationIpProhibited"),
+        ("http://kubernetes/".to_string(), "DestinationNotFound"),
+        ("http://site:8080/".to_string(), "DestinationNotFound"),
+    ] {
+        let answer = runner.get("misbehave", &format!("/fetch?url={url}"));
+        assert!(answer.raw.contains(error), "{url}: {answer:?}");
+    }
+}
+
+#[test]
+fn picks_up_a_changed_configuration() {
+    let origin = origin();
+    let runner = Runner::start(&config(origin));
+    assert_eq!(runner.get("again", "/env").status, 404);
+
+    let mut changed = config(origin);
+    changed["functions"]["again"] = changed["functions"]["misbehave"].clone();
+    changed["functions"]["again"]["env"]["GREETING"] = "hello again".into();
+    std::thread::sleep(Duration::from_millis(1100)); // a new modification time
+    std::fs::write(&runner.config, changed.to_string()).unwrap();
+    runner.wait_for(|log| log.matches("configuration loaded").count() >= 2, "the reload");
+
+    assert!(runner.get("again", "/env").body() == "hello again");
+
+    std::fs::write(&runner.config, "{not json").unwrap();
+    runner.wait_for(|log| log.contains("configuration refused"), "the refusal");
+    assert!(runner.get("again", "/env").body() == "hello again", "a broken file keeps the last good one");
+}

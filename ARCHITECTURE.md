@@ -37,6 +37,7 @@ defined in [GLOSSARY.md](GLOSSARY.md).
   customer ──HTTPS──▶    │ Traefik (ingress)  ◀── routing table     │
                          │   /api/* ──▶ Service (gVisor)            │
                          │   /*     ──▶ Garage bucket (static site) │
+                         │   /x/*   ──▶ Function (shared runner)    │
                          └──────────────────────────────────────────┘
                                           │
             ┌─────────────────────────────┼──────────────────────────┐
@@ -906,6 +907,40 @@ digest (#55).
   pod reads them when it starts. Deleting a Job deletes
   its CronJob, and Kubernetes its runs.
 
+### Functions
+
+A Function answers the requests of a Route itself, with code the customer
+brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
+157, [ADR-0010](docs/adr/0010-functions.md)).
+
+- A WebAssembly component of the `wasi:http/proxy` world (WASI 0.2), from
+  any language that compiles to one: Rust, Go (TinyGo), JavaScript
+  (ComponentizeJS), Python, C#. A Route targets it like a Bucket or a
+  Service, and it gets the path as it came, prefix included.
+- It reaches the Project's Buckets and Services it names as origins at
+  `http://<origin name>/…` (a Bucket through its website endpoint, picked
+  by the `Host` header), and the internet, public addresses only.
+- One shared runner (`function-runner/`, Rust on wasmtime) serves every
+  Project's Functions: a Deployment in the platform's namespace with a
+  replica in each compute Site, under gVisor, reached only from Traefik,
+  which names the Function in `x-oup-function`. A fresh instance per
+  request, with a memory limit (default 64 MB, at most 512), a CPU budget
+  (default 50 ms, at most 60 s, counted in 1 ms ticks the guest runs
+  through) and a deadline (default 30 s, at most 15 minutes); no files
+  and no sockets, its only way out the runner's outgoing HTTP, which
+  checks the address after the DNS lookup.
+- Its environment is the Project's Secrets; a request's stdout and stderr
+  go to the runner's log, marked with the Function's id.
+- The runner reads its Functions from a JSON file (a ConfigMap) and again
+  when it changes; a component that fails to load keeps its last version,
+  and Functions running the same component share one compilation.
+  Measured (2026-11-28, prototype): 39 MiB with one Function, 40 MiB with
+  50 sharing a component, about 1.5 MiB more per distinct component, a
+  request through the example to its Bucket in 0.4 ms.
+- Built: the runner and `examples/functions/site-router` (ProjectMatch's
+  CloudFront Function, ported), tested by `function-runner/test.sh`. Not
+  built: the rest of Build order 7.
+
 ## Routing and domains
 
 - The routing table lives in the control plane: `Domain → [(path prefix →
@@ -949,8 +984,9 @@ digest (#55).
   waitlist's host for the website's Project (`WEBSITE_PROJECT_ID`, #132). Deleting a custom domain deletes
   its Routes; the default Domain goes only with its Project.
 - A Route sends a path prefix (`/` or `/a/b`, no trailing slash) to a Bucket,
-  optionally with SPA fallback, or to a Service. A Service gets the path
-  as it came, prefix included (#93); only a Bucket's prefix is stripped.
+  optionally with SPA fallback, to a Service or to a Function (decision
+  157, not built yet). A Service and a Function get the path as it came,
+  prefix included (#93); only a Bucket's prefix is stripped.
   Like the platform's own routes, Traefik gives up connecting to a
   Service's pod after 1 s and retries GET and HEAD on another; the longer
   prefix always wins, whatever the method (explicit rule priorities). A Bucket or Service that a
@@ -1506,6 +1542,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 154 | The predefined roles `pg_read_all_data` and `pg_write_all_data` get `CONNECT` on the application database when a Cluster is created (`postInitApplicationSQL`, next to pgvector) | `CONNECT` for `PUBLIC` again; a CloudNativePG `Database` resource with `permissions` per role; granting each caller's role as it is created | CloudNativePG 1.31 revokes `CONNECT` from `PUBLIC` on the databases it creates, and a caller's `read` or `write` role (decision 126) is only a member of those predefined roles, so on a new Database it was refused with `permission denied for database` (`owner` roles inherit from `app`, which owns it). One statement at bootstrap covers every such role, now and later, where a `Database` resource would be a fifth object per Database with a list to keep in step with the roles, and CloudNativePG runs no SQL after bootstrap. Tried on the dev cluster (2026-11-28): `PUBLIC` cannot connect, a member of `pg_read_all_data` connects and reads, a role without it is refused. Costs: any role put into those predefined roles may connect, which only our roles are; a restored Database keeps its source's privileges, so one whose source was created by 1.31 before this change would lack the grant (no such Database exists) |
 | 155 | A Site's description is stored in the control plane's Postgres (`site_descriptions`) and set by the installation's admins on the "Sites & nodes" page (`PUT /v1/admin/sites/{id}`, any Site with a node); the annotation `openupstream.io/site-description` is gone. Site ids are permanent: the Incus scripts default to `site-1` … `site-3` (VMs `oup-site-1` …), a single node to `site-1`, and the docs say to choose ids once ([ADR-0009](docs/adr/0009-site-names-in-the-control-plane.md)) | the page patching the annotation (needs `patch` on nodes and an admission policy); only showing the `kubectl annotate` command; defaults named after production's providers or the host machine | labels say where things run and belong to the node setup; a name is display text and belongs with everything else people edit through the API, so the control plane keeps read-only access to nodes. A name survives its Site's nodes being replaced. An id is in labels, rows, placement rules and Garage's layout, so it cannot follow a move: a default that names a place is wrong wherever the scripts run elsewhere. Costs: a table and an admin endpoint; renaming an id stays unsupported |
 | 156 | The control plane generates the `app` user's password of a new Database, seals it with the Project's data key (`databases.app_password`, written in the row's own insert, so the operator never sees the Database without it) and writes two Secrets from it in the secrets pass and right after the create: `db-<id>-app` with the password, under the name CloudNativePG gave its own, and `db-<id>-app-scram` with its SCRAM-SHA-256 verifier, salted from the Database's id; the row tells the operator (`appCredentials`), and the Cluster names the verifier Secret as its application Secret (`bootstrap.initdb.secret`). Both Secrets go with the Database | CloudNativePG's generated password (until now); the same with `cnpg.io/passwordPassthrough`; a `cert` rule in `pg_hba` for the Pooler's client certificate, mapped to every role; the operator deriving the verifier from CloudNativePG's Secret; setting the old verifier again with SQL after each restart; a fix in CloudNativePG; found afterwards in CloudNativePG's own issue and not tried here: Services logging in as a managed role that is a member of `app` (a managed role's applied password is recorded in the Cluster's status, so it is not set again; it would change the user every Service connects as), and the Pooler's `authQuerySecret` with the cleartext password (deprecated) | CloudNativePG's instance manager sets the password from the application Secret whenever an instance becomes primary (it remembers the Secret's version only in memory) and encodes a cleartext one with a new random salt, also with pass-through, where Postgres salts it. PgBouncer logs in to Postgres with the SCRAM keys of the client's own login, so after a new salt its next login failed with `password authentication failed`: the client whose query caused it was disconnected and the others got `server login has been failing`, after every restart, switchover and failover. That made holding connections behind a paused Pooler pointless (decision 152). A value that already is a verifier is applied unchanged (`EnsureEncryptedPassword`). Measured on the dev cluster (2026-11-28): the salt changed with a restart and with a switchover, and with neither once the Secret held a verifier; a held connection then survived both. `pg_hba` cannot tell the Pooler from a direct client of the same user, and the operator has no business reading Secrets in every namespace. The control plane already seals and renders the callers' role passwords the same way (decision 126). Costs: one more secret the control plane holds, and a lost key-encryption key now also loses the `app` passwords (the Databases keep running; a new password would have to be set); only new Databases get it: one from before keeps CloudNativePG's password, since its Services already run with it, and the platform's own two are created before the control plane exists; a restored Database gets a password of its own, applied once its restore has finished; between the create and the first Secrets write the Cluster waits for its Secret (49 s to `ready` for the first Database of a new Project on the dev cluster, as before); the verifier's salt is derived, not random, which a salt may be; the passwords must need no SASLprep, which ours (URL-safe base64) do not; CloudNativePG has it as [issue 11676](https://github.com/cloudnative-pg/cloudnative-pg/issues/11676), open since 2026-10-16 and reproduced there on 1.30.0 and 1.30.1, with a fix proposed (skip the `ALTER ROLE` when the stored verifier still matches the Secret) and no release yet: once one has it, CloudNativePG's own password would do again, also for the Databases from before and the platform's own |
+| 157 | Functions: a Route may target a Function, a `wasi:http/proxy` component (WASI 0.2) of the Project, which answers each request itself and reaches the Project's Buckets and Services it names as origins (`http://<name>/`) and public internet addresses; one shared runner of our own (`function-runner/`, Rust on wasmtime) serves every Project's Functions, a fresh instance per request with a memory limit, a CPU budget in 1 ms epoch ticks and a deadline, WASI without files and sockets, outgoing addresses checked after the DNS lookup, its pods under gVisor and reached only from Traefik ([ADR-0010](docs/adr/0010-functions.md)) | declarative rules per Route or Garage's website rules; a runner pod per Project (Node.js, Go or Rust); an http-wasm middleware in Traefik; V8 isolates (workerd); Envoy with proxy-wasm; wasmCloud | any CloudFront Function or Lambda@Edge case gets a home, ported to any language that builds a component, ProjectMatch's routing function first; a pod per Project costs 135-230 MB of node memory with gVisor's 64 MiB each, a shared runner about 1.5 MiB per distinct component; Traefik loads plugins only at startup; workerd is no sandbox on its own; proxy-wasm has no per-request CPU budget. Costs: Rust as a second language, and one process holding every running Function's Secrets |
 
 ## Open questions
 
@@ -1780,6 +1817,16 @@ Decisions table once it is settled.
     Sites, default 2, billed per instance, changeable later, as
     DigitalOcean's standby nodes or Aiven's plans), what one instance
     without failover costs, and whether synchronous replication is offered.
+29. **Metering and billing Functions** (decision 157). The runner counts
+    each request's CPU ticks; open: turning them into CPU-seconds usage
+    events per Function, whether a request's memory is billed (as
+    GB-seconds of its instance, like Lambda) or included, a price per
+    request, and counting the bytes a Function fetches from the internet.
+30. **Admission per Function.** The runner's limits are per request, so one
+    Project can still crowd it with requests. Candidates: a cap on
+    concurrent requests per Function, answered 503 beyond it, or a
+    per-Project share of the runner's threads; and how many runner
+    replicas, scaled by what.
 
 ## Build order
 
@@ -2015,6 +2062,20 @@ Decisions table once it is settled.
    switchover by itself; an in-place restart of Postgres for a changed
    parameter, not tried; dropping our own `app` password again once CloudNativePG's issue 11676 is fixed in a release we run.
 
+7. Functions (decision 157, [ADR-0010](docs/adr/0010-functions.md)). Step 1
+   done locally (2026-11-28): the runner, with its limits, egress check,
+   reload and log capture, and `examples/functions/site-router`; its tests
+   run in CI (`function-runner/test.sh`). Next: the runner's image and
+   manifests (Deployment, NetworkPolicy, gVisor); the Function in the
+   control plane (`POST …/functions` with its component, limits and
+   origins, the component kept in a platform Bucket by digest, a Route
+   targeting a Function); the Functions operator writing the runner's
+   ConfigMap with each Function's Secrets, an IngressRoute and Middleware
+   per Route and website access for origin Buckets; metering (Open
+   question 29); the log stream; `oup function deploy`, the SDK and the
+   dashboard; then ProjectMatch's site on the Incus dev cluster behind
+   `site-router`.
+
 ### After v1: ProjectMatch
 
 Migrating ProjectMatch off AWS is the medium-term goal. Its inventory: 18
@@ -2028,6 +2089,10 @@ one CloudFront distribution, SSM/Secrets Manager, KMS. The mapping:
 - DynamoDB tables move to Postgres; TTLs become a Cron job.
 - S3 buckets become Buckets; the SPA becomes a Static site. No S3 event
   notifications or DynamoDB Streams are used, so nothing is missing there.
+- The CloudFront Function that routes the site's paths to its prerendered
+  files becomes a Function in front of the site's Bucket
+  (`examples/functions/site-router`, decision 157), its data (app routes,
+  published pages, hubs) a JSON value written at deploy.
 - SSM and Secrets Manager become Secrets. SES stays external. CloudWatch is
   dropped.
 
