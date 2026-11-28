@@ -15,6 +15,9 @@ once in each of three sites, at three hosting providers in Germany.
 - **A hostname and a key per Bucket.** A Bucket is reached at
   `<bucket>.s3.openupstream.app`, with an access key that reads and writes
   this Bucket and no other.
+- **Uploads from the browser.** Set a Bucket's CORS rules with any S3 tool,
+  and your pages can upload to it with presigned URLs. See the
+  [Buckets guide](/docs/buckets/#uploads-from-the-browser-cors).
 - **Static sites.** A Bucket can be served at a domain. See
   [Static sites](/static-sites/).
 

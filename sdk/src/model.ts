@@ -93,6 +93,74 @@ export interface NodesReport {
     problems: SiteProblem[];
 }
 
+/**
+ * One pod of a platform Database or component (`GET /v1/admin/platform`):
+ * where it runs and whether it runs.
+ */
+export interface PlatformInstance {
+    /** The pod's name. */
+    name: string;
+    /** Its node's Site; null before it is scheduled, or on a node without one. */
+    site: Site | null;
+    /** Running with every container started, and not being deleted. */
+    running: boolean;
+}
+
+/** An instance of a platform Database: its primary, or the standby. */
+export interface PlatformDatabaseInstance extends PlatformInstance {
+    /** CloudNativePG's current primary; false for the standby, and for every instance while the Cluster cannot be read. */
+    primary: boolean;
+}
+
+/** One of the platform's own Databases, read live like a customer's (`GET /v1/admin/platform`). */
+export interface PlatformDatabase {
+    id: Id;
+    name: string;
+    /** Where the primary runs when nothing has failed. */
+    homeSite: Site;
+    memoryMb: number;
+    storageGb: number;
+    state: DatabaseState;
+    /** The primary runs outside the Home site: a failover moved it, and it stays there until a switchover moves it back. */
+    failedOver: boolean;
+    instances: PlatformDatabaseInstance[];
+}
+
+/**
+ * - `running`: every replica available
+ * - `deploying`: a rollout is under way
+ * - `degraded`: some replicas available, not all
+ * - `down`: none available
+ * - `absent`: no Deployment of that name (e.g. an installation without the dashboard)
+ * - `unknown`: the platform could not check just now
+ */
+export type PlatformComponentState = 'running' | 'deploying' | 'degraded' | 'down' | 'absent' | 'unknown';
+
+/** A component of the platform: a Deployment in the platform Project's namespace. */
+export interface PlatformComponent {
+    /** The Deployment's name: `control-plane`, `madauth` or `dashboard`. */
+    name: string;
+    state: PlatformComponentState;
+    /** The replicas it asks for, and those available; 0 and 0 when absent or unknown. */
+    replicas: number;
+    availableReplicas: number;
+    instances: PlatformInstance[];
+}
+
+/**
+ * The platform's own Account and Project, read-only, for the installation's
+ * admins, who are never Members of it (decision 164): its Databases and the
+ * platform's components, where each runs and how it is.
+ */
+export interface PlatformReport {
+    account: { id: Id; name: string };
+    project: { id: Id; name: string };
+    databases: PlatformDatabase[];
+    components: PlatformComponent[];
+    /** The compute Sites with their descriptions, to name the Sites above. */
+    sites: SiteInfo[];
+}
+
 /** The customer: pays, receives one invoice, owns Projects. */
 export interface Account {
     id: Id;
@@ -404,7 +472,8 @@ export interface BucketInput {
 /**
  * How to reach a Bucket with any S3 client: virtual-hosted style only, at
  * `endpoint` (the Bucket's own hostname), with the Bucket's key. The key
- * reads and writes this Bucket and no other.
+ * reads and writes this Bucket and no other, and sets its CORS rules
+ * (`PutBucketCors`).
  */
 export interface BucketAccess {
     /** `https://<name>.s3.<customer domain>`. */

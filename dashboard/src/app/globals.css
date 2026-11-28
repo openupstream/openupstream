@@ -244,6 +244,7 @@ code {
 }
 
 .state.degraded,
+.state.down,
 .state.failed,
 .state.restarting {
     color: var(--danger);

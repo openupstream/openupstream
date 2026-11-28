@@ -9,7 +9,9 @@ platform and its nodes do not stop them either (decision 163). A self-hosted
 installation runs in Sites of its own choosing, two compute Sites or more
 (decision 150); `oup sites` and the dashboard list them, and the
 dashboard's "Sites & nodes" page shows its admins every node and what is
-wrong with their Site labels (decision 153).
+wrong with their Site labels (decision 153), and its "Platform" page,
+read-only, the health of the platform's own Databases and components and
+the Site each runs in (decision 164).
 
 ## Offered
 
@@ -33,8 +35,9 @@ deletes it all.
 2. **Object storage**: S3-compatible Buckets (Garage), every object stored in
    three Sites. Reads and writes keep working when one Site is down. Each
    Bucket has an access key of its own and is reached at its own hostname,
-   `<bucket>.s3.openupstream.app`. Deleting a Bucket deletes its objects;
-   nothing is kept.
+   `<bucket>.s3.openupstream.app`. CORS rules are set through the S3 API,
+   so browsers can upload with presigned URLs. Deleting a Bucket deletes
+   its objects; nothing is kept.
 3. **Static sites**: a public Bucket served at a Domain through the routing
    table, below any path prefix, SPA fallback, cache headers set by
    `oup site deploy`, compression. A feature of object storage, not a

@@ -77,8 +77,8 @@ export async function createBucket(
     const garage = created.value;
     const inserted = await unlessCodes<pg.QueryResult<BucketRow>, CreateBucketError>(
         pool.query<BucketRow>(
-            `insert into buckets (project_id, name, garage_bucket_id, access_key_id)
-             values ($1, $2, $3, $4) returning ${COLUMNS}`,
+            `insert into buckets (project_id, name, garage_bucket_id, access_key_id, key_is_owner)
+             values ($1, $2, $3, $4, true) returning ${COLUMNS}`,
             [projectId, name, garage.bucketId, garage.accessKeyId],
         ),
         {

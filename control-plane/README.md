@@ -97,6 +97,7 @@ what the control plane sees.
 | Route | |
 | --- | --- |
 | `GET /v1/login` | no token needed: `{issuer, clientId}`, where `oup login` signs in with the device grant; 404 without `CLI_CLIENT_ID` |
+| `GET /v1/admin/platform` | the platform Account's Project, read-only (decision 164): `{account, project, databases, components, sites}`; each Database with its `state`, `failedOver` and `instances` (`{name, site, running, primary}`), the Deployments `control-plane`, `madauth`, `dashboard` with `state`, `replicas`, `availableReplicas` and `instances`, all read live from Kubernetes. Only madAuth's role `admin`, signed in: 403 for anyone else, an API key or an Account token; 503 when the nodes cannot be read |
 | `GET /v1/accounts` | the caller's Accounts, each with its `holds` and the caller's `role` in it |
 | `POST /v1/accounts` | `{name}` → 201: a new Account, the caller its first Member and owner |
 | `GET /v1/accounts/{id}/members` | the Members with their `role` (`owner`, `developer`, or null) and `grants` (`{databaseId, databaseName, projectId, projectName, access}`), for owners and developers; a Member without a role gets only themselves; 404 for anyone else |
@@ -252,6 +253,11 @@ deletes every object and unfinished upload
 with the control plane's own Garage key (`openupstream-control-plane`,
 created on first use), then the Garage bucket and the row. Until then its
 name stays taken.
+
+A Bucket's key is an owner of its bucket in Garage, so that the customer
+sets CORS rules through the S3 API (decision 165). A Bucket created before
+that has `key_is_owner` false: each pass makes such a key an owner and
+records it.
 
 Once a deleted Project has neither Database nor Bucket rows left, the pass
 removes its namespace and its row.

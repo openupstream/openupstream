@@ -268,6 +268,30 @@ test('a deleted Bucket is deleted from Garage at once, then its row; a failure i
     assert.deepEqual([...storage.buckets.keys()], [`live-${projectId.slice(0, 8)}`]);
 });
 
+test('the key of a Bucket from before decision 165 becomes an owner once; a failure is retried', async () => {
+    const { storage, deps } = fakes();
+    const logs: Record<string, unknown>[] = [];
+    const old = await createBucket(storage, `old-${projectId.slice(0, 8)}`);
+    const gone = await createBucket(storage, `gone-${projectId.slice(0, 8)}`);
+    await db.pool.query('update buckets set deleted_at = now() where id = $1', [gone]);
+    const isOwner = async (id: string) =>
+        (await db.pool.query<{ key_is_owner: boolean }>('select key_is_owner from buckets where id = $1', [id])).rows[0]?.key_is_owner;
+    const garageId = (name: string) => storage.buckets.get(`${name}-${projectId.slice(0, 8)}`)?.bucketId ?? '';
+    const [oldGarageId, goneGarageId] = [garageId('old'), garageId('gone')];
+
+    storage.down = true;
+    await cleanupPass(deps(logs));
+    assert.equal(await isOwner(old), false);
+    assert.ok(logs.some((entry) => entry['msg'] === 'cleanup: cannot make the key an owner of its Bucket'));
+
+    storage.down = false;
+    await cleanupPass(deps(logs));
+    await cleanupPass(deps(logs));
+    assert.equal(await isOwner(old), true);
+    assert.equal(storage.owners.filter((id) => id === oldGarageId).length, 1, 'granted once');
+    assert.ok(!storage.owners.includes(goneGarageId), 'a deleted Bucket is only purged');
+});
+
 test("a deleted Project's namespace waits for its Buckets too", async () => {
     const { storage, removed, deps } = fakes();
     const bucket = await createBucket(storage, `p-${projectId.slice(0, 8)}`);
