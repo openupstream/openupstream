@@ -2340,8 +2340,10 @@ Decisions table once it is settled.
     image `example-keys`), a Service that stores passwords encrypted with a
     Key, with the grant `encrypt`, and its Job `reveal` with `decrypt`,
     both through `@openupstream/sdk/keys`; the examples' image now carries
-    the built sdk. The guide is `docs/keys` on the website. Open: the
-    demo's run on a dev cluster.
+    the built sdk. The guide is `docs/keys` on the website. Run on the
+    Incus dev cluster (2026-11-29): the Service stored three passwords,
+    got the platform's 403 when it asked to read one back, the Job
+    decrypted all three, and `oup key log` listed the seven calls.
 
 ### After v1: ProjectMatch
 
