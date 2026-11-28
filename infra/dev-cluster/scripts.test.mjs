@@ -548,3 +548,46 @@ test('S3 requests from Traefik go to nginx in the Garage pods, which gives a req
     assert.match(garage, /proxy_pass http:\/\/garage;/);
     assert.match(garage, /proxy_request_buffering off;/);
 });
+
+test("nginx refuses what a Bucket's owner key may do besides CORS: deleting the bucket and its website settings", () => {
+    const garage = readFileSync(join(here, '..', 'garage', 'garage.yaml'), 'utf8');
+    const map = /map "\$request_method \$request_uri" \$s3_refused \{([\s\S]*?)\n {6}\}/.exec(garage)?.[1] ?? '';
+    // As nginx evaluates a map: the regular expressions in the order written, the first that matches.
+    const rules = [...map.matchAll(/^\s+"~(.+)" ([01]);$/gm)].map(([, pattern, value]) => [new RegExp(pattern), value]);
+    assert.equal(rules.length, 4);
+    const refused = (method, uri) => (rules.find(([pattern]) => pattern.test(`${method} ${uri}`))?.[1] ?? '0') === '1';
+    for (const [method, uri] of [
+        ['DELETE', '/'],
+        ['DELETE', '/?x-id=DeleteBucket'],
+        ['DELETE', '//'],
+        ['DELETE', '/%2F'],
+        ['DELETE', '/?'],
+        ['DELETE', '/?corsx'],
+        ['PUT', '/?website'],
+        ['GET', '/?website='],
+        ['DELETE', '/?cors&website'],
+        ['DELETE', '/?x=1&website&y=2'],
+        ['PUT', '/?%77ebsite'],
+        ['DELETE', '/?cors&%77ebsite=1'],
+    ]) {
+        assert.ok(refused(method, uri), `${method} ${uri} is refused`);
+    }
+    for (const [method, uri] of [
+        ['PUT', '/?cors'],
+        ['GET', '/?cors='],
+        ['DELETE', '/?cors'],
+        ['DELETE', '/?lifecycle&x-id=DeleteBucketLifecycle'],
+        ['OPTIONS', '/cv.pdf'],
+        ['DELETE', '/cv.pdf'],
+        ['DELETE', '/website'],
+        ['DELETE', '/dir/?website'],
+        ['PUT', '/a%20b.pdf?X-Amz-Signature=abc&X-Amz-Credential=GK1%2F20261128'],
+        ['GET', '/?list-type=2&prefix=a%2Fb&delimiter=%2F'],
+        ['POST', '/?delete'],
+        ['PUT', '/?lifecycle'],
+        ['HEAD', '/'],
+    ]) {
+        assert.ok(!refused(method, uri), `${method} ${uri} passes`);
+    }
+    assert.match(garage, /if \(\$s3_refused\) \{\s+return 403 /);
+});

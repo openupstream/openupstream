@@ -404,7 +404,8 @@ export interface BucketInput {
 /**
  * How to reach a Bucket with any S3 client: virtual-hosted style only, at
  * `endpoint` (the Bucket's own hostname), with the Bucket's key. The key
- * reads and writes this Bucket and no other.
+ * reads and writes this Bucket and no other, and sets its CORS rules
+ * (`PutBucketCors`).
  */
 export interface BucketAccess {
     /** `https://<name>.s3.<customer domain>`. */

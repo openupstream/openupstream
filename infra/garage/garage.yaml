@@ -129,6 +129,25 @@ data:
         default $http_content_length;
       }
 
+      # A Bucket's key is an owner of its bucket in Garage, so that S3 tools
+      # set its CORS rules (ARCHITECTURE.md, decision 164). An owner may
+      # also delete the bucket and change its website settings, which are
+      # the control plane's (decisions 82 and 84): refused here, 1. Matched
+      # against the request as sent, in this order; a bucket-level request
+      # has a path of slashes only, written out or encoded.
+      map "$request_method $request_uri" $s3_refused {
+        default 0;
+        # A query key with a percent sign: no S3 call needs one, and
+        # Garage would decode it into a name the lines below do not see.
+        "~^\S+ (?:/|%2[Ff])+\?(?:.*&)?[^=&]*%" 1;
+        # GetBucketWebsite, PutBucketWebsite, DeleteBucketWebsite.
+        "~^\S+ (?:/|%2[Ff])+\?(?:.*&)?website(?:[=&]|$)" 1;
+        # DeleteBucketCors and DeleteBucketLifecycle pass; any other DELETE
+        # of the bucket itself is DeleteBucket.
+        "~^DELETE (?:/|%2[Ff])+\?(?:.*&)?(?:cors|lifecycle)(?:[=&]|$)" 0;
+        "~^DELETE (?:/|%2[Ff])+(?:\?|$)" 1;
+      }
+
       upstream garage {
         server 127.0.0.1:3900;
         keepalive 32;
@@ -146,6 +165,10 @@ data:
         large_client_header_buffers 4 32k;
 
         location / {
+          default_type application/xml;
+          if ($s3_refused) {
+            return 403 '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Forbidden: a Bucket is deleted and its website settings are changed through the openupstream API, not the S3 API.</Message></Error>';
+          }
           proxy_pass http://garage;
           proxy_http_version 1.1;
           proxy_set_header Connection "";

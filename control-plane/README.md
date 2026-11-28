@@ -253,6 +253,11 @@ with the control plane's own Garage key (`openupstream-control-plane`,
 created on first use), then the Garage bucket and the row. Until then its
 name stays taken.
 
+A Bucket's key is an owner of its bucket in Garage, so that the customer
+sets CORS rules through the S3 API (decision 164). A Bucket created before
+that has `key_is_owner` false: each pass makes such a key an owner and
+records it.
+
 Once a deleted Project has neither Database nor Bucket rows left, the pass
 removes its namespace and its row.
 

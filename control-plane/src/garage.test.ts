@@ -27,7 +27,7 @@ const fakeAdmin = (routes: Record<string, { status: number; body?: unknown }>, s
 const config = { adminUrl: 'http://garage.test:3903', adminToken: 'admin-token', s3Url: 'http://garage.test:3900' };
 const key = { accessKeyId: 'GK1', name: 'bucket-shop', expired: false, permissions: {}, buckets: [], secretAccessKey: 'shh' };
 
-test('a bucket is its alias, a key of its own and read-write for that key only, with the admin token', async () => {
+test('a bucket is its alias and a key of its own that reads, writes and owns it, with the admin token', async () => {
     const seen: Seen[] = [];
     const garage = garageStorage(config, {
         fetch: fakeAdmin(
@@ -45,7 +45,7 @@ test('a bucket is its alias, a key of its own and read-write for that key only, 
         [
             ['POST', '/v2/CreateBucket', { globalAlias: 'shop' }],
             ['POST', '/v2/CreateKey', { name: 'bucket-shop', neverExpires: true }],
-            ['POST', '/v2/AllowBucketKey', { bucketId: 'b1', accessKeyId: 'GK1', permissions: { read: true, write: true, owner: false } }],
+            ['POST', '/v2/AllowBucketKey', { bucketId: 'b1', accessKeyId: 'GK1', permissions: { read: true, write: true, owner: true } }],
         ],
     );
     assert.ok(seen.every((call) => call.auth === 'Bearer admin-token'));

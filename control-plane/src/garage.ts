@@ -20,6 +20,15 @@ export const GARAGE_REGION = 'garage';
 /** What a Static site serves for a directory, and for any path with SPA fallback. */
 export const INDEX_DOCUMENT = 'index.html';
 
+/**
+ * What a Bucket's key may do in its bucket. Owner lets it read and write the
+ * bucket's CORS rules through the S3 API; the two other things an owner may
+ * do there, deleting the bucket and changing its website settings, are the
+ * control plane's and refused by the proxy in front of Garage
+ * (infra/garage/garage.yaml; decision 164).
+ */
+const BUCKET_KEY_PERMISSIONS = { read: true, write: true, owner: true } as const;
+
 /** The control plane's own key in Garage, found by this name. */
 export const CONTROL_PLANE_KEY_NAME = 'openupstream-control-plane';
 
@@ -40,8 +49,14 @@ export interface GarageBucket {
 export type CreateBucketError = { readonly kind: 'name-taken' } | { readonly kind: 'unavailable'; readonly reason: string };
 
 export interface ObjectStorage {
-    /** A bucket with `name` as its global alias, and a key that may read and write it and nothing else. */
+    /**
+     * A bucket with `name` as its global alias, and a key that may read and
+     * write it and is its owner in Garage, for the bucket's CORS rules
+     * (decision 164), and may do nothing else.
+     */
     createBucket(name: string): Promise<Result<GarageBucket, CreateBucketError>>;
+    /** Makes the key an owner of the bucket, for a Bucket created before its key was one; may be repeated. */
+    allowOwner(bucket: GarageBucket): Promise<Result<void, string>>;
     /** The key's secret; Garage keeps it, so it can be shown again. */
     secretOf(accessKeyId: string): Promise<Result<string, string>>;
     /**
@@ -209,9 +224,13 @@ export function garageStorage(config: GarageConfig, options: { fetch?: Fetch } =
             const allowed = await call('POST', '/v2/AllowBucketKey', anything, {
                 bucketId,
                 accessKeyId,
-                permissions: { read: true, write: true, owner: false },
+                permissions: BUCKET_KEY_PERMISSIONS,
             });
             return allowed.ok ? ok({ bucketId, accessKeyId }) : undo(allowed.error, accessKeyId);
+        },
+        allowOwner: async ({ bucketId, accessKeyId }) => {
+            const allowed = await call('POST', '/v2/AllowBucketKey', anything, { bucketId, accessKeyId, permissions: BUCKET_KEY_PERMISSIONS });
+            return allowed.ok ? ok(undefined) : err(describe(allowed.error));
         },
         secretOf: async (accessKeyId) => {
             const key = await call('GET', `/v2/GetKeyInfo?id=${encodeURIComponent(accessKeyId)}&showSecretKey=true`, keySchema);

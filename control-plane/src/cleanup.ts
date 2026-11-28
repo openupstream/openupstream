@@ -175,6 +175,22 @@ async function purgeDeletedBuckets(deps: CleanupDeps): Promise<void> {
     }
 }
 
+/** Buckets from before decision 164: their key becomes an owner, as a new Bucket's is. */
+async function grantBucketKeyOwners(deps: CleanupDeps): Promise<void> {
+    const { rows } = await deps.pool.query<{ id: string; garage_bucket_id: string; access_key_id: string }>(
+        'select id, garage_bucket_id, access_key_id from buckets where not key_is_owner and deleted_at is null order by created_at',
+    );
+    for (const row of rows) {
+        const allowed = await deps.storage.allowOwner({ bucketId: row.garage_bucket_id, accessKeyId: row.access_key_id });
+        if (!allowed.ok) {
+            deps.log({ msg: 'cleanup: cannot make the key an owner of its Bucket', bucket: row.id, error: allowed.error });
+            continue;
+        }
+        await deps.pool.query('update buckets set key_is_owner = true where id = $1', [row.id]);
+        deps.log({ msg: 'cleanup: Bucket key is now an owner', bucket: row.id });
+    }
+}
+
 async function purgeEmptyProjects(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string }>(
         `select id from projects p where deleted_at is not null
@@ -206,6 +222,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     await recordFinishedRestores(deps);
     await purgeExpiredDatabases(deps);
     await purgeDeletedBuckets(deps);
+    await grantBucketKeyOwners(deps);
     await purgeEmptyProjects(deps);
 }
 
