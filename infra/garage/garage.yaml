@@ -130,7 +130,7 @@ data:
       }
 
       # A Bucket's key is an owner of its bucket in Garage, so that S3 tools
-      # set its CORS rules (ARCHITECTURE.md, decision 164). An owner may
+      # set its CORS rules (ARCHITECTURE.md, decision 165). An owner may
       # also delete the bucket and change its website settings, which are
       # the control plane's (decisions 82 and 84): refused here, 1. Matched
       # against the request as sent, in this order; a bucket-level request

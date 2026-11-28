@@ -25,7 +25,7 @@ export const INDEX_DOCUMENT = 'index.html';
  * bucket's CORS rules through the S3 API; the two other things an owner may
  * do there, deleting the bucket and changing its website settings, are the
  * control plane's and refused by the proxy in front of Garage
- * (infra/garage/garage.yaml; decision 164).
+ * (infra/garage/garage.yaml; decision 165).
  */
 const BUCKET_KEY_PERMISSIONS = { read: true, write: true, owner: true } as const;
 
@@ -52,7 +52,7 @@ export interface ObjectStorage {
     /**
      * A bucket with `name` as its global alias, and a key that may read and
      * write it and is its owner in Garage, for the bucket's CORS rules
-     * (decision 164), and may do nothing else.
+     * (decision 165), and may do nothing else.
      */
     createBucket(name: string): Promise<Result<GarageBucket, CreateBucketError>>;
     /** Makes the key an owner of the bucket, for a Bucket created before its key was one; may be repeated. */

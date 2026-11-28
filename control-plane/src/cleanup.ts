@@ -175,7 +175,7 @@ async function purgeDeletedBuckets(deps: CleanupDeps): Promise<void> {
     }
 }
 
-/** Buckets from before decision 164: their key becomes an owner, as a new Bucket's is. */
+/** Buckets from before decision 165: their key becomes an owner, as a new Bucket's is. */
 async function grantBucketKeyOwners(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string; garage_bucket_id: string; access_key_id: string }>(
         'select id, garage_bucket_id, access_key_id from buckets where not key_is_owner and deleted_at is null order by created_at',

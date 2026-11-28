@@ -21,6 +21,14 @@ What it does now:
   (compute or quorum-only) and state; and what is wrong with the Site
   labels, each problem with the `kubectl` command that fixes it; asked
   again every 30 seconds while it is in front
+- for madAuth's admins, "Platform" (`/platform`, decision 164), read-only:
+  the platform Account's Project, its Databases (control plane, madAuth,
+  billing where it runs) with state, whether each failed over, and the
+  Site of its primary and standby, and the control plane's, madAuth's and
+  the dashboard's Deployments with their available replicas and the Site
+  of each pod; what needs a look is named at the top; asked again every
+  10 seconds while it is in front. No buttons: admins are not Members of
+  the platform Account.
 - a Project's page (`/project?id=<id>`), asked again every 10 seconds
   while it is in front:
   - Databases: list with state, create (name, memory, storage, Site),

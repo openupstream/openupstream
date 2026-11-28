@@ -62,7 +62,10 @@ rules:
   - apiGroups: [""]
     resources: [namespaces]
     verbs: [delete]
-  # A Service's state for the API.
+  # A Service's state for the API, and the platform's own Deployments
+  # (control-plane, madauth, dashboard) on the admins' Platform page
+  # (decision 164), which also reads the platform Databases' Clusters (get,
+  # above) and the pods of both (list, below).
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get]

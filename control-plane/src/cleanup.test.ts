@@ -268,7 +268,7 @@ test('a deleted Bucket is deleted from Garage at once, then its row; a failure i
     assert.deepEqual([...storage.buckets.keys()], [`live-${projectId.slice(0, 8)}`]);
 });
 
-test('the key of a Bucket from before decision 164 becomes an owner once; a failure is retried', async () => {
+test('the key of a Bucket from before decision 165 becomes an owner once; a failure is retried', async () => {
     const { storage, deps } = fakes();
     const logs: Record<string, unknown>[] = [];
     const old = await createBucket(storage, `old-${projectId.slice(0, 8)}`);

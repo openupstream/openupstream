@@ -16,7 +16,7 @@ storage" and "Static sites"; decisions 81 to 84).
   restores the `Content-Length: 0` that Traefik leaves out of requests
   without a body, which some S3 clients sign (decision 134), and refuses
   what a Bucket's owner key may do besides CORS rules: `DeleteBucket` and
-  the website settings (decision 164). Its
+  the website settings (decision 165). Its
   configuration is the ConfigMap `garage-s3-proxy`, mounted by `subPath`,
   so nginx reads it only at start: `garage.sh` puts a hash of it into the
   pod template, and a change rolls the pods one at a time.

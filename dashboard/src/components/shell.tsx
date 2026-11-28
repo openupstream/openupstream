@@ -13,7 +13,12 @@ function Header({ user }: { readonly user: User }) {
             </a>
             <nav>
                 <a href="/cli">CLI</a>
-                {user != null && isAdmin(user.claims) && <a href="/nodes">Sites &amp; nodes</a>}
+                {user != null && isAdmin(user.claims) && (
+                    <>
+                        <a href="/nodes">Sites &amp; nodes</a>
+                        <a href="/platform">Platform</a>
+                    </>
+                )}
                 {user != null && (
                     <>
                         <span>{user.email ?? user.name ?? user.id}</span>
