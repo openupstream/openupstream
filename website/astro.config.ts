@@ -66,6 +66,7 @@ export default defineConfig({
                         { label: 'Jobs', slug: 'docs/jobs' },
                         { label: 'Domains and Routes', slug: 'docs/domains' },
                         { label: 'Secrets', slug: 'docs/secrets' },
+                        { label: 'Keys', slug: 'docs/keys' },
                         { label: 'Logs', slug: 'docs/logs' },
                         { label: 'Usage and billing', slug: 'docs/billing' },
                     ],

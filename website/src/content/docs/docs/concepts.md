@@ -46,8 +46,8 @@ production are separate Projects.
 
 - Every **Resource** (a Database, a Bucket, a Service or a Job) belongs to
   exactly one Project.
-- Deleting a Project deletes everything in it: Resources, Secrets and
-  Domains.
+- Deleting a Project deletes everything in it: Resources, Secrets, Keys
+  and Domains.
 - Projects cannot reach each other on the network, also not two Projects
   of one Account. They talk through their public Routes.
 - A Project's Services and Jobs reach its Databases directly, and get

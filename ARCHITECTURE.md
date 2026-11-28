@@ -1052,8 +1052,8 @@ Services and Jobs (`PUT`, `DELETE …/keys/{id}/grants/{service or job id}`,
 (`control-plane/src/keys/api.ts`), the call records with `oup key log`,
 the rate limits, `@openupstream/sdk/keys` for use inside a container, and
 the dashboard's Keys section of a Project (read only: the Keys, their
-grants and their newest calls). Not built: the demo app and the docs page
-(step 4).
+grants and their newest calls), the demo app `keys` and the guide
+(`website/…/docs/keys.md`).
 
 - A Key is a symmetric key of a Project that never leaves the platform:
   its Services and Jobs call the key API to encrypt and decrypt with it,
@@ -2336,9 +2336,12 @@ Decisions table once it is settled.
     replica. The dashboard lists a Project's Keys with their grants and,
     behind "Calls", the newest 50 calls; it changes nothing, as Keys are
     managed with `oup key`.
-    Step 4: a demo app that
-    encrypts in one Service and decrypts in another, run on a dev cluster,
-    and the docs page.
+    Step 4 built (2026-11-29): the demo app `keys` (`examples/keys`,
+    image `example-keys`), a Service that stores passwords encrypted with a
+    Key, with the grant `encrypt`, and its Job `reveal` with `decrypt`,
+    both through `@openupstream/sdk/keys`; the examples' image now carries
+    the built sdk. The guide is `docs/keys` on the website. Open: the
+    demo's run on a dev cluster.
 
 ### After v1: ProjectMatch
 
