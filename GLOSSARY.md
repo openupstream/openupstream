@@ -24,7 +24,8 @@ _Avoid_: admin (madAuth's own role), member as a role name, permission set
 
 **Grant**:
 Access to one Resource at a level, such as `read` on one Database, given
-to a Member or an Account token. For using the Resource, not managing it.
+to a Member or an Account token, or `decrypt` on one Key, given to a
+Service or a Job. For using the Resource, not managing it.
 _Avoid_: permission, ACL, share
 
 **Invitation**:
@@ -59,7 +60,7 @@ _Avoid_: tenant, environment, resource group, namespace
 
 **Resource**:
 Anything billable that a Project contains: a Database, a Bucket, a
-Service or a Job.
+Service or a Job. A Key is one too, though not billed yet.
 
 ## Products
 
@@ -111,6 +112,17 @@ _Avoid_: backend, upstream
 **Secret**:
 A named value stored encrypted and handed to a Project's Services, jobs and
 Functions as an environment variable.
+
+**Key**:
+An encryption key of a Project that stays in the platform. Services and
+Jobs with a grant call the platform to encrypt or decrypt with it.
+_Avoid_: secret (a Secret is handed to the container, a Key never is),
+KMS key, access key (a Bucket's)
+
+**Context**:
+Strings given with a value when it is encrypted with a Key, such as a user
+id, that must be given again to decrypt it. Not secret.
+_Avoid_: encryption context, associated data
 
 ## Routing
 
