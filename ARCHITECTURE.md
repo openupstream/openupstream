@@ -1064,7 +1064,9 @@ Designed, not built (decisions 167 to 169,
   Account tokens cannot encrypt or decrypt.
 - Every call is recorded for 30 days (time, Key, Service or Job,
   operation, outcome, context; never plaintext or ciphertext), read with
-  `oup key log`, and limited to 20 a second per Service or Job and Key.
+  `oup key log`, and limited to 20 a second per Service or Job and Key on
+  each control plane replica. Calls above the limit are counted per
+  minute, not recorded one by one.
 
 ## Routing and domains
 
