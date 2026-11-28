@@ -27,6 +27,7 @@
  *   oup key list | create <name> | show <name> | rotate <name> | delete <name> | restore <name>
  *   oup key grant <name> (--service <name> | --job <name>) --access encrypt|decrypt|both
  *   oup key revoke <name> (--service <name> | --job <name>)
+ *   oup key log <name> [--limit <n>] [--json]   who encrypted and decrypted, kept 30 days
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | delete <address>
@@ -93,7 +94,7 @@ import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunnin
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
-import { deletionNotice, formatKey, formatKeys, grantHolder, parseKeyAccess } from './keys.js';
+import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
 import { waitUntil } from './wait.js';
 import { formatUsage } from './usage.js';
@@ -153,6 +154,7 @@ const USAGE = `usage:
   oup key restore <name>       (while it is pending deletion)
   oup key grant <name> (--service <name> | --job <name>) --access encrypt|decrypt|both
   oup key revoke <name> (--service <name> | --job <name>)
+  oup key log <name> [--limit <n>] [--json]   (its calls, newest first, kept 30 days)
   oup bucket list
   oup bucket create <name>
   oup bucket show <name>
@@ -946,7 +948,7 @@ async function key(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { project: { type: 'string' }, service: { type: 'string' }, job: { type: 'string' }, access: { type: 'string' } },
+        options: { project: { type: 'string' }, service: { type: 'string' }, job: { type: 'string' }, access: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' } },
     });
     const [name] = positionals;
     if (verb === undefined || (verb !== 'list' && name === undefined)) {
@@ -1011,6 +1013,20 @@ async function key(args: string[]): Promise<void> {
                           (values.service === undefined ? '' : ' Its first grant on any Key restarts the Service once, to give its pods their token.'),
                   )
                 : fail(granted.error.message);
+        }
+        case 'log': {
+            const limit = parseCallLimit(values.limit);
+            if (!limit.ok) {
+                return fail(limit.error);
+            }
+            const calls = await client.listKeyCalls(project.id, (await named()).id, { limit: limit.value });
+            if (!calls.ok) {
+                return fail(calls.error.message);
+            }
+            if (values.json === true) {
+                return console.log(JSON.stringify(calls.value, null, 2));
+            }
+            return console.log(calls.value.length === 0 ? `No calls of ${name} in the last 30 days.` : formatKeyCalls(calls.value).join('\n'));
         }
         case 'revoke': {
             const { id, what } = await holder();

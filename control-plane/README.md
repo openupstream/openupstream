@@ -161,6 +161,7 @@ what the control plane sees.
 | `POST /v1/projects/{id}/keys/{id}/rotate` | 200 with the Key at its new version, which encrypting uses from then on; older versions are kept. 409 while it is pending deletion, and above 1,000 versions |
 | `DELETE /v1/projects/{id}/keys/{id}` | 200 with the Key, now `pending-deletion` with `deletesAt` 7 days on: nothing is erased yet. The cleanup erases it and its versions after that; deleting it again keeps the date |
 | `POST /v1/projects/{id}/keys/{id}/restore` | 200 with the Key, `active` again; 409 for a Key that is not pending deletion, 404 once `deletesAt` has passed, also before the cleanup has erased it |
+| `GET /v1/projects/{id}/keys/{id}/calls` | the record of the Key's calls through the key API (decision 169), newest first: `{id, at, holder, holderId, holderName, operation, outcome, version, calls, context}`; `?limit=` (100 by default, 1000 at most) and `?before=<id>` for the next page. `outcome` is `ok`, `forbidden`, `pending-deletion`, `invalid`, `cannot-decrypt` or `rate-limited` (one record per minute, `calls` saying how many). Never a plaintext or ciphertext. Kept 30 days |
 | `PUT /v1/projects/{id}/keys/{id}/grants/{service or job id}` | `{access: encrypt\|decrypt\|both}` → 200 with the Key and its `grants` (`{holder, id, name, access, createdAt}`): the Service's or Job's pods may call the key API for it (decision 168); a second PUT changes the level. Its first grant on any Key gives the Service's pods their identity, which rolls it once. 404 for an id that is no Service or Job of the Project, 409 for a Key pending deletion |
 | `DELETE /v1/projects/{id}/keys/{id}/grants/{service or job id}` | 204: the next call of its pods is refused; 404 without such a grant |
 
@@ -337,12 +338,21 @@ give exactly the Services and Jobs with a grant such a ServiceAccount and
 mount the token at the path in `OUP_KEYS_TOKEN_FILE`, next to
 `OUP_KEYS_URL`. The grant is read on every call. A caller retries a
 refused connection: in a pod's first second the network policies do not
-know its address yet.
+know its address yet. `@openupstream/sdk/keys` does all of this.
+
+Every call on a Key of the caller's Project is recorded (`src/keys/calls.ts`)
+before it is answered, and fails if the record cannot be written. A
+Service or Job may make 20 calls a second per Key name, with a burst of
+40, counted in each replica's memory (`src/keys/limit.ts`), so at most
+twice that with two replicas; above it the answer is 429, and the calls
+are counted and written once a minute as one `rate-limited` record.
+Callers without a valid token get 1 call a second with a burst of 10 per
+source address, then 429.
 
 401 without a token the Kubernetes API accepts for that audience, or one of
 another ServiceAccount; 503 when the token cannot be checked now; 404 for
 no such Key; 403 without a grant for the operation; 409 for a Key pending
-deletion; 400 for a body that is no such JSON or larger than 16 KiB, and
+deletion; 429 above a rate limit; 400 for a body that is no such JSON or larger than 16 KiB, and
 one same 400 for every ciphertext that does not decrypt (another context,
 another Key, a changed or malformed ciphertext).
 

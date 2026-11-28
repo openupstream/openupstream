@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Key } from '@openupstream/sdk';
-import { deletionNotice, formatKey, formatKeys, grantHolder, parseKeyAccess } from './keys.js';
+import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 
 const key = (over: Partial<Key> = {}): Key => ({
     id: '7b0c1c0e-5d0a-4a43-9f3e-000000000001',
@@ -60,5 +60,29 @@ test('a grant names one Service or one Job and a level', () => {
     assert.deepEqual(parseKeyAccess('decrypt'), { ok: true, value: 'decrypt' });
     for (const bad of [undefined, 'read', 'Encrypt', '']) {
         assert.equal(parseKeyAccess(bad).ok, false, String(bad));
+    }
+});
+
+test('a line per call says when, who, what, how it ended, the version and the context', () => {
+    const base = { id: '1', holderId: 's1', calls: 1 };
+    assert.deepEqual(
+        formatKeyCalls([
+            { ...base, at: '2026-11-28T22:10:05.123Z', holder: 'job', holderName: 'apply', operation: 'decrypt', outcome: 'ok', version: 2, context: { user: '42' } },
+            { ...base, at: '2026-11-28T22:10:04.000Z', holder: 'service', holderName: 'api', operation: 'decrypt', outcome: 'forbidden', version: null, context: null },
+            { ...base, at: '2026-11-28T22:09:00.000Z', holder: 'service', holderName: null, operation: 'encrypt', outcome: 'rate-limited', version: null, context: null, calls: 4980 },
+        ]),
+        [
+            '2026-11-28 22:10:05  job apply                    decrypt  ok v2  {"user":"42"}',
+            '2026-11-28 22:10:04  service api                  decrypt  forbidden',
+            '2026-11-28 22:09:00  service s1                   encrypt  rate-limited ×4980',
+        ],
+    );
+});
+
+test('--limit is 100 by default and at most 1000', () => {
+    assert.deepEqual(parseCallLimit(undefined), { ok: true, value: 100 });
+    assert.deepEqual(parseCallLimit('1000'), { ok: true, value: 1000 });
+    for (const bad of ['0', '1001', '-1', 'ten', '']) {
+        assert.equal(parseCallLimit(bad).ok, false, bad);
     }
 });

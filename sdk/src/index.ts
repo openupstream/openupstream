@@ -51,6 +51,7 @@ import type {
     Route,
     RouteInput,
     Key,
+    KeyCall,
     KeyGrantInput,
     KeyInput,
     Secret,
@@ -473,6 +474,19 @@ export class OpenUpstreamClient {
     /** Takes the grant away; the Service's or Job's next call is refused. */
     deleteKeyGrant(projectId: Id, keyId: Id, holderId: Id): Promise<ApiResult<void>> {
         return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}/grants/${encodeURIComponent(holderId)}`);
+    }
+
+    /**
+     * The record of a Key's calls, newest first (kept 30 days): at most
+     * `limit` (100 by default, 1000 at most), those before the call
+     * `before` when given.
+     */
+    listKeyCalls(projectId: Id, keyId: Id, query: { limit?: number; before?: string } = {}): Promise<ApiResult<KeyCall[]>> {
+        const search = new URLSearchParams({
+            ...(query.limit === undefined ? {} : { limit: String(query.limit) }),
+            ...(query.before === undefined ? {} : { before: query.before }),
+        }).toString();
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}/calls${search === '' ? '' : `?${search}`}`);
     }
 
     /** Takes a Key out of pending deletion, before it is erased. */

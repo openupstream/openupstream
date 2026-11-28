@@ -1049,9 +1049,9 @@ so far (Build order 10, steps 1 and 2): managing Keys (`GET`, `POST
 …/keys`, `…/rotate`, `DELETE`, `…/restore`, `oup key`), grants to
 Services and Jobs (`PUT`, `DELETE …/keys/{id}/grants/{service or job id}`,
 `oup key grant`, `oup key revoke`), their pods' identity and the key API
-(`control-plane/src/keys/api.ts`). Not built: the call records and the
-rate limit, the sdk's `keys.encrypt` and `keys.decrypt`, the dashboard's
-page.
+(`control-plane/src/keys/api.ts`), the call records with `oup key log`,
+the rate limits, and `@openupstream/sdk/keys` for use inside a container.
+Not built: the dashboard's page.
 
 - A Key is a symmetric key of a Project that never leaves the platform:
   its Services and Jobs call the key API to encrypt and decrypt with it,
@@ -2303,9 +2303,21 @@ Decisions table once it is settled.
     pod's connection in its first second is refused, until the network
     policies of the control plane's node know the new pod's address, so a
     caller retries a refused connection (the sdk's client will, step 3).
-    Step 3: the
-    call records, the rate limit, `oup key log`, the dashboard's page and
-    `keys.encrypt` and `keys.decrypt` in the sdk. Step 4: a demo app that
+    Step 3 built (2026-11-28) but for the dashboard's page: every call on
+    a Key is a row in `key_calls` (`control-plane/src/keys/calls.ts`),
+    written before the call is answered, so a call whose record cannot be
+    written fails; `GET …/keys/{id}/calls` and `oup key log` read them, and
+    the cleanup deletes them after 30 days. A call on a name that is no
+    Key of the Project is not recorded. The limits are token buckets in
+    each replica's memory (`limit.ts`): 20 calls a second with a burst of
+    40 per Service or Job and Key name, and for callers without a valid
+    token 1 a second with a burst of 10 per source address; calls above
+    the first are counted and written once a minute as one `rate-limited`
+    row per caller, Key and operation. `@openupstream/sdk/keys` is the
+    client for a container (`keys().encrypt`, `decrypt`, `decryptText`),
+    an entry point of its own because it reads the token file; it tries a
+    refused connection again. Open: the dashboard's page.
+    Step 4: a demo app that
     encrypts in one Service and decrypts in another, run on a dev cluster,
     and the docs page.
 
