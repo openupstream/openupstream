@@ -1,7 +1,7 @@
 'use client';
 
 import type { Key, KeyCall } from '@openupstream/sdk';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { callNeedsLook, callerLabel, contextLabel, grantLabel, keyStateLabel, outcomeLabel } from '../lib/keys';
 
 /** How many of a Key's newest calls the page lists; `oup key log` lists more. */
@@ -11,12 +11,22 @@ export const LISTED_CALLS = 50;
 function Calls(props: { readonly load: () => Promise<readonly KeyCall[] | string> }) {
     const [calls, setCalls] = useState<readonly KeyCall[] | string | undefined>(undefined);
     const [busy, setBusy] = useState(false);
+    // The read whose result counts: closing, or reading again, makes an earlier one's result stale.
+    const current = useRef(0);
     const read = () => {
+        const mine = ++current.current;
         setBusy(true);
         void props.load().then((loaded) => {
-            setCalls(loaded);
-            setBusy(false);
+            if (current.current === mine) {
+                setCalls(loaded);
+                setBusy(false);
+            }
         });
+    };
+    const close = () => {
+        current.current += 1;
+        setBusy(false);
+        setCalls(undefined);
     };
     if (calls === undefined) {
         return (
@@ -25,8 +35,23 @@ function Calls(props: { readonly load: () => Promise<readonly KeyCall[] | string
             </button>
         );
     }
+    const buttons = (
+        <>
+            <button type="button" className="link" disabled={busy} onClick={read}>
+                {busy ? 'Reading…' : 'Refresh'}
+            </button>{' '}
+            <button type="button" className="link" onClick={close}>
+                Close
+            </button>
+        </>
+    );
     if (typeof calls === 'string') {
-        return <p role="alert">{calls}</p>;
+        return (
+            <>
+                <p role="alert">{calls}</p>
+                <p>{buttons}</p>
+            </>
+        );
     }
     return (
         <>
@@ -61,12 +86,7 @@ function Calls(props: { readonly load: () => Promise<readonly KeyCall[] | string
                 </table>
             )}
             <p>
-                <button type="button" className="link" disabled={busy} onClick={read}>
-                    {busy ? 'Reading…' : 'Refresh'}
-                </button>{' '}
-                <button type="button" className="link" onClick={() => setCalls(undefined)}>
-                    Close
-                </button>
+                {buttons}
                 {calls.length === LISTED_CALLS && (
                     <small>
                         {' '}

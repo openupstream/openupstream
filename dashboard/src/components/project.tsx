@@ -123,7 +123,8 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (!secrets.ok) {
         return secrets;
     }
-    if (!keys.ok) {
+    // A 404 is a control plane from before Keys (or its old replica during an update): the Project has none there.
+    if (!keys.ok && keys.error.status !== 404) {
         return keys;
     }
     if (!buckets.ok) {
@@ -145,7 +146,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
                   services: services.value,
                   jobs: jobs.value,
                   secrets: secrets.value,
-                  keys: keys.value,
+                  keys: keys.ok ? keys.value : [],
                   buckets: buckets.value,
                   domains: domains.value,
                   routes: Object.fromEntries(domains.value.map((domain, index) => [domain.id, routes[index]?.ok ? routes[index].value : []])),
