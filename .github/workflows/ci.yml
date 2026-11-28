@@ -37,8 +37,41 @@ jobs:
     # The Functions runner and its components are Rust (decision 159), built
     # with the toolchain rust-toolchain.toml pins, through the rustup that
     # GitHub's runner image ships.
+    #
+    # A cold build compiles wasmtime for over three minutes, so:
+    # - a pull request that touches no Rust skips the steps (the job still
+    #   reports success); pushes to main always run them, which keeps the
+    #   cache from expiring;
+    # - the three target directories are cached. Only main saves the cache,
+    #   pull requests read it: their own copies would crowd the image
+    #   builds' layers out of the repository's cache.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is checked out as its merge into the base branch:
+          # the first parent is the base, which the next step compares with.
+          fetch-depth: 2
+      - name: Does the change touch the Rust?
+        id: rust
+        env:
+          EVENT: ${{ github.event_name }}
+        # A git error counts as a change: better a build too many.
+        run: |
+          if [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- \
+            function-runner examples/functions rust-toolchain.toml .github/workflows/ci.yml
+          then
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
       - run: rustup toolchain install
+        if: steps.rust.outputs.changed
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.rust.outputs.changed
+        with:
+          workspaces: |
+            function-runner
+            function-runner/tests/guests/misbehave
+            examples/functions/site-router
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: function-runner/test.sh
+        if: steps.rust.outputs.changed
