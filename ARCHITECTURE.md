@@ -1684,7 +1684,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 166 | Customer containers run under gVisor only; there is no RuntimeClass that gives a pod a virtual machine of its own ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)) | Kata Containers with Cloud Hypervisor or QEMU as a second RuntimeClass a Service or Job may choose; runc with user namespaces | measured 2026-11-28 with ProjectMatch's 29 Playwright tests (2 CPUs, 3 GiB): without nesting runc 49–50 s, gVisor 65–67 s, Kata 86–87 s, and nested in the Incus dev cluster 52–54 s, 75–76 s and 105–110 s, QEMU like Cloud Hypervisor. Kata starts plain processes twice as fast as gVisor but a browser slower, holds a pod's whole memory limit plus several hundred MB on the node where gVisor takes 50-60 MB, and adds a guest kernel, a guest image and a hypervisor to keep patched. Costs: a browser runs about a third slower than without a sandbox, and software gVisor cannot run has no place |
 | 167 | Designed, not built ([ADR-0012](docs/adr/0012-keys.md); settles the key part of Open question 8): Keys, a ninth product. A Key is a symmetric key of a Project (AES-256-GCM, versions added by `rotate`) whose material stays in the control plane's Database under the Project's data key; Services and Jobs encrypt and decrypt at most 4096 bytes per call through the key API, a third port of the control plane, with an optional authenticated context. A deleted Key is kept 7 days and can be restored | Secrets limited to named Services with a key pair of the customer's; a Key Resource that hands the private key to granted Services; key pairs with the public key in the app; AWS KMS from the Service | with the key in a Service's environment, whoever takes over that Service keeps it and nothing records its use; the control plane already holds the envelope and runs in two Sites; symmetric calls are what the first customer's code does today |
 | 168 | Designed, not built ([ADR-0012](docs/adr/0012-keys.md)): a grant (decision 139) may name a Service or a Job as its holder and a Key as its Resource, at `encrypt`, `decrypt` or `both`. A Service or Job with a grant gets a ServiceAccount bound to no role and a projected token for the audience `openupstream-keys`, valid an hour, checked by the key API with a TokenReview (as decision 53); the egress policies allow the control plane's pods on the key API's port. An exception to decisions 93 and 104 | an Account token in the pod, as a Secret; a fixed token per Service in its environment; the caller's pod address | nothing for the customer to store or roll, a stolen token expires within the hour and ends with its pod, and no secret that every Service of the Project would receive |
-| 169 | Designed, not built ([ADR-0012](docs/adr/0012-keys.md)): every call of the key API, allowed or refused, is recorded for 30 days in the control plane's Database (time, Key and version, Service or Job, operation, outcome, context; never plaintext or ciphertext) and read with `GET …/keys/{id}/calls` and `oup key log`; a Service or Job may make 20 calls a second per Key | counts and last use only; no record | after a Service was taken over the customer must be able to see what was decrypted; the limit bounds both the damage and the writes. Contexts are stored, so they are personal data the platform processes |
+| 169 | Designed, not built ([ADR-0012](docs/adr/0012-keys.md)): every call of the key API, allowed or refused, is recorded for 30 days in the control plane's Database (time, Key and version, Service or Job, operation, outcome, context; never plaintext or ciphertext) and read with `GET …/keys/{id}/calls` and `oup key log`; a Service or Job may make 20 calls a second per Key on each control plane replica, and calls above that are counted per minute instead of recorded | counts and last use only; no record | after a Service was taken over the customer must be able to see what was decrypted; the limit bounds both the damage and the writes. Contexts are stored, so they are personal data the platform processes |
 
 ## Open questions
 
@@ -2272,6 +2272,16 @@ Decisions table once it is settled.
    rebalancing restarts, not reproduced; a Service's `stopFirst` rollout (decision 161);
    Postgres major versions in the API and dashboard, the upgrade, and the
    end-of-life notice (decision 162).
+10. Keys (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)).
+    Designed, nothing built. Step 1: Keys in the control plane (rows,
+    versions under the Project's data key, create, rotate, delete with the
+    7 days, restore) and `oup key`. Step 2: grants to Services and Jobs,
+    their ServiceAccounts and projected tokens from the operators, the
+    egress exception, and the key API with its TokenReview. Step 3: the
+    call records, the rate limit, `oup key log`, the dashboard's page and
+    `keys.encrypt` and `keys.decrypt` in the sdk. Step 4: a demo app that
+    encrypts in one Service and decrypts in another, run on a dev cluster,
+    and the docs page.
 
 ### After v1: ProjectMatch
 
