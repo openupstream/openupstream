@@ -49,12 +49,29 @@ within 2 s whenever its text or one of the components it names changes;
   configuration. Functions running the same
   component share one compilation.
 
-Answers of its own: 404 for an unknown Function, 502 when the function
+Answers of its own: `GET /healthz` without `x-oup-function` is 200 (the
+kubelet's probe), 404 for an unknown Function, 502 when the function
 fails (a trap, its CPU budget or memory used up) before answering, 504 when
 it passes its deadline before answering. A request's stdout and stderr go
 to the log after it, one JSON line each with the Function's id; past 64 KiB
 each the rest is dropped and counted (`droppedBytes`), never an error for
 the function.
+
+On SIGTERM it stops accepting connections and gives running requests up to
+25 s before it exits.
+
+## Image and deployment
+
+`Dockerfile` (build from the repository root: `docker build -f
+function-runner/Dockerfile .`) builds a distroless image that runs as uid
+65532; the Images workflow publishes it as `ghcr.io/openupstream/function-runner`.
+[`infra/function-runner/function-runner.yaml`](../infra/function-runner/function-runner.yaml)
+runs it in the namespace `function-runner`, two replicas in two compute
+Sites under gVisor, with NetworkPolicies that admit only Traefik and let
+it reach DNS, Garage's website endpoint, Traefik's pods and the internet
+without the private ranges. `infra/dev-cluster/platform.sh` applies it and
+creates its ConfigMap `function-runner-config` empty, once; the Functions
+operator will own it.
 
 ## Building and testing
 

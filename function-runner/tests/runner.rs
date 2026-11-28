@@ -319,3 +319,42 @@ fn loads_a_component_replaced_at_the_same_path() {
     assert_eq!(runner.get("swap", "/env").status, 500, "site-router without SITE_RULES");
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn answers_the_health_probe_without_a_function() {
+    let runner = Runner::start(&config(origin()));
+    let mut stream = TcpStream::connect(runner.address).unwrap();
+    write!(stream, "GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    assert!(raw.starts_with("HTTP/1.1 200") && raw.ends_with("ok\n"), "{raw}");
+}
+
+#[test]
+fn lets_running_requests_finish_on_sigterm() {
+    let mut runner = Runner::start(&config(origin()));
+    let address = runner.address;
+    let slow = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(stream, "GET /sleep HTTP/1.1\r\nHost: x\r\nx-oup-function: misbehave\r\nConnection: close\r\n\r\n").unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        raw
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let pid = runner.child.id().to_string();
+    assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+
+    let answer = slow.join().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 504"), "the running request ran to its deadline: {answer}");
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = runner.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "the runner did not exit");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status:?}");
+    assert!(runner.log().contains(r#""msg":"stopping","requests":1"#), "{}", runner.log());
+}

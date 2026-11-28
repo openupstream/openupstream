@@ -960,9 +960,11 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
   Measured (2026-11-28, prototype): 39 MiB with one Function, 40 MiB with
   50 sharing a component, about 1.5 MiB more per distinct component, a
   request through the example to its Bucket in 0.4 ms.
-- Built: the runner and `examples/functions/site-router` (ProjectMatch's
-  CloudFront Function, ported), tested by `function-runner/test.sh`. Not
-  built: the rest of Build order 8.
+- Built: the runner, its image and manifests (`infra/function-runner`,
+  installed by `platform.sh` in the namespace `function-runner`), and
+  `examples/functions/site-router` (ProjectMatch's CloudFront Function,
+  ported), tested by `function-runner/test.sh`. Not built: the rest of
+  Build order 8.
 
 ## Routing and domains
 
@@ -2103,13 +2105,29 @@ Decisions table once it is settled.
 8. Functions (decision 159, [ADR-0010](docs/adr/0010-functions.md)). Step 1
    done locally (2026-11-28): the runner, with its limits, egress check,
    reload and log capture, and `examples/functions/site-router`; its tests
-   run in CI (`function-runner/test.sh`). Next: the runner's image and
-   manifests (Deployment, NetworkPolicy, gVisor); the Function in the
+   run in CI (`function-runner/test.sh`). Step 2 done locally
+   (2026-11-28): the image (`function-runner/Dockerfile`, distroless,
+   uid 65532) and `infra/function-runner/function-runner.yaml`, which
+   `platform.sh` applies: a Deployment of two replicas in two compute Sites
+   under gVisor with a read-only root filesystem, a `/healthz` probe and a
+   SIGTERM that lets running requests finish; its configuration created
+   empty once and left to the operator; NetworkPolicies admitting only
+   Traefik and letting it reach DNS, Garage's website endpoint, Traefik's
+   pods and the internet without the private ranges. Tested on k3s 1.36 in
+   Docker with runc in place of gVisor and stand-ins for Traefik, Garage
+   and a Project's Service: a Function served through its Garage origin,
+   the Service and other namespaces refused by the policies, a changed
+   ConfigMap picked up after 47 s (the kubelet's sync), a deleted pod gone
+   in 6 s. Not yet run under gVisor or on a dev cluster. Next: the
+   Function in the
    control plane (`POST …/functions` with its component, limits and
    origins, the component kept in a platform Bucket by digest, a Route
    targeting a Function); the Functions operator writing the runner's
-   ConfigMap with each Function's Secrets, an IngressRoute and Middleware
-   per Route and website access for origin Buckets; metering (Open
+   ConfigMap with each Function's Secrets and the nodes' addresses, the
+   components, an IngressRoute and Middleware per Route, website access
+   for origin Buckets, and the runner's NetworkPolicy additions (the
+   nodes' addresses on 80 and 443 only, a Project's Services it names as
+   origins, admitted by a policy in that Project's namespace); metering (Open
    question 29); the log stream; `oup function deploy`, the SDK and the
    dashboard; then ProjectMatch's site on the Incus dev cluster behind
    `site-router`.

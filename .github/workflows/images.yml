@@ -1,10 +1,11 @@
 name: Images
 
-# Builds the control plane, operators and demo app images and pushes them to
-# GHCR, tagged with the commit SHA (and `main` on main). Clusters pull them
-# pinned by digest (ARCHITECTURE.md, decision 55). Pull requests from forks
-# build without pushing. A new package is private on GHCR until it is made
-# public once in its settings (docs/self-hosting.md).
+# Builds the control plane, operators, dashboard, function runner and demo
+# app images and pushes them to GHCR, tagged with the commit SHA (and `main`
+# on main). Clusters pull them pinned by digest (ARCHITECTURE.md, decision
+# 55). Pull requests from forks build without pushing. A new package is
+# private on GHCR until it is made public once in its settings
+# (docs/self-hosting.md).
 
 on:
   push:
@@ -25,6 +26,7 @@ jobs:
           - { image: control-plane, file: control-plane/Dockerfile, app: '' }
           - { image: operators, file: operators/Dockerfile, app: '' }
           - { image: dashboard, file: dashboard/Dockerfile, app: '' }
+          - { image: function-runner, file: function-runner/Dockerfile, app: '' }
           - { image: example-notes, file: examples/Dockerfile, app: notes }
           - { image: example-spa-api, file: examples/Dockerfile, app: spa-api }
           - { image: example-worker, file: examples/Dockerfile, app: worker }

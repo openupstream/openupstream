@@ -42,7 +42,8 @@ npm ci && npm run build
 
 ## 2. Container images
 
-GitHub Actions builds the control plane, operators and dashboard images, and the demo
+GitHub Actions builds the control plane, operators, dashboard and function
+runner images, and the demo
 apps' (`example-notes` …, decision 99), on every push and publishes them to the GitHub Container Registry of the repository's
 owner (`.github/workflows/images.yml`, #55). The cluster pulls them without
 credentials, so the packages must be public:
@@ -56,7 +57,7 @@ credentials, so the packages must be public:
 
    ```bash
    owner=openupstream
-   for package in control-plane operators dashboard example-notes example-spa-api example-worker; do
+   for package in control-plane operators dashboard function-runner example-notes example-spa-api example-worker; do
      token=$(curl -s "https://ghcr.io/token?scope=repository:$owner/$package:pull" | jq -r .token)
      curl -s -o /dev/null -w "$package %{http_code}\n" -H "Authorization: Bearer $token" \
        -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \

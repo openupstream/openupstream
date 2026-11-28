@@ -31,11 +31,14 @@
 #    pods from filling the node's uplink (decision 122). UPLINK_MBIT is the
 #    nodes' uplink speed in Mbit/s, for nodes whose interface reports none
 #    (VMs) or more than the line carries; unset, the interface's own.
+# 10. the Functions runner (decision 159) in its namespace, with an empty
+#    configuration created once; until the Functions operator exists it
+#    serves no Function.
 #
 # Images come from GHCR, pinned by digest: by default the ones built for the
 # current commit (.github/workflows/images.yml). Override with IMAGE_TAG, a
-# commit that has all three images: none from before the dashboard's image
-# (decision 123) can be installed with this script.
+# commit that has all four images: none from before the function runner's
+# image (decision 159) can be installed with this script.
 #
 # Needs: KUBECONFIG, kubectl, curl, jq, node, aws (for MAIL=ses), and with
 # SIGNUP=closed the bunny.net API key (dns.sh).
@@ -113,9 +116,11 @@ digest() { # image name → image@sha256:…
 CONTROL_PLANE_IMAGE=$(digest control-plane)
 OPERATORS_IMAGE=$(digest operators)
 DASHBOARD_IMAGE=$(digest dashboard)
-echo "control plane: $CONTROL_PLANE_IMAGE"
-echo "operators:     $OPERATORS_IMAGE"
-echo "dashboard:     $DASHBOARD_IMAGE"
+FUNCTION_RUNNER_IMAGE=$(digest function-runner)
+echo "control plane:   $CONTROL_PLANE_IMAGE"
+echo "operators:       $OPERATORS_IMAGE"
+echo "dashboard:       $DASHBOARD_IMAGE"
+echo "function runner: $FUNCTION_RUNNER_IMAGE"
 
 (cd "$ROOT/operators" && npx tsx scripts/reconcile-databases.ts --platform "$CONFIG" >/dev/null)
 kubectl -n "$PLATFORM_NS" wait "cluster/$PLATFORM_DB" "cluster/$AUTH_DB" --for=condition=Ready --timeout=10m
@@ -292,3 +297,15 @@ sed -e "s#ghcr.io/openupstream/operators:main#$OPERATORS_IMAGE#" \
   "$ROOT/operators/deploy/bandwidth-agent.yaml" |
   kubectl apply -f - >/dev/null
 kubectl -n openupstream-system rollout status daemonset/bandwidth-agent --timeout=5m
+
+# The Functions runner (decision 159). Its configuration is created empty
+# once and then belongs to the Functions operator, so a run of this script
+# never takes a Function away; the manifest does not carry it.
+kubectl create namespace function-runner --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+if ! kubectl -n function-runner get configmap function-runner-config >/dev/null 2>&1; then
+  kubectl -n function-runner create configmap function-runner-config \
+    --from-literal=functions.json='{"functions": {}}' >/dev/null
+fi
+sed "s#ghcr.io/openupstream/function-runner:main#$FUNCTION_RUNNER_IMAGE#" "$ROOT/infra/function-runner/function-runner.yaml" | replicas |
+  kubectl apply -f - >/dev/null
+kubectl -n function-runner rollout status deployment/function-runner --timeout=5m

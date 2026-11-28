@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::net::TcpListener;
@@ -39,6 +39,9 @@ const TICK: Duration = Duration::from_millis(1);
 /// How much of a request's stdout and stderr is kept for the log.
 const OUTPUT_CAPACITY: usize = 64 * 1024;
 const RELOAD_INTERVAL: Duration = Duration::from_secs(2);
+/// How long a SIGTERM waits for running requests before the runner exits;
+/// below the pod's termination grace period.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(25);
 
 struct Instance {
     wasi: WasiCtx,
@@ -75,6 +78,24 @@ struct Runner {
     linker: Linker<Instance>,
     functions: RwLock<Arc<Functions>>,
     node_addresses: RwLock<Arc<Vec<std::net::IpAddr>>>,
+    /// Requests still running, which a SIGTERM waits for.
+    in_flight: AtomicUsize,
+}
+
+/// Counts a request as running until dropped.
+struct InFlight(Arc<Runner>);
+
+impl InFlight {
+    fn new(runner: &Arc<Runner>) -> InFlight {
+        runner.in_flight.fetch_add(1, Ordering::SeqCst);
+        InFlight(runner.clone())
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// What the configuration was last loaded from: the file's text and the
@@ -109,6 +130,7 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
         linker,
         functions: RwLock::new(Arc::new(BTreeMap::new())),
         node_addresses: RwLock::new(Arc::new(Vec::new())),
+        in_flight: AtomicUsize::new(0),
     });
 
     let ticker = runner.engine.clone();
@@ -128,8 +150,14 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
 
     let listener = TcpListener::bind(&listen).await.map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     log(serde_json::json!({ "msg": "listening", "address": listen }));
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|e| format!("cannot handle SIGTERM: {e}"))?;
     loop {
-        let (client, _) = match listener.accept().await {
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            _ = terminate.recv() => break,
+        };
+        let (client, _) = match accepted {
             Ok(accepted) => accepted,
             Err(e) => {
                 log(serde_json::json!({ "msg": "cannot accept a connection", "error": e.to_string() }));
@@ -146,6 +174,16 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
             let _ = http1::Builder::new().keep_alive(true).serve_connection(TokioIo::new(client), service).await;
         });
     }
+    // SIGTERM: no new connections; the running requests get SHUTDOWN_GRACE.
+    drop(listener);
+    let running = runner.in_flight.load(Ordering::SeqCst);
+    log(serde_json::json!({ "msg": "stopping", "requests": running }));
+    let deadline = Instant::now() + SHUTDOWN_GRACE;
+    while runner.in_flight.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    log(serde_json::json!({ "msg": "stopped", "requests": runner.in_flight.load(Ordering::SeqCst) }));
+    Ok(())
 }
 
 /// Reads the configuration again when its text or one of its components
@@ -228,13 +266,18 @@ fn loaded(function: &config::FunctionConfig, pre: ProxyPre<Instance>, digest: [u
     Loaded { config: function.clone(), digest, pre, origins: Arc::new(function.origins.clone()) }
 }
 
-async fn handle(runner: &Runner, mut req: Request<Incoming>) -> Response<HyperOutgoingBody> {
+async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<HyperOutgoingBody> {
     let id = req.headers().get(FUNCTION_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    if id.is_none() && req.uri().path() == "/healthz" {
+        // The kubelet's probe; Traefik always names a Function.
+        return plain(StatusCode::OK, "ok\n");
+    }
     let function = id.as_ref().and_then(|id| runner.functions.read().expect("lock").get(id).cloned());
     let (Some(id), Some(function)) = (id, function) else {
         return plain(StatusCode::NOT_FOUND, "No such function.\n");
     };
     req.headers_mut().remove(FUNCTION_HEADER);
+    let in_flight = InFlight::new(runner);
     let scheme = match req.headers().get("x-forwarded-proto").map(|v| v.as_bytes()) {
         Some(b"https") => Scheme::Https,
         _ => Scheme::Http,
@@ -304,6 +347,7 @@ async fn handle(runner: &Runner, mut req: Request<Incoming>) -> Response<HyperOu
         }));
         log_output(&id, "stdout", stdout.contents());
         log_output(&id, "stderr", stderr.contents());
+        drop(in_flight);
         outcome
     });
 
