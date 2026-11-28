@@ -1935,6 +1935,11 @@ describe('Keys', () => {
         assert.equal(restored.status, 200);
         assert.deepEqual({ state: (await key(restored)).state, version: 2 }, { state: 'active', version: 2 });
         assert.equal((await call('POST', path(`/${made.id}/restore`), 'alice')).status, 409);
+
+        // Past its 7 days a Key is gone for the API, also before the cleanup has erased it.
+        assert.equal((await call('DELETE', path(`/${made.id}`), 'alice')).status, 200);
+        await db.pool.query(`update keys set deleted_at = now() - interval '8 days' where id = $1`, [made.id]);
+        assert.equal((await call('POST', path(`/${made.id}/restore`), 'alice')).status, 404);
     });
 
     test("another Account's Member, an unknown id and an id that is none: 404", async () => {

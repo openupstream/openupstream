@@ -15,6 +15,10 @@ create table keys (
     foreign key (project_id) references project_data_keys (project_id) deferrable initially deferred
 );
 
+-- As for every Resource, none for an Account with a Hold (account-holds).
+create trigger keys_account_not_held before insert on keys
+    for each row execute function resource_account_not_held();
+
 -- A Key's versions: `rotate` adds one. Encrypting uses the newest, and a
 -- ciphertext names the version that decrypts it, so none is ever removed
 -- while its Key lives. `material` is 32 random bytes sealed with the
@@ -31,4 +35,5 @@ create table key_versions (
 -- Down Migration
 
 drop table key_versions;
+drop trigger keys_account_not_held on keys;
 drop table keys;

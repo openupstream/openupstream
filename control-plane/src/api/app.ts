@@ -1653,10 +1653,6 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }
-        const holds = await holdsOf(pool, project.accountId);
-        if (holds.length > 0) {
-            return held(c, holds);
-        }
         const created = await createKey(pool, deps.kek, project.id, input.data.name);
         if (!created.ok) {
             switch (created.error.kind) {
@@ -1664,10 +1660,13 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                     return c.json({ error: `the Project has a Key ${created.error.name} already; one pending deletion keeps its name until it is erased or restored` }, 409);
                 case 'too-many':
                     return c.json({ error: `a Project has at most ${created.error.limit} Keys, those pending deletion included` }, 409);
+                case 'held':
+                    return held(c, await holdsOf(pool, project.accountId));
                 case 'not-found':
                     return c.json(notFound, 404);
                 case 'pending-deletion':
                 case 'not-pending-deletion':
+                case 'too-many-versions':
                 case 'sealing':
                     throw new Error(`cannot create the Key: ${created.error.kind}`);
             }
@@ -1701,8 +1700,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                     return c.json(notFound, 404);
                 case 'pending-deletion':
                     return c.json({ error: 'the Key is pending deletion; restore it first' }, 409);
+                case 'too-many-versions':
+                    return c.json({ error: `a Key has at most ${rotated.error.limit} versions` }, 409);
                 case 'name-taken':
                 case 'too-many':
+                case 'held':
                 case 'not-pending-deletion':
                 case 'sealing':
                     throw new Error(`cannot rotate the Key: ${rotated.error.kind}`);
@@ -1732,6 +1734,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                     return c.json({ error: 'the Key is not pending deletion' }, 409);
                 case 'name-taken':
                 case 'too-many':
+                case 'too-many-versions':
+                case 'held':
                 case 'pending-deletion':
                 case 'sealing':
                     throw new Error(`cannot restore the Key: ${restored.error.kind}`);

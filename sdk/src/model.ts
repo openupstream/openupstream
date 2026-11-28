@@ -808,6 +808,8 @@ export const KEY_LIMITS = {
     maxPerProject: 20,
     /** How long a deleted Key refuses every call and can still be restored, before it is erased. */
     deletionDays: 7,
+    /** Versions of one Key: every one is kept for the Key's life, so `rotate` is refused above this. */
+    maxVersions: 1000,
 } as const;
 
 /** `active`, or `pending-deletion` from its delete until it is erased or restored. */

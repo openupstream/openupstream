@@ -9,6 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { KEY_LIMITS, type Key } from '@openupstream/sdk';
+import { ACCOUNT_HELD, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
 import { type Result, err, ok } from '../result.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
@@ -22,6 +23,8 @@ export type KeyStoreError =
     | { readonly kind: 'not-found' }
     | { readonly kind: 'name-taken'; readonly name: string }
     | { readonly kind: 'too-many'; readonly limit: number }
+    | { readonly kind: 'too-many-versions'; readonly limit: number }
+    | { readonly kind: 'held' }
     | { readonly kind: 'pending-deletion' }
     | { readonly kind: 'not-pending-deletion' }
     | { readonly kind: 'sealing'; readonly error: SecretStoreError };
@@ -86,15 +89,17 @@ export async function getKey(db: Db, projectId: string, id: string): Promise<Key
 }
 
 /**
- * Creates a Key with its first version. The Project's row is locked first,
- * so two creates count each other against the limit; a Key pending deletion
- * still counts and still holds its name, since it can be restored.
+ * Creates a Key with its first version. The Project's row is locked first
+ * (not against inserts of its other Resources, which only need its key to
+ * stay), so two creates count each other against the limit; a Key pending
+ * deletion still counts and still holds its name, since it can be
+ * restored. An Account with a Hold gets none (the schema's trigger).
  */
 export async function createKey(pool: pg.Pool, kek: KeyEncryptionKey, projectId: string, name: string): Promise<Result<Key, KeyStoreError>> {
     return inTransaction(
         pool,
         async (client): Promise<Result<Key, KeyStoreError>> => {
-            const project = await client.query('select 1 from projects where id = $1 and deleted_at is null for update', [projectId]);
+            const project = await client.query('select 1 from projects where id = $1 and deleted_at is null for no key update', [projectId]);
             if (project.rowCount !== 1) {
                 return err({ kind: 'not-found' });
             }
@@ -102,11 +107,17 @@ export async function createKey(pool: pg.Pool, kek: KeyEncryptionKey, projectId:
             if (Number(count.rows[0]?.count) >= KEY_LIMITS.maxPerProject) {
                 return err({ kind: 'too-many', limit: KEY_LIMITS.maxPerProject });
             }
-            const inserted = await client.query<{ id: string }>(
-                'insert into keys (project_id, name) values ($1, $2) on conflict (project_id, name) do nothing returning id',
-                [projectId, name],
+            const inserted = await unlessCodes<pg.QueryResult<{ id: string }>, KeyStoreError>(
+                client.query<{ id: string }>('insert into keys (project_id, name) values ($1, $2) on conflict (project_id, name) do nothing returning id', [
+                    projectId,
+                    name,
+                ]),
+                { [ACCOUNT_HELD]: { kind: 'held' } },
             );
-            const id = inserted.rows[0]?.id;
+            if (!inserted.ok) {
+                return inserted;
+            }
+            const id = inserted.value.rows[0]?.id;
             if (id === undefined) {
                 return err({ kind: 'name-taken', name });
             }
@@ -138,7 +149,11 @@ export async function rotateKey(pool: pg.Pool, kek: KeyEncryptionKey, projectId:
                 return err({ kind: 'pending-deletion' });
             }
             const newest = await client.query<{ version: number }>('select max(version) as version from key_versions where key_id = $1', [id]);
-            const added = await addVersion(client, kek, projectId, id, (newest.rows[0]?.version ?? 0) + 1);
+            const next = (newest.rows[0]?.version ?? 0) + 1;
+            if (next > KEY_LIMITS.maxVersions) {
+                return err({ kind: 'too-many-versions', limit: KEY_LIMITS.maxVersions });
+            }
+            const added = await addVersion(client, kek, projectId, id, next);
             if (!added.ok) {
                 return added;
             }
@@ -155,11 +170,18 @@ export async function scheduleKeyDeletion(db: Db, projectId: string, id: string)
     return getKey(db, projectId, id);
 }
 
-/** Takes a Key out of pending deletion, while the cleanup has not erased it. */
+/**
+ * Takes a Key out of pending deletion, while its wait lasts. Once the wait
+ * is over the Key counts as erased, also before the cleanup has got to it:
+ * `deletesAt` is a promise to whoever deleted it.
+ */
 export async function restoreKey(db: Db, projectId: string, id: string): Promise<Result<Key, KeyStoreError>> {
-    const restored = await db.query('update keys set deleted_at = null where id = $1 and project_id = $2 and deleted_at is not null', [id, projectId]);
+    const restored = await db.query(
+        `update keys set deleted_at = null where id = $1 and project_id = $2 and deleted_at >= now() - interval '${DELETION_WAIT}'`,
+        [id, projectId],
+    );
     const key = await getKey(db, projectId, id);
-    if (key === undefined) {
+    if (key === undefined || (restored.rowCount !== 1 && key.state === 'pending-deletion')) {
         return err({ kind: 'not-found' });
     }
     return restored.rowCount === 1 ? ok(key) : err({ kind: 'not-pending-deletion' });

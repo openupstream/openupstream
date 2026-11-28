@@ -96,6 +96,21 @@ test('rotate adds a version with other material; the older version still opens',
     assert.deepEqual(both.map((result) => (result.ok ? result.value.version : result.error.kind)).sort(), [3, 4]);
 });
 
+test('a Key has a limited number of versions', async () => {
+    const projectId = await createProject();
+    const key = await created(projectId, 'main');
+    await db.pool.query(`insert into key_versions (key_id, version, material) values ($1, $2, '\\x00')`, [key.id, KEY_LIMITS.maxVersions]);
+    assert.deepEqual(await rotateKey(db.pool, kek, projectId, key.id), { ok: false, error: { kind: 'too-many-versions', limit: KEY_LIMITS.maxVersions } });
+    assert.equal((await getKey(db.pool, projectId, key.id))?.version, KEY_LIMITS.maxVersions);
+});
+
+test('an Account with a Hold gets no Key, whoever inserts it', async () => {
+    const projectId = await createProject();
+    await db.pool.query(`insert into account_holds (account_id, reason) select account_id, 'unpaid' from projects where id = $1`, [projectId]);
+    assert.deepEqual(await createKey(db.pool, kek, projectId, 'main'), { ok: false, error: { kind: 'held' } });
+    assert.deepEqual(await listKeys(db.pool, projectId), []);
+});
+
 test("a version's material opens only for its own Key, version and Project", async () => {
     const projectId = await createProject();
     const key = await created(projectId, 'main');
@@ -114,13 +129,19 @@ test('a deleted Key is pending deletion for 7 days: no rotation, no material, an
     assert.equal(deleted?.state, 'pending-deletion');
     assert.ok(deleted?.deletesAt);
     const days = (Date.parse(deleted.deletesAt) - Date.now()) / 86_400_000;
-    assert.ok(days > KEY_LIMITS.deletionDays - 0.01 && days <= KEY_LIMITS.deletionDays);
+    // The Database's clock, not this machine's, so not to the second.
+    assert.ok(Math.abs(days - KEY_LIMITS.deletionDays) < 0.01, `${days} days`);
     // Deleting again keeps the date.
     assert.equal((await scheduleKeyDeletion(db.pool, projectId, key.id))?.deletesAt, deleted.deletesAt);
 
     assert.deepEqual(await rotateKey(db.pool, kek, projectId, key.id), { ok: false, error: { kind: 'pending-deletion' } });
     assert.deepEqual(await openKeyMaterial(db.pool, kek, projectId, key.id, 1), { ok: false, error: { kind: 'pending-deletion' } });
     assert.deepEqual(await createKey(db.pool, kek, projectId, 'main'), { ok: false, error: { kind: 'name-taken', name: 'main' } });
+
+    // Once the wait is over the Key counts as erased, also before the cleanup has run.
+    await ageDeletion(key.id, '7 days 1 minute');
+    assert.deepEqual(await restoreKey(db.pool, projectId, key.id), { ok: false, error: { kind: 'not-found' } });
+    assert.equal((await getKey(db.pool, projectId, key.id))?.state, 'pending-deletion');
 
     await ageDeletion(key.id, '6 days 23 hours');
     assert.equal(await purgeDeletedKeys(db.pool), 0);
