@@ -881,7 +881,9 @@ digest (#55).
 - Three modes: Service (HTTP, 1..N replicas, no scale-to-zero), Cron job,
   One-off job (started through the API only).
 - Under the `gvisor` RuntimeClass. Plain runc with untrusted images is not
-  acceptable on shared nodes.
+  acceptable on shared nodes, and a virtual machine per pod (Kata
+  Containers) was measured and not taken: slower for a browser and more
+  memory per pod (decision 166).
 - Services with two or more replicas are spread across the compute Sites;
   single-replica Services run in the Home site of the Project's Databases.
 - A Service is a row in the control plane (#92): `POST …/services` with its
@@ -1650,6 +1652,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 163 | Platform updates reach a running installation without downtime: our own components roll one pod at a time, a release's migrations work with the release before it (expand, then contract in a later release), and nodes are updated in place, one at a time, by `docs/runbooks/node-maintenance.md` (first run 2026-11-28, without the update itself), never reinstalled | maintenance windows with downtime; migrations as a separate step before the rollout; replacing nodes with new ones (immutable images) | old and new replicas share one Database during a rollout; replacing a node needs a spare server per Site and a new copy of every Database volume on it, while an in-place update keeps the volumes and needs only the moves the failover test already proves |
 | 164 | The installation's admins see the platform Account's Project read-only: `GET /v1/admin/platform` (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes) returns its Database rows, each with its state as a customer's, `failedOver` (CloudNativePG's current primary outside the Home site) and its instance pods with their Site, and the Deployments `control-plane`, `madauth` and `dashboard` with their state (`running`, `deploying`, `degraded`, `down`, `absent`, `unknown`), replicas and pods with their Site, all read live from Kubernetes with the reads the control plane's ClusterRole already has; the dashboard's "Platform" page (`/platform`) shows it next to "Sites & nodes" with no buttons. SDK 0.10.0 adds `getPlatform` | admins as Members of the platform Account (the Project's ordinary pages); keeping the platform Project hidden | as Members, one wrong click on the ordinary pages could delete the control plane's or madAuth's Database, and every write route would have to guard the platform Project; hidden, a self-hoster has to leave the dashboard for `kubectl` to see whether the platform's own Databases are healthy. Costs: one more admin endpoint and page, and changes to the platform go through the install and the runbooks as before |
 | 165 | CORS rules of a Bucket are set through the S3 API (`PutBucketCors`, `GetBucketCors`, `DeleteBucketCors`) with the Bucket's own key, in S3's syntax, and kept by Garage alone. For that the key is an owner of its bucket in Garage, which changes decision 81's read and write only. An owner may do two more things there, delete the bucket and change its website settings: nginx in front of Garage (decision 134) refuses both, as they stay the control plane's (decisions 82 and 84). Buckets from before get owner from the cleanup, marked in `buckets.key_is_owner` | a CORS setting of the Bucket in our API, written through Garage's admin API (`UpdateBucket`, `corsRules`), with the key left as it was; both; owner keys without the guard | browsers upload straight to a Bucket with presigned URLs only if its CORS rules allow their origin, which nothing could set (found porting ProjectMatch, 2026-11-28). Customers get what every S3 tool, SDK and Terraform provider already speaks, as on Hetzner, R2, B2 and Spaces; one store, so nothing drifts, and `oup` or the dashboard can show and set the same rules later through the admin API. Costs: the guard is part of what keeps a Bucket's row and its bucket together, so its rules are tested (`infra/dev-cluster/scripts.test.mjs`) and match the request as sent, refusing bucket-level requests with a percent-encoded query key, and an update must restart nginx with them before the control plane makes keys owners: `garage.sh` rolls Garage's pods when nginx's configuration changes and runs before `platform.sh`; Garage's own behavior reaches the customer (origins match exactly or as `*`; documented in the Buckets guide) |
+| 166 | Customer containers run under gVisor only; there is no RuntimeClass that gives a pod a virtual machine of its own ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)) | Kata Containers with Cloud Hypervisor or QEMU as a second RuntimeClass a Service or Job may choose; runc with user namespaces | measured 2026-11-28 with ProjectMatch's 29 Playwright tests (2 CPUs, 3 GiB): without nesting runc 49–50 s, gVisor 65–67 s, Kata 86–87 s, and nested in the Incus dev cluster 52–54 s, 75–76 s and 105–110 s, QEMU like Cloud Hypervisor. Kata starts plain processes twice as fast as gVisor but a browser slower, holds a pod's whole memory limit plus several hundred MB on the node where gVisor takes 50-60 MB, and adds a guest kernel, a guest image and a hypervisor to keep patched. Costs: a browser runs about a third slower than without a sandbox, and software gVisor cannot run has no place |
 
 ## Open questions
 
@@ -1946,6 +1949,11 @@ Decisions table once it is settled.
     single-replica Services first or switches primaries back. Open: whether
     to adopt them once the runbook has run a few times, and `dns.sh`
     leaving out cordoned nodes, so step 2 becomes a script.
+
+32. ~~**A virtual machine per pod for browser and other syscall-heavy
+    workloads.**~~ Settled by decision 166
+    ([ADR-0011](docs/adr/0011-gvisor-stays-no-vm-per-pod.md)): customer
+    containers stay under gVisor alone.
 
 ## Build order
 
