@@ -136,7 +136,7 @@ DATABASE_URL=postgres://… npx tsx examples/worker/enqueue.ts 20
 
 ## functions/site-router
 
-A Function (decision 157, [ADR-0010](../docs/adr/0010-functions.md)) in
+A Function (decision 158, [ADR-0010](../docs/adr/0010-functions.md)) in
 Rust: ProjectMatch's CloudFront Function, which routes a prerendered site's
 paths to its files, ported. The logic is `src/lib.rs`, a pure function with
 its tests; the site's data comes from the environment variable `SITE_RULES`:
@@ -162,4 +162,4 @@ cargo build --release --target wasm32-wasip2
 ```
 
 `function-runner/test.sh` builds it and runs it in the runner against a
-stand-in Bucket. Not deployable with `oup` yet (Build order 7).
+stand-in Bucket. Not deployable with `oup` yet (Build order 8).

@@ -129,4 +129,4 @@ removes the header before the function sees it.
   operator (ConfigMap, IngressRoute and Middleware per Route, website
   access for origin Buckets, NetworkPolicy), the runner's image and
   manifests, metering, the log stream, `oup function`, the SDK and the
-  dashboard (Build order 7).
+  dashboard (Build order 8).

@@ -34,7 +34,7 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
   function-runner:
-    # The Functions runner and its components are Rust (decision 157), built
+    # The Functions runner and its components are Rust (decision 158), built
     # with the rustup that GitHub's runner image ships, plus the
     # wasm32-wasip2 target for the components.
     runs-on: ubuntu-latest

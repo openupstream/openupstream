@@ -18,7 +18,8 @@ deletes it all.
 
 1. **Postgres**: one Postgres instance per Database via CloudNativePG, the
    primary in its Home site (Falkenstein by default) and a streaming standby
-   in the Frankfurt region (async), automatic failover, PgBouncer
+   in the Frankfurt region (async), automatic failover, a read URL on the
+   standby for queries that must not load the primary, PgBouncer
    (transaction pooling; session features such as `LISTEN` need a direct
    connection), always on with a 256 MB floor, memory and storage
    resizable (more memory without a restart), a guaranteed CPU share
@@ -51,7 +52,7 @@ deletes it all.
    more) that may rewrite, redirect, answer, call the Project's Buckets
    and Services by name and the internet, and read or write bodies. Each
    request runs in a fresh instance with its own memory limit, CPU budget
-   and deadline, in one shared runner (decision 157). Designed, the runner
+   and deadline, in one shared runner (decision 158). Designed, the runner
    built; the API, `oup function` and billing are not built yet.
 
 Billed by memory GB-h (configured limit), CPU-seconds, storage GB-h and
