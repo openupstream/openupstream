@@ -129,10 +129,11 @@ removes the header before the function sees it.
   1.5 MiB. A request through `site-router` to its Bucket took 0.4 ms
   (`function-runner/README.md`). Two replicas under gVisor add 2 × 64 MiB
   once for all Projects.
-- Built so far: the runner with its limits, egress check, reload and log
-  capture, the example and its tests. Not built: the Function in the
-  control plane (API, component upload and storage), the Functions
-  operator (ConfigMap, IngressRoute and Middleware per Route, website
-  access for origin Buckets, NetworkPolicy), the runner's image and
-  manifests, metering, the log stream, `oup function`, the SDK and the
-  dashboard (Build order 8).
+- Built so far: the runner with its limits, egress check, reload, log
+  capture, health probe and graceful stop, its image and manifests
+  (`infra/function-runner`), the example and the tests. Not built: the
+  Function in the control plane (API, component upload and storage), the
+  Functions operator (ConfigMap, components, IngressRoute and Middleware
+  per Route, website access for origin Buckets, the NetworkPolicy's node
+  addresses and Service origins), metering, the log stream,
+  `oup function`, the SDK and the dashboard (Build order 8).
