@@ -12,7 +12,7 @@
  * (decisions 121 and 122), and a Kubernetes Service of the same name, which
  * the Routes operator sends its Routes to. A Service with two or more
  * replicas also gets a PodDisruptionBudget of the same name, so draining a
- * node for maintenance stops one of its pods at a time (decision 157).
+ * node for maintenance stops one of its pods at a time (decision 159).
  *
  * Two or more replicas are spread over both compute Sites; a single one
  * prefers its Site (the row's `site`) and moves to the other when that

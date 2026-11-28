@@ -57,12 +57,14 @@ Traefik already implements is configured, not reimplemented.
   `svc-<id>` with the image pinned by digest under the `gvisor`
   RuntimeClass and, unless it is a worker without a port, a readiness
   probe and a Kubernetes Service; with two or more replicas, a
-  PodDisruptionBudget, so a drain stops one pod at a time (decision 157).
+  PodDisruptionBudget, so a drain stops one pod at a time (decision 159).
   `reconcileServices` applies them and deletes the objects labelled
   `openupstream.io/component=services` that are no longer wanted.
 - `databaseEnv` (`src/kubernetes.ts`, decision 97): the environment both
   operators give a container for the Project's Databases,
   `DATABASE_URL_<NAME>` per Database and `DATABASE_URL` for the oldest,
+  `DATABASE_READ_URL_<NAME>` and `DATABASE_READ_URL` for their standbys
+  (decision 157),
   with the password from the Database's `db-<id>-app` Secret (written by
   the control plane, decision 156) through a `secretKeyRef`; no operator
   reads that Secret.

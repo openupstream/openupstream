@@ -83,6 +83,29 @@ spec:
           annotations:
             summary: Database volume {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} has not grown to its size
             description: The PVC asks for {{ $value | humanizePercentage }} of what its filesystem has; TopoLVM most likely lacks room on the node and retries once there is.
+        - alert: DatabaseMemoryResizePending
+          # More memory is given to a running pod (decision 152). A grow the
+          # API accepted that the node has no room for (two requests took
+          # the same room) is deferred by the kubelet with no time limit:
+          # the pod keeps its old memory, the Database reads `resizing`,
+          # CloudNativePG calls the Cluster healthy, and the row (and the
+          # bill) has the new size. kube-state-metrics has the limit the pod
+          # asks for, the kubelet the one its container runs with
+          # (kube-prometheus-stack-values.yaml keeps that metric); a resize
+          # that goes through closes the gap within seconds.
+          expr: |
+            max by (namespace, pod) (
+              kube_pod_container_resource_limits{namespace=~"project-.*", pod=~"db-.*", container="postgres", resource="memory"}
+            )
+            != on (namespace, pod)
+            max by (namespace, pod) (
+              container_spec_memory_limit_bytes{namespace=~"project-.*", pod=~"db-.*", container="postgres"}
+            )
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: Database instance {{ $labels.pod }} in {{ $labels.namespace }} has not got the memory it was resized to
+            description: The pod asks for {{ $value | humanize1024 }}B and runs with less; its node most likely lacks the room (kubectl describe pod shows PodResizePending). Free memory on the node, or set the Database back to its old size; the resize goes through by itself once there is room.
     - name: object-storage
       rules:
         - alert: GarageUnhealthy

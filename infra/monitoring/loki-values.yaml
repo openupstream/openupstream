@@ -88,7 +88,7 @@ lokiCanary: {enabled: false}
 test: {enabled: false}
 gateway: {enabled: false}
 
-# A drain stops one of the three at a time (ARCHITECTURE.md, decision 157);
+# A drain stops one of the three at a time (ARCHITECTURE.md, decision 159);
 # the chart has no budget for the single binary.
 extraObjects:
   - apiVersion: policy/v1

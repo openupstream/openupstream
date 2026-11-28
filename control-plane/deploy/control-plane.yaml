@@ -188,7 +188,7 @@ spec:
             capabilities: {drop: [ALL]}
 ---
 # A drain stops one replica at a time, the next only once the first one's
-# replacement is ready (ARCHITECTURE.md, decision 157).
+# replacement is ready (ARCHITECTURE.md, decision 159).
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

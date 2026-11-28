@@ -5,7 +5,7 @@ the EU; today everything runs in Germany, in three Sites at three providers
 (Falkenstein, Frankfurt region, Nuremberg). Losing any one of them does not
 stop your Databases or Buckets, nor Services with two or more replicas;
 single-replica Services restart in the other Site. Updates of the
-platform and its nodes do not stop them either (decision 160). A self-hosted
+platform and its nodes do not stop them either (decision 162). A self-hosted
 installation runs in Sites of its own choosing, two compute Sites or more
 (decision 150); `oup sites` and the dashboard list them, and the
 dashboard's "Sites & nodes" page shows its admins every node and what is
@@ -19,7 +19,8 @@ deletes it all.
 
 1. **Postgres**: one Postgres instance per Database via CloudNativePG, the
    primary in its Home site (Falkenstein by default) and a streaming standby
-   in the Frankfurt region (async), automatic failover, PgBouncer
+   in the Frankfurt region (async), automatic failover, a read URL on the
+   standby for queries that must not load the primary, PgBouncer
    (transaction pooling; session features such as `LISTEN` need a direct
    connection), always on with a 256 MB floor, memory and storage
    resizable (more memory without a restart), a guaranteed CPU share

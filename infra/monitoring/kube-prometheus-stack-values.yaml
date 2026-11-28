@@ -26,6 +26,42 @@ kubeScheduler: {enabled: false}
 kubeProxy: {enabled: false}
 kubeEtcd: {enabled: false}
 
+# The chart's own list for the kubelet's container metrics (93.1.1), changed
+# in one rule: it drops every container_spec_* metric as a copy of
+# kube-state-metrics', but container_spec_memory_limit_bytes is the limit a
+# container runs with, where kube-state-metrics has the one its pod asks
+# for. The two differ while an in-place resize has not been carried out,
+# which is what the alert DatabaseMemoryResizePending looks for (rules.yaml).
+# Compare with the chart's default when its version changes.
+kubelet:
+  serviceMonitor:
+    cAdvisorMetricRelabelings:
+      - sourceLabels: [__name__]
+        action: drop
+        regex: 'container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)'
+      - sourceLabels: [__name__]
+        action: drop
+        regex: 'container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)'
+      - sourceLabels: [__name__]
+        action: drop
+        regex: 'container_memory_mapped_file'
+      - sourceLabels: [__name__]
+        action: drop
+        regex: 'container_(file_descriptors|tasks_state|threads_max)'
+      - sourceLabels: [__name__, scope]
+        action: drop
+        regex: 'container_memory_failures_total;hierarchy'
+      - sourceLabels: [__name__, interface]
+        action: drop
+        regex: 'container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*'
+      # The chart: 'container_spec.*'.
+      - sourceLabels: [__name__]
+        action: drop
+        regex: 'container_spec_(cpu_.*|memory_reservation_limit_bytes|memory_swap_limit_bytes)'
+      - sourceLabels: [id, pod]
+        action: drop
+        regex: '.+;'
+
 defaultRules:
   rules:
     etcd: false
@@ -96,7 +132,7 @@ alertmanager:
             send_resolved: false
     templates:
       - /etc/alertmanager/config/*.tmpl
-  # A drain stops one replica at a time (ARCHITECTURE.md, decision 157);
+  # A drain stops one replica at a time (ARCHITECTURE.md, decision 159);
   # maxUnavailable instead of the chart's minAvailable, which would block
   # the drain of a single node's only replica.
   podDisruptionBudget: &budget
