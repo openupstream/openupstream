@@ -6,6 +6,7 @@ import {
     type DatabaseDetails,
     type Domain,
     type JobDetails,
+    type Key,
     type OpenUpstreamClient,
     type Project,
     type ProjectUsage,
@@ -24,6 +25,7 @@ import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
 import { JobCard, JobForm } from './jobs';
 import { BucketCard, BucketForm, DomainCard, DomainForm } from './routing';
+import { Keys, LISTED_CALLS } from './keys';
 import { Secrets } from './secrets';
 import { ServiceCard, ServiceForm } from './services';
 import { SiteName, SiteOptions, SitesContext, useSites } from './sites';
@@ -47,6 +49,7 @@ type Loaded = {
     readonly services: readonly ServiceDetails[];
     readonly jobs: readonly JobDetails[];
     readonly secrets: readonly Secret[];
+    readonly keys: readonly Key[];
     readonly buckets: readonly Bucket[];
     readonly domains: readonly Domain[];
     readonly routes: Readonly<Record<string, readonly Route[]>>;
@@ -78,6 +81,7 @@ const loadGranted = async (client: OpenUpstreamClient, project: Project): Promis
             services: [],
             jobs: [],
             secrets: [],
+            keys: [],
             buckets: [],
             domains: [],
             routes: {},
@@ -92,12 +96,13 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (reached.ok && accounts.ok && accounts.value.find((account) => account.id === reached.value.accountId)?.role === null) {
         return loadGranted(client, reached.value);
     }
-    const [project, databases, services, jobs, secrets, buckets, domains, usage, sites] = await Promise.all([
+    const [project, databases, services, jobs, secrets, keys, buckets, domains, usage, sites] = await Promise.all([
         client.getProject(id),
         client.listDatabases(id),
         client.listServices(id),
         client.listJobs(id),
         client.listSecrets(id),
+        client.listKeys(id),
         client.listBuckets(id),
         client.listDomains(id),
         client.getUsage(id),
@@ -118,6 +123,9 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (!secrets.ok) {
         return secrets;
     }
+    if (!keys.ok) {
+        return keys;
+    }
     if (!buckets.ok) {
         return buckets;
     }
@@ -137,6 +145,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
                   services: services.value,
                   jobs: jobs.value,
                   secrets: secrets.value,
+                  keys: keys.value,
                   buckets: buckets.value,
                   domains: domains.value,
                   routes: Object.fromEntries(domains.value.map((domain, index) => [domain.id, routes[index]?.ok ? routes[index].value : []])),
@@ -197,7 +206,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     if (loaded.granted !== undefined) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
-    const { project, databases, services, jobs, secrets, buckets, domains, routes, usage, sites } = loaded;
+    const { project, databases, services, jobs, secrets, keys, buckets, domains, routes, usage, sites } = loaded;
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
     const targets = { buckets, services };
     const allRoutes = Object.values(routes).flat();
@@ -282,6 +291,18 @@ export function ProjectPage({ id }: { readonly id: string }) {
             <section>
                 <h2>Secrets</h2>
                 <Secrets secrets={secrets} onDelete={(name) => change((client) => client.deleteSecret(project.id, name))} />
+            </section>
+
+            <section>
+                <h2>Keys</h2>
+                <Keys
+                    keys={keys}
+                    loadCalls={(keyId) =>
+                        api()
+                            .then((client) => client.listKeyCalls(project.id, keyId, { limit: LISTED_CALLS }))
+                            .then((calls) => (calls.ok ? calls.value : refused(calls.error)))
+                    }
+                />
             </section>
 
             <section>

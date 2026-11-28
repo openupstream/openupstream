@@ -1050,8 +1050,10 @@ so far (Build order 10, steps 1 and 2): managing Keys (`GET`, `POST
 Services and Jobs (`PUT`, `DELETE …/keys/{id}/grants/{service or job id}`,
 `oup key grant`, `oup key revoke`), their pods' identity and the key API
 (`control-plane/src/keys/api.ts`), the call records with `oup key log`,
-the rate limits, and `@openupstream/sdk/keys` for use inside a container.
-Not built: the dashboard's page.
+the rate limits, `@openupstream/sdk/keys` for use inside a container, and
+the dashboard's Keys section of a Project (read only: the Keys, their
+grants and their newest calls). Not built: the demo app and the docs page
+(step 4).
 
 - A Key is a symmetric key of a Project that never leaves the platform:
   its Services and Jobs call the key API to encrypt and decrypt with it,
@@ -2312,7 +2314,7 @@ Decisions table once it is settled.
     pod's connection in its first second is refused, until the network
     policies of the control plane's node know the new pod's address, so a
     caller retries a refused connection (the sdk's client will, step 3).
-    Step 3 built (2026-11-28) but for the dashboard's page: every call on
+    Step 3 built (2026-11-28): every call on
     a Key is a row in `key_calls` (`control-plane/src/keys/calls.ts`),
     written before the call is answered, so a call whose record cannot be
     written fails; `GET …/keys/{id}/calls` and `oup key log` read them, and
@@ -2331,7 +2333,9 @@ Decisions table once it is settled.
     `oup key log` listed a Job's `ok`, `forbidden` and `invalid` calls
     with their contexts, and of 400 calls one Node process sent in
     parallel 32 got 429 and appeared as two `rate-limited` rows, one per
-    replica. Open: the dashboard's page.
+    replica. The dashboard lists a Project's Keys with their grants and,
+    behind "Calls", the newest 50 calls; it changes nothing, as Keys are
+    managed with `oup key`.
     Step 4: a demo app that
     encrypts in one Service and decrypts in another, run on a dev cluster,
     and the docs page.
