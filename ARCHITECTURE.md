@@ -1927,6 +1927,54 @@ Decisions table once it is settled.
     to adopt them once the runbook has run a few times, and `dns.sh`
     leaving out cordoned nodes, so step 2 becomes a script.
 
+32. **A virtual machine per pod for browser and other syscall-heavy
+    workloads.** gVisor answers every system call in user space, which a
+    browser pays for: ProjectMatch's scraper tests (29 offline Playwright
+    tests, a headed Chromium per test on xvfb) take about half as long
+    again under gVisor as under runc. A second RuntimeClass, `kata` (Kata
+    Containers 4.4.0 with Cloud Hypervisor, `infra/kata`), runs a pod in
+    its own virtual machine instead. It is installed by hand on a node
+    that has `/dev/kvm`, is not part of the dev clusters' `up.sh`, and no
+    operator uses it. Measured on the Incus dev cluster (2026-11-28,
+    `oup-site-2`, one pod at a time with 2 CPUs and 3 GiB, requests equal
+    to limits, the image `mcr.microsoft.com/playwright:v1.60.0-noble`):
+
+    | | runc | gVisor | Kata |
+    | --- | --- | --- | --- |
+    | The 29 tests, one worker (three runs) | 52–54 s | 75–76 s | 105–110 s |
+    | The 29 tests, four workers | 43 s | 61 s | 70 s |
+    | `npm ci` of the workspace | 56 s | 63 s | 126 s |
+    | A loop in Node.js, CPU only | 11.9 s | 13.7 s | 12.6 s |
+    | Starting 3,000 processes (`/bin/true`) | 2.1 s | 9.5 s | 11.8 s |
+
+    So Kata was the slowest there, but that cluster's nodes are virtual
+    machines themselves: a Kata guest is nested, where every page fault of
+    a new process and every exit for I/O costs several times what it does
+    on hardware, and the container's files pass through virtiofs. The
+    numbers say Kata is no help on a nested node; they do not say what it
+    does on the production servers. The runc column is the nearer guide
+    to that for CPU and starting processes: the Incus node is itself a
+    guest one level above hardware, as a Kata pod on a server would be.
+    Also measured:
+    - Memory. An idle Kata pod (busybox, 512 MiB) held 154 MB on the node,
+      against gVisor's 50-60 MB. The guest keeps what it has touched,
+      page cache included, so the test pod held its whole 3 GiB and about
+      260 MB beyond that, plus about 190 MB of the node's reclaimable
+      kernel memory for the files virtiofsd had open. With the 160 Mi of
+      overhead that Kata's own RuntimeClasses reserve, the node's kernel
+      killed Cloud Hypervisor during `npm ci` (out of memory in the pod's
+      cgroup) and the pod failed; with 768 Mi it ran. Values between the
+      two are not tested.
+    - Start. A Kata pod was ready 6 s after it was created, a gVisor pod
+      after 1 s (image on the node).
+    Open: the same test on a production server, where the guest is not
+    nested (the OVHcloud server, decision 119), before deciding whether a
+    Service or Job may choose this class; gVisor's KVM platform on that
+    hardware as the cheaper alternative; a block device instead of
+    virtiofs for the container's files (needs another snapshotter in
+    k3s's containerd); how the class is updated, since the release is a
+    guest kernel, a guest image and a hypervisor to keep patched.
+
 ## Build order
 
 0. Data model for Accounts and Projects, the routing table schema and the
