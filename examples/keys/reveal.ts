@@ -17,13 +17,13 @@ if (pool === undefined) {
 const keyName = process.env['KEY_NAME'] ?? 'demo';
 const client = keys();
 const entries = await (await postgresStore(pool)).list();
-const outcomes = await Promise.all(
-    entries.map(async (entry) => {
-        const decrypted = await client.decryptText(keyName, entry.ciphertext, { user: entry.user });
-        log(decrypted.ok ? { msg: 'decrypted', entry: revealed(entry.user, decrypted.value) } : { msg: 'not decrypted', user: entry.user, error: decrypted.error.message });
-        return decrypted.ok;
-    }),
-);
-log({ msg: 'reveal done', entries: entries.length, decrypted: outcomes.filter(Boolean).length });
+// One after the other: a Service or Job may make 20 calls a second per Key, and all at once would be refused.
+const decryptedCount = await entries.reduce(async (before, entry) => {
+    const count = await before;
+    const decrypted = await client.decryptText(keyName, entry.ciphertext, { user: entry.user });
+    log(decrypted.ok ? { msg: 'decrypted', entry: revealed(entry.user, decrypted.value) } : { msg: 'not decrypted', user: entry.user, error: decrypted.error.message });
+    return decrypted.ok ? count + 1 : count;
+}, Promise.resolve(0));
+log({ msg: 'reveal done', entries: entries.length, decrypted: decryptedCount });
 await pool.end();
-process.exit(outcomes.every(Boolean) ? 0 : 1);
+process.exit(decryptedCount === entries.length ? 0 : 1);

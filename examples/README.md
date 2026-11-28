@@ -195,5 +195,6 @@ oup route add / --service keys
 Store a password on the page, then `oup job run reveal`: its log says for
 each user that it could read the password (its length and first character,
 not the password), and `oup key log demo` lists the Service's `encrypt`,
-its refused `decrypt` and the Job's `decrypt`. `KEY_NAME` names another
-Key than `demo`.
+its refused `decrypt` and the Job's `decrypt`. A Secret
+`KEY_NAME` names another Key than `demo` (`printf %s other | oup secret
+set KEY_NAME`).
