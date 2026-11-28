@@ -1,9 +1,9 @@
 import type { PlatformComponent, PlatformDatabase, PlatformDatabaseInstance, PlatformInstance, PlatformReport, SiteInfo } from '@openupstream/sdk';
 import { siteName } from './sites';
 
-/** Where a pod runs: its Site's name, or that it has none yet. */
+/** Where a pod runs: its Site's name, or unknown (not scheduled yet, or on a node without a Site label). */
 export const instanceSite = (instance: PlatformInstance, sites: readonly SiteInfo[]): string =>
-    instance.site === null ? 'not scheduled' : siteName(instance.site, sites);
+    instance.site === null ? 'Site unknown' : siteName(instance.site, sites);
 
 /** A Database's instance as one line: its role, where it runs, and whether it runs. */
 export const databaseInstanceLine = (instance: PlatformDatabaseInstance, sites: readonly SiteInfo[]): string =>
@@ -20,8 +20,11 @@ export const replicasLabel = (component: PlatformComponent): string =>
 /** What a component's state is called on the page; `absent` reads as what it means. */
 export const componentStateLabel = (component: PlatformComponent): string => (component.state === 'absent' ? 'not deployed' : component.state);
 
-/** The names of what needs a look: a Database not ready or failed over, a component deployed but not running. */
+/** Only the dashboard may be left out of an installation; the others missing need a look. */
+const OPTIONAL_COMPONENTS: readonly string[] = ['dashboard'];
+
+/** The names of what needs a look: a Database not ready or failed over, a component not running (the dashboard may be absent). */
 export const needsAttention = (report: Pick<PlatformReport, 'databases' | 'components'>): string[] => [
     ...report.databases.filter((database: PlatformDatabase) => database.state !== 'ready' || database.failedOver).map((database) => `Database ${database.name}`),
-    ...report.components.filter((component) => component.state !== 'running' && component.state !== 'absent').map((component) => component.name),
+    ...report.components.filter((component) => component.state !== 'running' && !(component.state === 'absent' && OPTIONAL_COMPONENTS.includes(component.name))).map((component) => component.name),
 ];

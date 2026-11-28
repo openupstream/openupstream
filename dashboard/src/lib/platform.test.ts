@@ -29,10 +29,10 @@ const database = (overrides: Partial<PlatformDatabase>): PlatformDatabase => ({
     ...overrides,
 });
 
-test("a pod's Site by its name, or that it is not scheduled yet", () => {
+test("a pod's Site by its name, or unknown", () => {
     assert.equal(instanceSite({ name: 'p', site: 'site-1', running: true }, sites), 'Falkenstein · site-1');
     assert.equal(instanceSite({ name: 'p', site: 'site-2', running: true }, sites), 'site-2');
-    assert.equal(instanceSite({ name: 'p', site: null, running: false }, sites), 'not scheduled');
+    assert.equal(instanceSite({ name: 'p', site: null, running: false }, sites), 'Site unknown');
 });
 
 test("a Database's instance: its role, its Site, and whether it runs", () => {
@@ -57,4 +57,5 @@ test('what needs a look: a Database not ready or failed over, a deployed compone
         }),
         ['Database control-plane', 'Database auth', 'madauth', 'control-plane'],
     );
+    assert.deepEqual(needsAttention({ databases: [], components: [component({ state: 'absent' })] }), ['madauth'], 'only the dashboard may be absent');
 });

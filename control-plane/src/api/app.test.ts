@@ -847,6 +847,7 @@ describe('Account tokens', () => {
         assert.equal((await withSecret(token.secret, 'POST', tokensPath(), { name: 'self', expiresAt: inDays(1) })).status, 403);
         assert.equal((await withSecret(token.secret, 'GET', tokensPath())).status, 403);
         assert.equal((await call('GET', tokensPath(), 'bob')).status, 404, "another Account's");
+        assert.equal((await withSecret(token.secret, 'GET', '/v1/admin/platform')).status, 403, 'never the platform report');
     });
 
     test('a developer token works as a developer in its Account, and never on the Account itself', async () => {
@@ -2715,6 +2716,12 @@ describe("The platform's own Project, read-only for madAuth's admins", () => {
     after(() => {
         for (const name of ['control-plane', 'madauth']) {
             deployments.delete(name);
+        }
+        for (const database of [PLATFORM.database, PLATFORM.authDatabase]) {
+            clusters.delete(`db-${database.id}`);
+        }
+        for (const key of [...pods.keys()].filter((key) => key.startsWith(`${namespace} `))) {
+            pods.delete(key);
         }
     });
 
