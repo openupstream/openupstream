@@ -129,13 +129,19 @@ check_sites() { # single-node | multi-node
 # and changes nothing: the scripts run code from it on this machine
 # (operators/scripts with tsx, which imports the SDK's build). Without
 # node_modules, as in a fresh git worktree, Node finds the packages of a
-# checkout further up instead, at another commit; with a build older than
-# the SDK's sources, an export the scripts import may be missing. Either
-# would stop platform.sh halfway through.
+# checkout further up instead, at another commit; with node_modules older
+# than package-lock.json the scripts run with other versions of their
+# libraries; with a build older than the SDK's sources, an export the
+# scripts import may be missing.
 check_build() { # repository root
   local root=$1 newer
   if [[ ! -e $root/node_modules/@openupstream/sdk || ! -x $root/node_modules/.bin/tsx ]]; then
     echo "$root is not installed: run npm ci && npm run build there (docs/self-hosting.md)" >&2
+    return 1
+  fi
+  # npm ci writes node_modules/.package-lock.json.
+  if [[ $root/package-lock.json -nt $root/node_modules/.package-lock.json ]]; then
+    echo "$root/node_modules is older than package-lock.json: run npm ci && npm run build in $root (docs/self-hosting.md)" >&2
     return 1
   fi
   if [[ ! -f $root/sdk/dist/index.js ]]; then

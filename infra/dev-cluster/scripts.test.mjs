@@ -47,7 +47,7 @@ writeFileSync(
     join(stubs, 'git'),
     `#!/usr/bin/env bash
 [[ -n \${ROOT_STUB:-} && $* == "rev-parse --show-toplevel" ]] && { echo "$ROOT_STUB"; exit; }
-exec ${spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()} "$@"
+exec "${spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()}" "$@"
 `,
 );
 // curl: the bunny.net API with the zone dev.example.com (id 7) holding
@@ -230,7 +230,7 @@ test('a cluster installed without an id gets one on the next step, its layout ke
 
 test('platform.sh with SIGNUP=closed needs a waitlist host other than the platform domain, before it changes anything', () => {
     for (const env of [{}, { WAITLIST_DOMAIN: 'dev.openupstream.com' }]) {
-        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', SIGNUP: 'closed', MAIL: 'log', ...env });
+        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), SIGNUP: 'closed', MAIL: 'log', ...env });
         assert.notEqual(status, 0);
         assert.match(stderr, /SIGNUP=closed needs WAITLIST_DOMAIN.*dev\.openupstream\.com serves the dashboard/);
         assert.equal(log, '');
@@ -239,7 +239,7 @@ test('platform.sh with SIGNUP=closed needs a waitlist host other than the platfo
 
 test("platform.sh refuses a WEBSITE_PROJECT_ID that is not a Project's id, before it changes anything", () => {
     for (const id of ['website', '7b0c1c0e-5d0a-4a43-9f3e']) {
-        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', WEBSITE_PROJECT_ID: id });
+        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), WEBSITE_PROJECT_ID: id });
         assert.notEqual(status, 0);
         assert.match(stderr, /WEBSITE_PROJECT_ID must be the website Project's id/);
         assert.equal(log, '');
@@ -248,10 +248,10 @@ test("platform.sh refuses a WEBSITE_PROJECT_ID that is not a Project's id, befor
 
 /**
  * A repository root as check_build reads it: `installed` adds node_modules
- * with the SDK and tsx, `built` the SDK's build, at `builtAt` seconds
- * after its source.
+ * with the SDK and tsx, at `installedAt` seconds after package-lock.json,
+ * `built` the SDK's build, at `builtAt` seconds after its source.
  */
-const repository = ({ installed = true, built = true, builtAt = 60 } = {}) => {
+function repository({ installed = true, installedAt = 60, built = true, builtAt = 60 } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'dev-cluster-root-'));
     mkdirSync(join(root, 'sdk/src'), { recursive: true });
     for (const [name, at] of [['index.ts', 1000], ['index.test.ts', 9000]]) {
@@ -263,6 +263,10 @@ const repository = ({ installed = true, built = true, builtAt = 60 } = {}) => {
         mkdirSync(join(root, 'node_modules/.bin'));
         writeFileSync(join(root, 'node_modules/.bin/tsx'), '');
         chmodSync(join(root, 'node_modules/.bin/tsx'), 0o755);
+        for (const [name, at] of [['package-lock.json', 1000], ['node_modules/.package-lock.json', 1000 + installedAt]]) {
+            writeFileSync(join(root, name), '');
+            utimesSync(join(root, name), at, at);
+        }
     }
     if (built) {
         mkdirSync(join(root, 'sdk/dist'));
@@ -270,7 +274,7 @@ const repository = ({ installed = true, built = true, builtAt = 60 } = {}) => {
         utimesSync(join(root, 'sdk/dist/index.js'), 1000 + builtAt, 1000 + builtAt);
     }
     return root;
-};
+}
 const checkBuild = (root) => run(`set -euo pipefail; source ./lib.sh; check_build '${root}'`);
 
 test('check_build passes an installed repository whose SDK build is newer than its sources, tests aside', () => {
@@ -278,9 +282,10 @@ test('check_build passes an installed repository whose SDK build is newer than i
     assert.equal(status, 0, stderr);
 });
 
-test('check_build refuses a repository that is not installed, not built or built before its sources changed', () => {
+test('check_build refuses a repository that is not installed, installed before its lockfile changed, not built or built before its sources changed', () => {
     const cases = [
         [repository({ installed: false }), /is not installed: run npm ci && npm run build/],
+        [repository({ installedAt: -60 }), /node_modules is older than package-lock\.json: run npm ci && npm run build/],
         [repository({ built: false }), /sdk is not built: run npm run build/],
         [repository({ builtAt: -60 }), /sdk's build is older than sdk\/src\/index\.ts: run npm run build/],
     ];
@@ -291,11 +296,24 @@ test('check_build refuses a repository that is not installed, not built or built
     }
 });
 
-test('platform.sh refuses a repository that is not installed, before it changes anything', () => {
-    const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository({ installed: false }) });
+test('platform.sh refuses a repository that is not installed before it records a cluster id', () => {
+    const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', ROOT_STUB: repository({ installed: false }) });
     assert.notEqual(status, 0);
     assert.match(stderr, /is not installed: run npm ci && npm run build/);
     assert.equal(log, '');
+});
+
+test('the install scripts refuse a repository that is not installed before they record a layout', () => {
+    const env = { ROOT_STUB: repository({ installed: false }), PLATFORM_DOMAIN: 'a.example.com', CUSTOMER_DOMAIN: 'b.example.app' };
+    const results = [
+        run('./install-multi-node.sh', { NODES_JSON_STUB: valid, ...env }),
+        run('./install-single-node.sh', { NODES_JSON_STUB: nodes(['a', 's', { compute: true, default: true }]), ...env }),
+    ];
+    for (const { status, stderr, log } of results) {
+        assert.notEqual(status, 0);
+        assert.match(stderr, /is not installed: run npm ci && npm run build/);
+        assert.equal(log, '', 'records no layout');
+    }
 });
 
 const checkSites = (layout, env) => run(`set -euo pipefail; source ./lib.sh; check_sites ${layout}`, env);

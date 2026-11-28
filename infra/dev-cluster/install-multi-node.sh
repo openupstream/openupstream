@@ -24,7 +24,8 @@ source ./lib.sh
 
 check_sites multi-node
 # platform.sh, the last step, runs the repository's code on this machine.
-check_build "$(git rev-parse --show-toplevel)"
+ROOT=$(git rev-parse --show-toplevel)
+check_build "$ROOT"
 record_layout multi-node
 ./operators.sh
 ./ingress.sh

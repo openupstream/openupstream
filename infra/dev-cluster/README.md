@@ -26,8 +26,8 @@ local-path provisioner on a single node (decision 112).
 
 `platform.sh` runs code of this repository on your machine
 (`operators/scripts`), so it and the two install scripts first check that
-the repository is installed and its SDK built no earlier than its sources
-changed (`npm ci && npm run build`; a new git worktree needs both).
+the repository is installed, no earlier than `package-lock.json` changed,
+and its SDK built no earlier than its sources changed (`npm ci && npm run build`; a new git worktree needs both).
 
 `scripts.test.mjs` tests the scripts' own logic with stubbed `kubectl` and
 `curl` (`npm run test:infra`, part of `npm test`).

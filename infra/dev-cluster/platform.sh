@@ -47,6 +47,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$(git rev-parse --show-toplevel)
 source ./lib.sh
+# This machine runs the repository's code below (step 1, madAuth's keys);
+# checked first, since load_layout may record a cluster id.
+check_build "$ROOT"
 load_layout
 load_domains
 IMAGE_TAG=${IMAGE_TAG:-$(git rev-parse HEAD)}
@@ -101,9 +104,6 @@ esac
 # client ID then goes into CLI_CLIENT_ID for `oup login` (decision 87).
 INITIAL_ADMIN_EMAIL=${INITIAL_ADMIN_EMAIL:-}
 CLI_CLIENT_ID=${CLI_CLIENT_ID:-}
-
-# This machine runs the repository's code below (step 1, madAuth's keys).
-check_build "$ROOT"
 
 # Anonymous, like the cluster's pull: fails while a package is not public.
 digest() { # image name → image@sha256:…
