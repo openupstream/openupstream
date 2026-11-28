@@ -23,6 +23,8 @@ cd "$(dirname "$0")"
 source ./lib.sh
 
 check_sites multi-node
+# platform.sh, the last step, runs the repository's code on this machine.
+check_build "$(git rev-parse --show-toplevel)"
 record_layout multi-node
 ./operators.sh
 ./ingress.sh

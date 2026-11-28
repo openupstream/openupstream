@@ -1,11 +1,11 @@
 // Tests for the dev-cluster scripts' own logic (ARCHITECTURE.md, decision
 // 109): the recorded layout, the Sites' node labels (ADR-0007), the entry
-// scripts' node checks and dns.sh's records. kubectl and curl are stubs on PATH; nothing reaches a cluster or
+// scripts' node checks, the check of the repository's build and dns.sh's records. kubectl and curl are stubs on PATH; nothing reaches a cluster or
 // bunny.net. Run by `npm test` at the repository root; needs bash and jq.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +39,15 @@ case $args in
   *"runtimeclass.yaml"*) echo "applied $args" >>"$STUB_LOG" ;;
   *) echo "unexpected: kubectl $args" >&2; exit 9 ;;
 esac
+`,
+);
+// git: the repository root from ROOT_STUB when set; everything else is the
+// real git.
+writeFileSync(
+    join(stubs, 'git'),
+    `#!/usr/bin/env bash
+[[ -n \${ROOT_STUB:-} && $* == "rev-parse --show-toplevel" ]] && { echo "$ROOT_STUB"; exit; }
+exec ${spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()} "$@"
 `,
 );
 // curl: the bunny.net API with the zone dev.example.com (id 7) holding
@@ -82,6 +91,7 @@ esac
 chmodSync(join(stubs, 'ssh'), 0o755);
 chmodSync(join(stubs, 'kubectl'), 0o755);
 chmodSync(join(stubs, 'curl'), 0o755);
+chmodSync(join(stubs, 'git'), 0o755);
 const keyFile = join(stubs, 'bunny-api-key');
 writeFileSync(keyFile, 'key\n');
 
@@ -234,6 +244,58 @@ test("platform.sh refuses a WEBSITE_PROJECT_ID that is not a Project's id, befor
         assert.match(stderr, /WEBSITE_PROJECT_ID must be the website Project's id/);
         assert.equal(log, '');
     }
+});
+
+/**
+ * A repository root as check_build reads it: `installed` adds node_modules
+ * with the SDK and tsx, `built` the SDK's build, at `builtAt` seconds
+ * after its source.
+ */
+const repository = ({ installed = true, built = true, builtAt = 60 } = {}) => {
+    const root = mkdtempSync(join(tmpdir(), 'dev-cluster-root-'));
+    mkdirSync(join(root, 'sdk/src'), { recursive: true });
+    for (const [name, at] of [['index.ts', 1000], ['index.test.ts', 9000]]) {
+        writeFileSync(join(root, 'sdk/src', name), '');
+        utimesSync(join(root, 'sdk/src', name), at, at);
+    }
+    if (installed) {
+        mkdirSync(join(root, 'node_modules/@openupstream/sdk'), { recursive: true });
+        mkdirSync(join(root, 'node_modules/.bin'));
+        writeFileSync(join(root, 'node_modules/.bin/tsx'), '');
+        chmodSync(join(root, 'node_modules/.bin/tsx'), 0o755);
+    }
+    if (built) {
+        mkdirSync(join(root, 'sdk/dist'));
+        writeFileSync(join(root, 'sdk/dist/index.js'), '');
+        utimesSync(join(root, 'sdk/dist/index.js'), 1000 + builtAt, 1000 + builtAt);
+    }
+    return root;
+};
+const checkBuild = (root) => run(`set -euo pipefail; source ./lib.sh; check_build '${root}'`);
+
+test('check_build passes an installed repository whose SDK build is newer than its sources, tests aside', () => {
+    const { status, stderr } = checkBuild(repository());
+    assert.equal(status, 0, stderr);
+});
+
+test('check_build refuses a repository that is not installed, not built or built before its sources changed', () => {
+    const cases = [
+        [repository({ installed: false }), /is not installed: run npm ci && npm run build/],
+        [repository({ built: false }), /sdk is not built: run npm run build/],
+        [repository({ builtAt: -60 }), /sdk's build is older than sdk\/src\/index\.ts: run npm run build/],
+    ];
+    for (const [root, message] of cases) {
+        const { status, stderr } = checkBuild(root);
+        assert.notEqual(status, 0);
+        assert.match(stderr, message);
+    }
+});
+
+test('platform.sh refuses a repository that is not installed, before it changes anything', () => {
+    const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository({ installed: false }) });
+    assert.notEqual(status, 0);
+    assert.match(stderr, /is not installed: run npm ci && npm run build/);
+    assert.equal(log, '');
 });
 
 const checkSites = (layout, env) => run(`set -euo pipefail; source ./lib.sh; check_sites ${layout}`, env);

@@ -102,6 +102,9 @@ esac
 INITIAL_ADMIN_EMAIL=${INITIAL_ADMIN_EMAIL:-}
 CLI_CLIENT_ID=${CLI_CLIENT_ID:-}
 
+# This machine runs the repository's code below (step 1, madAuth's keys).
+check_build "$ROOT"
+
 # Anonymous, like the cluster's pull: fails while a package is not public.
 digest() { # image name → image@sha256:…
   local repo="openupstream/$1" token digest

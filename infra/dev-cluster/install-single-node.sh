@@ -36,6 +36,8 @@ fi
   { echo "no RuntimeClass gvisor: kubectl apply -f ../gvisor/runtimeclass.yaml" >&2; exit 1; }
 
 check_sites single-node
+# platform.sh, the last step, runs the repository's code on this machine.
+check_build "$(git rev-parse --show-toplevel)"
 record_layout single-node
 ./operators.sh
 ./ingress.sh
