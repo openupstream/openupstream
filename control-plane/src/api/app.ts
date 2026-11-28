@@ -20,6 +20,7 @@ import {
     DNS_LABEL,
     HOSTNAME,
     JOB_LIMITS,
+    PLATFORM,
     LOG_LIMITS,
     PATH_PREFIX,
     SECRET_NAME,
@@ -42,6 +43,7 @@ import {
     type JobRow,
     type JobRun,
     type JobState,
+    type PlatformReport,
     type Project,
     JOB_ID_LABEL,
     type RegistryAuth,
@@ -93,7 +95,8 @@ import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
 import { type JobChanges, createJob, deleteJob, getJob, jobRegistryAuthName, listJobRows, listJobs, sealedJobRegistryAuth, updateJob } from '../jobs/store.js';
 import { byNewest, isRunOf, runManifest, runOf } from '../jobs/runs.js';
 import { isTimeZone, scheduleError } from '../jobs/schedule.js';
-import { type ControlPlaneKube, jobStateOf, serviceStateOf, stateOf } from '../kube.js';
+import { type ClusterStatus, type ControlPlaneKube, jobStateOf, serviceStateOf, stateOf } from '../kube.js';
+import { PLATFORM_COMPONENTS, componentPods, instancePods, platformComponent, platformDatabase } from '../platform-report.js';
 import { openLogStream, siteOf } from '../logs/stream.js';
 import { type ReadSites, type Sites, chooseSite, described, nodesReport, siteReader } from '../sites.js';
 import { MAX_DESCRIPTION_LENGTH, setSiteDescription, siteDescriptions } from '../site-descriptions.js';
@@ -440,8 +443,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     };
 
     /** The state from the Cluster; `unknown` when Kubernetes cannot be asked, rather than failing the request. */
-    const stateFor = async (database: Database): Promise<DatabaseState> => {
-        const cluster = await kube.readCluster(projectNamespace(database.projectId), clusterName(database));
+    const stateFor = async (database: Database): Promise<DatabaseState> =>
+        stateFrom(database, await kube.readCluster(projectNamespace(database.projectId), clusterName(database)));
+    /** The state from the Cluster as read. */
+    const stateFrom = async (database: Database, cluster: Result<ClusterStatus | undefined, string>): Promise<DatabaseState> => {
         if (!cluster.ok) {
             deps.log?.({ msg: 'cannot read Cluster', database: database.id, error: cluster.error });
             return 'unknown';
@@ -645,6 +650,61 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return sitesDown(c);
         }
         return c.json(nodesReport(sites.value.all, await siteDescriptions(pool)));
+    });
+
+    /**
+     * The platform's own Project, read-only (decision 164): its Databases and
+     * the platform's Deployments, read live like a customer's, with the Site
+     * of every pod. The admins are no Members of the platform Account, and no
+     * other route serves its Project.
+     */
+    app.get('/v1/admin/platform', async (c) => {
+        const refused = notAdmin(c, 'see the platform');
+        if (refused !== undefined) {
+            return refused;
+        }
+        const sites = await readSites();
+        if (!sites.ok) {
+            deps.log?.({ msg: 'cannot read the Sites', error: sites.error });
+            return sitesDown(c);
+        }
+        const siteOfNode = new Map(sites.value.all.flatMap((node) => (node.site === undefined ? [] : [[node.name, node.site] as const])));
+        const namespace = projectNamespace(PLATFORM.project.id);
+        /** The pods with `selector`; none when they cannot be listed, which the state shows as unknown already. */
+        const podsOf = async (selector: string) => {
+            const listed = await kube.listPods(namespace, selector);
+            if (!listed.ok) {
+                deps.log?.({ msg: 'platform: cannot list the pods', selector, error: listed.error });
+            }
+            return listed.ok ? listed.value : [];
+        };
+        const [rows, descriptions] = await Promise.all([listDatabases(pool, PLATFORM.project.id), siteDescriptions(pool)]);
+        const [databases, components] = await Promise.all([
+            Promise.all(
+                rows.map(async (database) => {
+                    const [cluster, pods] = await Promise.all([kube.readCluster(namespace, clusterName(database)), podsOf(instancePods(database))]);
+                    const primary = cluster.ok ? cluster.value?.currentPrimary : undefined;
+                    return platformDatabase(database, await stateFrom(database, cluster), pods, primary, siteOfNode);
+                }),
+            ),
+            Promise.all(
+                PLATFORM_COMPONENTS.map(async (name) => {
+                    const [deployment, pods] = await Promise.all([kube.readDeployment(namespace, name), podsOf(componentPods(name))]);
+                    if (!deployment.ok) {
+                        deps.log?.({ msg: 'platform: cannot read the Deployment', name, error: deployment.error });
+                    }
+                    return platformComponent(name, deployment, pods, siteOfNode);
+                }),
+            ),
+        ]);
+        const report: PlatformReport = {
+            account: { id: PLATFORM.account.id, name: PLATFORM.account.name },
+            project: { id: PLATFORM.project.id, name: PLATFORM.project.name },
+            databases,
+            components,
+            sites: described(sites.value.list, descriptions),
+        };
+        return c.json(report);
     });
 
     /** Names a Site that has a node, compute or not, or removes its name with null (ADR-0009). */

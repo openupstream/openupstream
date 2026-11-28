@@ -17,6 +17,7 @@ import {
     type LogEntry,
     type Member,
     type NodesReport,
+    type PlatformReport,
     type Project,
     type ProjectUsage,
     type Route,
@@ -24,6 +25,7 @@ import {
     type ServiceDetails,
     type ServiceRow,
     type SiteInfo,
+    PLATFORM,
     jobSpecVersion,
     serviceSpecVersion,
 } from '@openupstream/sdk';
@@ -39,6 +41,7 @@ import { listDomainRoutings } from '../routes/store.js';
 import { type ClusterStatus, type ControlPlaneKube, type CronJobStatus, type DeploymentStatus, type KubeJob, type NodeFree, type PodInfo, type RecoveryWindow, type SecretManifest } from '../kube.js';
 import type { RegistryDeps } from '../registry.js';
 import { listServiceRows } from '../services/store.js';
+import { seedPlatform } from '../platform.js';
 import { listJobRows } from '../jobs/store.js';
 import { parseKeyEncryptionKey } from '../secrets/envelope.js';
 import type { PrometheusQuery } from '../prometheus.js';
@@ -844,6 +847,7 @@ describe('Account tokens', () => {
         assert.equal((await withSecret(token.secret, 'POST', tokensPath(), { name: 'self', expiresAt: inDays(1) })).status, 403);
         assert.equal((await withSecret(token.secret, 'GET', tokensPath())).status, 403);
         assert.equal((await call('GET', tokensPath(), 'bob')).status, 404, "another Account's");
+        assert.equal((await withSecret(token.secret, 'GET', '/v1/admin/platform')).status, 403, 'never the platform report');
     });
 
     test('a developer token works as a developer in its Account, and never on the Account itself', async () => {
@@ -2680,6 +2684,105 @@ describe("Usage: what a Project's Resources use now", () => {
         kubeDown = true;
         try {
             assert.equal((await call('GET', `/v1/projects/${projectId}/usage`, 'alice')).status, 503);
+        } finally {
+            kubeDown = false;
+        }
+    });
+});
+
+describe("The platform's own Project, read-only for madAuth's admins", () => {
+    const namespace = `project-${PLATFORM.project.id}`;
+    const asAdmin = async (roles: string[] = ['admin']) =>
+        api.request('/v1/admin/platform', { headers: { authorization: `Bearer ${await token('alice', { roles })}` } });
+
+    before(async () => {
+        await seedPlatform(db.pool, { billing: true, homeSite: 'hetzner-fsn1' });
+        const instance = (name: string, nodeName: string) => ({ name, nodeName, containers: [{ name: 'postgres', restartCount: 0, state: 'running' as const }], phase: 'Running', terminating: false });
+        // The control plane's Database failed over to ovh-lim; madAuth's runs at home with its standby down.
+        const { database, authDatabase } = PLATFORM;
+        clusters.set(`db-${database.id}`, { instances: 2, readyInstances: 2, ready: true, currentPrimary: `db-${database.id}-2` });
+        pods.set(`${namespace} cnpg.io/cluster=db-${database.id},cnpg.io/podRole=instance`, [instance(`db-${database.id}-1`, 'node-fsn'), instance(`db-${database.id}-2`, 'node-lim')]);
+        clusters.set(`db-${authDatabase.id}`, { instances: 2, readyInstances: 1, ready: false, currentPrimary: `db-${authDatabase.id}-1` });
+        pods.set(`${namespace} cnpg.io/cluster=db-${authDatabase.id},cnpg.io/podRole=instance`, [
+            instance(`db-${authDatabase.id}-1`, 'node-fsn'),
+            { ...instance(`db-${authDatabase.id}-2`, 'node-lim'), phase: 'Pending' },
+        ]);
+        const deployment = { replicas: 2, generation: 1, observedGeneration: 1, updatedReplicas: 2, specVersion: undefined };
+        deployments.set('control-plane', { ...deployment, availableReplicas: 2 });
+        deployments.set('madauth', { ...deployment, availableReplicas: 1 });
+        pods.set(`${namespace} app.kubernetes.io/name=control-plane`, [instance('control-plane-b', 'node-lim'), instance('control-plane-a', 'node-fsn')]);
+    });
+
+    after(() => {
+        for (const name of ['control-plane', 'madauth']) {
+            deployments.delete(name);
+        }
+        for (const database of [PLATFORM.database, PLATFORM.authDatabase]) {
+            clusters.delete(`db-${database.id}`);
+        }
+        for (const key of [...pods.keys()].filter((key) => key.startsWith(`${namespace} `))) {
+            pods.delete(key);
+        }
+    });
+
+    test('only for an admin signed in: not another role, not an API key, not a Member', async () => {
+        assert.equal((await call('GET', '/v1/admin/platform', 'alice')).status, 403);
+        assert.equal((await asAdmin(['support'])).status, 403);
+        const withKey = await api.request('/v1/admin/platform', { headers: { authorization: 'Bearer madauth_alice_read' } });
+        assert.equal(withKey.status, 403);
+        assert.equal((await api.request('/v1/admin/platform')).status, 401);
+    });
+
+    test('its Databases and components, live, with the Site of every pod', async () => {
+        const response = await asAdmin();
+        assert.equal(response.status, 200);
+        const report = (await response.json()) as PlatformReport;
+        assert.deepEqual([report.account, report.project], [
+            { id: PLATFORM.account.id, name: 'openupstream' },
+            { id: PLATFORM.project.id, name: 'platform' },
+        ]);
+        assert.deepEqual(
+            report.databases.map((each) => [each.name, each.homeSite, each.state, each.failedOver, each.instances.map((i) => [i.primary, i.site, i.running])]),
+            [
+                ['control-plane', 'hetzner-fsn1', 'ready', true, [[true, 'ovh-lim', true], [false, 'hetzner-fsn1', true]]],
+                ['auth', 'hetzner-fsn1', 'degraded', false, [[true, 'hetzner-fsn1', true], [false, 'ovh-lim', false]]],
+                ['billing', 'hetzner-fsn1', 'provisioning', false, []],
+            ],
+        );
+        assert.deepEqual(
+            report.components.map((each) => [each.name, each.state, each.availableReplicas, each.replicas, each.instances.map((i) => [i.name, i.site])]),
+            [
+                ['control-plane', 'running', 2, 2, [['control-plane-a', 'hetzner-fsn1'], ['control-plane-b', 'ovh-lim']]],
+                ['madauth', 'degraded', 1, 2, []],
+                ['dashboard', 'absent', 0, 0, []],
+            ],
+        );
+        assert.deepEqual(report.sites.map((site) => site.id), ['hetzner-fsn1', 'ovh-lim']);
+    });
+
+    test('admins are no Members: no other route serves the platform Project', async () => {
+        const admin = { authorization: `Bearer ${await token('alice', { roles: ['admin'] })}` };
+        for (const path of [`/v1/projects/${PLATFORM.project.id}`, `/v1/projects/${PLATFORM.project.id}/databases`, `/v1/projects/${PLATFORM.project.id}/databases/${PLATFORM.database.id}`]) {
+            assert.equal((await api.request(path, { headers: admin })).status, 404, path);
+        }
+        const accounts = (await (await api.request('/v1/accounts', { headers: admin })).json()) as Account[];
+        assert.ok(!accounts.some((account) => account.id === PLATFORM.account.id));
+    });
+
+    test('Kubernetes not answering: the Sites cannot be read, 503; a Cluster not read is unknown, pods not listed are none', async () => {
+        nodesDown = true;
+        try {
+            assert.equal((await asAdmin()).status, 503);
+        } finally {
+            nodesDown = false;
+        }
+        kubeDown = true;
+        clusters.set(`db-${PLATFORM.database.id}`, 'connect ETIMEDOUT');
+        try {
+            const report = (await (await asAdmin()).json()) as PlatformReport;
+            const [controlPlane] = report.databases;
+            assert.deepEqual([controlPlane?.state, controlPlane?.failedOver, controlPlane?.instances], ['unknown', false, []]);
+            assert.deepEqual(report.components[0]?.instances, []);
         } finally {
             kubeDown = false;
         }
