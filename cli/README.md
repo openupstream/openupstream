@@ -185,6 +185,15 @@ oup site deploy dist --bucket my-site
   shells keep in their history: piped (one trailing line break is dropped,
   as `echo` adds it) or typed at the prompt, which does not echo it. The
   Project's Services restart with the new value.
+- `oup key list`, `oup key create <name>`, `oup key show <name>`: a
+  Project's Keys (encryption keys that stay in the platform; nothing
+  prints or takes key material). `oup key rotate <name>` adds a version
+  that encrypting uses from then on; what older versions encrypted still
+  decrypts. `oup key delete <name>` does not erase anything at once: the
+  Key is pending deletion for 7 days, refuses every call, and `oup key
+  restore <name>` brings it back; after that it is erased and what it
+  encrypted is unreadable for good. Encrypting and decrypting from a
+  Service, and who may, are not built yet.
 - `oup bucket list`, `oup bucket create <name>`, `oup bucket show <name>`
   (S3 endpoint, region and access key id), `oup bucket delete <name>` (and
   every object in it; refused while a Route serves it). A Bucket's name is

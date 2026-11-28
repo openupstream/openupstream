@@ -1041,8 +1041,10 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
 
 ### Keys
 
-Designed, not built (decisions 167 to 169,
-[ADR-0012](docs/adr/0012-keys.md)).
+Designed (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)). Built
+so far: managing Keys (`GET`, `POST …/keys`, `…/rotate`, `DELETE`,
+`…/restore`, `oup key`; Build order 10, step 1). Not built: the key API,
+grants and the call records, so nothing can encrypt or decrypt yet.
 
 - A Key is a symmetric key of a Project that never leaves the platform:
   its Services and Jobs call the key API to encrypt and decrypt with it,
@@ -2273,9 +2275,12 @@ Decisions table once it is settled.
    Postgres major versions in the API and dashboard, the upgrade, and the
    end-of-life notice (decision 162).
 10. Keys (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)).
-    Designed, nothing built. Step 1: Keys in the control plane (rows,
-    versions under the Project's data key, create, rotate, delete with the
-    7 days, restore) and `oup key`. Step 2: grants to Services and Jobs,
+    Step 1 built (2026-11-28), tested against Postgres in Docker, not yet
+    on a cluster: Keys in the control plane (`control-plane/src/keys`:
+    rows, versions sealed under the Project's data key, create, rotate,
+    delete with the 7 days, restore, the cleanup's erasing) and `oup key`.
+    A Key cannot be used yet: nothing encrypts or decrypts with it before
+    step 2. Step 2: grants to Services and Jobs,
     their ServiceAccounts and projected tokens from the operators, the
     egress exception, and the key API with its TokenReview. Step 3: the
     call records, the rate limit, `oup key log`, the dashboard's page and

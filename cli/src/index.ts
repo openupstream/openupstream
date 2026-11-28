@@ -24,6 +24,7 @@
  *   oup job stop <name> <run>
  *   oup job logs <name> [<run>] [--tail <n>] [-f] [--timestamps]   the newest run by default
  *   oup secret list | set <NAME> | delete <NAME>   a value is read from stdin
+ *   oup key list | create <name> | show <name> | rotate <name> | delete <name> | restore <name>
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | delete <address>
@@ -31,7 +32,7 @@
  *   oup site deploy <dir> --bucket <name> [--keep] [--force]
  *   oup version
  *
- * Database, service, job, secret, bucket, domain, route and usage commands act on the linked Project; `--project`
+ * Database, service, job, secret, key, bucket, domain, route and usage commands act on the linked Project; `--project`
  * or `OUP_PROJECT` names another.
  *
  * `OUP_API_KEY` (a madAuth API key or an Account token) replaces `oup login`, e.g. in CI, with
@@ -52,6 +53,7 @@ import {
     type DatabaseAccess,
     type Bucket,
     type BucketDetails,
+    type Key,
     type Domain,
     type JobDetails,
     type LogEntry,
@@ -89,6 +91,7 @@ import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunnin
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
+import { deletionNotice, formatKey, formatKeys } from './keys.js';
 import { readSecretValue } from './stdin.js';
 import { waitUntil } from './wait.js';
 import { formatUsage } from './usage.js';
@@ -140,6 +143,12 @@ const USAGE = `usage:
   oup secret list
   oup secret set <NAME>        (the value from stdin)
   oup secret delete <NAME>
+  oup key list
+  oup key create <name>
+  oup key show <name>
+  oup key rotate <name>        (a new version; what older ones encrypted still decrypts)
+  oup key delete <name>        (pending deletion for 7 days, then erased for good)
+  oup key restore <name>       (while it is pending deletion)
   oup bucket list
   oup bucket create <name>
   oup bucket show <name>
@@ -160,7 +169,7 @@ const USAGE = `usage:
   oup site deploy <dir> --bucket <name> [--keep] [--force]
   oup version
 
-Database, service, job, secret, bucket, domain, route and usage commands take --project <name|id>; without
+Database, service, job, secret, key, bucket, domain, route and usage commands take --project <name|id>; without
 it, the Project linked to this directory (oup link) or OUP_PROJECT.
 
 pg create gives a Database 256 MB and 1 GB unless told otherwise. pg restore
@@ -927,6 +936,51 @@ async function jobRun(
     return finished.value.state === 'succeeded' ? console.log(outcome) : fail(`${started.value.id} ${outcome}`);
 }
 
+/** `oup key`: a Project's Keys (decision 167). No verb shows or takes key material: it never leaves the platform. */
+async function key(args: string[]): Promise<void> {
+    const [verb, ...rest] = args;
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { project: { type: 'string' } } });
+    const [name] = positionals;
+    if (verb === undefined || (verb !== 'list' && name === undefined)) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const list = async (): Promise<Key[]> => {
+        const keys = await client.listKeys(project.id);
+        return keys.ok ? keys.value : fail(keys.error.message);
+    };
+    /** The Key `name` of the Project, for the verbs that act on one. */
+    const named = async (): Promise<Key> => (await list()).find((candidate) => candidate.name === name) ?? fail(`no Key ${name} in ${project.name}`);
+    switch (verb) {
+        case 'list': {
+            const keys = await list();
+            return console.log(keys.length === 0 ? `No Keys in ${project.name}.` : formatKeys(keys).join('\n'));
+        }
+        case 'create': {
+            const created = await client.createKey(project.id, { name: name as string });
+            return created.ok ? console.log(`Created the Key ${created.value.name} in ${project.name}.`) : fail(created.error.message);
+        }
+        case 'show':
+            return console.log(formatKey(await named()).join('\n'));
+        case 'rotate': {
+            const rotated = await client.rotateKey(project.id, (await named()).id);
+            return rotated.ok
+                ? console.log(`${rotated.value.name} is at version ${rotated.value.version}; what older versions encrypted still decrypts.`)
+                : fail(rotated.error.message);
+        }
+        case 'delete': {
+            const deleted = await client.deleteKey(project.id, (await named()).id);
+            return deleted.ok ? console.log(deletionNotice(deleted.value, project.name)) : fail(deleted.error.message);
+        }
+        case 'restore': {
+            const restored = await client.restoreKey(project.id, (await named()).id);
+            return restored.ok ? console.log(`Restored ${restored.value.name} in ${project.name}; it is active again.`) : fail(restored.error.message);
+        }
+        default:
+            return fail(USAGE);
+    }
+}
+
 async function secret(args: string[]): Promise<void> {
     const [verb, ...rest] = args;
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { project: { type: 'string' } } });
@@ -1491,6 +1545,8 @@ const run = async (): Promise<void> => {
             return job(rest);
         case 'secret':
             return secret(rest);
+        case 'key':
+            return key(rest);
         case 'bucket':
             return bucket(rest);
         case 'domain':

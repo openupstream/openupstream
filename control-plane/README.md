@@ -155,6 +155,12 @@ what the control plane sees.
 | `GET /v1/projects/{id}/secrets` | the Project's Secrets, names and times only |
 | `PUT /v1/projects/{id}/secrets/{name}` | `{value}` → 201 for a new Secret, 200 for a new value; written into the Project's Kubernetes Secret right after the answer (or by the next secrets pass, before the Project has a namespace). The name is an environment variable name; 400 for a value over 64 KiB, or if the Project's values together would pass 512 KiB |
 | `DELETE /v1/projects/{id}/secrets/{name}` | 204 |
+| `GET /v1/projects/{id}/keys` | the Project's Keys (decision 167), those pending deletion included: `{id, name, version, state, deletesAt, createdAt, rotatedAt}`, never any key material |
+| `POST /v1/projects/{id}/keys` | `{name}` (a DNS label) → 201 with the Key at version 1; 409 for a name in use (a Key pending deletion keeps its name) and for more than 20 Keys in the Project; 402 for an Account with a Hold |
+| `GET /v1/projects/{id}/keys/{id}` | the Key |
+| `POST /v1/projects/{id}/keys/{id}/rotate` | 200 with the Key at its new version, which encrypting uses from then on; older versions are kept. 409 while it is pending deletion, and above 1,000 versions |
+| `DELETE /v1/projects/{id}/keys/{id}` | 200 with the Key, now `pending-deletion` with `deletesAt` 7 days on: nothing is erased yet. The cleanup erases it and its versions after that; deleting it again keeps the date |
+| `POST /v1/projects/{id}/keys/{id}/restore` | 200 with the Key, `active` again; 409 for a Key that is not pending deletion, 404 once `deletesAt` has passed, also before the cleanup has erased it |
 
 A Bucket name is a hostname label of 3 to 63 characters. Creating one
 creates its Garage bucket (the name as its global alias) and a key that may

@@ -109,6 +109,7 @@ import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { syncProjectSecrets } from '../secrets/render.js';
 import { deleteSecret, listSecrets, openProjectValue, putSecret, sealProjectValue } from '../secrets/store.js';
+import { createKey, getKey, listKeys, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
 import {
     type ServiceChanges,
     createService,
@@ -278,6 +279,10 @@ const domainInput = z.strictObject({
         .string()
         .transform((hostname) => hostname.toLowerCase().replace(/\.$/, ''))
         .pipe(z.string().regex(HOSTNAME, 'a hostname such as www.example.com: lowercase labels of letters, digits and hyphens')),
+});
+
+const keyInput = z.strictObject({
+    name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
 });
 
 const secretValueInput = z.strictObject({
@@ -1629,6 +1634,114 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         syncSecrets(project.id);
         return c.body(null, 204);
+    });
+
+    // Keys (decision 167, docs/adr/0012-keys.md): managed here by owners and
+    // developers; their material is never returned. Encrypting and
+    // decrypting are the key API's, not this one's.
+    app.get('/v1/projects/:projectId/keys', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        return project === undefined ? c.json(notFound, 404) : c.json(await listKeys(pool, project.id));
+    });
+
+    app.post('/v1/projects/:projectId/keys', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const input = keyInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const created = await createKey(pool, deps.kek, project.id, input.data.name);
+        if (!created.ok) {
+            switch (created.error.kind) {
+                case 'name-taken':
+                    return c.json({ error: `the Project has a Key ${created.error.name} already; one pending deletion keeps its name until it is erased or restored` }, 409);
+                case 'too-many':
+                    return c.json({ error: `a Project has at most ${created.error.limit} Keys, those pending deletion included` }, 409);
+                case 'held':
+                    return held(c, await holdsOf(pool, project.accountId));
+                case 'not-found':
+                    return c.json(notFound, 404);
+                case 'pending-deletion':
+                case 'not-pending-deletion':
+                case 'too-many-versions':
+                case 'sealing':
+                    throw new Error(`cannot create the Key: ${created.error.kind}`);
+            }
+        }
+        c.header('location', `/v1/projects/${project.id}/keys/${created.value.id}`);
+        return c.json(created.value, 201);
+    });
+
+    /** The caller's live Project, if it has a role there, and the id if it can be a Key's. */
+    const keyProjectOf = async (c: Context<Env>) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId') ?? '');
+        const id = c.req.param('keyId') ?? '';
+        return project === undefined || !UUID.test(id) ? undefined : { project, id };
+    };
+
+    app.get('/v1/projects/:projectId/keys/:keyId', async (c) => {
+        const found = await keyProjectOf(c);
+        const key = found === undefined ? undefined : await getKey(pool, found.project.id, found.id);
+        return key === undefined ? c.json(notFound, 404) : c.json(key);
+    });
+
+    app.post('/v1/projects/:projectId/keys/:keyId/rotate', async (c) => {
+        const found = await keyProjectOf(c);
+        if (found === undefined) {
+            return c.json(notFound, 404);
+        }
+        const rotated = await rotateKey(pool, deps.kek, found.project.id, found.id);
+        if (!rotated.ok) {
+            switch (rotated.error.kind) {
+                case 'not-found':
+                    return c.json(notFound, 404);
+                case 'pending-deletion':
+                    return c.json({ error: 'the Key is pending deletion; restore it first' }, 409);
+                case 'too-many-versions':
+                    return c.json({ error: `a Key has at most ${rotated.error.limit} versions` }, 409);
+                case 'name-taken':
+                case 'too-many':
+                case 'held':
+                case 'not-pending-deletion':
+                case 'sealing':
+                    throw new Error(`cannot rotate the Key: ${rotated.error.kind}`);
+            }
+        }
+        return c.json(rotated.value);
+    });
+
+    /** Not deleted at once: pending deletion for KEY_LIMITS.deletionDays days, then erased by the cleanup. */
+    app.delete('/v1/projects/:projectId/keys/:keyId', async (c) => {
+        const found = await keyProjectOf(c);
+        const key = found === undefined ? undefined : await scheduleKeyDeletion(pool, found.project.id, found.id);
+        return key === undefined ? c.json(notFound, 404) : c.json(key);
+    });
+
+    app.post('/v1/projects/:projectId/keys/:keyId/restore', async (c) => {
+        const found = await keyProjectOf(c);
+        if (found === undefined) {
+            return c.json(notFound, 404);
+        }
+        const restored = await restoreKey(pool, found.project.id, found.id);
+        if (!restored.ok) {
+            switch (restored.error.kind) {
+                case 'not-found':
+                    return c.json(notFound, 404);
+                case 'not-pending-deletion':
+                    return c.json({ error: 'the Key is not pending deletion' }, 409);
+                case 'name-taken':
+                case 'too-many':
+                case 'too-many-versions':
+                case 'held':
+                case 'pending-deletion':
+                case 'sealing':
+                    throw new Error(`cannot restore the Key: ${restored.error.kind}`);
+            }
+        }
+        return c.json(restored.value);
     });
 
     /**

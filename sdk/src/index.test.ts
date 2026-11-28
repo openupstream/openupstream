@@ -26,6 +26,30 @@ test("with the session cookie, the browser sends the credential: no authorizatio
     );
 });
 
+test("Keys are managed under their Project's path; delete answers with the Key pending deletion", async (t) => {
+    const key = { id: 'k1', projectId: 'p1', name: 'main', version: 1, state: 'pending-deletion', deletesAt: '2026-12-05T00:00:00.000Z', createdAt: 'c', rotatedAt: 'c' };
+    const fetched = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(key), { headers: { 'content-type': 'application/json' } }));
+    t.after(() => fetched.mock.restore());
+    const client = new OpenUpstreamClient({ baseUrl: 'https://api.test', token: 'x' });
+    await client.listKeys('p1');
+    await client.createKey('p1', { name: 'main' });
+    await client.getKey('p1', 'k1');
+    await client.rotateKey('p1', 'k1');
+    assert.deepEqual(await client.deleteKey('p1', 'k1'), { ok: true, value: key });
+    await client.restoreKey('p1', 'k1');
+    assert.deepEqual(
+        fetched.mock.calls.map((call) => [(call.arguments[1] as RequestInit).method, call.arguments[0], (call.arguments[1] as RequestInit).body]),
+        [
+            ['GET', 'https://api.test/v1/projects/p1/keys', undefined],
+            ['POST', 'https://api.test/v1/projects/p1/keys', '{"name":"main"}'],
+            ['GET', 'https://api.test/v1/projects/p1/keys/k1', undefined],
+            ['POST', 'https://api.test/v1/projects/p1/keys/k1/rotate', undefined],
+            ['DELETE', 'https://api.test/v1/projects/p1/keys/k1', undefined],
+            ['POST', 'https://api.test/v1/projects/p1/keys/k1/restore', undefined],
+        ],
+    );
+});
+
 test("a Project's usage is read from its own path", async (t) => {
     const usage = { measuredAt: '2026-11-15T10:00:00.000Z', measured: false, resources: [] };
     const fetched = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(usage), { headers: { 'content-type': 'application/json' } }));
