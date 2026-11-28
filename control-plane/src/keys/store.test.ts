@@ -4,7 +4,9 @@ import { randomBytes } from 'node:crypto';
 import { KEY_LIMITS } from '@openupstream/sdk';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
-import { createKey, getKey, listKeys, openKeyMaterial, purgeDeletedKeys, restoreKey, rotateKey, scheduleKeyDeletion } from './store.js';
+import { listJobRows } from '../jobs/store.js';
+import { listServiceRows } from '../services/store.js';
+import { createKey, deleteKeyGrant, getKey, keyForCall, listKeys, openKeyMaterial, purgeDeletedKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from './store.js';
 
 let db: TestDatabase;
 const kek: KeyEncryptionKey = { id: 'kek-1', key: randomBytes(32) };
@@ -180,4 +182,116 @@ test("deleting the Project's row takes its Keys with it", async () => {
     const key = await created(projectId, 'main');
     await db.pool.query('delete from projects where id = $1', [projectId]);
     assert.equal((await db.pool.query('select 1 from keys where id = $1', [key.id])).rowCount, 0);
+});
+
+const digest = `sha256:${'c'.repeat(64)}`;
+const createService = async (projectId: string, name: string): Promise<string> =>
+    (
+        await db.pool.query<{ id: string }>(
+            `insert into services (project_id, name, image, image_digest, memory_mb, cpu_millicores, port) values ($1, $2, 'ghcr.io/acme/x:v1', $3, 256, 250, 8080) returning id`,
+            [projectId, name, digest],
+        )
+    ).rows[0]?.id ?? '';
+const createJob = async (projectId: string, name: string): Promise<string> =>
+    (
+        await db.pool.query<{ id: string }>(
+            `insert into jobs (project_id, name, image, image_digest, memory_mb, cpu_millicores, timeout_seconds) values ($1, $2, 'ghcr.io/acme/x:v1', $3, 256, 250, 60) returning id`,
+            [projectId, name, digest],
+        )
+    ).rows[0]?.id ?? '';
+
+test('a Service and a Job of the Project get grants, listed on the Key by name; a grant is changed by granting again', async () => {
+    const projectId = await createProject();
+    const key = await created(projectId, 'main');
+    assert.deepEqual(key.grants, []);
+    const api = await createService(projectId, 'api');
+    const worker = await createJob(projectId, 'apply');
+    assert.ok((await putKeyGrant(db.pool, projectId, key.id, api, 'encrypt')).ok);
+    const granted = await putKeyGrant(db.pool, projectId, key.id, worker, 'decrypt');
+    assert.ok(granted.ok);
+    assert.deepEqual(
+        granted.value.grants.map(({ holder, id, name, access }) => ({ holder, id, name, access })),
+        [
+            { holder: 'service', id: api, name: 'api', access: 'encrypt' },
+            { holder: 'job', id: worker, name: 'apply', access: 'decrypt' },
+        ],
+    );
+    assert.match(granted.value.grants[0]?.createdAt ?? '', /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+
+    const changed = await putKeyGrant(db.pool, projectId, key.id, api, 'both');
+    assert.ok(changed.ok);
+    assert.deepEqual(changed.value.grants.map((grant) => grant.access), ['both', 'decrypt']);
+    assert.deepEqual((await listKeys(db.pool, projectId))[0]?.grants.length, 2);
+});
+
+test("no grant for another Project's Service, an unknown id, or a Key pending deletion", async () => {
+    const projectId = await createProject();
+    const key = await created(projectId, 'main');
+    const elsewhere = await createProject();
+    const foreign = await createService(elsewhere, 'api');
+    assert.deepEqual(await putKeyGrant(db.pool, projectId, key.id, foreign, 'both'), { ok: false, error: { kind: 'holder-not-found' } });
+    assert.deepEqual(await putKeyGrant(db.pool, projectId, key.id, '00000000-0000-4000-8000-00000000ffff', 'both'), { ok: false, error: { kind: 'holder-not-found' } });
+    assert.deepEqual(await putKeyGrant(db.pool, elsewhere, key.id, foreign, 'both'), { ok: false, error: { kind: 'not-found' } });
+    await scheduleKeyDeletion(db.pool, projectId, key.id);
+    assert.deepEqual(await putKeyGrant(db.pool, projectId, key.id, await createService(projectId, 'api'), 'both'), { ok: false, error: { kind: 'pending-deletion' } });
+    assert.deepEqual((await getKey(db.pool, projectId, key.id))?.grants, []);
+});
+
+test('a grant goes when it is taken away, with its Service or Job, and with its Key', async () => {
+    const projectId = await createProject();
+    const key = await created(projectId, 'main');
+    const api = await createService(projectId, 'api');
+    const job = await createJob(projectId, 'apply');
+    await putKeyGrant(db.pool, projectId, key.id, api, 'encrypt');
+    await putKeyGrant(db.pool, projectId, key.id, job, 'decrypt');
+    assert.equal(await deleteKeyGrant(db.pool, await createProject(), key.id, api), false, "not through another Project");
+    assert.equal(await deleteKeyGrant(db.pool, projectId, key.id, api), true);
+    assert.equal(await deleteKeyGrant(db.pool, projectId, key.id, api), false);
+    assert.deepEqual((await getKey(db.pool, projectId, key.id))?.grants.map((grant) => grant.name), ['apply']);
+    await db.pool.query('delete from jobs where id = $1', [job]);
+    assert.deepEqual((await getKey(db.pool, projectId, key.id))?.grants, []);
+    await putKeyGrant(db.pool, projectId, key.id, api, 'encrypt');
+    await db.pool.query('delete from keys where id = $1', [key.id]);
+    assert.equal((await db.pool.query('select 1 from key_grants where service_id = $1', [api])).rowCount, 0);
+});
+
+test('the key API finds a Key by name in the caller\'s Project, with the caller\'s own grant and the newest version', async () => {
+    const projectId = await createProject();
+    const key = await created(projectId, 'main');
+    await rotateKey(db.pool, kek, projectId, key.id);
+    const api = await createService(projectId, 'api');
+    const worker = await createService(projectId, 'worker');
+    const job = await createJob(projectId, 'apply');
+    await putKeyGrant(db.pool, projectId, key.id, api, 'encrypt');
+    await putKeyGrant(db.pool, projectId, key.id, job, 'decrypt');
+    const call = (holder: 'service' | 'job', id: string, name = 'main', project = projectId) => keyForCall(db.pool, { projectId: project, holder, id }, name);
+    assert.deepEqual(await call('service', api), { id: key.id, state: 'active', version: 2, access: 'encrypt' });
+    assert.deepEqual(await call('job', job), { id: key.id, state: 'active', version: 2, access: 'decrypt' });
+    assert.equal((await call('service', worker))?.access, undefined, 'a Service without a grant');
+    assert.equal((await call('job', api))?.access, undefined, "a Job does not get a Service's grant by having its id");
+    assert.equal(await call('service', api, 'other'), undefined);
+    assert.equal(await call('service', api, 'main', await createProject()), undefined, 'not from another Project');
+    await deleteKeyGrant(db.pool, projectId, key.id, api);
+    assert.equal((await call('service', api))?.access, undefined, 'a withdrawn grant counts from the next call');
+    await scheduleKeyDeletion(db.pool, projectId, key.id);
+    assert.equal((await call('job', job))?.state, 'pending-deletion');
+});
+
+test("the operators' rows say which Services and Jobs have a grant on a Key", async () => {
+    const projectId = await createProject();
+    const key = await created(projectId, 'main');
+    const api = await createService(projectId, 'api');
+    await createService(projectId, 'web');
+    const job = await createJob(projectId, 'apply');
+    await createJob(projectId, 'cleanup');
+    const access = async () => ({
+        services: Object.fromEntries((await listServiceRows(db.pool, 'site-1', projectId)).map((row) => [row.service.name, row.keyAccess])),
+        jobs: Object.fromEntries((await listJobRows(db.pool, 'site-1', projectId)).map((row) => [row.job.name, row.keyAccess])),
+    });
+    assert.deepEqual(await access(), { services: { api: false, web: false }, jobs: { apply: false, cleanup: false } });
+    await putKeyGrant(db.pool, projectId, key.id, api, 'encrypt');
+    await putKeyGrant(db.pool, projectId, key.id, job, 'decrypt');
+    assert.deepEqual(await access(), { services: { api: true, web: false }, jobs: { apply: true, cleanup: false } });
+    await deleteKeyGrant(db.pool, projectId, key.id, api);
+    assert.equal((await access()).services['api'], false);
 });

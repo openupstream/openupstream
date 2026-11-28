@@ -58,9 +58,9 @@ keys; `WAITLIST_*` for the
 waitlist, see below). At startup it applies pending migrations, seeds the
 platform's own Account, Project and Database rows (`src/platform.ts`) and
 gives every Project without one its default Domain, then listens on `PORT`
-(8080, public API), `INTERNAL_PORT` (8081) and `METRICS_PORT` (8083, the
-Site checks for Prometheus, decision 153), and with `WAITLIST_URL` on
-`WAITLIST_PORT` (8082).
+(8080, public API), `INTERNAL_PORT` (8081), `METRICS_PORT` (8083, the
+Site checks for Prometheus, decision 153) and `KEYS_PORT` (8084, the key
+API, see below), and with `WAITLIST_URL` on `WAITLIST_PORT` (8082).
 
 In the cluster it runs from the image built by `Dockerfile` (GitHub Actions
 pushes it to `ghcr.io/openupstream/control-plane`) with
@@ -161,6 +161,8 @@ what the control plane sees.
 | `POST /v1/projects/{id}/keys/{id}/rotate` | 200 with the Key at its new version, which encrypting uses from then on; older versions are kept. 409 while it is pending deletion, and above 1,000 versions |
 | `DELETE /v1/projects/{id}/keys/{id}` | 200 with the Key, now `pending-deletion` with `deletesAt` 7 days on: nothing is erased yet. The cleanup erases it and its versions after that; deleting it again keeps the date |
 | `POST /v1/projects/{id}/keys/{id}/restore` | 200 with the Key, `active` again; 409 for a Key that is not pending deletion, 404 once `deletesAt` has passed, also before the cleanup has erased it |
+| `PUT /v1/projects/{id}/keys/{id}/grants/{service or job id}` | `{access: encrypt\|decrypt\|both}` → 200 with the Key and its `grants` (`{holder, id, name, access, createdAt}`): the Service's or Job's pods may call the key API for it (decision 168); a second PUT changes the level. Its first grant on any Key gives the Service's pods their identity, which rolls it once. 404 for an id that is no Service or Job of the Project, 409 for a Key pending deletion |
+| `DELETE /v1/projects/{id}/keys/{id}/grants/{service or job id}` | 204: the next call of its pods is refused; 404 without such a grant |
 
 A Bucket name is a hostname label of 3 to 63 characters. Creating one
 creates its Garage bucket (the name as its global alias) and a key that may
@@ -313,6 +315,39 @@ valid token, 403 for anyone else, 503 when the token cannot be checked.
 
 The control plane's ServiceAccount is bound to `system:auth-delegator` to
 create TokenReviews.
+
+## Key API
+
+What the pods of a Project's Services and Jobs call to encrypt and decrypt
+with a Key (decisions 167 and 168, `src/keys/api.ts`), on its own port,
+which only Project namespaces reach (`deploy/control-plane.yaml`,
+`key-api-from-projects`) and ingress never routes.
+
+| Route | |
+| --- | --- |
+| `POST /v1/keys/{name}/encrypt` | `{plaintext, context?}` → `{ciphertext}`. `plaintext` is standard base64 of at most 4096 bytes; `context` an object of strings, at most 16 entries and 1 KiB, authenticated and never stored in the ciphertext |
+| `POST /v1/keys/{name}/decrypt` | `{ciphertext, context?}` → `{plaintext}` (base64). The context must equal the one given to encrypt, in any order |
+
+`name` is a Key of the caller's own Project. The caller is who its bearer
+token says: a ServiceAccount token for the audience `openupstream-keys`,
+which the Kubernetes API checks (a TokenReview, its answer remembered for
+60 seconds per token), of the ServiceAccount `svc-<service id>` or
+`job-<job id>` in `project-<project id>`. The Services and Jobs operators
+give exactly the Services and Jobs with a grant such a ServiceAccount and
+mount the token at the path in `OUP_KEYS_TOKEN_FILE`, next to
+`OUP_KEYS_URL`. The grant is read on every call.
+
+401 without a token the Kubernetes API accepts for that audience, or one of
+another ServiceAccount; 503 when the token cannot be checked now; 404 for
+no such Key; 403 without a grant for the operation; 409 for a Key pending
+deletion; 400 for a body that is no such JSON or larger than 16 KiB, and
+one same 400 for every ciphertext that does not decrypt (another context,
+another Key, a changed or malformed ciphertext).
+
+A ciphertext is `oupk1.<key id>.<version>.<base64url of nonce, ciphertext
+and tag>`, AES-256-GCM (`src/keys/cipher.ts`). Its associated data is the
+Key's id and the context's entries sorted by the bytes of their names, each
+name and value with its length in front.
 
 ## Secrets
 

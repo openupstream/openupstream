@@ -52,6 +52,6 @@ field the API objected to.
 | Services | `listServices`, `createService`, `getService`, `updateService`, `deployService`, `deleteService`, `serviceLogs` |
 | Jobs | `listJobs`, `createJob`, `getJob`, `updateJob`, `deployJob`, `deleteJob`, `startJobRun`, `listJobRuns`, `getJobRun`, `deleteJobRun`, `jobRunLogs` |
 | Secrets | `listSecrets`, `putSecret`, `deleteSecret` |
-| Keys | `listKeys`, `createKey`, `getKey`, `rotateKey`, `deleteKey`, `restoreKey` |
+| Keys | `listKeys`, `createKey`, `getKey`, `rotateKey`, `deleteKey`, `restoreKey`, `putKeyGrant`, `deleteKeyGrant` |
 
 The types of every request and answer come with the package.

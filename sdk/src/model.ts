@@ -812,6 +812,35 @@ export const KEY_LIMITS = {
     maxVersions: 1000,
 } as const;
 
+/** Limits of one call of the key API (decision 167). */
+export const KEY_CALL_LIMITS = {
+    /** A plaintext, decoded: larger data is encrypted with a key of the customer's own, which is encrypted with the Key. */
+    maxPlaintextBytes: 4096,
+    maxContextEntries: 16,
+    /** A context's names and values together, as UTF-8. */
+    maxContextBytes: 1024,
+    /** A request's body. */
+    maxBodyBytes: 16 * 1024,
+} as const;
+
+/** What a grant on a Key allows. Not ordered: `encrypt` does not include `decrypt`, nor the reverse. */
+export const KEY_ACCESS = ['encrypt', 'decrypt', 'both'] as const;
+export type KeyAccess = (typeof KEY_ACCESS)[number];
+
+/** A Service's or a Job's grant on a Key (decision 168): its pods may call the key API for that Key. */
+export interface KeyGrant {
+    holder: 'service' | 'job';
+    /** The Service's or Job's id. */
+    id: Id;
+    name: string;
+    access: KeyAccess;
+    createdAt: Timestamp;
+}
+
+export interface KeyGrantInput {
+    access: KeyAccess;
+}
+
 /** `active`, or `pending-deletion` from its delete until it is erased or restored. */
 export type KeyState = 'active' | 'pending-deletion';
 
@@ -833,6 +862,8 @@ export interface Key {
     createdAt: Timestamp;
     /** When the newest version was added: at creation, then at each rotation. */
     rotatedAt: Timestamp;
+    /** The Services and Jobs of the Project that may use it, by name. */
+    grants: KeyGrant[];
 }
 
 export interface KeyInput {

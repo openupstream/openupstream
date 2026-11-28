@@ -2,7 +2,7 @@ import { after, before, describe, mock, test } from 'node:test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import assert from 'node:assert/strict';
-import { OpenUpstreamClient, SITE_ID, errorMessage, ndjsonLines, txtRecordName } from './index.js';
+import { OpenUpstreamClient, SITE_ID, errorMessage, jobSpecVersion, keysUrl, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
 
 test('client defaults to the production API', () => {
     const client = new OpenUpstreamClient({ token: 'x' });
@@ -37,6 +37,8 @@ test("Keys are managed under their Project's path; delete answers with the Key p
     await client.rotateKey('p1', 'k1');
     assert.deepEqual(await client.deleteKey('p1', 'k1'), { ok: true, value: key });
     await client.restoreKey('p1', 'k1');
+    await client.putKeyGrant('p1', 'k1', 's1', { access: 'encrypt' });
+    await client.deleteKeyGrant('p1', 'k1', 's1');
     assert.deepEqual(
         fetched.mock.calls.map((call) => [(call.arguments[1] as RequestInit).method, call.arguments[0], (call.arguments[1] as RequestInit).body]),
         [
@@ -46,6 +48,8 @@ test("Keys are managed under their Project's path; delete answers with the Key p
             ['POST', 'https://api.test/v1/projects/p1/keys/k1/rotate', undefined],
             ['DELETE', 'https://api.test/v1/projects/p1/keys/k1', undefined],
             ['POST', 'https://api.test/v1/projects/p1/keys/k1/restore', undefined],
+            ['PUT', 'https://api.test/v1/projects/p1/keys/k1/grants/s1', '{"access":"encrypt"}'],
+            ['DELETE', 'https://api.test/v1/projects/p1/keys/k1/grants/s1', undefined],
         ],
     );
 });
@@ -203,4 +207,16 @@ test('NDJSON is read line by line across chunks, and stopping early cancels the 
         break;
     }
     assert.equal(cancelled, true);
+});
+
+test('a grant on a Key is part of a spec version only when there is one, so rows from before Keys keep theirs', () => {
+    const service = { id: 's', name: 'api', image: 'i', imageDigest: 'd', replicas: 1, memoryMb: 256, cpuMillicores: 250, port: 8080 };
+    const row = { service, pinnedImage: 'i@d', site: 'site-1', secretsVersion: 'v1', databases: [] };
+    assert.equal(serviceSpecVersion({ ...row, keyAccess: false }), serviceSpecVersion(row));
+    assert.notEqual(serviceSpecVersion({ ...row, keyAccess: true }), serviceSpecVersion(row));
+    const job = { id: 'j', name: 'apply', image: 'i', imageDigest: 'd', command: null, args: null, memoryMb: 256, cpuMillicores: 250, timeoutSeconds: 60, schedule: null, timeZone: null };
+    const jobRow = { job, pinnedImage: 'i@d', site: 'site-1', databases: [] };
+    assert.equal(jobSpecVersion({ ...jobRow, keyAccess: false }), jobSpecVersion(jobRow));
+    assert.notEqual(jobSpecVersion({ ...jobRow, keyAccess: true }), jobSpecVersion(jobRow));
+    assert.equal(keysUrl(), 'http://control-plane.project-00000000-0000-4000-8000-000000000002.svc.cluster.local:8084');
 });

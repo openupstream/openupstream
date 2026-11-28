@@ -1042,16 +1042,20 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
 ### Keys
 
 Designed (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)). Built
-so far: managing Keys (`GET`, `POST …/keys`, `…/rotate`, `DELETE`,
-`…/restore`, `oup key`; Build order 10, step 1). Not built: the key API,
-grants and the call records, so nothing can encrypt or decrypt yet.
+so far (Build order 10, steps 1 and 2): managing Keys (`GET`, `POST
+…/keys`, `…/rotate`, `DELETE`, `…/restore`, `oup key`), grants to
+Services and Jobs (`PUT`, `DELETE …/keys/{id}/grants/{service or job id}`,
+`oup key grant`, `oup key revoke`), their pods' identity and the key API
+(`control-plane/src/keys/api.ts`). Not built: the call records and the
+rate limit, the sdk's `keys.encrypt` and `keys.decrypt`, the dashboard's
+page.
 
 - A Key is a symmetric key of a Project that never leaves the platform:
   its Services and Jobs call the key API to encrypt and decrypt with it,
   what AWS KMS does for ProjectMatch today. Its material (32 random bytes
   per version) is stored in the control plane's Database under the
   Project's data key, like a Secret's value, and no call returns it.
-- The key API is a third port of the control plane (8082), reached only
+- The key API is a port of the control plane of its own (8084), reached only
   from customer pods: `POST /v1/keys/{name}/encrypt` and `…/decrypt`, with
   a plaintext of at most 4096 bytes and an optional context of strings
   that is authenticated and must be given again to decrypt. AES-256-GCM;
@@ -2279,10 +2283,13 @@ Decisions table once it is settled.
     on a cluster: Keys in the control plane (`control-plane/src/keys`:
     rows, versions sealed under the Project's data key, create, rotate,
     delete with the 7 days, restore, the cleanup's erasing) and `oup key`.
-    A Key cannot be used yet: nothing encrypts or decrypts with it before
-    step 2. Step 2: grants to Services and Jobs,
-    their ServiceAccounts and projected tokens from the operators, the
-    egress exception, and the key API with its TokenReview. Step 3: the
+    Step 2 built (2026-11-28): grants to Services and Jobs (`key_grants`),
+    which the operators' rows carry as `keyAccess`; for those the Services
+    and the Jobs operator apply a ServiceAccount and a projected token
+    (their ClusterRoles gained `serviceaccounts`), and every Project's
+    egress policy allows the control plane's pods on 8084; the key API with
+    its TokenReview, remembered a minute, and `oup key grant` and `revoke`.
+    Step 3: the
     call records, the rate limit, `oup key log`, the dashboard's page and
     `keys.encrypt` and `keys.decrypt` in the sdk. Step 4: a demo app that
     encrypts in one Service and decrypts in another, run on a dev cluster,

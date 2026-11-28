@@ -1904,7 +1904,7 @@ describe('Keys', () => {
         assert.equal(created.status, 201);
         const made = await key(created);
         assert.equal(created.headers.get('location'), path(`/${made.id}`));
-        assert.deepEqual(Object.keys(made).sort(), ['createdAt', 'deletesAt', 'id', 'name', 'projectId', 'rotatedAt', 'state', 'version']);
+        assert.deepEqual(Object.keys(made).sort(), ['createdAt', 'deletesAt', 'grants', 'id', 'name', 'projectId', 'rotatedAt', 'state', 'version']);
         assert.deepEqual({ name: made.name, version: made.version, state: made.state, deletesAt: made.deletesAt }, { name: 'site-passwords', version: 1, state: 'active', deletesAt: null });
         assert.deepEqual(await (await call('GET', path(), 'alice')).json(), [made]);
         assert.deepEqual(await (await call('GET', path(`/${made.id}`), 'alice')).json(), made);
@@ -1953,6 +1953,37 @@ describe('Keys', () => {
         assert.equal((await call('GET', path(), 'bob')).status, 404);
         assert.equal((await call('POST', path(), 'bob', { name: 'theirs' })).status, 404);
         assert.equal((await key(await call('GET', path(`/${made.id}`), 'alice'))).state, 'active');
+    });
+
+    test('a Service of the Project is granted a level, which a second PUT changes; DELETE takes it away', async () => {
+        const made = await key(await call('POST', path(), 'alice', { name: 'granted' }));
+        const inserted = await db.pool.query<{ id: string }>(
+            `insert into services (project_id, name, image, image_digest, memory_mb, cpu_millicores, port)
+             values ($1, 'api', 'ghcr.io/acme/api:v1', $2, 256, 250, 8080) returning id`,
+            [projectId, `sha256:${'c'.repeat(64)}`],
+        );
+        const serviceId = inserted.rows[0]?.id ?? '';
+        const grant = path(`/${made.id}/grants/${serviceId}`);
+        const granted = await call('PUT', grant, 'alice', { access: 'encrypt' });
+        assert.equal(granted.status, 200);
+        assert.deepEqual((await key(granted)).grants.map(({ holder, name, access }) => ({ holder, name, access })), [{ holder: 'service', name: 'api', access: 'encrypt' }]);
+        assert.equal((await key(await call('PUT', grant, 'alice', { access: 'both' }))).grants[0]?.access, 'both');
+        assert.equal((await key(await call('GET', path(`/${made.id}`), 'alice'))).grants.length, 1);
+
+        assert.equal((await call('PUT', grant, 'alice', { access: 'owner' })).status, 400);
+        assert.equal((await call('PUT', grant, 'alice', {})).status, 400);
+        assert.equal((await call('PUT', path(`/${made.id}/grants/00000000-0000-4000-8000-00000000ffff`), 'alice', { access: 'both' })).status, 404);
+        assert.equal((await call('PUT', path(`/${made.id}/grants/not-an-id`), 'alice', { access: 'both' })).status, 404);
+        assert.equal((await call('PUT', grant, 'bob', { access: 'both' })).status, 404);
+        assert.equal((await call('DELETE', grant, 'bob')).status, 404);
+
+        assert.equal((await call('DELETE', grant, 'alice')).status, 204);
+        assert.equal((await call('DELETE', grant, 'alice')).status, 404);
+        assert.deepEqual((await key(await call('GET', path(`/${made.id}`), 'alice'))).grants, []);
+
+        // Nothing may use a Key pending deletion, so nothing is granted it.
+        await call('DELETE', path(`/${made.id}`), 'alice');
+        assert.equal((await call('PUT', grant, 'alice', { access: 'both' })).status, 409);
     });
 
     test('an Account with a Hold creates no Key', async () => {

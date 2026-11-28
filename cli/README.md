@@ -192,8 +192,17 @@ oup site deploy dist --bucket my-site
   decrypts. `oup key delete <name>` does not erase anything at once: the
   Key is pending deletion for 7 days, refuses every call, and `oup key
   restore <name>` brings it back; after that it is erased and what it
-  encrypted is unreadable for good. Encrypting and decrypting from a
-  Service, and who may, are not built yet.
+  encrypted is unreadable for good.
+- `oup key grant <name> --service <service> --access encrypt` (or `--job
+  <job>`; `decrypt`, `both`) lets that Service's or Job's containers use
+  the Key: they call the address in `OUP_KEYS_URL` with the token in the
+  file `OUP_KEYS_TOKEN_FILE` names (`POST /v1/keys/<name>/encrypt` with
+  `{"plaintext": "<base64>", "context": {…}}`, `…/decrypt` with
+  `{"ciphertext": "…", "context": {…}}`). `encrypt` does not include
+  `decrypt`, nor the reverse, so the Service that stores a password need
+  not be able to read it back. A Service's first grant restarts it once.
+  `oup key revoke <name> --service <service>` takes the grant away; `oup
+  key show <name>` lists them. People cannot encrypt or decrypt.
 - `oup bucket list`, `oup bucket create <name>`, `oup bucket show <name>`
   (S3 endpoint, region and access key id), `oup bucket delete <name>` (and
   every object in it; refused while a Route serves it). A Bucket's name is

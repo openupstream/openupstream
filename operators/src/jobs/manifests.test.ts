@@ -177,3 +177,33 @@ test('without the Nodes nothing is applied or deleted', async () => {
     assert.equal(log.msg, 'cannot get the Nodes, nothing applied');
     assert.deepEqual([applied, removed], [[], []]);
 });
+
+test("a Job with a grant on a Key gets a ServiceAccount, and its runs the token for the key API; one without gets neither", () => {
+    const name = 'job-33333333-3333-4333-8333-333333333333';
+    const plain = planJobs([row()], NODE_BLOCKS);
+    assert.equal(plain.some((o) => o.kind === 'ServiceAccount'), false);
+    const granted = planJobs([{ ...row(), keyAccess: true }], NODE_BLOCKS);
+    assert.deepEqual(granted.map((o) => o.kind), ['Namespace', 'NetworkPolicy', 'NetworkPolicy', 'ServiceAccount', 'CronJob']);
+    const account = granted.find((o) => o.kind === 'ServiceAccount');
+    assert.equal(account?.metadata.name, granted.find((o) => o.kind === 'CronJob')?.metadata.name);
+    assert.equal(account?.metadata.labels?.['openupstream.io/component'], 'jobs');
+    const pod = (specOf(granted.find((o) => o.kind === 'CronJob')).jobTemplate.spec.template.spec as unknown) as Record<string, unknown> & { containers: Record<string, unknown>[] };
+    assert.equal(pod['serviceAccountName'], account?.metadata.name);
+    assert.equal(pod['automountServiceAccountToken'], false);
+    assert.deepEqual(pod['volumes'], [
+        { name: 'openupstream-token', projected: { sources: [{ serviceAccountToken: { audience: 'openupstream-keys', expirationSeconds: 3600, path: 'token' } }] } },
+    ]);
+    assert.deepEqual(pod.containers[0]?.['volumeMounts'], [{ name: 'openupstream-token', mountPath: '/var/run/secrets/openupstream', readOnly: true }]);
+    assert.deepEqual((pod.containers[0]?.['env'] as { name: string }[]).map((entry) => entry.name), ['OUP_KEYS_URL', 'OUP_KEYS_TOKEN_FILE']);
+    assert.ok(name.startsWith('job-'));
+    // The grant is part of the spec version: until the CronJob carries it, no run starts without its token.
+    const version = (rows: JobRow[]) => cronJobOf(rows)?.metadata.annotations;
+    assert.notDeepEqual(version([{ ...row(), keyAccess: true }]), version([row()]));
+    assert.deepEqual(version([{ ...row(), keyAccess: false }]), version([row()]));
+});
+
+test("Job runs reach the control plane's pods on the key API's port", () => {
+    const policy = planJobs([row()], NODE_BLOCKS).find((o) => o.metadata.name === 'job-egress');
+    const rules = (policy?.['spec'] as { egress: { to: unknown[]; ports?: { port: number }[] }[] }).egress;
+    assert.deepEqual(rules.filter((rule) => JSON.stringify(rule.to).includes('control-plane')).map((rule) => rule.ports), [[{ port: 8084, protocol: 'TCP' }]]);
+});

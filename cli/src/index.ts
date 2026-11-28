@@ -25,6 +25,8 @@
  *   oup job logs <name> [<run>] [--tail <n>] [-f] [--timestamps]   the newest run by default
  *   oup secret list | set <NAME> | delete <NAME>   a value is read from stdin
  *   oup key list | create <name> | show <name> | rotate <name> | delete <name> | restore <name>
+ *   oup key grant <name> (--service <name> | --job <name>) --access encrypt|decrypt|both
+ *   oup key revoke <name> (--service <name> | --job <name>)
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | delete <address>
@@ -91,7 +93,7 @@ import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunnin
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
-import { deletionNotice, formatKey, formatKeys } from './keys.js';
+import { deletionNotice, formatKey, formatKeys, grantHolder, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
 import { waitUntil } from './wait.js';
 import { formatUsage } from './usage.js';
@@ -149,6 +151,8 @@ const USAGE = `usage:
   oup key rotate <name>        (a new version; what older ones encrypted still decrypts)
   oup key delete <name>        (pending deletion for 7 days, then erased for good)
   oup key restore <name>       (while it is pending deletion)
+  oup key grant <name> (--service <name> | --job <name>) --access encrypt|decrypt|both
+  oup key revoke <name> (--service <name> | --job <name>)
   oup bucket list
   oup bucket create <name>
   oup bucket show <name>
@@ -939,12 +943,30 @@ async function jobRun(
 /** `oup key`: a Project's Keys (decision 167). No verb shows or takes key material: it never leaves the platform. */
 async function key(args: string[]): Promise<void> {
     const [verb, ...rest] = args;
-    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { project: { type: 'string' } } });
+    const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: { project: { type: 'string' }, service: { type: 'string' }, job: { type: 'string' }, access: { type: 'string' } },
+    });
     const [name] = positionals;
     if (verb === undefined || (verb !== 'list' && name === undefined)) {
         return fail(USAGE);
     }
     const { client, project } = await inProject(values.project);
+    /** The Service or Job a grant is for, by its name in the Project. */
+    const holder = async (): Promise<{ readonly id: string; readonly what: string }> => {
+        const wanted = grantHolder(values.service, values.job);
+        if (!wanted.ok) {
+            return fail(wanted.error);
+        }
+        const listed = wanted.value.holder === 'service' ? await client.listServices(project.id) : await client.listJobs(project.id);
+        if (!listed.ok) {
+            return fail(listed.error.message);
+        }
+        const what = `the ${wanted.value.holder === 'service' ? 'Service' : 'Job'} ${wanted.value.name}`;
+        const found = listed.value.find((candidate) => candidate.name === wanted.value.name);
+        return found === undefined ? fail(`no ${what.slice(4)} in ${project.name}`) : { id: found.id, what };
+    };
     const list = async (): Promise<Key[]> => {
         const keys = await client.listKeys(project.id);
         return keys.ok ? keys.value : fail(keys.error.message);
@@ -975,6 +997,22 @@ async function key(args: string[]): Promise<void> {
         case 'restore': {
             const restored = await client.restoreKey(project.id, (await named()).id);
             return restored.ok ? console.log(`Restored ${restored.value.name} in ${project.name}; it is active again.`) : fail(restored.error.message);
+        }
+        case 'grant': {
+            const access = parseKeyAccess(values.access);
+            if (!access.ok) {
+                return fail(access.error);
+            }
+            const { id, what } = await holder();
+            const granted = await client.putKeyGrant(project.id, (await named()).id, id, { access: access.value });
+            return granted.ok
+                ? console.log(`${what[0]?.toUpperCase()}${what.slice(1)} may ${access.value === 'both' ? 'encrypt and decrypt' : access.value} with ${name}. Its first grant restarts a Service once, to give its pods their token.`)
+                : fail(granted.error.message);
+        }
+        case 'revoke': {
+            const { id, what } = await holder();
+            const revoked = await client.deleteKeyGrant(project.id, (await named()).id, id);
+            return revoked.ok ? console.log(`Took the grant on ${name} from ${what}; its next call is refused.`) : fail(revoked.error.message);
         }
         default:
             return fail(USAGE);

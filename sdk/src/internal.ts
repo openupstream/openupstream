@@ -258,7 +258,30 @@ export interface ServiceRow {
     readonly secretsVersion: string;
     /** The Project's live Databases, oldest first: the Service gets a DATABASE_URL for each (decision 97). */
     readonly databases: readonly RowDatabase[];
+    /**
+     * Whether the Service has a grant on a Key (decision 168): its pods then
+     * run as a ServiceAccount of their own with a token for the key API.
+     * Absent from a control plane older than Keys.
+     */
+    readonly keyAccess?: boolean;
 }
+
+/** The audience of the token a pod presents to the key API (decision 168); the Kubernetes API accepts no such token. */
+export const KEYS_AUDIENCE = 'openupstream-keys';
+/** The key API's port on the control plane's pods and its Kubernetes Service. */
+export const KEYS_PORT = 8084;
+/** Where a pod with a Key grant finds its token: the kubelet renews the file, so it is read on every call. */
+export const KEYS_TOKEN_DIRECTORY = '/var/run/secrets/openupstream';
+export const KEYS_TOKEN_FILE = 'token';
+/** How long such a token lasts; the kubelet replaces it well before. */
+export const KEYS_TOKEN_SECONDS = 3600;
+/** The environment variables a pod with a Key grant gets: the key API's URL and its token's path. */
+export const KEYS_URL_ENV = 'OUP_KEYS_URL';
+export const KEYS_TOKEN_FILE_ENV = 'OUP_KEYS_TOKEN_FILE';
+/** The name of the control plane's pods' label and of their Kubernetes Service (control-plane/deploy). */
+export const CONTROL_PLANE_NAME = 'control-plane';
+/** The key API as a pod of any Project reaches it. */
+export const keysUrl = (): string => `http://${CONTROL_PLANE_NAME}.${projectNamespace(PLATFORM.project.id)}.svc.cluster.local:${KEYS_PORT}`;
 
 /** A Database as a Service's or Job's row names it. */
 export type RowDatabase = Pick<Database, 'id' | 'name'>;
@@ -284,7 +307,7 @@ export const SPEC_VERSION_ANNOTATION = 'openupstream.io/spec-version';
  * `deploying` until the Deployment carries the version its row asks for,
  * so a change is not `running` before it has been applied and rolled out.
  */
-export const serviceSpecVersion = (row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'secretsVersion' | 'databases'>): string =>
+export const serviceSpecVersion = (row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'secretsVersion' | 'databases' | 'keyAccess'>): string =>
     [
         row.pinnedImage,
         row.service.replicas,
@@ -294,6 +317,8 @@ export const serviceSpecVersion = (row: Pick<ServiceRow, 'service' | 'pinnedImag
         row.site,
         row.secretsVersion,
         ...row.databases.map((database) => `${database.id}=${database.name}`),
+        // Only when set, so a Service without a grant keeps the version an operator from before Keys computes.
+        ...(row.keyAccess === true ? ['keys'] : []),
     ].join('|');
 
 /** One Job as the Jobs operator needs it. */
@@ -309,6 +334,8 @@ export interface JobRow {
     readonly site: Site;
     /** The Project's live Databases, oldest first: its runs get a DATABASE_URL for each (decision 97). */
     readonly databases: readonly RowDatabase[];
+    /** Whether the Job has a grant on a Key (decision 168), as a ServiceRow's. */
+    readonly keyAccess?: boolean;
 }
 
 /**
@@ -318,7 +345,7 @@ export interface JobRow {
  * template. The Secrets are not part of it: a run's pod reads them when it
  * starts, so nothing needs to change when they do.
  */
-export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' | 'databases'>): string =>
+export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess'>): string =>
     JSON.stringify([
         row.pinnedImage,
         row.job.command,
@@ -330,6 +357,8 @@ export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' 
         row.job.timeZone,
         row.site,
         row.databases,
+        // Only when set, as in serviceSpecVersion.
+        ...(row.keyAccess === true ? ['keys'] : []),
     ]);
 
 export interface DatabaseRow {

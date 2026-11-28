@@ -26,6 +26,8 @@ import {
     customerEgressPolicy,
     customerResources,
     databaseEnv,
+    keyIdentity,
+    keyServiceAccount,
     projectNamespace,
     projectObjectsFor,
     requireComputeSite,
@@ -50,6 +52,8 @@ export const UNSCHEDULED = '@yearly';
 /** The kinds this operator prunes. Runs are not among them: Kubernetes deletes them with their CronJob. */
 export const PRUNED_KINDS = [
     { apiVersion: 'batch/v1', kind: 'CronJob' },
+    // After the CronJob whose runs run as it (decision 168).
+    { apiVersion: 'v1', kind: 'ServiceAccount' },
     { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' },
 ] as const;
 
@@ -61,6 +65,9 @@ const labels = (projectId: string) => ({
 
 const cronJob = (row: JobRow): KubeObject => {
     const { project, job } = row;
+    // With a grant on a Key its runs can tell the key API which Job they are (decision 168).
+    const identity = row.keyAccess === true ? keyIdentity(jobObjectName(job)) : undefined;
+    const env = [...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)), ...(identity?.env ?? [])];
     const runLabels = { ...labels(project.id), [JOB_ID_LABEL]: job.id, [JOB_NAME_LABEL]: job.name };
     return {
         apiVersion: 'batch/v1',
@@ -96,6 +103,7 @@ const cronJob = (row: JobRow): KubeObject => {
                             automountServiceAccountToken: false,
                             enableServiceLinks: false,
                             imagePullSecrets: [{ name: PROJECT_REGISTRY_AUTH }],
+                            ...identity?.pod,
                             affinity: {
                                 nodeAffinity: {
                                     requiredDuringSchedulingIgnoredDuringExecution: requireComputeSite(),
@@ -111,7 +119,8 @@ const cronJob = (row: JobRow): KubeObject => {
                                     ...(job.command === null ? {} : { command: job.command }),
                                     ...(job.args === null ? {} : { args: job.args }),
                                     envFrom: [{ secretRef: { name: PROJECT_SECRETS } }],
-                                    ...(row.databases.length === 0 ? {} : { env: databaseEnv(row.project.id, row.databases) }),
+                                    ...(env.length === 0 ? {} : { env }),
+                                    ...identity?.container,
                                     // As for a Service: CPU and memory as reserved and billed, and the disk limit.
                                     resources: customerResources(job),
                                     securityContext: { allowPrivilegeEscalation: false },
@@ -125,7 +134,7 @@ const cronJob = (row: JobRow): KubeObject => {
     };
 };
 
-/** Applied in this order, per Project: its namespace, NetworkPolicies, then each Job's CronJob. */
+/** Applied in this order, per Project: its namespace, NetworkPolicies, then each Job's ServiceAccount when it has a grant on a Key, and its CronJob. */
 export function planJobs(rows: readonly JobRow[], nodes: NodeBlocks): KubeObject[] {
     const projects = [...new Map(rows.map((row) => [row.project.id, row.project])).values()];
     return [
@@ -133,6 +142,9 @@ export function planJobs(rows: readonly JobRow[], nodes: NodeBlocks): KubeObject
             ...projectObjectsFor(project),
             customerEgressPolicy(project.id, 'job-egress', JOBS_COMPONENT, labels(project.id), nodes),
         ]),
-        ...rows.map(cronJob),
+        ...rows.flatMap((row) => [
+            ...(row.keyAccess === true ? [keyServiceAccount(row.project.id, jobObjectName(row.job), { ...labels(row.project.id), [JOB_ID_LABEL]: row.job.id })] : []),
+            cronJob(row),
+        ]),
     ];
 }

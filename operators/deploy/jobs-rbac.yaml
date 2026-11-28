@@ -30,6 +30,11 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [create, patch, list, delete]
+  # One per Service or Job with a grant on a Key, bound to no role: its pods'
+  # identity towards the key API (decision 168).
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, patch, list, delete]
   # The nodes' addresses, left out of the egress policy but for 80 and 443
   # (decision 105): listed every pass, watched to start a pass when a node
   # joins or changes its addresses.

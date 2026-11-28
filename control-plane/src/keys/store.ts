@@ -8,7 +8,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
-import { KEY_LIMITS, type Key } from '@openupstream/sdk';
+import { KEY_LIMITS, type Key, type KeyAccess, type KeyGrant } from '@openupstream/sdk';
 import { ACCOUNT_HELD, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
 import { type Result, err, ok } from '../result.js';
@@ -25,6 +25,7 @@ export type KeyStoreError =
     | { readonly kind: 'too-many'; readonly limit: number }
     | { readonly kind: 'too-many-versions'; readonly limit: number }
     | { readonly kind: 'held' }
+    | { readonly kind: 'holder-not-found' }
     | { readonly kind: 'pending-deletion' }
     | { readonly kind: 'not-pending-deletion' }
     | { readonly kind: 'sealing'; readonly error: SecretStoreError };
@@ -38,12 +39,23 @@ interface KeyRow {
     deletes_at: Date | null;
     version: number;
     rotated_at: Date;
+    grants: (Omit<KeyGrant, 'createdAt'> & { createdAt: string })[];
 }
 
 /** A Key with its newest version; `deletes_at` is when a deleted one is erased. */
 const SELECT_KEY = `
     select k.id, k.project_id, k.name, k.created_at, k.deleted_at,
-           k.deleted_at + interval '${DELETION_WAIT}' as deletes_at, v.version, v.created_at as rotated_at
+           k.deleted_at + interval '${DELETION_WAIT}' as deletes_at, v.version, v.created_at as rotated_at,
+           coalesce(
+               (select json_agg(json_build_object('holder', g.holder, 'id', g.id, 'name', g.name, 'access', g.access, 'createdAt', g.created_at)
+                                order by g.holder desc, g.name)
+                from (select 'service' as holder, s.id, s.name, kg.access, kg.created_at
+                      from key_grants kg join services s on s.id = kg.service_id where kg.key_id = k.id
+                      union all
+                      select 'job', j.id, j.name, kg.access, kg.created_at
+                      from key_grants kg join jobs j on j.id = kg.job_id where kg.key_id = k.id) g),
+               '[]'::json
+           ) as grants
     from keys k
     join lateral (select version, created_at from key_versions where key_id = k.id order by version desc limit 1) v on true`;
 
@@ -56,6 +68,8 @@ const toKey = (row: KeyRow): Key => ({
     deletesAt: row.deletes_at === null ? null : row.deletes_at.toISOString(),
     createdAt: row.created_at.toISOString(),
     rotatedAt: row.rotated_at.toISOString(),
+    // Postgres writes a time in JSON in its own form.
+    grants: row.grants.map((grant) => ({ ...grant, createdAt: new Date(grant.createdAt).toISOString() })),
 });
 
 /** What a version's material is sealed under: it contains a `/`, so it never equals a Secret's name. */
@@ -185,6 +199,81 @@ export async function restoreKey(db: Db, projectId: string, id: string): Promise
         return err({ kind: 'not-found' });
     }
     return restored.rowCount === 1 ? ok(key) : err({ kind: 'not-pending-deletion' });
+}
+
+/**
+ * Gives a Service or a Job of the Key's Project (`holderId`, either's id)
+ * a grant on the Key, or changes its level. Refused for a Key pending
+ * deletion, which nothing may use.
+ */
+export async function putKeyGrant(db: Db, projectId: string, id: string, holderId: string, access: KeyAccess): Promise<Result<Key, KeyStoreError>> {
+    const key = await getKey(db, projectId, id);
+    if (key === undefined) {
+        return err({ kind: 'not-found' });
+    }
+    if (key.state === 'pending-deletion') {
+        return err({ kind: 'pending-deletion' });
+    }
+    const service = await db.query(
+        `insert into key_grants (key_id, service_id, access) select $1, s.id, $4 from services s where s.id = $2 and s.project_id = $3
+         on conflict (key_id, service_id) where service_id is not null do update set access = excluded.access`,
+        [id, holderId, projectId, access],
+    );
+    const job =
+        service.rowCount === 1
+            ? service
+            : await db.query(
+                  `insert into key_grants (key_id, job_id, access) select $1, j.id, $4 from jobs j where j.id = $2 and j.project_id = $3
+                   on conflict (key_id, job_id) where job_id is not null do update set access = excluded.access`,
+                  [id, holderId, projectId, access],
+              );
+    if (job.rowCount !== 1) {
+        return err({ kind: 'holder-not-found' });
+    }
+    const granted = await getKey(db, projectId, id);
+    return granted === undefined ? err({ kind: 'not-found' }) : ok(granted);
+}
+
+/** Takes a Service's or Job's grant on the Key away; false if it had none. */
+export async function deleteKeyGrant(db: Db, projectId: string, id: string, holderId: string): Promise<boolean> {
+    const deleted = await db.query(
+        `delete from key_grants kg using keys k
+         where k.id = kg.key_id and k.id = $1 and k.project_id = $2 and (kg.service_id = $3 or kg.job_id = $3)`,
+        [id, projectId, holderId],
+    );
+    return deleted.rowCount === 1;
+}
+
+/** Who calls the key API: a Service or a Job of a Project, as its pod's token names it. */
+export interface KeyCaller {
+    readonly projectId: string;
+    readonly holder: 'service' | 'job';
+    readonly id: string;
+}
+
+/** A Key as the key API needs it for one call: what the caller may do with it, and its newest version. */
+export interface CallableKey {
+    readonly id: string;
+    readonly state: Key['state'];
+    readonly version: number;
+    /** Undefined: the caller has no grant on it. */
+    readonly access: KeyAccess | undefined;
+}
+
+/** The Key `name` of the caller's Project with the caller's grant, read on every call, so a withdrawn grant counts from the next one. */
+export async function keyForCall(db: Db, caller: KeyCaller, name: string): Promise<CallableKey | undefined> {
+    const found = await db.query<{ id: string; deleted_at: Date | null; version: number; access: KeyAccess | null }>(
+        `select k.id, k.deleted_at,
+                (select max(version) from key_versions where key_id = k.id) as version,
+                (select access from key_grants kg
+                 where kg.key_id = k.id and ${caller.holder === 'service' ? 'kg.service_id' : 'kg.job_id'} = $3) as access
+         from keys k where k.project_id = $1 and k.name = $2`,
+        [caller.projectId, name, caller.id],
+    );
+    const row = found.rows[0];
+    return row === undefined
+        ? undefined
+        : { id: row.id, state: row.deleted_at === null ? 'active' : 'pending-deletion', version: row.version, access: row.access ?? undefined };
 }
 
 /** Erases the Keys whose deletion wait is over, with their versions: what they encrypted is unreadable from then on. Returns how many. */

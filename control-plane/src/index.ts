@@ -17,7 +17,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { serve } from '@hono/node-server';
 import { KubeConfig } from '@kubernetes/client-node';
-import { INTERNAL_API_AUDIENCE } from '@openupstream/sdk';
+import { INTERNAL_API_AUDIENCE, KEYS_AUDIENCE } from '@openupstream/sdk';
 import pg from 'pg';
 import { createApi } from './api/app.js';
 import { accessTokenVerifier, apiKeyVerifier, keysFrom, madauthAuthenticator, sessionVerifier } from './api/auth.js';
@@ -38,6 +38,8 @@ import { garageStorage } from './garage.js';
 import { migrate } from './db/migrate.js';
 import { tokenReviewAuthenticator } from './internal/auth.js';
 import { createInternalServer } from './internal/server.js';
+import { createKeyApiServer, rememberingAuthenticator } from './keys/api.js';
+import { keyForCall, openKeyMaterial } from './keys/store.js';
 import { controlPlaneKube } from './kube.js';
 import { siteReader } from './sites.js';
 import { createMetricsApp } from './metrics.js';
@@ -184,6 +186,15 @@ async function main(): Promise<void> {
     });
     internal.listen(config.value.internalPort);
 
+    // The key API (decision 167): a pod's token is checked by the Kubernetes API, once a minute per pod.
+    const keys = createKeyApiServer({
+        authenticate: rememberingAuthenticator(tokenReviewAuthenticator(kubeConfig, KEYS_AUDIENCE)),
+        keyForCall: (caller, name) => keyForCall(pool, caller, name),
+        openMaterial: (projectId, keyId, version) => openKeyMaterial(pool, config.value.kek, projectId, keyId, version),
+        log,
+    });
+    keys.listen(config.value.keysPort);
+
     const madauthKeys = keysFrom(auth.jwks === undefined ? { jwksUrl: new URL('/.well-known/jwks.json', auth.madauthUrl).href } : { jwks: auth.jwks });
     const sessions = sessionVerifier({ issuer: auth.issuer, keys: madauthKeys });
     const api = createApi({
@@ -239,6 +250,7 @@ async function main(): Promise<void> {
         port: config.value.port,
         internalPort: config.value.internalPort,
         metricsPort: config.value.metricsPort,
+        keysPort: config.value.keysPort,
         allowedCallers: [...config.value.allowedCallers],
         billingCallers: [...config.value.billingCallers],
         newAccountHolds: config.value.newAccountHolds,
@@ -252,6 +264,7 @@ async function main(): Promise<void> {
         stop.abort();
         server.close();
         internal.close();
+        keys.close();
         metrics.close();
         waitlistServer?.close();
     });

@@ -51,6 +51,7 @@ import type {
     Route,
     RouteInput,
     Key,
+    KeyGrantInput,
     KeyInput,
     Secret,
     SecretInput,
@@ -458,6 +459,20 @@ export class OpenUpstreamClient {
      */
     deleteKey(projectId: Id, keyId: Id): Promise<ApiResult<Key>> {
         return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}`);
+    }
+
+    /**
+     * Lets a Service or a Job of the Project (its id) encrypt, decrypt or
+     * both with the Key, or changes what it may; its pods then get their
+     * identity towards the key API, which restarts a Service once.
+     */
+    putKeyGrant(projectId: Id, keyId: Id, holderId: Id, input: KeyGrantInput): Promise<ApiResult<Key>> {
+        return this.#call('PUT', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}/grants/${encodeURIComponent(holderId)}`, input);
+    }
+
+    /** Takes the grant away; the Service's or Job's next call is refused. */
+    deleteKeyGrant(projectId: Id, keyId: Id, holderId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}/grants/${encodeURIComponent(holderId)}`);
     }
 
     /** Takes a Key out of pending deletion, before it is erased. */
