@@ -59,7 +59,7 @@ credentials, so the packages must be public:
 
    ```bash
    owner=openupstream
-   for package in control-plane operators dashboard function-runner example-notes example-spa-api example-worker; do
+   for package in control-plane operators dashboard function-runner example-notes example-spa-api example-worker example-keys; do
      token=$(curl -s "https://ghcr.io/token?scope=repository:$owner/$package:pull" | jq -r .token)
      curl -s -o /dev/null -w "$package %{http_code}\n" -H "Authorization: Bearer $token" \
        -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \

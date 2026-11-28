@@ -5,6 +5,6 @@
     "outDir": "dist",
     "declaration": false
   },
-  "include": ["shared", "notes", "spa-api", "worker"],
+  "include": ["shared", "notes", "spa-api", "worker", "keys"],
   "exclude": ["**/*.test.ts", "dist", "node_modules"]
 }

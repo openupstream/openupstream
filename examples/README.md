@@ -2,8 +2,8 @@
 
 Demo apps that prove each build step end to end on the platform
 (ARCHITECTURE.md, decisions 29, 30 and 99). Each is a folder with a
-`server.ts` on plain `node:http`, with `pg` for a Database and the AWS SDK's
-S3 client for a Bucket, built into its own image by the Images workflow:
+`server.ts` on plain `node:http`, with `pg` for a Database, the AWS SDK's
+S3 client for a Bucket and `@openupstream/sdk/keys` for a Key, built into its own image by the Images workflow:
 
 ```bash
 docker build -f examples/Dockerfile --build-arg APP=notes -t example-notes .
@@ -163,3 +163,38 @@ cargo build --release --target wasm32-wasip2
 
 `function-runner/test.sh` builds it and runs it in the runner against a
 stand-in Bucket. Not deployable with `oup` yet (Build order 8).
+
+## keys
+
+A Service that stores passwords it cannot read back, and a Job that can
+(`ghcr.io/openupstream/example-keys`; ARCHITECTURE.md, "Keys"). The
+Service encrypts with a Key of its Project through
+`@openupstream/sdk/keys` and keeps the ciphertexts in the Project's
+Database; the Job `reveal` runs the same image with another command and
+decrypts them.
+
+| Route | |
+| --- | --- |
+| `GET /` | a form |
+| `POST /api/passwords` | `{"user": "…", "password": "…"}` → 201 with the user and which Key version encrypted it; the user is the context |
+| `GET /api/passwords` | who has a password stored: `[{user, ciphertext, storedAt}]`, the ciphertext shortened to its Key and version |
+| `POST /api/passwords/{user}/reveal` | asks the platform to decrypt it, which the platform refuses this Service: 403 with its message |
+| `GET /healthz` | 200 while the process runs |
+
+On the platform, in a Project with a Database:
+
+```bash
+oup key create demo
+oup service deploy keys --image ghcr.io/openupstream/example-keys:main --port 8080
+oup job deploy reveal --image ghcr.io/openupstream/example-keys:main -- node examples/dist/keys/reveal.js
+oup key grant demo --service keys --access encrypt
+oup key grant demo --job reveal --access decrypt
+oup route add / --service keys
+```
+
+Store a password on the page, then `oup job run reveal`: its log says for
+each user that it could read the password (its length and first character,
+not the password), and `oup key log demo` lists the Service's `encrypt`,
+its refused `decrypt` and the Job's `decrypt`. A Secret
+`KEY_NAME` names another Key than `demo` (`printf %s other | oup secret
+set KEY_NAME`).

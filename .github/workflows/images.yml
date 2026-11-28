@@ -30,6 +30,7 @@ jobs:
           - { image: example-notes, file: examples/Dockerfile, app: notes }
           - { image: example-spa-api, file: examples/Dockerfile, app: spa-api }
           - { image: example-worker, file: examples/Dockerfile, app: worker }
+          - { image: example-keys, file: examples/Dockerfile, app: keys }
     env:
       PUSH: ${{ github.event_name == 'push' }}
     steps:
