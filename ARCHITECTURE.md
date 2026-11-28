@@ -1976,15 +1976,30 @@ Decisions table once it is settled.
     fetched from a Bucket's Route) ran as in the gVisor column: 75–77 s
     with one worker, 62 s with four, `npm ci` in 64 s.
 
-    So Kata was the slowest there, but that cluster's nodes are virtual
-    machines themselves: a Kata guest is nested, where every page fault of
-    a new process and every exit for I/O costs several times what it does
-    on hardware, and the container's files pass through virtiofs. The
-    numbers say Kata is no help on a nested node; they do not say what it
-    does on the production servers. The runc column is the nearer guide
-    to that for CPU and starting processes: the Incus node is itself a
-    guest one level above hardware, as a Kata pod on a server would be.
-    Also measured:
+    A Kata guest on that cluster is nested: its nodes are virtual
+    machines themselves. So the three were run again without nesting,
+    in a privileged Incus container on the same machine (the host's
+    kernel 7.0 and its `/dev/kvm`, k3s, gVisor and Kata installed in the
+    container by the same scripts, the same pod size):
+
+    | | runc | gVisor | Kata, Cloud Hypervisor |
+    | --- | --- | --- | --- |
+    | The 29 tests, one worker (three runs) | 49–50 s | 65–67 s | 86–87 s |
+    | The 29 tests, four workers | 40 s | 53 s | 60 s |
+    | `npm ci` of the workspace | 53 s | 58 s | 61 s |
+    | A loop in Node.js, CPU only | 12.1 s | 13.0 s | 12.1 s |
+    | Starting 3,000 processes (`/bin/true`) | 1.9 s | 10.5 s | 5.3 s |
+    | Ten starts of headless Chromium (`about:blank`) | 5.1 s | 11.3 s | 16.0 s |
+
+    Nesting cost Kata about a fifth of the suite's time and half of
+    `npm ci`'s, but also without it Kata is slower than gVisor for this
+    suite: about three quarters longer than runc, gVisor a third. Kata
+    starts plain processes twice as fast as gVisor and a browser slower.
+    The shared file system is not what the browser waits for: started
+    from a copy in the guest's memory, ten starts took 15.9 s instead of
+    17.2 s. With 4 CPUs instead of 2 the copy took 10.3 s and the one on
+    virtiofs still 17.2 s. What the rest is spent on is not found.
+    Also measured, on the cluster's node:
     - Memory. An idle Kata pod (busybox, 512 MiB) held 154 MB on the node,
       against gVisor's 50-60 MB. The guest keeps what it has touched,
       page cache included, so the test pod held its whole 3 GiB and about
@@ -2007,13 +2022,12 @@ Decisions table once it is settled.
       pages for the guest's memory (`enable_hugepages`) could not be
       tested: the node gave only 480 of the 1,700 pages asked for, and
       the guest started without them.
-    Open: the same test on a production server, where the guest is not
-    nested (the OVHcloud server, decision 119), before deciding whether a
-    Service or Job may choose this class; gVisor's KVM platform on that
-    hardware as the cheaper alternative; a block device instead of
-    virtiofs for the container's files (needs another snapshotter in
-    k3s's containerd); how the class is updated, since the release is a
-    guest kernel, a guest image and a hypervisor to keep patched.
+    Open: whether a class like this is worth having at all, since it
+    does not make a browser faster than gVisor does and costs more
+    memory; it would be for what gVisor cannot run. Not tried: gVisor's
+    KVM platform on hardware, a block device instead of virtiofs for the
+    container's files (needs another snapshotter in k3s's containerd),
+    huge pages for the guest, and a production server's CPU.
 
 ## Build order
 

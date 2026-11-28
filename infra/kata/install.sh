@@ -49,9 +49,11 @@ mv /opt/kata.new /opt/kata
 rm -rf /opt/kata.old
 
 # The guest reaches the shim over vsock and its network through vhost-net.
+# Where both devices are there already (a container that was given its
+# host's), there is nothing to load and often no modprobe that could.
 printf 'vhost_vsock\nvhost_net\n' >/etc/modules-load.d/kata-containers.conf
-modprobe vhost_vsock
-modprobe vhost_net
+[[ -c /dev/vhost-vsock ]] || modprobe vhost_vsock
+[[ -c /dev/vhost-net ]] || modprobe vhost_net
 
 # k3s's containerd configuration imports every file in this directory.
 dropins=/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d
