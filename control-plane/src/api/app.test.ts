@@ -21,6 +21,7 @@ import {
     type Project,
     type ProjectUsage,
     type Route,
+    type Key,
     type Secret,
     type ServiceDetails,
     type ServiceRow,
@@ -1884,6 +1885,75 @@ describe('Custom domains', () => {
             (d) => d.hostname === 'www.shop.example',
         );
         assert.equal((await call('POST', domains(otherProjectId, `/${theirs?.id}/verify`), 'bob')).status, 200);
+    });
+});
+
+describe('Keys', () => {
+    let projectId: string;
+    const path = (rest = '') => `/v1/projects/${projectId}/keys${rest}`;
+    const key = async (response: Response) => (await response.json()) as Key;
+
+    before(async () => {
+        const response = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'key-tests' });
+        projectId = ((await response.json()) as Project).id;
+    });
+
+    test('created with POST: 201 with version 1 and no material; listed and read by id', async () => {
+        const created = await call('POST', path(), 'alice', { name: 'site-passwords' });
+        assert.equal(created.status, 201);
+        const made = await key(created);
+        assert.equal(created.headers.get('location'), path(`/${made.id}`));
+        assert.deepEqual(Object.keys(made).sort(), ['createdAt', 'deletesAt', 'id', 'name', 'projectId', 'rotatedAt', 'state', 'version']);
+        assert.deepEqual({ name: made.name, version: made.version, state: made.state, deletesAt: made.deletesAt }, { name: 'site-passwords', version: 1, state: 'active', deletesAt: null });
+        assert.deepEqual(await (await call('GET', path(), 'alice')).json(), [made]);
+        assert.deepEqual(await (await call('GET', path(`/${made.id}`), 'alice')).json(), made);
+    });
+
+    test('a name that is no DNS label or missing: 400; a name in use: 409', async () => {
+        assert.equal((await call('POST', path(), 'alice', { name: 'Site_Passwords' })).status, 400);
+        assert.equal((await call('POST', path(), 'alice', {})).status, 400);
+        assert.equal((await call('POST', path(), 'alice', { name: 'x', material: 'AAAA' })).status, 400);
+        assert.equal((await call('POST', path(), 'alice', { name: 'site-passwords' })).status, 409);
+    });
+
+    test('rotate adds a version; delete marks it pending deletion, which refuses a rotation; restore brings it back', async () => {
+        const made = await key(await call('POST', path(), 'alice', { name: 'rotating' }));
+        const rotated = await call('POST', path(`/${made.id}/rotate`), 'alice');
+        assert.equal(rotated.status, 200);
+        assert.equal((await key(rotated)).version, 2);
+
+        const deleted = await call('DELETE', path(`/${made.id}`), 'alice');
+        assert.equal(deleted.status, 200);
+        const pending = await key(deleted);
+        assert.equal(pending.state, 'pending-deletion');
+        assert.ok(pending.deletesAt !== null && Date.parse(pending.deletesAt) > Date.now() + 6 * 86_400_000);
+        assert.equal((await key(await call('GET', path(`/${made.id}`), 'alice'))).state, 'pending-deletion');
+        assert.equal((await call('POST', path(`/${made.id}/rotate`), 'alice')).status, 409);
+        assert.equal((await call('POST', path(), 'alice', { name: 'rotating' })).status, 409, 'its name stays taken');
+
+        const restored = await call('POST', path(`/${made.id}/restore`), 'alice');
+        assert.equal(restored.status, 200);
+        assert.deepEqual({ state: (await key(restored)).state, version: 2 }, { state: 'active', version: 2 });
+        assert.equal((await call('POST', path(`/${made.id}/restore`), 'alice')).status, 409);
+    });
+
+    test("another Account's Member, an unknown id and an id that is none: 404", async () => {
+        const made = await key(await call('POST', path(), 'alice', { name: 'private' }));
+        for (const [method, rest] of [['GET', ''], ['POST', '/rotate'], ['DELETE', ''], ['POST', '/restore']] as const) {
+            assert.equal((await call(method, path(`/${made.id}${rest}`), 'bob')).status, 404, `${method} ${rest} as bob`);
+            assert.equal((await call(method, path(`/00000000-0000-4000-8000-00000000ffff${rest}`), 'alice')).status, 404);
+            assert.equal((await call(method, path(`/not-an-id${rest}`), 'alice')).status, 404);
+        }
+        assert.equal((await call('GET', path(), 'bob')).status, 404);
+        assert.equal((await call('POST', path(), 'bob', { name: 'theirs' })).status, 404);
+        assert.equal((await key(await call('GET', path(`/${made.id}`), 'alice'))).state, 'active');
+    });
+
+    test('an Account with a Hold creates no Key', async () => {
+        await placeHold(db.pool, accountA, 'payment-method');
+        const refused = await call('POST', path(), 'alice', { name: 'held' });
+        await liftHold(db.pool, accountA, 'payment-method');
+        assert.equal(refused.status, 402);
     });
 });
 

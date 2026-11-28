@@ -802,6 +802,41 @@ export interface SecretInput {
     value: string;
 }
 
+/** Limits of Keys (ARCHITECTURE.md, decision 167). */
+export const KEY_LIMITS = {
+    /** Keys per Project, those pending deletion included. */
+    maxPerProject: 20,
+    /** How long a deleted Key refuses every call and can still be restored, before it is erased. */
+    deletionDays: 7,
+} as const;
+
+/** `active`, or `pending-deletion` from its delete until it is erased or restored. */
+export type KeyState = 'active' | 'pending-deletion';
+
+/**
+ * An encryption key of a Project that never leaves the platform
+ * (ARCHITECTURE.md, "Keys"): the API creates, rotates and deletes it and
+ * never returns its material.
+ */
+export interface Key {
+    id: Id;
+    projectId: Id;
+    /** DNS label, unique within the Project, also while the Key is pending deletion. */
+    name: string;
+    /** The newest version, which encrypting uses; `rotate` adds one, and older ones keep decrypting. */
+    version: number;
+    state: KeyState;
+    /** When a Key pending deletion is erased, and what it encrypted becomes unreadable; null while it is active. */
+    deletesAt: Timestamp | null;
+    createdAt: Timestamp;
+    /** When the newest version was added: at creation, then at each rotation. */
+    rotatedAt: Timestamp;
+}
+
+export interface KeyInput {
+    name: string;
+}
+
 /**
  * Where `oup login` signs in (`GET /v1/login`, no token needed): madAuth's
  * issuer and the CLI's client ID there, for the device authorization grant.

@@ -50,6 +50,8 @@ import type {
     ProjectUsage,
     Route,
     RouteInput,
+    Key,
+    KeyInput,
     Secret,
     SecretInput,
     ServiceDetails,
@@ -428,6 +430,39 @@ export class OpenUpstreamClient {
 
     deleteSecret(projectId: Id, name: string): Promise<ApiResult<void>> {
         return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/secrets/${encodeURIComponent(name)}`);
+    }
+
+    /** The Project's Keys, those pending deletion included; never their material. */
+    listKeys(projectId: Id): Promise<ApiResult<Key[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/keys`);
+    }
+
+    /** Creates a Key with its first version. */
+    createKey(projectId: Id, input: KeyInput): Promise<ApiResult<Key>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/keys`, input);
+    }
+
+    getKey(projectId: Id, keyId: Id): Promise<ApiResult<Key>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}`);
+    }
+
+    /** Adds a version, which encrypting uses from now on; what older versions encrypted still decrypts. */
+    rotateKey(projectId: Id, keyId: Id): Promise<ApiResult<Key>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}/rotate`);
+    }
+
+    /**
+     * Marks the Key pending deletion: it refuses every call from now on and
+     * is erased after KEY_LIMITS.deletionDays days, with everything it
+     * encrypted then unreadable for good. Returns the Key with `deletesAt`.
+     */
+    deleteKey(projectId: Id, keyId: Id): Promise<ApiResult<Key>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}`);
+    }
+
+    /** Takes a Key out of pending deletion, before it is erased. */
+    restoreKey(projectId: Id, keyId: Id): Promise<ApiResult<Key>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/keys/${encodeURIComponent(keyId)}/restore`);
     }
 
     /** A GET whose answer is NDJSON, one entry per line, read as it arrives. */

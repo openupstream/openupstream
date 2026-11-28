@@ -106,6 +106,22 @@ const row = async (id: string) =>
 const ageDeletion = (id: string, interval: string) =>
     db.pool.query(`update databases set deleted_at = now() - $2::interval where id = $1`, [id, interval]);
 
+test('a Key pending deletion is erased once its 7 days are over, not before', async () => {
+    const { deps } = fakes();
+    await db.pool.query(`insert into project_data_keys (project_id, kek_id, wrapped_key) values ($1, 'kek-1', '\\x00')`, [projectId]);
+    const inserted = await db.pool.query<{ id: string }>(
+        `insert into keys (project_id, name, deleted_at) values ($1, 'old', now() - interval '8 days'), ($1, 'recent', now() - interval '6 days'), ($1, 'live', null) returning id`,
+        [projectId],
+    );
+    await db.pool.query(`insert into key_versions (key_id, version, material) select id, 1, '\\x00' from keys where project_id = $1`, [projectId]);
+    const logs: Record<string, unknown>[] = [];
+    await cleanupPass(deps(logs));
+    const left = await db.pool.query<{ name: string }>('select name from keys where project_id = $1 order by name', [projectId]);
+    assert.deepEqual(left.rows.map((key) => key.name), ['live', 'recent']);
+    assert.equal((await db.pool.query('select 1 from key_versions where key_id = $1', [inserted.rows[0]?.id])).rowCount, 0);
+    assert.deepEqual(logs.filter((entry) => String(entry.msg).includes('Keys')), [{ msg: 'cleanup: Keys erased after their deletion wait', count: 1 }]);
+});
+
 test('a live Database is left alone', async () => {
     const { removed, prefixes, deps } = fakes();
     await cleanupPass(deps());
