@@ -2327,7 +2327,11 @@ Decisions table once it is settled.
     row per caller, Key and operation. `@openupstream/sdk/keys` is the
     client for a container (`keys().encrypt`, `decrypt`, `decryptText`),
     an entry point of its own because it reads the token file; it tries a
-    refused connection again. Open: the dashboard's page.
+    refused connection again. Run on the Incus dev cluster (2026-11-28):
+    `oup key log` listed a Job's `ok`, `forbidden` and `invalid` calls
+    with their contexts, and of 400 calls one Node process sent in
+    parallel 32 got 429 and appeared as two `rate-limited` rows, one per
+    replica. Open: the dashboard's page.
     Step 4: a demo app that
     encrypts in one Service and decrypts in another, run on a dev cluster,
     and the docs page.
