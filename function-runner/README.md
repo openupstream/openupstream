@@ -49,16 +49,18 @@ within 2 s whenever its text or one of the components it names changes;
   configuration. Functions running the same
   component share one compilation.
 
-Answers of its own: `GET /healthz` without `x-oup-function` is 200 (the
-kubelet's probe), 404 for an unknown Function, 502 when the function
+Answers of its own, without `x-oup-function`: `GET /healthz` is 200 once a
+configuration has loaded and 503 before (readiness), `GET /livez` always
+200 (liveness). With it: 404 for an unknown Function, 502 when the function
 fails (a trap, its CPU budget or memory used up) before answering, 504 when
 it passes its deadline before answering. A request's stdout and stderr go
 to the log after it, one JSON line each with the Function's id; past 64 KiB
 each the rest is dropped and counted (`droppedBytes`), never an error for
 the function.
 
-On SIGTERM it stops accepting connections and gives running requests up to
-25 s before it exits.
+On SIGTERM it stops accepting connections, and each open one closes after
+the response in flight (keep-alive ends); it exits once they are all gone,
+after 25 s at most.
 
 ## Image and deployment
 

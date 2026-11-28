@@ -2109,8 +2109,9 @@ Decisions table once it is settled.
    (2026-11-28): the image (`function-runner/Dockerfile`, distroless,
    uid 65532) and `infra/function-runner/function-runner.yaml`, which
    `platform.sh` applies: a Deployment of two replicas in two compute Sites
-   under gVisor with a read-only root filesystem, a `/healthz` probe and a
-   SIGTERM that lets running requests finish; its configuration created
+   under gVisor with a read-only root filesystem, ready only once a
+   configuration has loaded, and a SIGTERM that lets every open
+   connection finish its response in flight; its configuration created
    empty once and left to the operator; NetworkPolicies admitting only
    Traefik and letting it reach DNS, Garage's website endpoint, Traefik's
    pods and the internet without the private ranges. Tested on k3s 1.36 in
