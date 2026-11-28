@@ -1959,14 +1959,22 @@ Decisions table once it is settled.
     `oup-site-2`, one pod at a time with 2 CPUs and 3 GiB, requests equal
     to limits, the image `mcr.microsoft.com/playwright:v1.60.0-noble`):
 
-    | | runc | gVisor | Kata |
-    | --- | --- | --- | --- |
-    | The 29 tests, one worker (three runs) | 52–54 s | 75–76 s | 105–110 s |
-    | The 29 tests, four workers | 43 s | 61 s | 70 s |
-    | `npm ci` of the workspace | 56 s | 63 s | 126 s |
-    | A loop in Node.js, CPU only | 11.9 s | 13.7 s | 12.6 s |
-    | Starting 3,000 processes (`/bin/true`) | 2.1 s | 9.5 s | 11.8 s |
-    | Ten starts of headless Chromium (`about:blank`) | 6.5 s | 14.9 s | 24.5 s |
+    | | runc | gVisor | Kata, Cloud Hypervisor | Kata, QEMU |
+    | --- | --- | --- | --- | --- |
+    | The 29 tests, one worker (three runs) | 52–54 s | 75–76 s | 105–110 s | 106–109 s |
+    | The 29 tests, four workers | 43 s | 61 s | 70 s | 74 s |
+    | `npm ci` of the workspace | 56 s | 63 s | 126 s | 124 s |
+    | A loop in Node.js, CPU only | 11.9 s | 13.7 s | 12.6 s | not run |
+    | Starting 3,000 processes (`/bin/true`) | 2.1 s | 9.5 s | 11.8 s | 11.8 s |
+    | Ten starts of headless Chromium (`about:blank`) | 6.5 s | 14.9 s | 24.5 s | 27.9 s |
+
+    The QEMU column is Kata's other hypervisor from the same release
+    (`configuration-qemu-runtime-rs.toml`), installed for this test only
+    and removed again: it is as slow, so the hypervisor is not the cause.
+    The same suite as a One-off job through the API (`oup job run`, the
+    public Playwright image, 2 CPUs and 3,072 MB on `site-2`, the sources
+    fetched from a Bucket's Route) ran as in the gVisor column: 75–77 s
+    with one worker, 62 s with four, `npm ci` in 64 s.
 
     So Kata was the slowest there, but that cluster's nodes are virtual
     machines themselves: a Kata guest is nested, where every page fault of
