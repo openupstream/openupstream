@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { err, ok } from '../result.js';
 import { fakeStorage } from '../testing/storage.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
-import { COVERAGE_QUERY, CPU_QUERY, HOUR_MS, eventsForHour, hoursToMeter, jobRunsOf, meteringPass, shareOfHour } from './meter.js';
+import { COVERAGE_QUERY, CPU_QUERY, HOUR_MS, JOB_CPU_QUERY, JOB_MEMORY_QUERY, MEMORY_QUERY, eventsForHour, hoursToMeter, jobRunsOf, meteringPass, shareOfHour } from './meter.js';
 import { accountUsage, monthBounds } from './store.js';
 import { insertDatabase } from '../testing/databases.js';
 
@@ -121,6 +121,19 @@ describe('eventsForHour', () => {
         assert.deepEqual(events, []);
         assert.equal(unattributed, 2, "the Database's memory and storage");
     });
+});
+
+test("memory is billed from the pods' limits, CPU from their requests: each is the configured size (decisions 193 and 195)", () => {
+    // A Service's memory request is to follow its measured use, its limit stays the configured memory.
+    for (const query of [MEMORY_QUERY, JOB_MEMORY_QUERY]) {
+        assert.match(query, /kube_pod_container_resource_limits\{[^}]*resource="memory"/);
+        assert.doesNotMatch(query, /resource_requests/);
+    }
+    // A pod's CPU limit is twice its configured CPU, its request the configured CPU.
+    for (const query of [CPU_QUERY, JOB_CPU_QUERY]) {
+        assert.match(query, /kube_pod_container_resource_requests\{[^}]*resource="cpu"/);
+        assert.doesNotMatch(query, /resource_limits/);
+    }
 });
 
 test('the hours to meter: after the last one, complete and settled, at most a day per pass, never older than Prometheus keeps', () => {
