@@ -56,8 +56,20 @@ export const SERVICES_COMPONENT = 'services';
 export const SERVICE_NAME_LABEL = 'openupstream.io/service-name';
 export const SECRETS_VERSION_ANNOTATION = 'openupstream.io/secrets-version';
 export const RUNTIME_CLASS = 'gvisor';
-/** How long a worker (a Service without a port) runs before it counts as available. */
-export const WORKER_MIN_READY_SECONDS = 10;
+/**
+ * How long a worker (a Service without a port) runs before it counts as
+ * available: one that crashes at start, nearly always within this, does
+ * not replace the old pods (decision 179; 10 s before).
+ */
+export const WORKER_MIN_READY_SECONDS = 5;
+/**
+ * Until a new pod first listens, it is probed every second, not every 5 s
+ * as afterwards (decision 179): the first probe often comes before the
+ * server listens, and the next one decided when a deploy was done.
+ */
+export const STARTUP_PROBE_PERIOD_SECONDS = 1;
+/** How long a new pod may take to listen before the kubelet restarts it. */
+export const STARTUP_TIMEOUT_SECONDS = 300;
 /**
  * How long an old pod keeps serving after it leaves its Service's endpoints,
  * before it gets SIGTERM: Traefik learns of the removal a moment later and
@@ -136,7 +148,7 @@ const deployment = (row: ServiceRow): KubeObject => {
             selector: { matchLabels: { [SERVICE_ID_LABEL]: service.id } },
             // A new version starts before an old one stops, so a single replica is never down for a rollout.
             strategy: { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } },
-            // Nothing probes a worker: it must run for 10 s before it replaces an old pod, so one that crashes at start does not.
+            // Nothing probes a worker: it must run for 5 s before it replaces an old pod, so one that crashes at start does not.
             ...(service.port === null ? { minReadySeconds: WORKER_MIN_READY_SECONDS } : {}),
             template: {
                 // The version of the values its pods read: those of the Secrets it names.
@@ -159,7 +171,16 @@ const deployment = (row: ServiceRow): KubeObject => {
                             ...identity?.container,
                             // CPU and memory are what is reserved and billed (memory_gb_hours); no Service takes another's CPU or the node's disk.
                             resources: customerResources(service),
-                            ...(service.port === null ? {} : { readinessProbe: { tcpSocket: { port: 'http' }, periodSeconds: 5 } }),
+                            ...(service.port === null
+                                ? {}
+                                : {
+                                      startupProbe: {
+                                          tcpSocket: { port: 'http' },
+                                          periodSeconds: STARTUP_PROBE_PERIOD_SECONDS,
+                                          failureThreshold: STARTUP_TIMEOUT_SECONDS / STARTUP_PROBE_PERIOD_SECONDS,
+                                      },
+                                      readinessProbe: { tcpSocket: { port: 'http' }, periodSeconds: 5 },
+                                  }),
                             // The kubelet sleeps, not the image: works in distroless images and under gVisor. A worker gets no Route traffic to wait out.
                             ...(service.port === null ? {} : { lifecycle: { preStop: { sleep: { seconds: PRE_STOP_SLEEP_SECONDS } } } }),
                             securityContext: { allowPrivilegeEscalation: false },

@@ -36,7 +36,7 @@ import { listServiceRows } from './store.js';
  * - container_start: the rest until its containers run (the gVisor sandbox, the container itself)
  * - readiness: until it is Ready (the readiness probe; 0 for a worker, which has none)
  * - more_replicas: from the first new pod Ready to the last
- * - completion: until the deploy is seen done (a worker's 10 s, old pods leaving, the pass's 3 s)
+ * - completion: until the deploy is seen done (a worker's 5 s, old pods leaving, the pass's 3 s)
  */
 export const DEPLOY_STEPS = [
     'registry',

@@ -934,8 +934,12 @@ digest (#55).
   Service of the same name for its Routes. A Service without a port is a
   worker (#98), such as a queue consumer on `SKIP LOCKED` (#8): no
   Kubernetes Service, no readiness probe (it is ready once it has run for
-  10 s, so one that crashes at start does not replace the old pods), and
-  no Route may serve it, nor may a routed Service drop its port. A single replica has a
+  5 s, so one that crashes at start does not replace the old pods;
+  decision 179), and
+  no Route may serve it, nor may a routed Service drop its port. A pod
+  with a port is probed by TCP every second until it first listens (a
+  startup probe, restarted by the kubelet after 5 minutes without), then
+  every 5 s for readiness (decision 179). A single replica has a
   preferred node affinity for its Site, so it moves to the other when that
   one fails; two or more have a hard topology spread over the compute
   Sites that leaves out a dark Site's tainted node (as in decision 46).
@@ -1891,6 +1895,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 176 | The Incus dev cluster is installed and updated from `main` only. `up.sh` marks it with the ConfigMap `deploy-source` in `openupstream-system` (`branch: main`), and on a marked cluster every install step of `infra/dev-cluster` refuses a checkout that is not a commit of `origin/main` or has uncommitted changes, and `platform.sh` images of any other commit; a cluster without the mark takes any commit, as the throwaway ones do. Its k3s token and kubeconfig are kept in the main checkout's `infra/dev-cluster-incus/.state`, which the Incus scripts find from any git worktree | the rule in the docs alone; a check for every cluster; the state in each checkout that ran `up.sh`, or in the home folder | on 2026-11-29 the cluster ran an unmerged branch with a migration `main` did not have, so nothing could be deployed from `main` without breaking it, and four worktrees each held a copy of the kubeconfig while the main checkout held none that worked. A long-lived cluster with apps on it should run what is merged; branches are what the throwaway clusters are for, so the check follows a mark and not the script. One state folder beside the scripts, as the other dev clusters have, but one per machine and not per worktree |
 | 177 | Every deploy of a Service is timed step by step for us: a row in `service_deploys` per stored change (written in the same statement, from the request's arrival), closed by a control-plane pass every 3 s once the Service is `running` on it, with the steps read from Kubernetes' own timestamps (the pre-deploy run, the new pods' creation, `PodScheduled`, container start, `Ready`, the kubelet's `Pulled` event; `list events` added to the control plane's ClusterRole) and exported as Prometheus histograms on the metrics port, observed by the replica that ran the pass; a Grafana dashboard "Service deploys". A Service is `deploying` while its Deployment still has an old pod (`status.replicas` above `updatedReplicas`): with `maxUnavailable: 0` the old pod was counted as available and the Service read `running` as soon as its new pod existed; the Platform page's components (decision 164) follow the same rule | the Services operator reporting each step (it polls every 30 s, so it would have to watch pods too); kube-state-metrics' pod timestamps alone; only `oup` printing its wait per state; the histogram computed from the table on every scrape | the steps before the pods (the registry, the pre-deploy Job, the operator's 30 s pass, decision 54) are what kube-state-metrics cannot see and likely the biggest, and a customer's machine reports nothing to us. Kubernetes' timestamps make the steps exact to its second without watching anything, and the row keeps each deploy past Prometheus' 15 days for later analysis. Histograms per replica are the Prometheus convention and cost no database query per scrape. Without the state fix every deploy's end, and `oup service deploy`, came before the new version served |
 | 178 | The Services and Jobs operators are woken by a change of their rows: each holds a long-poll on the internal API (`GET /internal/v1/services` and `/jobs` with `?wait=<tag>`, the tag a hash of the rows' JSON, sent back as `ETag`), which the control plane answers once the rows differ from that tag, or with 304 after 25 s. It looks at them again after each notification on the Postgres channel `operator_rows`, sent by a row trigger on every table the rows are read from (one per transaction, none for a statement that writes no row) (`services`, `jobs`, `projects`, `databases`, `definition_roles`, `key_grants`), heard on a connection of its own per replica, straight to the primary (the platform's Databases keep CloudNativePG's Secret, whose URI is not the Pooler's), connected again after a failover and counted as a change. The pass every 30 s stays (decision 54) | a shorter interval (every pass applies every object of every Service, so the Kubernetes API's load grows with it); the same long-poll looking at the rows every second; a call from the control plane to the operator | measured (Open question 38): the wait for the next pass was 18 s of a 30 s deploy, more than all the rest. Waking on a change keeps the level-triggered pass and its safety, costs no query while nothing changes, and needs no port or credentials on the operator; comparing the rows' tag makes a write that changes nothing in them wake no pass, and lets one notification cover every table without knowing which rows it touched |
+| 179 | A Service with a port gets a startup probe (TCP every second, `failureThreshold` 300: the kubelet restarts a pod that does not listen within 5 minutes) before its readiness probe every 5 s; a worker counts as available after 5 s (`minReadySeconds`, 10 s before) | the readiness probe every second for a pod's whole life (`failureThreshold` 15 to keep its 15 s tolerance); worker waits of 2 s or 10 s | measured (Open question 38): with the operator woken at once, the readiness probe (5 to 6 s, as the first probe came before the server listened) and a worker's 10 s were most of what was left. Probing every second only while a pod starts gives the speed without a probe per second per running pod; a running pod is judged as before. Nearly every start crash (a missing variable, a wrong URL) comes within 5 s, and one later now replaces the old pod and reads degraded until the next deploy. Adding the probe changes every pod template, so each Service rolls once when the operator is updated, starting the new pod first |
 
 ## Open questions
 
@@ -2247,10 +2252,9 @@ Decisions table once it is settled.
     0.5 s (2 to 3 s after a pre-deploy run, which the pre-deploy pass
     looks at every 3 s), and a deploy 7 to 16 s, a worker 12 to 13 s,
     one with a pre-deploy Job 14 to 17 s. What is left is mostly the
-    readiness probe and a worker's 10 s.
-    Candidates for the rest: probe every second until first ready (a
-    `startupProbe`); a shorter `minReadySeconds`; `maxSurge` of the
-    replica count.
+    readiness probe and a worker's 10 s, which decision 179 shortens: a
+    startup probe every second, a worker's wait 5 s. Still open: `maxSurge`
+    of the replica count, so a second replica starts with the first.
 
 ## Build order
 

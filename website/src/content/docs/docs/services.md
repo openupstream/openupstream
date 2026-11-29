@@ -39,8 +39,11 @@ deploys Services too, from public images.
 - An image the registry does not have, or will not serve with your
   credentials, is refused at once and nothing changes.
 - A rollout starts the new container before it stops the old one. A new
-  container gets requests once its port accepts connections, so open the
-  port only when your app is ready to serve.
+  container gets requests within a second of its port accepting
+  connections, so open the port only when your app is ready to serve. One
+  that does not open it within 5 minutes is restarted.
+- A new worker replaces the old one once it has run for 5 seconds, so one
+  that crashes at start leaves the old one running.
 - An old container gets requests for 5 more seconds, then `SIGTERM`. Stop
   accepting new requests and finish the open ones: it is stopped for good
   120 seconds after the rollout began replacing it. A worker gets the same
