@@ -277,8 +277,8 @@ request or pass waits at most 10 s for one of that pool's connections, then
 fails (#191). It serves two ports: the public API on 8080, and on 8081 an
 internal API for the operators and the billing service that ingress never
 routes. The internal API accepts a request only with a ServiceAccount token
-issued for the audience `openupstream-control-plane`, checked with a TokenReview, from
-a ServiceAccount listed for that route (#53). `GET /internal/v1/databases`
+issued for the audience `openupstream-control-plane`, checked with a
+TokenReview, from a ServiceAccount listed for that route (#53). `GET /internal/v1/databases`
 lists every Database with its Project, for the operators
 (`ALLOWED_CALLERS`). `GET /internal/v1/accounts/{id}` returns an Account
 with its Holds and Members, and `PUT` and `DELETE
