@@ -131,6 +131,7 @@ export function Capacity({ report }: { readonly report: CapacityReport }) {
                                 <br />
                                 <small>
                                     {node.site === null ? 'no Site' : siteName(node.site, report.sites)} · {node.compute ? 'compute' : 'not compute'}
+                                    {node.ready ? '' : ' · NotReady'}
                                 </small>
                             </td>
                             <NodeCells cpu={node.cpuMillicores} memory={node.memoryBytes} label={node.name} />

@@ -181,6 +181,8 @@ export interface NodeCapacity {
     site: Site | null;
     /** Labelled a node of a compute Site: Databases, Services and Jobs run there. */
     compute: boolean;
+    /** Kubernetes reports it Ready; one that is not adds no room for a new Database. */
+    ready: boolean;
     cpuMillicores: NodeAmount;
     memoryBytes: NodeAmount;
 }
@@ -225,7 +227,7 @@ export interface CapacityReport {
     /**
      * Per compute Site as the Home site: the most memory a new Database
      * could get now, its standby in another compute Site included, by what
-     * the nodes have left to request (decision 151). Disk is not counted.
+     * the Ready nodes have left to request (decision 151). Disk is not counted.
      */
     largestDatabase: { site: Site; memoryBytes: number }[];
     /** The compute Sites with their descriptions, to name the Sites above. */

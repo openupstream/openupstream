@@ -34,5 +34,9 @@ export const byOwner = (rows: readonly NamespaceCapacity[]): { readonly customer
 /** How a row is named: its Project, or its namespace when it has none (the platform's, or a Project already deleted). */
 export const rowName = (row: NamespaceCapacity): string => row.project?.name ?? row.namespace;
 
-/** A namespace that uses more memory than it requests: the scheduler does not see the difference, so a node can fill up. */
-export const overRequest = (amount: PodsAmount): boolean => amount.used !== null && amount.used > amount.requested;
+/**
+ * A namespace that uses more memory than it requests: the scheduler does not
+ * see the difference, so a node can fill up. One that requests nothing is
+ * not marked: it never asked, and marking it would bury those that did.
+ */
+export const overRequest = (amount: PodsAmount): boolean => amount.requested > 0 && amount.used !== null && amount.used > amount.requested;

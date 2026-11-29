@@ -41,7 +41,7 @@ What it does now:
   of the compute nodes and of all nodes, the largest new Database that fits
   now per Home site, and every customer Project with its Account, then the
   platform's namespaces, with what their pods request and use (memory used
-  beyond the request marked); asked again every 30 seconds while it is in
+  beyond a request marked); asked again every 30 seconds while it is in
   front
 - for madAuth's admins, "Platform" (`/platform`, decision 164), read-only:
   the platform Account's Project, its Databases (control plane, madAuth,

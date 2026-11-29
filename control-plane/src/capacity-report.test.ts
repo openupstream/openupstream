@@ -4,6 +4,7 @@ import {
     type CapacityInput,
     NODE_CPU_QUERY,
     NODE_MEMORY_QUERY,
+    POD_CPU_CADVISOR_QUERY,
     POD_CPU_QUERY,
     POD_MEMORY_QUERY,
     capacityReport,
@@ -81,6 +82,7 @@ test("each node: allocatable, its pods' requests, the machine's use", () => {
             name: 'node-a',
             site: 'site-1',
             compute: true,
+            ready: true,
             cpuMillicores: { allocatable: 6000, requested: 600, used: 853 },
             memoryBytes: { allocatable: 10 * GiB, requested: 3 * GiB, used: 5_500_000_000 },
         },
@@ -88,6 +90,7 @@ test("each node: allocatable, its pods' requests, the machine's use", () => {
             name: 'node-b',
             site: 'site-2',
             compute: true,
+            ready: true,
             cpuMillicores: { allocatable: 6000, requested: 700, used: 700 },
             memoryBytes: { allocatable: 10 * GiB, requested: 4 * GiB, used: null },
         },
@@ -95,6 +98,7 @@ test("each node: allocatable, its pods' requests, the machine's use", () => {
             name: 'node-q',
             site: 'site-3',
             compute: false,
+            ready: true,
             cpuMillicores: { allocatable: 2000, requested: 10, used: null },
             memoryBytes: { allocatable: 4 * GiB, requested: GiB / 4, used: null },
         },
@@ -141,6 +145,12 @@ test("the largest new Database: its Home site's node and a node in another compu
     ]);
 });
 
+test('a compute node that is not Ready adds no room: with it gone, its Site has none and the other no standby', () => {
+    const report = capacityReport(input({ labels: [labels('node-a', 'site-1', true), { ...labels('node-b', 'site-2', true), ready: false }, labels('node-q', 'site-3', false)] }));
+    assert.equal(report.nodes[1]?.ready, false);
+    assert.deepEqual(report.largestDatabase, [{ site: 'site-1', memoryBytes: 7 * GiB }]);
+});
+
 test('a single compute Site: its Databases have no standby, so what its node has left', () => {
     const report = capacityReport(
         input({ labels: [labels('node-a', 'site-1', true), labels('node-b', undefined, false), labels('node-q', 'site-3', false)] }),
@@ -148,16 +158,17 @@ test('a single compute Site: its Databases have no standby, so what its node has
     assert.deepEqual(report.largestDatabase, [{ site: 'site-1', memoryBytes: 7 * GiB }]);
 });
 
-test('measureCapacity reads the four queries by pod and by node, and fails when one does', async () => {
+test("measureCapacity reads the queries by pod and by node, cAdvisor's CPU where the agent has none, and fails when one does", async () => {
     const answers: Record<string, { labels: Record<string, string>; value: number }[]> = {
         [POD_CPU_QUERY]: [{ labels: { namespace: 'n', pod: 'p' }, value: 0.5 }, { labels: { pod: 'no-namespace' }, value: 1 }],
+        [POD_CPU_CADVISOR_QUERY]: [{ labels: { namespace: 'n', pod: 'p' }, value: 0.6 }, { labels: { namespace: 'garage', pod: 'garage-2' }, value: 0.01 }],
         [POD_MEMORY_QUERY]: [{ labels: { namespace: 'n', pod: 'p' }, value: 100 }],
         [NODE_CPU_QUERY]: [{ labels: { nodename: 'node-a' }, value: 1.5 }, { labels: { nodename: 'node-b' }, value: Number.NaN }],
         [NODE_MEMORY_QUERY]: [{ labels: { nodename: 'node-a' }, value: 2000 }],
     };
     const measured = await measureCapacity(async (query) => ok(answers[query] ?? []));
     assert.ok(measured.ok);
-    assert.deepEqual([...measured.value.podCpuCores], [['n/p', 0.5]]);
+    assert.deepEqual(new Map(measured.value.podCpuCores), new Map([['n/p', 0.5], ['garage/garage-2', 0.01]]));
     assert.deepEqual([...measured.value.podMemoryBytes], [['n/p', 100]]);
     assert.deepEqual([...measured.value.nodeCpuCores], [['node-a', 1.5]]);
     assert.deepEqual([...measured.value.nodeMemoryBytes], [['node-a', 2000]]);

@@ -10,8 +10,9 @@
  *   steal. Its system, k3s and containerd are in it, so it is more than its
  *   pods' sum.
  * - A namespace's use is its pods': CPU from the CPU agent (decision 115),
- *   memory as the pod cgroup's working set, the figures a Project's usage
- *   shows (decision 124).
+ *   or from cAdvisor for pods on nodes the agent does not run on (it runs on
+ *   the compute nodes only), memory as the pod cgroup's working set, the
+ *   figures a Project's usage shows (decision 124).
  *
  * Not what is billed: that is the metering pass (usage/meter.ts).
  */
@@ -23,8 +24,10 @@ import type { ProjectWithAccount } from './projects/store.js';
 import { type Result, ok } from './result.js';
 import type { NodeLabels } from './sites.js';
 
-/** Cores per pod over two minutes, from the CPU agent, which counts every namespace. */
+/** Cores per pod over two minutes, from the CPU agent, which counts every namespace on the compute nodes. */
 export const POD_CPU_QUERY = 'sum by (namespace, pod) (rate(openupstream_pod_cpu_usage_seconds_total[2m]))';
+/** The same from cAdvisor, for the pods on nodes without the CPU agent (the quorum-only ones). */
+export const POD_CPU_CADVISOR_QUERY = 'sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container="", image=""}[2m]))';
 /** The pod cgroup's working set: the series without a container. */
 export const POD_MEMORY_QUERY = 'sum by (namespace, pod) (container_memory_working_set_bytes{container="", image=""})';
 /** node-exporter's series carry its address; `node_uname_info` names the node. */
@@ -65,14 +68,17 @@ const byLabels = (samples: readonly PrometheusSample[], key: (labels: Readonly<R
         }),
     );
 
-/** The four queries; an error when Prometheus does not answer one of them. */
+/** The five queries; an error when Prometheus does not answer one of them. */
 export async function measureCapacity(prometheus: PrometheusQuery): Promise<Result<CapacityMeasurements, string>> {
-    const answers = await Promise.all([prometheus(POD_CPU_QUERY), prometheus(POD_MEMORY_QUERY), prometheus(NODE_CPU_QUERY), prometheus(NODE_MEMORY_QUERY)]);
+    const answers = await Promise.all(
+        [POD_CPU_QUERY, POD_CPU_CADVISOR_QUERY, POD_MEMORY_QUERY, NODE_CPU_QUERY, NODE_MEMORY_QUERY].map((query) => prometheus(query)),
+    );
     const failed = answers.find((answer) => !answer.ok);
     if (failed !== undefined && !failed.ok) {
         return failed;
     }
-    const [podCpu, podMemory, nodeCpu, nodeMemory] = answers.map((answer) => (answer.ok ? answer.value : [])) as [
+    const [podCpu, podCpuCadvisor, podMemory, nodeCpu, nodeMemory] = answers.map((answer) => (answer.ok ? answer.value : [])) as [
+        PrometheusSample[],
         PrometheusSample[],
         PrometheusSample[],
         PrometheusSample[],
@@ -82,7 +88,8 @@ export async function measureCapacity(prometheus: PrometheusQuery): Promise<Resu
         labels['namespace'] === undefined || labels['pod'] === undefined ? undefined : podKey(labels['namespace'], labels['pod']);
     const ofNode = (labels: Readonly<Record<string, string>>) => labels['nodename'];
     return ok({
-        podCpuCores: byLabels(podCpu, ofPod),
+        // The agent's count where it has one, as metering bills it; cAdvisor's for the rest.
+        podCpuCores: new Map([...byLabels(podCpuCadvisor, ofPod), ...byLabels(podCpu, ofPod)]),
         podMemoryBytes: byLabels(podMemory, ofPod),
         nodeCpuCores: byLabels(nodeCpu, ofNode),
         nodeMemoryBytes: byLabels(nodeMemory, ofNode),
@@ -108,6 +115,7 @@ export function capacityReport(input: CapacityInput): CapacityReport {
                 name: node.name,
                 site: label?.site ?? null,
                 compute: label?.compute ?? false,
+                ready: label?.ready ?? false,
                 cpuMillicores: {
                     allocatable: node.cpuMillicores,
                     requested: requestedOn(node.name, 'cpuMillicores'),
@@ -121,10 +129,10 @@ export function capacityReport(input: CapacityInput): CapacityReport {
             };
         });
 
-    const podsIn = new Map<string, Allocation['pods'][number][]>();
-    for (const pod of allocation.pods) {
-        podsIn.set(pod.namespace, [...(podsIn.get(pod.namespace) ?? []), pod]);
-    }
+    const podsIn = allocation.pods.reduce(
+        (map, pod) => new Map(map).set(pod.namespace, [...(map.get(pod.namespace) ?? []), pod]),
+        new Map<string, readonly Allocation['pods'][number][]>(),
+    );
     const projectOf = new Map(input.projects.map((project) => [projectNamespace(project.id), project]));
     const namespaceOf = (namespace: string): NamespaceCapacity => {
         const pods = podsIn.get(namespace) ?? [];
@@ -147,8 +155,8 @@ export function capacityReport(input: CapacityInput): CapacityReport {
         Number(a.platform) - Number(b.platform) || Number(a.project === null) - Number(b.project === null) || label(a).localeCompare(label(b));
     const namespaces = names.map(namespaceOf).sort(order);
 
-    // What a Database instance could still take on each compute node, and which Site it is in.
-    const siteOf = new Map(nodes.flatMap((node): [string, Site][] => (node.compute && node.site !== null ? [[node.name, node.site]] : [])));
+    // What a Database instance could still take on each compute node that is Ready, and which Site it is in.
+    const siteOf = new Map(nodes.flatMap((node): [string, Site][] => (node.compute && node.ready && node.site !== null ? [[node.name, node.site]] : [])));
     const room = new Map(
         nodes
             .filter((node) => siteOf.has(node.name))

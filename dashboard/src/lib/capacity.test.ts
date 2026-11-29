@@ -7,6 +7,7 @@ const node = (name: string, used: number | null): NodeCapacity => ({
     name,
     site: 'site-1',
     compute: true,
+    ready: true,
     cpuMillicores: { allocatable: 6000, requested: 1500, used },
     memoryBytes: { allocatable: 1000, requested: 1200, used: null },
 });
@@ -45,8 +46,9 @@ test("the customers' rows apart from the platform's, each named by its Project o
     assert.deepEqual(podsTotal([gone], 'memoryBytes'), { requested: 200, used: null });
 });
 
-test('using more than requested is flagged, unmeasured is not', () => {
+test('using more than requested is flagged; unmeasured, or nothing requested, is not', () => {
     assert.equal(overRequest({ requested: 200, used: 300 }), true);
     assert.equal(overRequest({ requested: 200, used: 200 }), false);
     assert.equal(overRequest({ requested: 200, used: null }), false);
+    assert.equal(overRequest({ requested: 0, used: 300 }), false, 'nothing requested');
 });
