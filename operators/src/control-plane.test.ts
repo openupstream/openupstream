@@ -142,6 +142,8 @@ test('rows whose roles or tunnel host have the wrong shape are refused as a whol
     // A Service's or Job's role (decision 173) next to a caller's: the whole list would be refused without it.
     assert.equal(parseRows([{ ...row, roles: [{ id: 'r', access: 'read' }, { id: 's', name: 'svc_api', login: true }, { id: 'j', name: 'job_nightly', login: false }] }]).ok, true);
     assert.equal(parseRows([{ ...row, roles: [{ id: 's', name: 'svc_api' }] }]).ok, false, 'whether it logs in is not left out');
+    // And the mark that the Database has the cleanup function, with a dropped role.
+    assert.equal(parseRows([{ ...row, roles: [{ id: 's', name: 'svc_gone', login: false, dropped: true }, { cleanup: true }] }]).ok, true);
     assert.equal(parseRows([{ ...row, roles: {} }]).ok, false);
     assert.equal(parseRows([{ ...row, roles: [{ id: 1, access: 'read' }] }]).ok, false);
     assert.equal(parseRows([{ ...row, tunnelHostname: 7 }]).ok, false);

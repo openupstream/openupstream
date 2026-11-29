@@ -351,6 +351,38 @@ export const INGRESS_NAMESPACE = 'traefik';
 export const INGRESS_POD_LABELS = { 'app.kubernetes.io/name': 'traefik' } as const;
 export const INGRESS_POD_PORTS = [8000, 8443] as const;
 
+/**
+ * Lets the control plane's pods connect to a Project's Databases, on
+ * Postgres's port only: it logs in there as `oup_admin`, to take away the
+ * grants of a deleted Service's or Job's role (decision 173). Policies add
+ * up, so the Databases' pods keep what project-isolation allows. Applied by
+ * the Databases operator.
+ */
+export const databaseAdminPolicyFor = (projectId: Id) => ({
+    apiVersion: 'networking.k8s.io/v1',
+    kind: 'NetworkPolicy',
+    metadata: {
+        name: 'database-admin',
+        namespace: namespaceOf(projectId),
+        labels: { [LABELS.projectId]: projectId, [LABELS.managedBy]: MANAGED_BY },
+    },
+    spec: {
+        podSelector: { matchExpressions: [{ key: DATABASE_POD_LABEL, operator: 'Exists' }] },
+        policyTypes: ['Ingress'],
+        ingress: [
+            {
+                from: [
+                    {
+                        namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': namespaceOf(PLATFORM.project.id) } },
+                        podSelector: { matchLabels: { 'app.kubernetes.io/name': CONTROL_PLANE_NAME } },
+                    },
+                ],
+                ports: [{ protocol: 'TCP', port: POSTGRES_PORT }],
+            },
+        ],
+    },
+});
+
 /** CloudNativePG puts its Cluster's name on a Database's pods, its instances and both Poolers. */
 export const DATABASE_POD_LABEL = 'cnpg.io/cluster';
 /** Where Postgres and PgBouncer listen. */

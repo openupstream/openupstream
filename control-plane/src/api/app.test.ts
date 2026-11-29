@@ -569,7 +569,8 @@ describe('Members and their roles', () => {
         assert.equal((await call('DELETE', `/v1/accounts/${accountId}/members/${await memberId('nobody')}`, 'olga')).status, 204);
         assert.deepEqual(removedObjects.filter((object) => object.kind === 'Pod'), [], 'read and write sessions end with their role: the tunnels stay');
         assert.equal((await call('GET', `/v1/projects/${projectId}`, 'nobody')).status, 404);
-        const roles = (await listDatabaseRows(db.pool)).find((row) => row.database.id === database.id)?.roles ?? [];
+        // The callers' roles: not the mark that the Database has the cleanup function (decision 173).
+        const roles = ((await listDatabaseRows(db.pool)).find((row) => row.database.id === database.id)?.roles ?? []).filter((role) => 'access' in role);
         assert.equal(roles.filter((role) => 'dropped' in role && role.dropped === true).length, 2);
         assert.equal(roles.filter((role) => !('dropped' in role && role.dropped === true)).length, 1, "olga's role stays");
         assert.equal(removedObjects.filter((object) => object.kind === 'Secret' && object.namespace === `project-${projectId}`).length, 2);
@@ -1002,7 +1003,8 @@ describe("madAuth's events: deleted users and revoked API keys", () => {
         const database = (await (await call('POST', `/v1/projects/${project.id}/databases`, subject, { name: 'main', memoryMb: 256, storageGb: 1 })).json()) as DatabaseDetails;
         return { projectId: project.id, database };
     };
-    const rolesOf = async (databaseId: string) => (await listDatabaseRows(db.pool)).find((row) => row.database.id === databaseId)?.roles ?? [];
+    const rolesOf = async (databaseId: string) =>
+        ((await listDatabaseRows(db.pool)).find((row) => row.database.id === databaseId)?.roles ?? []).filter((role) => 'access' in role);
 
     test("a revoked key's roles are dropped, and it gets no new one in the minute it may still be accepted", async () => {
         const accountId = ((await (await call('POST', '/v1/accounts', 'kara', { name: 'Kara GmbH' })).json()) as Account).id;
@@ -1548,9 +1550,10 @@ describe('Database proxy: a caller\'s own role and the tunnel check', () => {
         const rows = (await listDatabaseRows(db.pool, 'openupstream.test')).filter((row) => row.project.id === projectId);
         const orders = rows.find((row) => row.database.id === database.id);
         const quiet = rows.find((row) => row.database.id === other.id);
-        assert.equal(orders?.roles?.length, 6);
-        assert.deepEqual(new Set(orders?.roles?.map((role) => ('access' in role ? role.access : role.name))), new Set(['read', 'write', 'owner']));
-        assert.equal(quiet?.roles, undefined);
+        const callers = (orders?.roles ?? []).flatMap((role) => ('access' in role ? [role] : []));
+        assert.equal(callers.length, 6);
+        assert.deepEqual(new Set(callers.map((role) => role.access)), new Set(['read', 'write', 'owner']));
+        assert.deepEqual((quiet?.roles ?? []).filter((role) => !('cleanup' in role)), [], 'no role of a caller or a definition');
         assert.equal(orders?.tunnelHostname, `pg-${projectId}.openupstream.test`);
         assert.equal(quiet?.tunnelHostname, `pg-${projectId}.openupstream.test`);
         const elsewhere = (await listDatabaseRows(db.pool, 'openupstream.test')).filter(

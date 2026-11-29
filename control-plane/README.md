@@ -369,6 +369,13 @@ name and value with its length in front.
 key is 32 random bytes, base64 encoded, with an id
 (`parseKeyEncryptionKey`); the wrapped data keys record that id.
 
+`src/databases/definition-roles.ts` keeps the Postgres role of each
+Service and Job in each Database it names with a role of its own
+(decision 173), and `src/databases/cleanup.ts` deletes the role of a
+deleted one: it holds `oup_admin`'s password per Database and its pass
+calls the cleanup function in the Database, the one place where the
+control plane connects to a customer's Database.
+
 `src/secrets/render.ts` writes, for each Service and Job that names
 Secrets (decision 170; the rules are in `src/environment/rules.ts`), the
 values it names into a Kubernetes Secret of its own (`svc-<id>-env`,

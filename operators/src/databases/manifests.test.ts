@@ -167,6 +167,17 @@ test('pgvector is created in the application database, and the read and write ro
         'CREATE ROLE oup_read NOLOGIN IN ROLE pg_read_all_data',
         'CREATE ROLE oup_write NOLOGIN IN ROLE pg_read_all_data, pg_write_all_data',
         'GRANT oup_read, oup_write TO app WITH ADMIN TRUE, INHERIT FALSE, SET FALSE',
+        // What deleting a deleted Service's or Job's role takes (decision 173): a role without a login that the
+        // function runs as, the role that may call it, and the function in a schema the owner has no right on.
+        'CREATE ROLE oup_cleaner NOLOGIN IN ROLE app',
+        'CREATE ROLE oup_admin NOLOGIN IN ROLE oup_connect',
+        'CREATE SCHEMA oup',
+        'REVOKE ALL ON SCHEMA oup FROM PUBLIC',
+        'GRANT USAGE ON SCHEMA oup TO oup_admin',
+        "CREATE FUNCTION oup.drop_owned(role_name text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$ BEGIN IF role_name !~ '^(svc|job)_[a-z0-9_]{1,59}$' THEN RAISE EXCEPTION 'not the role of a Service or Job: %', role_name; END IF; EXECUTE format('DROP OWNED BY %I', role_name); END $$",
+        'ALTER FUNCTION oup.drop_owned(text) OWNER TO oup_cleaner',
+        'REVOKE ALL ON FUNCTION oup.drop_owned(text) FROM PUBLIC',
+        'GRANT EXECUTE ON FUNCTION oup.drop_owned(text) TO oup_admin',
     ]);
 });
 
@@ -499,4 +510,32 @@ test("a Service's or Job's own role is in the Cluster as a member of oup_connect
     // A name the control plane would not make is not put into a Cluster.
     const invalid = databaseManifests(project, database, config, [{ id: roles[0]?.id ?? '', name: 'app', login: true }]);
     assert.equal(invalid.ok, false);
+});
+
+test("a Database with the cleanup function keeps the platform's two roles in its Cluster; a dropped role is absent and no longer the cleaner's", () => {
+    const roles = [
+        { id: '77777777-7777-4777-8777-777777777777', name: 'svc_api', login: true },
+        { id: '88888888-8888-4888-8888-888888888888', name: 'job_nightly', login: false },
+        { id: '99999999-9999-4999-8999-999999999999', name: 'svc_gone', login: false, dropped: true as const },
+        { cleanup: true as const },
+    ];
+    const made = databaseManifests(project, database, config, roles);
+    assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
+    const managed = made.value.cluster.spec.managed?.roles ?? [];
+    assert.deepEqual(managed.map((role) => [role.name, role.ensure]), [
+        ['svc_api', 'present'],
+        ['job_nightly', 'present'],
+        ['svc_gone', 'absent'],
+        ['oup_admin', 'present'],
+        ['oup_cleaner', 'present'],
+    ]);
+    const admin = managed.find((role) => role.name === 'oup_admin');
+    assert.deepEqual([admin?.login, admin?.inRoles, admin?.passwordSecret?.name], [true, ['oup_connect'], `db-${database.id}-admin`]);
+    const cleaner = managed.find((role) => role.name === 'oup_cleaner');
+    // A member of the owner and of every role it may have to clean up, and nobody can log in as it.
+    assert.deepEqual([cleaner?.login, cleaner?.inRoles, cleaner?.passwordSecret], [false, ['app', 'svc_api', 'job_nightly'], undefined]);
+    // Without the mark (a Database from before): neither role.
+    const before = databaseManifests(project, database, config, roles.slice(0, 2));
+    assert.ok(before.ok);
+    assert.deepEqual(before.value.cluster.spec.managed?.roles?.map((role) => role.name), ['svc_api', 'job_nightly']);
 });

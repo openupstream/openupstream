@@ -16,6 +16,7 @@ import { envVersionSql } from '../environment/version.js';
 import type { ControlPlaneKube, SecretManifest } from '../kube.js';
 import { type Result, err, ok } from '../result.js';
 import { appSecretManifests, projectAppCredentials } from '../databases/credentials.js';
+import { adminSecretManifest, projectAdminCredentials } from '../databases/cleanup.js';
 import { projectDefinitionRoles, repairDefinitionRoles } from '../databases/definition-roles.js';
 import { endDroppedOwnerSessions, projectRoles, recentlyDroppedRoles, roleSecretManifest } from '../databases/roles.js';
 import { jobRegistryAuthName } from '../jobs/store.js';
@@ -218,6 +219,17 @@ export async function syncProjectSecrets(
     const apps = await projectAppCredentials(deps.pool, deps.kek, projectId);
     for (const manifest of (apps.ok ? apps.value : []).flatMap((credentials) => appSecretManifests(projectId, credentials))) {
         const written = await deps.kube.applySecret(manifest);
+        if (!written.ok) {
+            return written;
+        }
+    }
+    // `oup_admin`'s password in each Database that has the cleanup function (decision 173).
+    const admins = await projectAdminCredentials(deps.pool, deps.kek, projectId);
+    if (!admins.ok) {
+        return err(`cannot read the Databases' admin passwords: ${admins.error.kind}`);
+    }
+    for (const credentials of admins.value) {
+        const written = await deps.kube.applySecret(adminSecretManifest(projectId, credentials));
         if (!written.ok) {
             return written;
         }

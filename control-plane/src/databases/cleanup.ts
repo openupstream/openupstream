@@ -1,0 +1,175 @@
+/**
+ * Deleting the Postgres role of a deleted Service or Job (ARCHITECTURE.md,
+ * decision 173; ADR-0014). Postgres drops no role that holds grants, and
+ * nothing of the platform's is a superuser in a customer's Database. So a
+ * Database made since has a function that takes away the grants of one
+ * such role, and a role, `oup_admin`, that may call it and nothing else
+ * (the Databases operator's CLEANUP_SQL).
+ *
+ * The control plane generates `oup_admin`'s password, seals it with the
+ * Project's data key and writes it into the Secret CloudNativePG reads it
+ * from (secrets/render.ts). The pass below connects as it to each Database
+ * that has a role left by a deleted definition, calls the function for
+ * that role, and marks the role dropped: the Databases operator then
+ * removes it from the Cluster. A Database it cannot reach is tried again
+ * by the next pass; the role cannot log in meanwhile.
+ *
+ * This is the one place where the control plane connects to a customer's
+ * Database. It runs one statement there, with a role name of the form the
+ * platform makes, which the function checks again.
+ */
+import { ADMIN_ROLE, CLEANUP_FUNCTION, type Id, PLATFORM_SCHEMA, databaseAdminSecret, databasePrimaryHost, databaseRoleSecret, projectNamespace } from '@openupstream/sdk';
+import pg from 'pg';
+import type { SecretManifest } from '../kube.js';
+import { type Result, err, ok } from '../result.js';
+import type { KeyEncryptionKey } from '../secrets/envelope.js';
+import { type SecretStoreError, openProjectValue, sealProjectValue } from '../secrets/store.js';
+import { queueEnvSecretRemoval } from '../services/store.js';
+import { generatePassword } from './roles.js';
+
+/** Binds `oup_admin`'s sealed password to its Database, like a Secret's name. */
+const sealedName = (databaseId: Id): string => `database-admin/${databaseId}`;
+
+/** A role the platform made for a Service or Job; the function in the Database checks the same. */
+const DEFINITION_ROLE = /^(svc|job)_[a-z0-9_]{1,59}$/;
+
+export interface AdminCredentials {
+    readonly databaseId: Id;
+    readonly password: string;
+}
+
+/**
+ * `oup_admin`'s password in each live Database of the Project that has the
+ * cleanup function, opened; one that has none yet gets one, generated and
+ * sealed here. Two passes at once may each seal one: the row keeps the
+ * first, and the next pass reads that.
+ */
+export async function projectAdminCredentials(pool: pg.Pool, kek: KeyEncryptionKey, projectId: Id): Promise<Result<readonly AdminCredentials[], SecretStoreError>> {
+    const without = await pool.query<{ id: string }>('select id from databases where project_id = $1 and deleted_at is null and cleanup and admin_password is null', [projectId]);
+    for (const { id } of without.rows) {
+        const sealed = await sealProjectValue(pool, kek, projectId, sealedName(id), generatePassword());
+        if (!sealed.ok) {
+            return sealed;
+        }
+        await pool.query('update databases set admin_password = $2 where id = $1 and admin_password is null', [id, sealed.value]);
+    }
+    const { rows } = await pool.query<{ id: string; admin_password: Buffer }>(
+        'select id, admin_password from databases where project_id = $1 and deleted_at is null and cleanup and admin_password is not null order by created_at, id',
+        [projectId],
+    );
+    const credentials: AdminCredentials[] = [];
+    for (const row of rows) {
+        const password = await openProjectValue(pool, kek, projectId, sealedName(row.id), row.admin_password);
+        if (!password.ok) {
+            return password;
+        }
+        credentials.push({ databaseId: row.id, password: password.value });
+    }
+    return ok(credentials);
+}
+
+/** The Secret CloudNativePG reads `oup_admin`'s password from; the reload label makes it apply a changed one at once. */
+export const adminSecretManifest = (projectId: Id, credentials: AdminCredentials): SecretManifest => ({
+    apiVersion: 'v1',
+    kind: 'Secret',
+    type: 'kubernetes.io/basic-auth',
+    metadata: {
+        name: databaseAdminSecret({ id: credentials.databaseId }),
+        namespace: projectNamespace(projectId),
+        labels: { 'openupstream.io/project-id': projectId, 'app.kubernetes.io/managed-by': 'openupstream-control-plane', 'cnpg.io/reload': 'true' },
+    },
+    data: {
+        username: Buffer.from(ADMIN_ROLE, 'utf8').toString('base64'),
+        password: Buffer.from(credentials.password, 'utf8').toString('base64'),
+    },
+});
+
+/** Where and as whom the cleanup function is called for one role. */
+export interface CleanupCall {
+    readonly host: string;
+    readonly password: string;
+    readonly role: string;
+}
+
+/** Calls the cleanup function for `role`; an error says why it could not (the Database down, `oup_admin` without its login yet). */
+export type RunCleanup = (call: CleanupCall) => Promise<Result<void, string>>;
+
+const CONNECT_TIMEOUT_MS = 5_000;
+const STATEMENT_TIMEOUT_MS = 30_000;
+
+/**
+ * Connects to the Database's primary as `oup_admin`, over TLS, and calls
+ * the function. The certificate is CloudNativePG's own and is not checked:
+ * the address is the cluster's own Service name, and what is sent is a
+ * password that works for this one function.
+ */
+export const runCleanup: RunCleanup = async (call) => {
+    const client = new pg.Client({
+        host: call.host,
+        port: 5432,
+        user: ADMIN_ROLE,
+        password: call.password,
+        database: 'app',
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+        statement_timeout: STATEMENT_TIMEOUT_MS,
+    });
+    return client
+        .connect()
+        .then(() => client.query(`select ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}($1)`, [call.role]))
+        .then(
+            () => ok(undefined),
+            (error: unknown) => err(error instanceof Error ? error.message : String(error)),
+        )
+        .finally(() => client.end().catch(() => undefined));
+};
+
+export interface CleanupDeps {
+    readonly pool: pg.Pool;
+    readonly kek: KeyEncryptionKey;
+    readonly runCleanup: RunCleanup;
+    readonly log: (entry: Record<string, unknown>) => void;
+}
+
+/** How long a dropped role's row is kept, so the Cluster names it `absent` until CloudNativePG has dropped it. */
+export const DROPPED_ROLE_KEPT = '1 day';
+
+/**
+ * One pass over the roles that deleted Services and Jobs left in Databases
+ * with the cleanup function: takes away each one's grants and marks it
+ * dropped, with its Secret queued for removal. A role taken over meanwhile
+ * by a new definition of its name is left alone.
+ */
+export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
+    const { rows } = await deps.pool.query<{ id: string; name: string; database_id: string; project_id: string; admin_password: Buffer }>(
+        `select r.id, r.name, d.id as database_id, d.project_id, d.admin_password
+         from definition_roles r join databases d on d.id = r.database_id join projects p on p.id = d.project_id
+         where r.service_id is null and r.job_id is null and r.dropped_at is null
+           and d.deleted_at is null and d.cleanup and d.admin_password is not null and p.deleted_at is null
+         order by r.created_at, r.id`,
+    );
+    for (const row of rows) {
+        if (!DEFINITION_ROLE.test(row.name)) {
+            deps.log({ msg: 'cleanup: not a role of a Service or Job; left alone', role: row.name, database: row.database_id });
+            continue;
+        }
+        const password = await openProjectValue(deps.pool, deps.kek, row.project_id, sealedName(row.database_id), row.admin_password);
+        if (!password.ok) {
+            deps.log({ msg: "cleanup: cannot open the admin role's password", database: row.database_id, error: password.error.kind });
+            continue;
+        }
+        const cleaned = await deps.runCleanup({ host: databasePrimaryHost({ id: row.database_id, projectId: row.project_id }), password: password.value, role: row.name });
+        if (!cleaned.ok) {
+            deps.log({ msg: 'cleanup: cannot take away the grants of a role; tried again', role: row.name, database: row.database_id, error: cleaned.error });
+            continue;
+        }
+        const dropped = await deps.pool.query('update definition_roles set dropped_at = now(), active = false where id = $1 and service_id is null and job_id is null and dropped_at is null', [
+            row.id,
+        ]);
+        if (dropped.rowCount === 1) {
+            await queueEnvSecretRemoval(deps.pool, row.project_id, databaseRoleSecret({ id: row.id }));
+            deps.log({ msg: 'cleanup: dropped the role of a deleted Service or Job', role: row.name, database: row.database_id });
+        }
+    }
+    await deps.pool.query(`delete from definition_roles where dropped_at < now() - $1::interval`, [DROPPED_ROLE_KEPT]);
+}

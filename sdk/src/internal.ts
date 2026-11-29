@@ -330,12 +330,40 @@ export const definitionRoleName = (definition: { readonly kind: 'service' | 'job
 /** The group role a Service's or Job's own role is a member of, which lets it connect (made at a Database's creation). */
 export const CONNECT_GROUP_ROLE = 'oup_connect';
 
-/** A Service's or Job's role in a Database, as the Databases operator adds it to the Cluster; without `login` it stays and cannot sign in. */
+/**
+ * A Service's or Job's role in a Database, as the Databases operator adds
+ * it to the Cluster; without `login` it stays and cannot sign in. `dropped`
+ * once its Service or Job is deleted and its grants are taken away: the
+ * Cluster then drops it (`ensure: absent`).
+ */
 export interface DefinitionRoleRow {
     readonly id: Id;
     readonly name: string;
     readonly login: boolean;
+    readonly dropped?: true;
 }
+
+/**
+ * In a Database's `roles`: the Database has what deleting a role takes
+ * (decision 173), made at its creation, and the control plane holds the
+ * password of the role it connects as. The operator then keeps the two
+ * roles of the platform's in the Cluster.
+ */
+export interface CleanupRoleRow {
+    readonly cleanup: true;
+}
+
+/** The role the control plane connects as to delete a deleted Service's or Job's role: it may call the cleanup function and nothing else. */
+export const ADMIN_ROLE = 'oup_admin';
+/** The role the cleanup function runs as: a member of the owner and of every Service's and Job's role, without a login. */
+export const CLEANER_ROLE = 'oup_cleaner';
+/** The schema of the platform's in a Database, and its function that takes away a Service's or Job's role's grants. */
+export const PLATFORM_SCHEMA = 'oup';
+export const CLEANUP_FUNCTION = 'drop_owned';
+/** The `kubernetes.io/basic-auth` Secret CloudNativePG reads `oup_admin`'s password from, written by the control plane. */
+export const databaseAdminSecret = (database: Pick<Database, 'id'>): string => `${clusterName(database)}-admin`;
+/** Where the control plane reaches a Database's primary, past the Pooler: one statement, and no pool of its own for it. */
+export const databasePrimaryHost = (database: Pick<Database, 'id' | 'projectId'>): string => `${clusterName(database)}-rw.${projectNamespace(database.projectId)}.svc.cluster.local`;
 
 /** Every node carries its Site's id in this label (ADR-0007). */
 export const ZONE_LABEL = 'topology.kubernetes.io/zone';
@@ -434,7 +462,7 @@ export interface DatabaseRow {
      * The roles in this Database, oldest first: the callers' own (decision
      * 126), then those of the Services and Jobs that name it (decision 173).
      */
-    readonly roles?: readonly (DatabaseRoleRow | DefinitionRoleRow)[];
+    readonly roles?: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[];
     /**
      * The control plane holds the `app` user's password and writes its
      * Secrets (decision 156): the Cluster then reads the verifier from

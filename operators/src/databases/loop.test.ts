@@ -34,9 +34,10 @@ test('a pass applies what the control plane lists and logs a summary', async () 
     assert.deepEqual(await databasesPass(platformRows, kube(applied), config, options), {
         msg: 'reconcile pass done',
         databases: 1,
-        applied: 9,
+        applied: 10,
     });
-    assert.equal(applied.length, 9);
+    // With the policy that admits the control plane to the Databases' pods (decision 173).
+    assert.equal(applied.length, 10);
 });
 
 test('without rows nothing is applied: an unreachable control plane never means "no Databases"', async () => {

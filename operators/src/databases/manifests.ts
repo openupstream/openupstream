@@ -22,9 +22,15 @@ import {
     DATABASE_MIN_MEMORY_MB,
     type Database,
     type DatabaseAccess,
+    ADMIN_ROLE,
+    CLEANER_ROLE,
+    CLEANUP_FUNCTION,
+    type CleanupRoleRow,
     CONNECT_GROUP_ROLE,
     type DatabaseRoleRow,
     type DefinitionRoleRow,
+    PLATFORM_SCHEMA,
+    databaseAdminSecret,
     type Project,
     type Site,
     clusterName,
@@ -156,6 +162,36 @@ export const GROUP_ROLES_SQL = [
 ] as const;
 
 /**
+ * What deleting a deleted Service's or Job's role takes (decision 173,
+ * ADR-0014), made by a superuser when the Cluster is created. Postgres
+ * drops no role that holds grants, and only who gave a grant, or the
+ * object's owner, may take it away. So:
+ * - `oup_cleaner` cannot log in and is a member of the owner; the Cluster
+ *   keeps it a member of every Service's and Job's role too
+ *   (cleanupRoles).
+ * - `oup.drop_owned(role_name)` runs as it (SECURITY DEFINER, with a fixed
+ *   search_path), takes only a role name the platform makes and runs DROP
+ *   OWNED BY for it: the role's grants go, nothing of the owner's does.
+ *   Its schema is the superuser's, so the Database's owner can neither
+ *   call, replace nor drop it.
+ * - `oup_admin`, which the control plane logs in as, may execute that
+ *   function and nothing else. The Cluster gives it its login and
+ *   password.
+ * Tried on the dev cluster, 2026-11-29.
+ */
+export const CLEANUP_SQL = [
+    `CREATE ROLE ${CLEANER_ROLE} NOLOGIN IN ROLE ${APP_DATABASE}`,
+    `CREATE ROLE ${ADMIN_ROLE} NOLOGIN IN ROLE ${CONNECT_GROUP_ROLE}`,
+    `CREATE SCHEMA ${PLATFORM_SCHEMA}`,
+    `REVOKE ALL ON SCHEMA ${PLATFORM_SCHEMA} FROM PUBLIC`,
+    `GRANT USAGE ON SCHEMA ${PLATFORM_SCHEMA} TO ${ADMIN_ROLE}`,
+    `CREATE FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(role_name text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$ BEGIN IF role_name !~ '^(svc|job)_[a-z0-9_]{1,59}$' THEN RAISE EXCEPTION 'not the role of a Service or Job: %', role_name; END IF; EXECUTE format('DROP OWNED BY %I', role_name); END $$`,
+    `ALTER FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(text) OWNER TO ${CLEANER_ROLE}`,
+    `REVOKE ALL ON FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(text) FROM PUBLIC`,
+    `GRANT EXECUTE ON FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(text) TO ${ADMIN_ROLE}`,
+] as const;
+
+/**
  * Run once in the application database when a Cluster is created.
  * CloudNativePG 1.31 no longer lets every role connect to it, and a `read`
  * or `write` role (ROLE_GRANTS) neither owns it nor inherits from its
@@ -165,6 +201,7 @@ export const POST_INIT_SQL = [
     'CREATE EXTENSION IF NOT EXISTS vector',
     `GRANT CONNECT ON DATABASE ${APP_DATABASE} TO pg_read_all_data, pg_write_all_data`,
     ...GROUP_ROLES_SQL,
+    ...CLEANUP_SQL,
 ] as const;
 
 /** What a Database's Cluster asks for now, read from Kubernetes; a field it does not state, or states in another form, is absent. */
@@ -222,6 +259,12 @@ export const ROLE_GRANTS: Readonly<Record<DatabaseAccess, readonly string[]>> = 
 /** An `owner` role's connections go to the primary past the Pooler, each a Postgres backend: at most this many at once. */
 export const OWNER_CONNECTION_LIMIT = 5;
 
+/** The roles of a Cluster: the callers', the Services' and Jobs', and the platform's two where the Database has the cleanup function. */
+const managedRolesFor = (database: Pick<Database, 'id'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[]) => {
+    const own = roles.flatMap((role) => ('cleanup' in role ? [] : [role]));
+    return [...own.map(managedRoleFor), ...(own.length === roles.length ? [] : cleanupRoles(database, own))];
+};
+
 /** A Service's or Job's role is named by the control plane; anything else is not put into a Cluster. */
 const DEFINITION_ROLE_NAME = /^(svc|job)_[a-z0-9_]{1,59}$/;
 
@@ -232,7 +275,9 @@ const DEFINITION_ROLE_NAME = /^(svc|job)_[a-z0-9_]{1,59}$/;
  */
 export const managedRoleFor = (role: DatabaseRoleRow | DefinitionRoleRow) =>
     'name' in role
-        ? definitionRole(role)
+        ? role.dropped === true
+            ? { name: role.name, comment: `openupstream role ${role.id} of a deleted Service or Job`, ensure: 'absent' as const }
+            : definitionRole(role)
         : role.dropped === true
         ? { name: databaseRoleName(role), comment: `openupstream ${role.access} role ${role.id}, dropped`, ensure: 'absent' as const }
         : presentRole(role);
@@ -255,6 +300,35 @@ const definitionRole = (role: DefinitionRoleRow) => ({
     passwordSecret: { name: databaseRoleSecret(role) },
     connectionLimit: -1,
 });
+
+/**
+ * The platform's two roles in a Database that has the cleanup function
+ * (CLEANUP_SQL): `oup_admin` with its login and the password the control
+ * plane wrote, and `oup_cleaner` as a member of the owner and of every
+ * Service's and Job's role there is, since CloudNativePG takes away a
+ * membership a superuser granted that the Cluster does not name.
+ */
+const cleanupRoles = (database: Pick<Database, 'id'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[]) => [
+    {
+        name: ADMIN_ROLE,
+        comment: 'openupstream: calls the cleanup function',
+        ensure: 'present' as const,
+        login: true,
+        inherit: true,
+        inRoles: [CONNECT_GROUP_ROLE],
+        passwordSecret: { name: databaseAdminSecret(database) },
+        connectionLimit: 2,
+    },
+    {
+        name: CLEANER_ROLE,
+        comment: 'openupstream: the cleanup function runs as it',
+        ensure: 'present' as const,
+        login: false,
+        inherit: true,
+        inRoles: [APP_DATABASE, ...roles.flatMap((role) => ('name' in role && role.dropped !== true ? [role.name] : []))],
+        connectionLimit: -1,
+    },
+];
 
 const presentRole = (role: DatabaseRoleRow) => ({
     name: databaseRoleName(role),
@@ -345,7 +419,7 @@ export { clusterName, poolerName, readPoolerName } from '@openupstream/sdk';
  */
 const isSite = (value: string): value is Site => SITE_ID.test(value);
 
-const validate = (project: Project, database: Database, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[]): DatabaseManifestError[] => {
+const validate = (project: Project, database: Database, roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[]): DatabaseManifestError[] => {
     const checks: [boolean, DatabaseManifestError][] = [
         [UUID.test(project.id), { kind: 'invalid-id', field: 'project.id', value: project.id }],
         [UUID.test(database.id), { kind: 'invalid-id', field: 'database.id', value: database.id }],
@@ -366,7 +440,7 @@ const validate = (project: Project, database: Database, roles: readonly (Databas
             { kind: 'invalid-storage', storageGb: database.storageGb },
         ],
         // A role's name and Secret are made of its id and level, so both must be what the control plane writes.
-        ...roles.map((role): [boolean, DatabaseManifestError] =>
+        ...roles.flatMap((role) => ('cleanup' in role ? [] : [role])).map((role): [boolean, DatabaseManifestError] =>
             'name' in role
                 ? [UUID.test(role.id) && DEFINITION_ROLE_NAME.test(role.name), { kind: 'invalid-role', id: role.id, access: role.name }]
                 : [UUID.test(role.id) && Object.hasOwn(ROLE_GRANTS, role.access), { kind: 'invalid-role', id: role.id, access: role.access }],
@@ -421,7 +495,7 @@ const clusterFor = (
     meta: ObjectMeta,
     database: Database,
     config: DatabaseConfig,
-    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[],
     live: LiveCluster | undefined,
     appCredentials: boolean,
 ): ClusterManifest => ({
@@ -481,7 +555,7 @@ const clusterFor = (
                 ...(appCredentials ? { secret: { name: databaseAppVerifierSecret(database) } } : {}),
             },
         },
-        ...(roles.length === 0 ? {} : { managed: { roles: roles.map(managedRoleFor) } }),
+        ...(roles.length === 0 ? {} : { managed: { roles: managedRolesFor(database, roles) } }),
         plugins: [
             {
                 name: BARMAN_CLOUD_PLUGIN,
@@ -636,7 +710,7 @@ export function restoredDatabaseManifests(
     database: Database,
     config: DatabaseConfig,
     source: RestoreSource,
-    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[] = [],
     live?: LiveCluster,
     appCredentials = false,
 ): Result<DatabaseManifests, RestoreError[]> {
@@ -697,7 +771,7 @@ export function databaseManifests(
     project: Project,
     database: Database,
     config: DatabaseConfig,
-    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[] = [],
     live?: LiveCluster,
     appCredentials = false,
 ): Result<DatabaseManifests, DatabaseManifestError[]> {

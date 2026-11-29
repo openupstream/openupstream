@@ -86,10 +86,11 @@ export async function createDatabase(
 ): Promise<Result<Database, CreateDatabaseError>> {
     const inserted = await unlessCodes<pg.QueryResult<DatabaseRow>, CreateDatabaseError>(
         pool.query<DatabaseRow>(
-            // A restored Database runs no setup SQL: it has the group roles (decision 173) if its source had.
-            `insert into databases (project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb, id, app_password, group_roles)
+            // A restored Database runs no setup SQL: it has the group roles and the cleanup function (decision 173) if its source had.
+            `insert into databases (project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb, id, app_password, group_roles, cleanup)
              values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, true), $9, coalesce($10, gen_random_uuid()), $11,
-                     coalesce((select group_roles from databases where id = $6), true)) returning ${COLUMNS}`,
+                     coalesce((select group_roles from databases where id = $6), true),
+                     coalesce((select cleanup from databases where id = $6), true)) returning ${COLUMNS}`,
             [
                 projectId,
                 input.name,

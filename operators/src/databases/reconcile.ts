@@ -13,7 +13,7 @@
  */
 import { type DatabaseRow, type Project, clusterName } from '@openupstream/sdk';
 import { type Kube, type KubeError, type KubeObject, type ObjectRef, refOf } from '../kube.js';
-import { LABELS, MANAGED_BY, databaseMetricsPolicyFor, projectNamespace, projectObjectsFor } from '../kubernetes.js';
+import { LABELS, MANAGED_BY, databaseAdminPolicyFor, databaseMetricsPolicyFor, projectNamespace, projectObjectsFor } from '../kubernetes.js';
 import { type Result, err, ok } from '../result.js';
 import {
     BACKUP_CREDENTIAL_KEYS,
@@ -120,6 +120,7 @@ export function planDatabases(
             return [
                 ...projectObjectsFor(project),
                 databaseMetricsPolicyFor(project.id),
+                databaseAdminPolicyFor(project.id),
                 backupSecretFor(project, config, backupCredentials),
                 ...(tunnel === undefined || hostname === undefined ? [] : tunnelObjects(project.id, hostname, tunnel)),
             ];

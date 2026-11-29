@@ -57,7 +57,7 @@ export async function syncDefinitionRoles(
         }
         await pool.query(
             `insert into definition_roles (id, database_id, ${column}, name, password) values ($1, $2, $3, $4, $5)
-             on conflict (database_id, name) do update set ${column} = excluded.${column}, active = true`,
+             on conflict (database_id, name) do update set ${column} = excluded.${column}, active = true, dropped_at = null`,
             [id, databaseId, definition.id, name, sealed.value],
         );
     }
@@ -75,7 +75,7 @@ export interface DefinitionRole {
 export async function projectDefinitionRoles(pool: pg.Pool, kek: KeyEncryptionKey, projectId: Id): Promise<Result<readonly DefinitionRole[], SecretStoreError>> {
     const { rows } = await pool.query<{ id: string; name: string; password: Buffer }>(
         `select r.id, r.name, r.password from definition_roles r join databases d on d.id = r.database_id
-         where d.project_id = $1 and d.deleted_at is null and r.active and (r.service_id is not null or r.job_id is not null)
+         where d.project_id = $1 and d.deleted_at is null and r.active and r.dropped_at is null and (r.service_id is not null or r.job_id is not null)
          order by r.created_at, r.id`,
         [projectId],
     );
@@ -93,18 +93,22 @@ export async function projectDefinitionRoles(pool: pg.Pool, kek: KeyEncryptionKe
 /**
  * Every Service's and Job's role per live Database, as the Databases
  * operator adds it to the Cluster. One whose definition no longer names
- * the Database, or is deleted, stays without a login.
+ * the Database stays without a login; one whose definition is deleted
+ * too, until its grants are taken away (./cleanup.ts), and is then
+ * `dropped`.
  */
 export async function definitionRolesByDatabase(pool: pg.Pool): Promise<ReadonlyMap<Id, readonly DefinitionRoleRow[]>> {
-    const { rows } = await pool.query<{ id: string; database_id: string; name: string; login: boolean }>(
-        `select r.id, r.database_id, r.name, r.active and (r.service_id is not null or r.job_id is not null) as login
+    const { rows } = await pool.query<{ id: string; database_id: string; name: string; login: boolean; dropped: boolean }>(
+        `select r.id, r.database_id, r.name, r.active and (r.service_id is not null or r.job_id is not null) as login,
+                r.dropped_at is not null as dropped
          from definition_roles r join databases d on d.id = r.database_id
          where d.deleted_at is null
          order by r.created_at, r.id`,
     );
     const byDatabase = new Map<Id, DefinitionRoleRow[]>();
     for (const row of rows) {
-        byDatabase.set(row.database_id, [...(byDatabase.get(row.database_id) ?? []), { id: row.id, name: row.name, login: row.login }]);
+        const role: DefinitionRoleRow = { id: row.id, name: row.name, login: row.login && !row.dropped, ...(row.dropped ? { dropped: true as const } : {}) };
+        byDatabase.set(row.database_id, [...(byDatabase.get(row.database_id) ?? []), role]);
     }
     return byDatabase;
 }

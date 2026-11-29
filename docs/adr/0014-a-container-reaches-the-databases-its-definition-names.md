@@ -6,8 +6,8 @@ Status: proposed
 Designed on 2026-11-29 with the maintainer. Built: the pre-deploy Job
 (section 4), the group roles, the Databases a definition names with a
 role of its own (sections 1 and 2) and the network (section 3, from the
-customers' containers' side; see there). Not built: the deletion of a
-deleted definition's roles and the dashboard's forms. Decision 173 in
+customers' containers' side; see there) and the deletion of a deleted
+definition's roles. Not built: the dashboard's forms. Decision 173 in
 `ARCHITECTURE.md` indexes it. It settles Open question 36 and replaces
 decision 97's "every Service and Job gets every Database's URL".
 
@@ -394,9 +394,12 @@ role, and the role is then removed from the Cluster (`ensure: absent`).
 A delete that cannot reach the Database is tried again by a pass, and
 the role cannot log in meanwhile. The schema, the function and the two
 roles are made by the SQL that runs at a Database's creation;
-`oup_cleaner`'s memberships and `oup_admin`'s password are
-`managed.roles`' to keep, as a Member's roles' are today, which is
-checked again when it is built.
+`oup_cleaner`'s memberships and `oup_admin`'s login and password are
+`managed.roles`' to keep, which was tried too before it was built: the
+Cluster made `oup_cleaner` a member of `app` and of a Service's role and
+gave `oup_admin` its login, and the function was called as `oup_admin`
+over TLS at the primary. The control plane connects there and not to the
+Pooler: one statement, and no pool of its own for it.
 
 What that costs: whoever takes over the control plane can take away the
 grants of every Service's and Job's role, which fails their queries until
