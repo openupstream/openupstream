@@ -19,7 +19,9 @@ An Account holds Projects (for example, one for staging and one for
 production). Everything below belongs to one Project; deleting the Project
 deletes it all.
 
-1. **Postgres**: one Postgres instance per Database via CloudNativePG, the
+1. **Postgres** (designed, not built yet, decision 173: a Service or Job
+   reaches only the Databases it names, with a role of its own; today
+   every one of a Project gets every Database as its owner): one Postgres instance per Database via CloudNativePG, the
    primary in its Home site (Falkenstein by default) and a streaming standby
    in the Frankfurt region (async), automatic failover, a read URL on the
    standby for queries that must not load the primary, PgBouncer

@@ -1,0 +1,273 @@
+# ADR-0014: A container reaches the Databases its definition names, with a role of its own
+
+Date: 2026-11-29
+Status: proposed
+
+Designed on 2026-11-29 with the maintainer, not built. Decision 173 in
+`ARCHITECTURE.md` indexes it. It settles Open question 36 and replaces
+decision 97's "every Service and Job gets every Database's URL".
+
+## Context
+
+Every Service and Job of a Project gets `DATABASE_URL` and
+`DATABASE_URL_<NAME>` for every live Database of the Project, with the
+password of `app`, the role that owns the Database (decision 97). Every
+pod of the Project can also open a connection to every Database's Pooler
+(decision 89). Decision 97 named the alternative, binding Databases to
+Services and Jobs explicitly, and left it for later, as a filter.
+
+Decision 170 (ADR-0013) made a container's Secrets and Variables what its
+definition names. The Databases stayed as they were, which the port of
+ProjectMatch shows the cost of (2026-11-29):
+
+- Its apply worker drives a browser against third-party pages and takes
+  its work from the API. On AWS that host has no database access at all.
+  Here its container holds the owner's connection string of the
+  Database: whoever takes over the worker can read and drop every table.
+- Its scraper has a role of its own on AWS (`app_scraper`) that can
+  change a few tables. Here it is the owner too.
+- Postgres cannot tell which Service ran a query: all of them are `app`.
+
+What exists and is reused: a Member's own Postgres roles for
+`oup pg proxy` (decision 126, ADR-0005). The control plane generates a
+role's password, seals it and writes it into a Kubernetes Secret; the
+Databases operator adds the role to the Cluster through CloudNativePG's
+`managed.roles`, with its rights as memberships in Postgres's predefined
+roles (`pg_read_all_data`, `pg_write_all_data`); the Pooler accepts it.
+
+How others do it (docs read 2026-11-29):
+
+| | Bound per workload | Restricted roles from the platform | Network limited per workload |
+| --- | --- | --- | --- |
+| [Heroku Postgres](https://devcenter.heroku.com/articles/heroku-postgresql-credentials) | yes: `addons:attach --credential` per app | named credentials that start with `CONNECT` only; grants are the customer's SQL | not stated |
+| [Fly Managed Postgres](https://docs.fly.io/postgres/cluster-configuration.md) | yes: `fly mpg attach` per app | Schema Admin, Writer, Reader, for the whole cluster | no (the organization's network) |
+| [Render](https://render.com/docs/blueprint-spec) | yes: `fromDatabase` per variable | no | no (account and region) |
+| [Railway](https://docs.railway.com/guides/variables) | yes: a reference variable | no | not stated |
+| [Cloud Run with Cloud SQL](https://docs.cloud.google.com/sql/docs/postgres/iam-authentication) | yes | the service account is the database user; grants are SQL | yes, by IAM |
+| [Amazon ECS with RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.IAMPolicy.html) | yes: `secrets` per container | an IAM role tied to one database user; grants are SQL | not read |
+| [DigitalOcean App Platform](https://docs.digitalocean.com/products/app-platform/how-to/manage-databases/) | per component or for the whole app | one `db_user` per component; grants are SQL | per app |
+| [Neon](https://neon.com/docs/reference/cli-roles) | no binding | `read_only`, `read_write` | not read |
+
+None creates a role per attachment and also limits the network per
+workload. For running something privileged before a new version starts:
+Heroku's release phase, Render's pre-deploy command and Fly's
+`release_command`.
+
+Shapes weighed with the maintainer:
+
+1. Name a Database with a level the platform grants (`read`, `write`,
+   `owner`), as Fly and Neon do, plus a fourth level for the customer's
+   own grants. Works without SQL. Turned down: two ways to give
+   permissions, and whoever sees the three levels takes them for all
+   there is.
+2. Named credentials created ahead of a deploy and referenced by it
+   (Heroku). Turned down: roles become things of their own to manage,
+   two Services can share one, and Postgres again cannot tell them apart.
+3. The customer's own role and connection string in a Secret. Turned
+   down: the platform would hand out a credential beside the one the
+   container uses.
+4. A role per Service and Job that the platform creates with no rights,
+   and one place where rights are given: the customer's SQL, run with the
+   owner's rights before the new version starts. Chosen.
+
+## Decision
+
+### 1. A definition names its Databases (decision 173)
+
+A Service and a Job get a third list beside `secrets` and `variables`:
+
+- **`databases`**: the Databases of its Project that its containers
+  reach, each with how: as a role of its own (the default) or as the
+  Database's owner.
+
+A container's environment has a Database's URLs only if its definition
+names the Database. One that names none gets no `DATABASE_URL`, holds no
+database password and cannot open a connection to any Database. There is
+no project-wide option, as for Secrets.
+
+- `oup service deploy api --image … --database main` names `main` with
+  the Service's own role. `--database main:owner` names it with the
+  owner's. The flags work as those of decision 170: `--database` states
+  the whole list and `oup` prints what a deploy takes away,
+  `--no-databases` empties it, `--add-database` and `--remove-database`
+  change one entry, and a deploy without any leaves the list.
+- The API: `databases: [{name, access: 'own' | 'owner'}]` in `POST` and
+  `PATCH` of `…/services` and `…/jobs`, replaced whole, returned with the
+  Service or Job.
+- A definition may only name a Database that exists (409), and a Database
+  that a definition names cannot be deleted (409, naming them), as a
+  Secret cannot.
+- The URLs keep their names (decision 97, 157): `DATABASE_URL_<NAME>` and
+  `DATABASE_READ_URL_<NAME>` for each named Database. `DATABASE_URL` and
+  `DATABASE_READ_URL` are the first one's in the definition's list, no
+  longer the Project's oldest Database's.
+- A Service that later needs a Database is deployed again with it named;
+  its pods restart once, with the URLs.
+
+### 2. A role of its own, with no rights until SQL gives them
+
+- For each Database a definition names with `own`, the platform creates
+  one Postgres role in that Database: `svc_<name>` for a Service,
+  `job_<name>` for a Job, the name with `-` as `_`. The name does not
+  change, so the customer's SQL can rely on it. A Service or Job whose
+  name is longer than 59 characters cannot name a Database this way
+  (Postgres's names end at 63).
+- Role names starting with `svc_`, `job_` and `oup_` are the platform's
+  in a Database. Where the customer's SQL already made a role of a name
+  the platform needs, the deploy that would create it is refused (409,
+  naming the role), and nothing is changed about that role.
+- The role can connect and nothing else. Its password is generated by
+  the control plane, sealed with the Project's data key and written into
+  a Kubernetes Secret of its own, as a Member's role's is; the pod reads
+  it through a `secretKeyRef`, so it is in no other container.
+- What the role may do is the customer's SQL and nothing else. The
+  platform gives a role no rights on tables, and takes none away. There
+  is one place to look.
+- So that the common case is one line, every Database has two group
+  roles the platform keeps: `oup_read` (reads every table) and
+  `oup_write` (reads every table and changes rows; no creating, altering
+  or dropping), which cover tables created later too. The owner may
+  grant them:
+
+  ```sql
+  -- everything, rows only
+  GRANT oup_write TO svc_api;
+  -- or exactly these tables
+  GRANT SELECT, INSERT, UPDATE ON projects, skills TO job_scraper;
+  ```
+
+- `owner` is not a level of rights among others: it is the account that
+  gives the rights. It is for the Job that changes the schema and runs
+  the grants, and for a small Project that wants today's behaviour. A
+  definition that names a Database with `owner` gets the URL every
+  container gets today.
+- When a definition stops naming a Database, or is deleted, its role can
+  no longer log in and its Secret goes, at once. The role and its grants
+  are dropped where Postgres allows it (see "To be tried").
+- A Member's roles for `oup pg proxy` (`read`, `write`, `owner`) stay as
+  they are. `read` and `write` become memberships in the same two group
+  roles.
+
+### 3. The network follows the list
+
+- A Database's pods (its instances and both Poolers) accept connections
+  only from the pods of definitions that name it, from the Project's
+  database tunnel, and from what runs the Database (CloudNativePG, the
+  Poolers to the instances, the metrics scrape). A container that names
+  no Database cannot connect to one, with or without a password.
+- The operators put a label per named Database on a definition's pods
+  and apply one NetworkPolicy per Database that selects on it.
+  `project-isolation` (decision 89) lets every pod of the namespace reach
+  every other today, and policies only add; so it stops covering the
+  Databases' pods, which get their own.
+- A pod's first second may be refused until the policy knows its address,
+  as seen with the key API (decision 168). Clients retry a refused
+  connection at start, which a Postgres client pool does.
+
+### 4. A pre-deploy Job runs before a Service's new version starts
+
+The rights are given by the customer's SQL, which needs the owner's
+connection and must have run before the new pods ask their first query.
+So a deploy gets a step:
+
+- A Service may name one Job of its Project as its **pre-deploy Job**
+  (`oup service deploy api … --pre-deploy migrate`, `--no-pre-deploy`).
+- On every deploy of that Service (created, changed, or its tag resolved
+  again), the platform first makes sure the Service's roles exist in
+  their Databases, then starts a run of the pre-deploy Job and waits for
+  it. Only when the run has succeeded does the Service roll out. The run
+  is the Job as it is defined: its image, command, `secrets`, `variables`
+  and `databases`, typically `main:owner`.
+- When the run fails or times out, nothing rolls out: the old pods keep
+  serving, the Service's state says `pre-deploy failed` with the run's
+  id, and `oup service deploy` exits 1 after printing where the run's log
+  is. The next deploy tries again.
+- A deploy script therefore deploys the Job first (so its image is the
+  new one), then the Service with `--pre-deploy`.
+- This is also what keeps new code from starting against an old schema,
+  for every deploy, which a deploy script orders by hand today.
+
+### 5. Existing Projects
+
+The only installation with Databases in use by customers' containers is
+the Incus dev cluster.
+
+- The schema migration gives every existing Service and Job all live
+  Databases of its Project with `owner`, oldest first. Each container's
+  environment is the same after the update as before. Its pods restart
+  once, for the label the network policy selects on.
+- ProjectMatch's install is then narrowed in its own repository: the
+  apply worker and the site name no Database; `migrate` names `main` with
+  `owner` and grants; the API, the scraper and the daily Jobs name it
+  with roles of their own.
+- The demo apps' instructions (`examples/README.md`) name their Database
+  on the deploy and grant in their own start-up or a migration.
+
+### 6. Build order
+
+1. `databases` on Services and Jobs (rows, the migration, the API's
+   checks, the sdk, `oup`'s flags, the dashboard's forms); a role and its
+   Secret per definition and Database; the two group roles; the URLs from
+   the list; the NetworkPolicy per Database. From here a container that
+   names no Database reaches none.
+2. The pre-deploy Job.
+3. ProjectMatch's install narrowed; the docs and the demo apps.
+
+Until step 2, the docs say how to order a first deploy by hand: deploy
+with the Databases named, run the Job that grants, and expect a new
+Service's queries to fail until that run has finished.
+
+## To be tried on the dev cluster before building
+
+The design leans on these, and none is tried yet:
+
+1. **The owner granting the group roles.** `app` is no superuser, and
+   since Postgres 16 a role grants membership only in roles it has
+   `ADMIN OPTION` on. CloudNativePG's `managed.roles` cannot express
+   that, so something has to run SQL as a superuser once per Database
+   (at creation, and once for those that exist). If that has no clean
+   place, the fallback is that the platform keeps the group roles'
+   rights as default privileges that `app` grants on.
+2. **Dropping a role that holds grants.** Postgres refuses to drop a role
+   that has privileges on any object until `DROP OWNED` ran in each
+   database, which `managed.roles` with `ensure: absent` does not do. If
+   it cannot be made to, a role that is no longer named keeps existing
+   without a login, and a Service or Job of the same name created later
+   gets the grants its SQL gave that name before.
+3. **The Pooler and many roles.** That PgBouncer accepts a role created
+   after it started without a reload, and what a role per definition and
+   Database costs in server connections: each role has a pool of its own.
+4. **Policies that leave the Databases' pods out of `project-isolation`**
+   without cutting replication, the Poolers, backups or the tunnel.
+
+## Consequences
+
+- Decision 97's delivery is replaced: no container gets a Database it
+  does not name, and none gets the owner's password unless its definition
+  says `owner`. The URLs' names and the read URL (decision 157) stay.
+- A breaking change of the API's behaviour: a Service created without
+  `databases` gets none. `oup` and the SDK are released with the control
+  plane that has it.
+- More to do for the smallest app: name the Database, and either name it
+  with `owner` or write one `GRANT` and run it before the first query.
+  Getting started says `--database main:owner` first and shows the role
+  of its own as the next step.
+- The platform does not check grants. A missing one is a failing query,
+  and nothing in `oup` or the dashboard shows what a role may do; the
+  customer reads it in Postgres.
+- A grant to a role that does not exist fails. The role exists once a
+  definition names the Database, so SQL that grants to several Services'
+  roles needs them all deployed, or a guard. A file that describes a
+  whole Project and is applied at once (Open question 35) would create
+  every role before any SQL runs.
+- A deploy of a Service with a pre-deploy Job takes as long as that run,
+  and a deploy can now fail halfway by design. Two deploys of one Service
+  at once have to be put in order.
+- A role and a Secret per definition and Database for the control plane
+  and the operator to create, rotate and remove, and more server
+  connections on a Database that many definitions name.
+- A Database that a definition names cannot be deleted until the
+  definition stops naming it; today deleting one restarts the Services.
+- What this does not limit: a role of its own that was granted
+  `oup_write` can still change every row. Rights per table are the
+  customer's SQL, not something the platform offers a switch for.
