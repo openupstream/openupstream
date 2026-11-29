@@ -430,8 +430,9 @@ export const siteOf = (t: string, defaultSite: string): string =>
  * The Databases the row aliased `t` names, in its order, as a JSON array of
  * `{id, name, access, role}`: its containers get a DATABASE_URL for each
  * (decisions 97 and 173). `role` is the definition's own role there, when
- * it names the Database with `own` and the role may log in; `column` is
- * that definition's in `definition_roles`.
+ * it names the Database with `own` and the Database has said the role is
+ * there with its login (databases/readiness.ts); `column` is that
+ * definition's in `definition_roles`.
  */
 export const databasesOf = (t: string, column: 'service_id' | 'job_id'): string =>
     `coalesce(
@@ -441,7 +442,7 @@ export const databasesOf = (t: string, column: 'service_id' | 'job_id'): string 
                     order by x.ord)
          from jsonb_array_elements(${t}.databases) with ordinality x(e, ord)
          join databases d on d.id = (x.e->>'id')::uuid and d.deleted_at is null
-         left join definition_roles r on r.database_id = d.id and r.${column} = ${t}.id and r.active),
+         left join definition_roles r on r.database_id = d.id and r.${column} = ${t}.id and r.active and r.ready_at is not null),
         '[]'::json
     )`;
 
@@ -459,8 +460,9 @@ export const rowDatabases = (named: readonly NamedRow[]): RowDatabase[] =>
 
 /**
  * Whether a definition names a Database with a role of its own that is not
- * there yet (between the definition's write and its roles'): its pods
- * would start without that Database's URL, so the operators wait.
+ * ready: not stored yet (between the definition's write and its roles'),
+ * or not yet there with its login in the Database. Its pods could not log
+ * in, so the operators wait.
  */
 export const awaitsRole = (named: readonly NamedRow[]): boolean => named.some((database) => database.access === 'own' && database.role === null);
 

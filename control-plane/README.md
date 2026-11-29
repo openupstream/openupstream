@@ -384,8 +384,12 @@ key is 32 random bytes, base64 encoded, with an id
 Service and Job in each Database it names with a role of its own
 (decision 173), and `src/databases/cleanup.ts` deletes the role of a
 deleted one: it holds `oup_admin`'s password per Database and its pass
-calls the cleanup function in the Database, the one place where the
-control plane connects to a customer's Database.
+calls the cleanup function in the Database. `src/databases/readiness.ts`
+asks each Database, every second, whether the roles nothing has confirmed
+yet are there with their login (decision 186): Postgres as `oup_admin`,
+or the Cluster's status for a Database from before it. A definition that
+waits for a role is `held` in the operators' rows. These two are the
+only times the control plane connects to a customer's Database.
 
 `src/secrets/render.ts` writes, for each Service and Job that names
 Secrets (decision 170; the rules are in `src/environment/rules.ts`), the

@@ -36,6 +36,7 @@ import {
 } from '@openupstream/sdk';
 import { getAccountRecord, liftHold, placeHold } from '../accounts/store.js';
 import { listDatabaseRows } from '../databases/rows.js';
+import { roleReadinessPass } from '../databases/readiness.js';
 import { removeUser } from '../accounts/members.js';
 import { dropExpiredTokenRoles } from '../accounts/tokens.js';
 import { LAST_OWNER } from '../db/errors.js';
@@ -171,6 +172,18 @@ const removedObjects: { kind: string; namespace?: string; name: string }[] = [];
 const missingNamespaces = new Set<string>();
 /** When set, the next Secret write into `namespace` calls `reached` and waits for `released` before it lands. */
 let secretHold: { readonly namespace: string; readonly reached: () => void; readonly released: Promise<void> } | undefined;
+
+/** What the control plane's pass does once every role stored so far is there in its Database (databases/readiness.ts). */
+const confirmRoles = async (): Promise<void> => {
+    const { rows } = await db.pool.query<{ name: string }>('select name from definition_roles');
+    await roleReadinessPass({
+        pool: db.pool,
+        kek: domainDeps.kek,
+        kube: { readCluster: async () => ok({ instances: 1, readyInstances: 1, ready: true, rolesWithPassword: rows.map((row) => row.name) }) },
+        readLogins: async (asked) => ok(asked.roles),
+        log: () => undefined,
+    });
+};
 
 const kube: ControlPlaneKube = {
     readCluster: async (_namespace, name) => {
@@ -2608,7 +2621,17 @@ describe('Jobs', () => {
         const database = (await created.json()) as { id: string };
         assert.deepEqual((await rowNow())?.databases, [], 'not named: not reached');
         assert.equal((await call('PATCH', path(`/${job.id}`), 'alice', { databases: [{ name: 'jobs-db' }] })).status, 200);
+        // Until its role is there in the Database the Job is held, its row without the Database: never the owner's URL.
+        const waiting = await rowNow();
+        assert.deepEqual([waiting?.held, waiting?.databases], [true, []]);
+        assert.ok(waiting);
+        cronJobs.set(`job-${job.id}`, { specVersion: jobSpecVersion(waiting), uid: 'cron-uid', jobTemplate: {} });
+        assert.equal(((await (await call('GET', path(`/${job.id}`), 'alice')).json()) as { state: string }).state, 'deploying', 'though the CronJob is what the row says');
+        assert.equal((await call('POST', path(`/${job.id}/runs`), 'alice')).status, 409, 'no run without its URL');
+        cronJobs.delete(`job-${job.id}`);
+        await confirmRoles();
         const after = await rowNow();
+        assert.equal(after?.held, undefined);
         assert.equal(after?.databases[0]?.name, 'jobs-db');
         assert.equal(after?.databases[0]?.role?.name, 'job_nightly', 'as a role of its own');
         assert.ok(before !== undefined && after !== undefined && jobSpecVersion(before) !== jobSpecVersion(after));
@@ -3401,6 +3424,10 @@ describe('The Databases a definition names (decision 173)', () => {
         ]);
         const [role] = await rolesIn(main.id);
         assert.deepEqual([role?.name, role?.login], ['svc_api', true]);
+        // The Cluster is told of the role at once; the Service waits until the Database says the role is there.
+        const waiting = await serviceRow(api.id);
+        assert.deepEqual([waiting?.held, waiting?.databases[0]?.role], [true, undefined]);
+        await confirmRoles();
         const row = await serviceRow(api.id);
         assert.deepEqual(row?.databases.map((database) => [database.name, database.access, database.role?.name]), [
             ['main', 'own', 'svc_api'],
@@ -3429,6 +3456,9 @@ describe('The Databases a definition names (decision 173)', () => {
         assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { databases: [{ name: 'main' }] })).status, 200);
         const [again] = await rolesIn(main.id);
         assert.deepEqual([again?.id, again?.login], [before?.id, true], 'with its password and its grants');
+        assert.equal((await serviceRow(api.id))?.held, true, 'its login is not back yet');
+        await confirmRoles();
+        assert.equal((await serviceRow(api.id))?.held, undefined);
         // A change that says nothing of Databases leaves the list.
         const scaled = (await (await call('PATCH', services(`/${api.id}`), 'alice', { replicas: 2 })).json()) as ServiceDetails;
         assert.deepEqual(scaled.databases, [{ name: 'main', access: 'own' }]);
@@ -3440,6 +3470,7 @@ describe('The Databases a definition names (decision 173)', () => {
         await db.pool.query('delete from definition_roles where service_id = $1', [late.id]);
         assert.equal((await serviceRow(late.id))?.held, true, 'its pods would start without the URL');
         assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek: domainDeps.kek }, projectId)).ok);
+        await confirmRoles();
         const row = await serviceRow(late.id);
         assert.deepEqual([row?.held, row?.databases[0]?.role?.name], [undefined, 'svc_late']);
         assert.equal((await call('DELETE', services(`/${late.id}`), 'alice')).status, 202);

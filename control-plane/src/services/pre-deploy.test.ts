@@ -9,6 +9,8 @@ import { err, ok } from '../result.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { preDeployPass, preDeployRunName } from './pre-deploy.js';
 import { createService, getService, listServiceRows, updateService } from './store.js';
+import { createDatabase } from '../databases/store.js';
+import { syncDefinitionRoles } from '../databases/definition-roles.js';
 
 let db: TestDatabase;
 const SITE = 'hetzner-fsn1';
@@ -281,4 +283,23 @@ test('while its Account has a Hold no run is started; it starts once the Hold is
     await liftHold(db.pool, accountId, 'unpaid');
     await preDeployPass(deps(kube));
     assert.equal(own(), 1);
+});
+
+test("a run does not start before the Service's own role is there in the Database: it could grant it nothing", async () => {
+    const { projectId, jobId, service } = await setup();
+    const database = await createDatabase(db.pool, projectId, { name: 'main', memoryMb: 256, storageGb: 1, homeSite: SITE });
+    assert.ok(database.ok);
+    const created = await createService(db.pool, projectId, { ...service(jobId), databases: [{ id: database.value.id, access: 'own' }] });
+    assert.ok(created.ok);
+    const kek = { id: 'kek-1', key: randomBytes(32) };
+    assert.ok((await syncDefinitionRoles(db.pool, kek, projectId, { kind: 'service', id: created.value.id, name: 'api' }, [database.value.id])).ok);
+    const { kube, runs, ready } = cluster(projectId, jobId);
+    await ready();
+    await preDeployPass(deps(kube));
+    assert.equal(runs.size, 0, 'the role is stored, and nothing has said it is there');
+    assert.deepEqual((await getService(db.pool, projectId, created.value.id))?.preDeploy, { state: 'pending', runId: null });
+    await db.pool.query('update definition_roles set ready_at = now() where service_id = $1', [created.value.id]);
+    await preDeployPass(deps(kube));
+    assert.equal(runs.size, 1);
+    assert.equal((await getService(db.pool, projectId, created.value.id))?.preDeploy?.state, 'running');
 });
