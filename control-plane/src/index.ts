@@ -35,6 +35,7 @@ import { listDatabaseRows } from './databases/rows.js';
 import { txtLookup } from './domains/dns.js';
 import { ensureDefaultDomains } from './domains/store.js';
 import { garageStorage } from './garage.js';
+import { listenForChanges, pgListenClient } from './db/changes.js';
 import { migrate } from './db/migrate.js';
 import { tokenReviewAuthenticator } from './internal/auth.js';
 import { createInternalServer } from './internal/server.js';
@@ -158,6 +159,9 @@ async function main(): Promise<void> {
     }
     const storage = garageStorage(config.value.garage);
 
+    const stop = new AbortController();
+    // The operators' long-polls wait for these (decision 178).
+    const changes = listenForChanges(pgListenClient(databaseUrl), log, stop.signal);
     const internal = createInternalServer({
         authenticate: tokenReviewAuthenticator(kubeConfig, INTERNAL_API_AUDIENCE),
         allowedCallers: config.value.allowedCallers,
@@ -194,6 +198,8 @@ async function main(): Promise<void> {
             log({ msg: 'revoked API key recorded', droppedRoles: dropped.length });
             await forgetDroppedRoles(pool, kube, dropped, log);
         },
+        changes,
+        stop: stop.signal,
         log,
     });
     internal.listen(config.value.internalPort);
@@ -281,7 +287,6 @@ async function main(): Promise<void> {
         waitlist: waitlist === undefined ? 'off' : { url: waitlist.url, port: waitlist.port, mail: waitlist.mail.kind },
     });
 
-    const stop = new AbortController();
     process.once('SIGTERM', () => {
         stop.abort();
         server.close();
