@@ -124,11 +124,14 @@ no project-wide option, as for Secrets.
 - What the role may do is the customer's SQL and nothing else. The
   platform gives a role no rights on tables, and takes none away. There
   is one place to look.
-- So that the common case is one line, every Database has two group
+- A role of a Service or Job is a member of `oup_connect`, a group role
+  the platform keeps in every Database, which is what lets it connect.
+- So that the common case is one line, every Database has two more group
   roles the platform keeps: `oup_read` (reads every table) and
   `oup_write` (reads every table and changes rows; no creating, altering
   or dropping), which cover tables created later too. The owner may
-  grant them:
+  grant them, and must be the one who does (a grant by a superuser is
+  taken away again):
 
   ```sql
   -- everything, rows only
@@ -143,8 +146,9 @@ no project-wide option, as for Secrets.
   definition that names a Database with `owner` gets the URL every
   container gets today.
 - When a definition stops naming a Database, or is deleted, its role can
-  no longer log in and its Secret goes, at once. The role and its grants
-  are dropped where Postgres allows it (see "To be tried").
+  no longer log in and its Secret goes, at once. The role itself and its
+  grants stay (see "Tried on the dev cluster", 2): Postgres does not drop
+  a role that holds grants.
 - A Member's roles for `oup pg proxy` (`read`, `write`, `owner`) stay as
   they are. `read` and `write` become memberships in the same two group
   roles.
@@ -237,28 +241,78 @@ How step 1 is built, where section 4 left it open:
 - A Job that a Service names as its pre-deploy Job cannot be deleted
   (409, naming the Services).
 
-## To be tried on the dev cluster before building
+## Tried on the dev cluster
 
-The design leans on these, and none is tried yet:
+On the Incus dev cluster, 2026-11-29, in a scratch Project with one
+Database (Postgres 17.11, CloudNativePG 1.31), deleted afterwards. The
+four things the design leaned on, and what they changed in it:
 
-1. **The owner granting the group roles.** `app` is no superuser, and
-   since Postgres 16 a role grants membership only in roles it has
-   `ADMIN OPTION` on. CloudNativePG's `managed.roles` cannot express
-   that, so something has to run SQL as a superuser once per Database
-   (at creation, and once for those that exist). If that has no clean
-   place, the fallback is that the platform keeps the group roles'
-   rights as default privileges that `app` grants on.
-2. **Dropping a role that holds grants.** Postgres refuses to drop a role
-   that has privileges on any object until `DROP OWNED` ran in each
-   database, which `managed.roles` with `ensure: absent` does not do. If
-   it cannot be made to, a role that is no longer named keeps existing
-   without a login, and a Service or Job of the same name created later
-   gets the grants its SQL gave that name before.
-3. **The Pooler and many roles.** That PgBouncer accepts a role created
-   after it started without a reload, and what a role per definition and
-   Database costs in server connections: each role has a pool of its own.
-4. **Policies that leave the Databases' pods out of `project-isolation`**
-   without cutting replication, the Poolers, backups or the tunnel.
+1. **The owner granting the group roles: works, after one statement by a
+   superuser.** `app` cannot grant `pg_write_all_data` itself ("only
+   roles with the ADMIN option"). After
+   `GRANT oup_read, oup_write TO app WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`
+   it grants and revokes them, and cannot use them itself
+   (`SET ROLE oup_write` is refused). A role with `oup_write` changed
+   rows, also in a table created after the grant, and could neither
+   create nor drop a table. A role granted two tables read neither of the
+   others.
+   - **Found: a new role cannot connect.** `CONNECT` on the database is
+     not `PUBLIC`'s (decision 126). So there is a third group role,
+     `oup_connect`, which holds `CONNECT` and which the platform puts
+     every role of a Service or Job into.
+   - **Found: CloudNativePG keeps the owner's grants and removes a
+     superuser's.** For a role in `managed.roles` it revokes the
+     memberships that are not in the role's `inRoles`, but as `postgres`,
+     and since Postgres 16 that takes away only what `postgres` granted.
+     `oup_write` granted by `app` stayed over three reconciles;
+     `oup_write` granted by `postgres` was gone within minutes. So what
+     the platform gives (`oup_connect`) goes into `inRoles`, and what the
+     customer gives must be granted as the owner, which is what the
+     pre-deploy Job with `owner` does. Grants on tables are not touched
+     either way.
+2. **Dropping a role that holds grants: not possible as designed.**
+   `DROP ROLE` fails while the role has any privilege, on a table or on
+   the database, and `managed.roles` with `ensure: absent` reports
+   exactly that (`cannotReconcile`) and tries on. `app` may not run
+   `DROP OWNED BY` for another role; a superuser may, and the role then
+   drops. A role with memberships only drops at once, which is one more
+   reason for `oup_connect` in place of a `CONNECT` grant per role.
+   What works without a superuser: `login: false` in `managed.roles`
+   stopped the role's sign-in through the Pooler and kept its table
+   grants. **So a role that is no longer named is switched off, not
+   dropped**, and a Service or Job of the same name that names the
+   Database again gets the grants its SQL gave that name before.
+3. **The Pooler with roles added later: works.** Two roles created by
+   SQL after the Poolers had started signed in through them without a
+   reload; a wrong password was refused. Not measured: the cost in
+   server connections. The Poolers set no pool size, so PgBouncer's
+   default of 20 per role applies in each of the two Pooler pods, against
+   `max_connections` of 100: three busy roles could use it up, where the
+   one shared `app` could not. Step 2 sets a limit per Database on the
+   Pooler, so that more roles queue instead of failing.
+4. **Policies of the Database's own: work.** With `project-isolation`
+   no longer selecting the Database's pods (`cnpg.io/cluster` does not
+   exist) and one policy for them that admits the Database's own pods,
+   `cnpg-system`, pods with the Database's label on 5432 and the tunnel
+   on 5432: a pod with the label reached both Poolers; one without
+   reached neither Pooler nor the primary; replication kept streaming and
+   a write showed on the standby; the tunnel connected; WAL was archived
+   (0 failed); the Cluster stayed healthy with 2 of 2 ready and
+   CloudNativePG logged no error. The metrics scrape keeps its own
+   policy. The Databases operator was stopped for the three minutes of
+   this, since it puts `project-isolation` back every 30 s.
+
+**Open from the trials: who runs SQL as a superuser.** Two things need
+it and the platform has no way to do it today: the three group roles
+with their grants in a Database (new ones can get them from the SQL
+CloudNativePG runs at creation; the Databases that exist cannot), and
+`DROP OWNED BY` before a role is dropped. Candidates: the Databases
+operator executing SQL in the primary's pod (it would need `pods/exec`,
+which lets it run anything in a customer's Database pod); a role of the
+platform's in every Database with what it takes, which the control plane
+connects as (one more credential that reaches every Database); a runbook
+step by hand for the Databases that exist, and roles that are switched
+off and never dropped. To be decided with the maintainer before step 2.
 
 ## Consequences
 
