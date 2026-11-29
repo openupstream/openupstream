@@ -8,7 +8,8 @@ section 10, has what it needs outside the cluster.
 | File | |
 | --- | --- |
 | `kube-prometheus-stack-values.yaml` | Prometheus and Alertmanager twice, in two different compute Sites, each with a PodDisruptionBudget (decision 160), Grafana, node-exporter on every node, kube-state-metrics; Alertmanager's routes: e-mail through SES, the `Watchdog` to healthchecks.io |
-| `scrape.yaml` | PodMonitors for every Database's instances and Poolers, Garage, Traefik, cert-manager and the control plane's Site checks (port `metrics`) |
+| `scrape.yaml` | PodMonitors for every Database's instances and Poolers, Garage, Traefik, cert-manager and the control plane's Site checks and Service deploy times (port `metrics`) |
+| `dashboards/` | the platform's Grafana dashboards, one JSON file each; `monitoring.sh` makes each a ConfigMap labelled `grafana_dashboard: "1"`, which Grafana's sidecar loads. `service-deploys.json`: where customers' Service deploys spend their time, step by step (decision 177) |
 | `scrape.yaml` (`cpu-agent`) | the CPU agent's per-pod CPU totals, which metering reads (decision 115) |
 | `rules.yaml` | the platform's alerts beyond the stack's defaults: Databases (their volumes filling or failing to grow, and a memory resize a node cannot carry out), Garage, certificates, Traefik, and the nodes' Site labels (one alert per rule, from the control plane's Site checks, ADR-0008); `monitoring.sh` fills in `DATABASE_INSTANCES` (2, or 1 on a single-node dev cluster) |
 | `loki-values.yaml` | Loki single-binary three times in three different Sites, a non-compute Site included (replication factor 3; once with factor 1 on a single-node dev cluster), its data in the Garage bucket `openupstream.platform-logs`, kept 14 days, and a PodDisruptionBudget, so a drain stops one at a time (decision 160) |

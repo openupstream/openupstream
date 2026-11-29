@@ -59,7 +59,8 @@ waitlist, see below). At startup it applies pending migrations, seeds the
 platform's own Account, Project and Database rows (`src/platform.ts`) and
 gives every Project without one its default Domain, then listens on `PORT`
 (8080, public API), `INTERNAL_PORT` (8081), `METRICS_PORT` (8083, the
-Site checks for Prometheus, decision 153) and `KEYS_PORT` (8084, the key
+Site checks for Prometheus, decision 153, and the Services' deploy times,
+decision 177, `src/services/deploy-times.ts`) and `KEYS_PORT` (8084, the key
 API, see below), and with `WAITLIST_URL` on `WAITLIST_PORT` (8082).
 
 In the cluster it runs from the image built by `Dockerfile` (GitHub Actions

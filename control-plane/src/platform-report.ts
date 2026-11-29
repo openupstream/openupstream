@@ -40,7 +40,8 @@ export const componentStateOf = (status: DeploymentStatus | undefined): Platform
     if (status.availableReplicas === 0) {
         return 'down';
     }
-    if (status.observedGeneration < status.generation || status.updatedReplicas < status.replicas) {
+    // An old pod left: the rollout's new pod is not available yet (decision 177).
+    if (status.observedGeneration < status.generation || status.updatedReplicas < status.replicas || status.allReplicas > status.updatedReplicas) {
         return 'deploying';
     }
     return status.availableReplicas >= status.replicas ? 'running' : 'degraded';
