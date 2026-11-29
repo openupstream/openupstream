@@ -123,12 +123,13 @@ test("the pod's CPU and memory are reserved in full, CPU limited to twice that s
 test("the template requests the memory the sizing pass measured as of the last deploy, below the limit it pays for (decision 193)", () => {
     const deployment = (memoryRequestMb?: number) =>
         planServices([{ ...row({ memoryMb: 1024 }), ...(memoryRequestMb === undefined ? {} : { memoryRequestMb }) }], NODE_BLOCKS).find((o) => o.kind === 'Deployment');
-    const [lowered] = podOf(deployment(300)).spec.containers;
-    assert.equal(lowered?.resources.requests.memory, '300Mi');
-    assert.equal(lowered?.resources.limits.memory, '1024Mi');
-    const [full] = podOf(deployment()).spec.containers;
-    assert.equal(full?.resources.requests.memory, '1024Mi', 'without one, the limit');
-    const version = (d: unknown) => (d as { metadata: { annotations: Record<string, string> } }).metadata.annotations['openupstream.io/spec-version'];
+    const memory = (d: ReturnType<typeof deployment>) => {
+        const [container] = podOf(d).spec.containers;
+        return container?.resources as { requests: Record<string, string>; limits: Record<string, string> };
+    };
+    assert.deepEqual([memory(deployment(300)).requests['memory'], memory(deployment(300)).limits['memory']], ['300Mi', '1024Mi']);
+    assert.equal(memory(deployment()).requests['memory'], '1024Mi', 'without one, the limit');
+    const version = (d: ReturnType<typeof deployment>) => (d as unknown as { metadata: { annotations: Record<string, string> } }).metadata.annotations['openupstream.io/spec-version'];
     assert.notEqual(version(deployment(300)), version(deployment()), 'a new template request is a new spec version');
 });
 
