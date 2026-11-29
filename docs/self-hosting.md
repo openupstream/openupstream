@@ -757,3 +757,13 @@ yet; correct them when they are.
   (software RAID 1) in two parts, a small one for the operating system and
   the rest left empty for the volume group (ARCHITECTURE.md, decision
   118); the device is that second `/dev/md…`.
+- **Swap on the compute servers** (ARCHITECTURE.md, decision 193): when
+  installing the operating system, give each NVMe disk a swap partition
+  outside the RAID, each an eighth of the server's memory (8 GB on 64 GB:
+  a quarter in all), left empty. Before installing k3s, run
+  `infra/swap/setup.sh <partition> <partition>` on the server as root
+  (e.g. `ssh root@<server> bash -s -- /dev/nvme0n1p3 /dev/nvme1n1p3
+  <infra/swap/setup.sh`). It encrypts both with a new random key at every
+  boot, uses them at the same priority, and turns on the kubelet's
+  LimitedSwap; it refuses a partition that is not empty. On a server where
+  k3s already runs, it restarts k3s once.

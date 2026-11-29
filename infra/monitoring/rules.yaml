@@ -8,6 +8,20 @@ metadata:
   namespace: monitoring
 spec:
   groups:
+    - name: capacity
+      rules:
+        - alert: NodeMemoryAbove80Percent
+          # Services' memory requests are to follow their measured use
+          # (decision 193), so a node can run out of memory while it has room
+          # by requests; swap takes short peaks. Nothing moves pods by
+          # itself: add capacity, or move Services by hand. Before
+          # kube-prometheus-stack's NodeMemoryHighUtilization (90%).
+          expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * on (instance) group_left (nodename) node_uname_info > 0.8
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "Node {{ $labels.nodename }} uses {{ $value | humanizePercentage }} of its memory"
+            description: "Above 80% for 10 minutes. A Site failure now may not fit on the other compute node, and swap may thrash. Add memory or a node, or move Services (the capacity page shows who fills it)."
     - name: databases
       rules:
         - alert: DatabaseInstanceDown
