@@ -139,8 +139,82 @@ tied to one Database:
   member of `oup_connect_<name>` and, by level, of `oup_read_<name>`,
   `oup_write_<name>` or the owner role.
 - The control plane's own role (`oup_admin`, decision 173) is one per
-  server, with `CONNECT` on each of its Databases, and still can do
-  nothing but call the cleanup function.
+  server, with `CONNECT` on each of its Databases, and can do nothing but
+  call the cleanup function and the setup function below.
+
+### 3a. How a Database is set up in a running server (Open question 44)
+
+CloudNativePG runs SQL only when it bootstraps a Cluster
+(`postInitSQL`, `postInitTemplateSQL`, `postInitApplicationSQL`). Its
+1.31 resources cover most of a Database added later: the `Database`
+resource creates the database with its owner, extensions (pgvector) and
+`permissions.connect`, and managed roles create the owner and the three
+groups. Two steps need a superuser and are in no resource: the owner's
+ADMIN on `oup_read_<name>` and `oup_write_<name>` (managed roles have no
+admin option), and the cleanup function owned by `oup_cleaner`. Read in
+CloudNativePG's source (v1.31.0-rc1, `api/v1/database_types.go`,
+`cluster_types.go`, `internal/management/controller/roles/postgres.go`),
+since its docs site renders only in a browser.
+
+Chosen with the maintainer (2026-11-29): **the superuser's part is put
+into `template1` once, at bootstrap, as functions**, and every database
+created later is a copy of `template1`, so it has them:
+
+- At a new server's bootstrap: `oup_cleaner` and `oup_admin` once per
+  server (`postInitSQL`), and in `template1` (`postInitTemplateSQL`) the
+  schema `oup` (the superuser's, closed to `PUBLIC`) with two functions:
+  - `oup.setup()`, owned by the superuser, `SECURITY DEFINER`, `SET
+    search_path = pg_catalog`, no arguments: it takes the names from
+    `current_database()` (refusing anything that is not a Database's name)
+    and gives the owner ADMIN on its two groups (`WITH ADMIN TRUE, INHERIT
+    FALSE, SET FALSE`), the owner's default privileges for the groups
+    (`USAGE` on schemas, `SELECT` for read, rows and sequences for
+    write), and `USAGE` on `public`. Only `oup_admin` may execute it.
+  - `oup.drop_owned(role_name)`, owned by `oup_cleaner`, as today.
+- Per Database, declaratively: managed roles for the owner (with the two
+  groups in its `inRoles`), `oup_connect_<name>`, `oup_read_<name>` and
+  `oup_write_<name>`, and the owner added to `oup_cleaner`'s `inRoles`;
+  a `Database` resource with the owner, pgvector and `CONNECT` for
+  `oup_connect_<name>` and `oup_admin`. Once it exists, the control plane
+  calls `SELECT oup.setup()` in it as `oup_admin`, and the Database is
+  `ready` only after that call succeeded. Calling it again changes
+  nothing.
+- The groups are in the owner's `inRoles` because CloudNativePG revokes
+  every membership of a managed role that its `inRoles` does not list
+  (`REVOKE … FROM …` as the superuser, whose grants these are). Listed,
+  it grants them once without ADMIN, and `oup.setup()`'s `GRANT` gives
+  the same membership row ADMIN.
+
+Tried on a local Postgres 17 (2026-11-29), with the statements
+CloudNativePG would run done by hand: both functions were copied into
+two new databases, owned as they were in `template1`; `oup.setup()` run
+as `oup_admin` gave each owner ADMIN on its own groups only; each owner
+granted its write group to a Service's role, which then wrote in that
+Database and covered a table in a schema created later, while a role
+with write in `auth` and read in `main` could only read in `main`; a
+role without `oup_connect_auth` was refused at connect; `main`'s owner
+could neither connect to `auth` nor grant `auth`'s groups, nor call,
+drop or replace `oup.setup()`; the owner's membership listed in
+`inRoles` kept ADMIN after `oup.setup()`'s grant, and one not listed was
+revoked by a superuser `REVOKE` until the owner had granted it on; a
+second call was harmless; `oup.drop_owned` took away a Service role's
+table grants (its group memberships go with the role when it is
+dropped, and without `CONNECT` they reach nothing). Not tried on a
+cluster: CloudNativePG's own passes, the order of `template1` and the
+application database at bootstrap, and a restore.
+
+Turned down:
+
+- A superuser login (`enableSuperuserAccess`) for the control plane: a
+  superuser password in every Project's namespace, and full superuser
+  over the network, where `COPY … PROGRAM` is a shell on the instance.
+- The operator running psql inside the primary over its local socket, as
+  `kubectl cnpg psql` does: `pods/exec` in every Project's namespace,
+  which RBAC cannot narrow to the Database's pods.
+- A login role with `CREATEROLE` for the setup: it could create login
+  roles of its own, and still needs the function for the cleanup.
+- The owner with `CREATEROLE`: customers' roles outside the platform,
+  which decision 173 turned down.
 
 ### 4. A Pooler per Database
 
@@ -244,10 +318,10 @@ Contradicts, and once built supersedes, these decisions:
   who creates tables as a Service's role grants them on.
 - Restoring one Database alone is not offered. Taking one Database back
   means restoring its server under a new name and copying the data over.
-- The setup a Database needs inside a running server (its database,
-  owner, group roles, default privileges, cleanup function, pgvector)
-  is SQL with a superuser's rights, which CloudNativePG runs only at a
-  Cluster's bootstrap. How it runs for a Database added later is open
-  (Open question 44) and has to be settled and tried before step 2.
+- A function owned by the superuser that `oup_admin` may call is in
+  every Database of a new server (section 3a). Its body is fixed and
+  takes no arguments, but it runs as the superuser, so a change to it is
+  reviewed as one to the superuser's rights. Only the platform creates
+  databases from `template1`.
 - Two kinds of server layout exist until the servers from before are
   gone, and the operator keeps both.
