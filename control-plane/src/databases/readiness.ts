@@ -121,9 +121,9 @@ async function loginsOf(deps: ReadinessDeps, database: { readonly id: Id; readon
  */
 export async function roleReadinessPass(deps: ReadinessDeps): Promise<void> {
     const { rows } = await deps.pool.query<Waiting>(
-        `select r.id, r.name, d.id as database_id, d.server_id, d.project_id, case when d.cleanup and f.cleanup then f.admin_password end as admin_password, d.postgres_name
+        `select r.id, r.name, d.id as database_id, d.server_id, d.project_id, case when d.cleanup and s.cleanup then s.admin_password end as admin_password, d.postgres_name
          from definition_roles r join databases d on d.id = r.database_id join projects p on p.id = d.project_id
-         join databases f on f.id = d.server_id
+         join postgres_servers s on s.id = d.server_id
          where r.ready_at is null and r.active and r.dropped_at is null and (r.service_id is not null or r.job_id is not null)
            and d.deleted_at is null and p.deleted_at is null
          order by d.id, r.created_at, r.id`,

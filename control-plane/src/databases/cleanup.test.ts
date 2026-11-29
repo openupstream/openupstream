@@ -72,7 +72,7 @@ test("oup_admin's password is generated once per Database and written as the Sec
     assert.ok((first.value[0]?.password.length ?? 0) >= 32);
     const again = await projectAdminCredentials(db.pool, kek, projectId);
     assert.deepEqual(again, first, 'the same one every time');
-    const secret = adminSecretManifest(projectId, first.value[0] as { databaseId: string; password: string });
+    const secret = adminSecretManifest(projectId, first.value[0] as { serverId: string; password: string });
     assert.equal(secret.metadata.name, `db-${databaseId}-admin`);
     assert.equal(secret.type, 'kubernetes.io/basic-auth');
     assert.equal(Buffer.from(secret.data['username'] ?? '', 'base64').toString(), 'oup_admin');

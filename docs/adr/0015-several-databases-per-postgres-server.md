@@ -261,9 +261,12 @@ Turned down:
 Decided while building step 2 (2026-11-29):
 
 - `oup_admin` is one role per server, so its password is one per server:
-  kept on the server's founding Database row (the one whose id is the
-  server's), which stays as long as the server, also once that Database
-  is deleted.
+  `postgres_servers.admin_password`, with `postgres_servers.cleanup`
+  (whether the server has the cleanup function). First kept on the
+  server's founding Database row, then moved to the server (decided with
+  the maintainer, 2026-11-29); the move generated a new password per
+  server rather than copying the old one, since only dev clusters ran
+  the earlier layout.
 - A Service's or Job's role rows stay one per definition and Database,
   each with its Secret; where a definition has rows in two Databases of
   one server, the second gets the first's password, so both Secrets hold

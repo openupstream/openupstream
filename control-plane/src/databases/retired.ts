@@ -75,15 +75,14 @@ export async function retiredNamesPass(deps: RetiredDeps): Promise<void> {
         admin_password: Buffer;
         connect_to: string | null;
     }>(
-        `select s.id, s.project_id, s.initdb_name, s.retired_postgres_names, f.admin_password,
+        `select s.id, s.project_id, s.initdb_name, s.retired_postgres_names, s.admin_password,
                 (select d.postgres_name from databases d
                  where d.server_id = s.id and d.deleted_at is null and d.setup_at is not null and d.postgres_name is not null
                  order by d.created_at, d.id limit 1) as connect_to
          from postgres_servers s
-         join databases f on f.id = s.id
          join projects p on p.id = s.project_id
          where s.deleted_at is null and p.deleted_at is null and s.layout = 'databases'
-           and cardinality(s.retired_postgres_names) > 0 and f.admin_password is not null
+           and cardinality(s.retired_postgres_names) > 0 and s.admin_password is not null
          order by s.id`,
     );
     for (const server of rows) {
