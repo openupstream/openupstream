@@ -531,6 +531,17 @@ export interface DatabaseInput {
 }
 
 /**
+ * A new Database on an existing Postgres server of the Project (decision
+ * 189): it takes no sizes or Site, which are the server's. The server must
+ * have the per-Database layout (any created since decision 189).
+ */
+export interface DatabaseOnServerInput {
+    name: string;
+    /** The server's name. */
+    server: string;
+}
+
+/**
  * Resizes a Database (decision 110). Storage only grows: a volume cannot
  * shrink. A new memory size restarts the instances one after the other,
  * the standby first, then a switchover (writes pause for seconds).

@@ -12,6 +12,7 @@
  *   oup token grant <name> read|write|owner --database <name> | revoke <name> --database <name> [--project <name|id>]
  *   oup pg list | show <name> | delete <name>
  *   oup pg create <name> [--memory <MB>] [--storage <GB>] [--site …]   waits until ready
+ *   oup pg create <name> --server <server>   a new Database on an existing Postgres server
  *   oup pg restore <source> <name> [--time <RFC 3339>] …   a new Database as a copy of <source>
  *   oup pg resize <name> [--memory <MB>] [--storage <GB>]   storage only grows
  *   oup pg proxy <name> [--access read|write|owner] [--port <n>]   the Database on this machine
@@ -126,6 +127,7 @@ const USAGE = `usage:
   oup pg list
   oup pg show <name>
   oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--max-storage <GB> | --no-auto-grow] [--no-wait]
+  oup pg create <name> --server <server> [--no-wait]
   oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]
   oup pg delete <name>
@@ -425,7 +427,7 @@ const PG_FLAGS = {
     list: [],
     show: [],
     delete: [],
-    create: ['memory', 'storage', 'site', 'no-wait', 'max-storage', 'no-auto-grow'],
+    create: ['memory', 'storage', 'site', 'no-wait', 'max-storage', 'no-auto-grow', 'server'],
     restore: ['memory', 'storage', 'site', 'no-wait', 'time', 'max-storage', 'no-auto-grow'],
     resize: ['memory', 'storage', 'no-wait', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'],
     proxy: ['access', 'port'],
@@ -524,6 +526,7 @@ async function pg(args: string[]): Promise<void> {
             'no-auto-grow': { type: 'boolean' },
             access: { type: 'string' },
             port: { type: 'string' },
+            server: { type: 'string' },
         },
     });
     if (verb === undefined || !Object.hasOwn(PG_FLAGS, verb)) {
@@ -595,6 +598,20 @@ async function pg(args: string[]): Promise<void> {
             return waitReady(client, project.id, database.id, name as string);
         }
         case 'create':
+            if (values.server !== undefined) {
+                // On an existing server (decision 189): its sizes and Site are the server's.
+                const sizing = ['memory', 'storage', 'site', 'max-storage', 'no-auto-grow'].find((flag) => flag in values);
+                if (sizing !== undefined) {
+                    return fail(`--${sizing} is the server's: oup pg server resize ${values.server} …`);
+                }
+                const added = await client.createDatabase(project.id, { name: name as string, server: values.server });
+                if (!added.ok) {
+                    return fail(added.error.message);
+                }
+                console.log(`Created ${added.value.name} on the Postgres server ${values.server} (${added.value.memoryMb} MB, ${added.value.storageGb} GB, shared)`);
+                return values['no-wait'] === true ? undefined : waitReady(client, project.id, added.value.id, added.value.name);
+            }
+        // falls through
         case 'restore': {
             const planned =
                 verb === 'create'

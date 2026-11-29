@@ -118,6 +118,10 @@ oup site deploy dist --bucket my-site
   growth settings alone takes effect at once.
 - `oup pg list` (with each Database's growth: `auto`, `auto ≤ 40 GB` or
   `manual`), `oup pg show <name>` (JSON), `oup pg delete <name>`.
+- `oup pg create <name> --server <server> [--no-wait]`: a new Database on
+  an existing Postgres server of the Project, sharing its sizes and
+  backups, with its own database, roles and Pooler (decision 189). Waits
+  until it is set up and ready.
 - `oup pg server list | show <name> | resize <name> … | delete <name>`:
   the Project's Postgres servers, the running Postgres that holds its
   Databases and has their sizes, Home site and backups (decision 189). A

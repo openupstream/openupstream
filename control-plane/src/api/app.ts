@@ -101,7 +101,7 @@ import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew } from '../data
 import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
 import { sealNewAppPassword } from '../databases/credentials.js';
-import { createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer } from '../databases/store.js';
+import { addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer } from '../databases/store.js';
 import { deleteServer, getServer, listServers } from '../databases/servers.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
@@ -287,6 +287,15 @@ const databaseInput = z.strictObject({
     // Its roles are named after it (decision 189); a restore keeps its source's.
     message: `at most ${DATABASE_NAME_MAX_LENGTH} characters, so its roles' names fit Postgres's 63`,
     path: ['name'],
+});
+
+/** A new Database on an existing Postgres server (decision 189): no sizes, Site or restore, which are the server's. */
+const databaseOnServerInput = z.strictObject({
+    name: z
+        .string()
+        .regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens')
+        .max(DATABASE_NAME_MAX_LENGTH, `at most ${DATABASE_NAME_MAX_LENGTH} characters, so its roles' names fit Postgres's 63`),
+    server: z.string().regex(DNS_LABEL, 'the name of a Postgres server of the Project'),
 });
 
 const databasePatch = z
@@ -604,9 +613,18 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     };
     const insufficientStorage = (c: Context<Env>, message: string) => c.json({ error: message }, 507);
 
+    /**
+     * A Database added to a running server is `provisioning` until the
+     * control plane has run its setup (decision 189, databases/setup.ts),
+     * whatever its server's Cluster says.
+     */
+    const setUp = async (database: Database): Promise<boolean> => {
+        const { rows } = await pool.query<{ set_up: boolean }>('select setup_at is not null as set_up from databases where id = $1', [database.id]);
+        return rows[0]?.set_up !== false;
+    };
     const details = async (database: Database): Promise<DatabaseDetails> => ({
         ...database,
-        state: await stateFor(serverOf(database)),
+        state: (await setUp(database)) ? await stateFor(serverOf(database)) : 'provisioning',
         connection: databaseConnection(database),
         readConnection: databaseReadConnection(database),
     });
@@ -1245,12 +1263,63 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return c.json(await Promise.all(databases.map(details)));
     });
 
+    /**
+     * A new Database on an existing server of the Project (decision 189,
+     * ADR-0015 step 2): the operator makes it in the running server, the
+     * control plane sets it up; until then it is `provisioning`.
+     */
+    const addToServer = async (c: Context<Env>, project: Project, raw: unknown) => {
+        const input = databaseOnServerInput.safeParse(raw);
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const holds = await holdsOf(pool, project.accountId);
+        if (holds.length > 0) {
+            return held(c, holds);
+        }
+        const id = randomUUID();
+        const sealed = await sealNewAppPassword(pool, deps.kek, { id, projectId: project.id });
+        if (!sealed.ok) {
+            deps.log?.({ msg: "cannot seal a Database's owner password", project: project.id, error: sealed.error.kind });
+            return c.json({ error: 'cannot create the Database now' }, 503);
+        }
+        const added = await addDatabase(pool, project.id, input.data.server, input.data.name, { id, sealedPassword: sealed.value });
+        if (!added.ok) {
+            const error = added.error;
+            switch (error.kind) {
+                case 'no-server':
+                    return c.json({ error: `no Postgres server ${input.data.server} in this Project` }, 400);
+                case 'layout-app':
+                    return c.json({ error: `${error.server} was created before Postgres servers could hold several Databases; create the Database on a new server` }, 409);
+                case 'postgres-name-taken':
+                    return c.json({ error: `${error.server} has, or had, a database named ${error.postgresName}; choose another name` }, 409);
+                case 'name-taken':
+                    return c.json({ error: `a Database named ${error.name} exists` }, 409);
+                default:
+                    return held(c, await holdsOf(pool, project.accountId));
+            }
+        }
+        syncSecrets(project.id);
+        c.header('location', `/v1/projects/${project.id}/databases/${added.value.id}`);
+        const response: DatabaseDetails = {
+            ...added.value,
+            state: 'provisioning',
+            connection: databaseConnection(added.value),
+            readConnection: databaseReadConnection(added.value),
+        };
+        return c.json(response, 201);
+    };
+
     app.post('/v1/projects/:projectId/databases', async (c) => {
         const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
         if (project === undefined) {
             return c.json(notFound, 404);
         }
-        const input = databaseInput.safeParse(await body(c));
+        const raw = await body(c);
+        if (typeof raw === 'object' && raw !== null && 'server' in raw) {
+            return addToServer(c, project, raw);
+        }
+        const input = databaseInput.safeParse(raw);
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }

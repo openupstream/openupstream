@@ -69,3 +69,14 @@ export const resizeOf = (database: DatabaseSizes, wanted: DatabaseSizes): Partia
 
 /** The variable a Service or Job finds the Database's URL in (decision 97). */
 export const databaseUrlVariable = (name: string): string => `DATABASE_URL_${name.toUpperCase().replaceAll('-', '_')}`;
+
+/**
+ * The Postgres servers of the Project, as its Databases show them (decision
+ * 189): each by its id, named after the Database that has its id or else
+ * its first.
+ */
+export const serversOf = (databases: readonly { readonly id: string; readonly name: string; readonly serverId: string }[]): { id: string; name: string }[] => {
+    const ids = [...new Set(databases.map((database) => database.serverId))];
+    return ids.map((id) => ({ id, name: (databases.find((database) => database.id === id) ?? databases.find((database) => database.serverId === id))?.name ?? id }));
+};
+

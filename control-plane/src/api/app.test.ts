@@ -1620,6 +1620,56 @@ describe('Postgres servers (decision 189)', () => {
     });
 });
 
+describe('Several Databases on one Postgres server (decision 189, step 2)', () => {
+    let projectId: string;
+    let main: DatabaseDetails;
+    const post = (body: unknown) => call('POST', `/v1/projects/${projectId}/databases`, 'alice', body);
+
+    before(async () => {
+        const response = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'server-databases' });
+        projectId = ((await response.json()) as Project).id;
+        main = (await (await post({ name: 'main', memoryMb: 512, storageGb: 2 })).json()) as DatabaseDetails;
+    });
+
+    test('a Database is created on an existing server: its sizes and Site, its own names, provisioning until its setup ran', async () => {
+        const response = await post({ name: 'auth', server: 'main' });
+        assert.equal(response.status, 201);
+        const auth = (await response.json()) as DatabaseDetails;
+        assert.deepEqual([auth.serverId, auth.memoryMb, auth.storageGb, auth.postgresName, auth.state], [main.serverId, 512, 2, 'auth', 'provisioning']);
+        assert.deepEqual([auth.connection.database, auth.connection.user, auth.connection.host], ['auth', 'oup_owner_auth', `db-${auth.id}-pooler.project-${projectId}.svc.cluster.local`]);
+
+        clusters.set(`db-${main.serverId}`, { instances: 2, readyInstances: 2, ready: true });
+        const shown = async () => ((await (await call('GET', `/v1/projects/${projectId}/databases/${auth.id}`, 'alice')).json()) as DatabaseDetails).state;
+        assert.equal(await shown(), 'provisioning', 'the server runs, its setup has not');
+        await db.pool.query('update databases set setup_at = now() where id = $1', [auth.id]);
+        assert.notEqual(await shown(), 'provisioning');
+        clusters.delete(`db-${main.serverId}`);
+
+        const servers = (await (await call('GET', `/v1/projects/${projectId}/postgres-servers`, 'alice')).json()) as PostgresServer[];
+        assert.deepEqual(servers.map((server) => [server.name, server.databases.map((database) => database.name)]), [['main', ['main', 'auth']]]);
+    });
+
+    test('refused: sizes or a Site with a server, an unknown server, a long name, a Postgres name the server had, a server from before', async () => {
+        assert.equal((await post({ name: 'x', server: 'main', memoryMb: 512 })).status, 400, 'the sizes are the server\'s');
+        assert.equal((await post({ name: 'x', server: 'nope' })).status, 400);
+        assert.equal((await post({ name: 'a'.repeat(52), server: 'main' })).status, 400);
+        assert.equal((await post({ name: 'auth', server: 'main' })).status, 409, 'its name is taken');
+        await insertDatabase(db.pool, { projectId, name: 'legacy' });
+        const legacy = await post({ name: 'other', server: 'legacy' });
+        assert.equal(legacy.status, 409);
+        assert.match(((await legacy.json()) as { error: string }).error, /created before Postgres servers could hold several Databases/);
+    });
+
+    test('deleting one Database leaves its server and the other; its Postgres name is retired on the server', async () => {
+        const extra = (await (await post({ name: 'extra', server: 'main' })).json()) as DatabaseDetails;
+        assert.equal((await call('DELETE', `/v1/projects/${projectId}/databases/${extra.id}`, 'alice')).status, 202);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/databases/${main.id}`, 'alice')).status, 200);
+        const again = await post({ name: 'extra', server: 'main' });
+        assert.equal(again.status, 409);
+        assert.match(((await again.json()) as { error: string }).error, /has, or had, a database named extra/);
+    });
+});
+
 describe('Database proxy: a caller\'s own role and the tunnel check', () => {
     let projectId: string;
     let database: DatabaseDetails;
