@@ -38,10 +38,15 @@ would undo the protection.
 
 Once per cluster, right after the install, and again after the key is
 rotated. The maintainer runs this, since it handles a secret. Needs `age`
-(`brew install age`), `jq` and the cluster's `KUBECONFIG`.
+(`brew install age`), `jq` and the cluster's `KUBECONFIG`. The commands
+below name the copy after the cluster's id:
 
 ```bash
-kubectl -n project-00000000-0000-4000-8000-000000000002 get secret secrets-kek -o json | jq '.data | map_values(@base64d)' | age -p -o ~/secrets-kek-<cluster id>.age && chmod 600 ~/secrets-kek-<cluster id>.age
+CLUSTER_ID=$(kubectl -n openupstream-system get configmap cluster-layout -o jsonpath='{.data.clusterId}')
+```
+
+```bash
+kubectl -n project-00000000-0000-4000-8000-000000000002 get secret secrets-kek -o json | jq '.data | map_values(@base64d)' | age -p -o ~/secrets-kek-$CLUSTER_ID.age && chmod 600 ~/secrets-kek-$CLUSTER_ID.age
 ```
 
 `age` asks for a passphrase. The file holds `SECRETS_KEK_ID` and
@@ -56,7 +61,7 @@ kubectl -n project-00000000-0000-4000-8000-000000000002 get secret secrets-kek -
 Check that the copy opens; this prints only the key's id:
 
 ```bash
-age -d ~/secrets-kek-<cluster id>.age | jq -r .SECRETS_KEK_ID
+age -d ~/secrets-kek-$CLUSTER_ID.age | jq -r .SECRETS_KEK_ID
 ```
 
 ### Check the copy against the cluster
@@ -69,7 +74,7 @@ kubectl -n project-00000000-0000-4000-8000-000000000002 get secret secrets-kek -
 ```
 
 ```bash
-age -d ~/secrets-kek-<cluster id>.age | jq -j .SECRETS_KEK | shasum -a 256
+age -d ~/secrets-kek-$CLUSTER_ID.age | jq -j .SECRETS_KEK | shasum -a 256
 ```
 
 ## Which case
@@ -91,14 +96,16 @@ rotated in those seconds is gone, with what it encrypted.
 
 Before the control plane starts. `platform.sh` generates a new key only when
 the Secret is missing, so putting the old one back first is what keeps the
-install from making a key that reads nothing.
+install from making a key that reads nothing. On a new cluster set
+`CLUSTER_ID` by hand to the lost cluster's id, which the copy is named
+after.
 
 ```bash
 kubectl create namespace project-00000000-0000-4000-8000-000000000002 --dry-run=client -o yaml | kubectl apply -f -
 ```
 
 ```bash
-age -d ~/secrets-kek-<cluster id>.age | jq '{apiVersion: "v1", kind: "Secret", type: "Opaque", metadata: {name: "secrets-kek", namespace: "project-00000000-0000-4000-8000-000000000002"}, stringData: .}' | kubectl apply -f -
+age -d ~/secrets-kek-$CLUSTER_ID.age | jq '{apiVersion: "v1", kind: "Secret", type: "Opaque", metadata: {name: "secrets-kek", namespace: "project-00000000-0000-4000-8000-000000000002"}, stringData: .}' | kubectl apply -f -
 ```
 
 Then compare the checksums as above.
@@ -114,17 +121,28 @@ do not fit here. Instead each Database is created again under its own id,
 bootstrapped from its old archive. No script renders that yet; the
 manifests are edited by hand.
 
-Restore both Databases to the same target time: madAuth's holds the users
-that the control plane's rows point at.
+Both Databases are created again, also when only one is lost, and to the
+same target time: madAuth's holds the users that the control plane's rows
+point at. Take a time shortly before the loss that both archives reach
+_(not run: how to read the newest archived WAL's time of each)_.
 
-1. **A new cluster** (whole cluster lost only). Install it up to, but not
-   including, `platform.sh`
-   (`infra/dev-cluster/README.md`), without setting `CLUSTER_ID` to the old
-   id: the new cluster gets a new id and with it an empty folder in the
+1. **A new cluster** (whole cluster lost only). Do not run
+   `install-multi-node.sh` or `install-single-node.sh` to the end: their
+   last step is `platform.sh`, which would generate a new key-encryption
+   key and empty Databases. Run what the script does before that line,
+   then `operators.sh`, `ingress.sh`, `garage.sh` and `monitoring.sh` one
+   by one (`infra/dev-cluster/README.md`) _(not run)_, without setting
+   `CLUSTER_ID` to the old id: the new cluster gets a new id and with it an empty folder in the
    bucket, which the Databases' WAL archiving needs. Note the old id, the
    folder under `s3://<bucket>/` that holds the lost cluster's backups.
    Then "Put the key-encryption key back". If a copy of the Secret
-   `madauth` exists, put it back the same way.
+   `madauth` exists, put it back the same way. The reconcile that would
+   copy the backup credentials into the Project's namespace has not run
+   yet, so copy them by hand _(not run)_:
+
+   ```bash
+   kubectl -n openupstream-system get secret backup-s3 -o json | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name, namespace: "project-00000000-0000-4000-8000-000000000002"}}' | kubectl apply -f -
+   ```
 
 2. **Stop what writes** (cluster stands only). Scale the control plane and
    madAuth to 0, so nothing writes rows that the restore then drops:
@@ -140,8 +158,9 @@ that the control plane's rows point at.
 
 3. **Move the old archive aside** (cluster stands only). A Database
    created again under its old id would archive into its old folder, and
-   Barman refuses a folder that is not empty. Delete the broken Clusters,
-   then move the Project's folder _(not run)_:
+   Barman refuses a folder that is not empty. Delete both Clusters, the
+   healthy one too (it is created again from its archive, to the same
+   time as the other), then move the Project's folder _(not run)_:
 
    ```bash
    aws --profile openupstream-backup --endpoint-url https://nbg1.your-objectstorage.com s3 mv --recursive s3://<bucket>/<cluster id>/project-00000000-0000-4000-8000-000000000002/ s3://<bucket>/<cluster id>-lost-<date>/project-00000000-0000-4000-8000-000000000002/
@@ -169,7 +188,7 @@ that the control plane's rows point at.
      bootstrap:
        recovery:
          source: origin
-         recoveryTarget: {targetTime: "2026-11-29T10:30:00Z"}
+         recoveryTarget: {targetTime: "<target time, RFC 3339 with a zone>"}
      externalClusters:
        - name: origin
          plugin:
@@ -179,9 +198,9 @@ that the control plane's rows point at.
              serverName: db-<database id>
      ```
 
-     Without `recoveryTarget` the restore replays the whole archive, which
-     is what a recovery after a loss wants unless the data was damaged
-     before.
+     The same target time in both files. Without `recoveryTarget` each
+     restore replays its whole archive, and the two Databases end at
+     different times.
 
 6. **Apply and wait**, as in `restore-from-backup.md`, with the operators'
    field manager so the Databases operator can take the objects over:
@@ -200,7 +219,7 @@ that the control plane's rows point at.
    Cluster born from a recovery under a fixed id, and that the `app`
    user's password in the restored data matches the Secret
    `db-…000003-app` the control plane reads)_. On a standing cluster scale
-   the two Deployments back to 2.
+   the two Deployments back to what they had (2, or 1 on a single node).
 
 ## Check
 
