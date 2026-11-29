@@ -33,9 +33,16 @@ const describe = (error: unknown): string =>
             : error.message
         : String(error);
 
+/** A role in a Database's row: a caller's own (decision 126), or a Service's or Job's (decision 173). */
+const isRole = (role: unknown): boolean =>
+    isObject(role) &&
+    typeof role['id'] === 'string' &&
+    (typeof role['access'] === 'string' || (typeof role['name'] === 'string' && typeof role['login'] === 'boolean'));
+
 /**
  * Only the shape: each entry has a project and a database object with ids,
- * and its roles, if any, are objects with an id and a level as strings.
+ * and its roles, if any, are a caller's (an id and a level as strings) or a
+ * Service's or Job's (an id and a name as strings, and whether it logs in).
  * Whether a row can run is databaseManifests' to decide, per row.
  */
 const isRow = (value: unknown): value is DatabaseRow =>
@@ -46,7 +53,7 @@ const isRow = (value: unknown): value is DatabaseRow =>
     typeof value['database']['id'] === 'string' &&
     (value['roles'] === undefined ||
         (Array.isArray(value['roles']) &&
-            value['roles'].every((role: unknown) => isObject(role) && typeof role['id'] === 'string' && typeof role['access'] === 'string'))) &&
+            value['roles'].every(isRole))) &&
     (value['tunnelHostname'] === undefined || typeof value['tunnelHostname'] === 'string');
 
 export const parseRows = (body: unknown): Result<DatabaseRow[], FetchRowsError> =>
