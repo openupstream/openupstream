@@ -443,7 +443,39 @@ export interface Database {
      * owner are both `app`.
      */
     postgresName?: string;
+    /** The Postgres server it is in (decision 189), which has its sizes, Home site and backups. */
+    serverId: Id;
 }
+
+/**
+ * The running Postgres of a Project (decision 189, ADR-0015): what is
+ * sized, placed, fails over, is backed up and billed. It holds one or more
+ * Databases, is created with its first and deleted with its last.
+ */
+export interface PostgresServer {
+    id: Id;
+    projectId: Id;
+    /** DNS label, unique within the Project; its first Database's name. */
+    name: string;
+    /** Where the primary runs when nothing has failed. */
+    homeSite: Site;
+    memoryMb: number;
+    storageGb: number;
+    /** Whether storage grows by itself (decision 111). */
+    autoGrow: boolean;
+    maxStorageGb: number | null;
+    createdAt: Timestamp;
+    /** Its live Databases, oldest first. */
+    databases: { id: Id; name: string }[];
+}
+
+/** A Postgres server with what its Cluster says now. */
+export interface PostgresServerDetails extends PostgresServer {
+    state: DatabaseState;
+}
+
+/** A resize of a Postgres server: what DatabasePatch sets, now said of the server. */
+export type PostgresServerPatch = DatabasePatch;
 
 /**
  * The longest name a new Database may have: its owner and group roles
