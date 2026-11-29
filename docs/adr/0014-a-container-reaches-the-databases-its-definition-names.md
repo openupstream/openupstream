@@ -3,7 +3,8 @@
 Date: 2026-11-29
 Status: proposed
 
-Designed on 2026-11-29 with the maintainer, not built. Decision 173 in
+Designed on 2026-11-29 with the maintainer. The pre-deploy Job (section
+4) is built; the rest is not. Decision 173 in
 `ARCHITECTURE.md` indexes it. It settles Open question 36 and replaces
 decision 97's "every Service and Job gets every Database's URL".
 
@@ -205,17 +206,36 @@ the Incus dev cluster.
 
 ### 6. Build order
 
-1. `databases` on Services and Jobs (rows, the migration, the API's
+The maintainer chose to build the pre-deploy Job first, so the order of
+role, SQL and rollout is never wrong once the roles exist.
+
+1. The pre-deploy Job. Built (2026-11-29), without "makes sure the
+   Service's roles exist", which has nothing to wait for until step 2.
+2. `databases` on Services and Jobs (rows, the migration, the API's
    checks, the sdk, `oup`'s flags, the dashboard's forms); a role and its
    Secret per definition and Database; the two group roles; the URLs from
    the list; the NetworkPolicy per Database. From here a container that
    names no Database reaches none.
-2. The pre-deploy Job.
 3. ProjectMatch's install narrowed; the docs and the demo apps.
 
-Until step 2, the docs say how to order a first deploy by hand: deploy
-with the Databases named, run the Job that grants, and expect a new
-Service's queries to fail until that run has finished.
+How step 1 is built, where section 4 left it open:
+
+- The deploy sets the Service's pre-deploy state to `pending` in the
+  statement that stores the change, and the Services operator leaves the
+  Service's own objects as they are while it is `pending`, `running` or
+  `failed`: a new Service gets none, a running one keeps its pods. So
+  while a run is waited for, or after one failed, nothing else rolls
+  that Service either: not a changed Secret, not a new Database.
+- A pass of the control plane, every 3 s on one replica, starts the run
+  once the Job's CronJob carries the Job's current definition (a deploy
+  script deploys the Job right before), then reads its outcome. The run
+  is named after the Service's deploy number, so it is started once, and
+  an outcome that arrives after a newer deploy changes nothing.
+- A run that is gone before it finished (stopped by hand) counts as
+  failed. A failed run is not tried again by itself; the next deploy is.
+- Every change of the Service is a deploy, a new number of replicas too.
+- A Job that a Service names as its pre-deploy Job cannot be deleted
+  (409, naming the Services).
 
 ## To be tried on the dev cluster before building
 

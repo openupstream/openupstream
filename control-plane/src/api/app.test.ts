@@ -3114,6 +3114,33 @@ describe('The environment a definition names (decision 170)', () => {
         assert.equal((await call('POST', jobs(`/${scraper.id}/runs`), 'alice', { env: { OUP_KEYS_URL: 'http://evil' } })).status, 400);
     });
 
+    test("a Service's pre-deploy Job is a Job of its Project; its deploy waits for that Job's run, and the Job cannot be deleted (decision 173)", async () => {
+        assert.equal((await call('POST', services(), 'alice', { ...service, name: 'gated', preDeployJobId: '99999999-9999-4999-8999-999999999999' })).status, 409);
+        assert.equal((await call('POST', services(), 'alice', { ...service, name: 'gated', preDeployJobId: 'migrate' })).status, 400, 'an id, not a name');
+        const created = await call('POST', services(), 'alice', { ...service, name: 'gated', preDeployJobId: scraper.id });
+        assert.equal(created.status, 201);
+        const gated = (await created.json()) as ServiceDetails;
+        assert.equal(gated.preDeployJobId, scraper.id);
+        assert.equal(gated.state, 'pre-deploy');
+        assert.equal(gated.preDeploy?.state, 'pending');
+        const row = (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === gated.id);
+        assert.equal(row?.held, true, 'the operators leave it as it is');
+
+        const refused = await call('DELETE', jobs(`/${scraper.id}`), 'alice');
+        assert.equal(refused.status, 409);
+        assert.deepEqual(((await refused.json()) as { services: string[] }).services, ['gated']);
+
+        await db.pool.query(`update services set pre_deploy_state = 'failed', pre_deploy_run = 'job-x-pd1' where id = $1`, [gated.id]);
+        const failed = (await (await call('GET', services(`/${gated.id}`), 'alice')).json()) as ServiceDetails;
+        assert.deepEqual([failed.state, failed.preDeploy], ['pre-deploy-failed', { state: 'failed', runId: 'job-x-pd1' }]);
+
+        const released = await call('PATCH', services(`/${gated.id}`), 'alice', { preDeployJobId: null });
+        assert.equal(released.status, 200);
+        const body = (await released.json()) as ServiceDetails;
+        assert.deepEqual([body.preDeployJobId, body.preDeploy, body.state], [null, null, 'deploying']);
+        assert.equal((await call('DELETE', services(`/${gated.id}`), 'alice')).status, 202);
+    });
+
     test('naming no Secret any more, and deleting, removes the Kubernetes Secret; the Secret can then go', async () => {
         const removedNow = () => removedObjects.filter((object) => object.namespace === `project-${projectId}`).map((object) => `${object.kind} ${object.name}`);
         assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { secrets: [] })).status, 200);

@@ -376,3 +376,31 @@ test('a Service rolls on the version of the Secrets it names', () => {
         podOf(planServices([{ ...row(), ...overrides }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')).metadata.annotations['openupstream.io/secrets-version'];
     assert.equal(annotation({ secrets: ['A'], envVersion: 'e1' }), 'e1');
 });
+
+test('a Service whose rollout waits for its pre-deploy Job keeps the objects it has, and a new one gets none (decision 173)', async () => {
+    const name = 'svc-22222222-2222-4222-8222-222222222222';
+    const other = { ...row({ id: '33333333-3333-4333-8333-333333333333', name: 'worker', port: null }) };
+    // It runs already: its Deployment and Service are neither applied with the new definition nor pruned.
+    const running = fakeKube([
+        { apiVersion: 'apps/v1', kind: 'Deployment', namespace, name },
+        { apiVersion: 'v1', kind: 'Service', namespace, name },
+    ]);
+    const report = await reconcileServices(running.kube, [{ ...row(), held: true }, other], NODE_BLOCKS);
+    assert.deepEqual(running.removed, []);
+    assert.ok(!running.applied.includes(`Deployment ${name}`) && !running.applied.includes(`Service ${name}`));
+    assert.ok(running.applied.includes('Deployment svc-33333333-3333-4333-8333-333333333333'), 'the others go on');
+    assert.ok(running.applied.includes(`Namespace ${namespace}`), "and so does the Project's own");
+    assert.equal(report.failed.length, 0);
+
+    // A new one: nothing of its own yet.
+    const fresh = fakeKube([]);
+    await reconcileServices(fresh.kube, [{ ...row(), held: true }], NODE_BLOCKS);
+    assert.deepEqual(fresh.applied.filter((entry) => entry.endsWith(name)), []);
+    // Once the run succeeded the row is not held, and it is applied.
+    await reconcileServices(fresh.kube, [row()], NODE_BLOCKS);
+    assert.ok(fresh.applied.includes(`Deployment ${name}`));
+    // Whether it is held is not part of what the Deployment is compared with.
+    const version = (held: boolean) =>
+        planServices([{ ...row(), ...(held ? { held } : {}) }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')?.metadata.annotations?.['openupstream.io/spec-version'];
+    assert.equal(version(true), version(false));
+});

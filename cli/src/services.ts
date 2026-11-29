@@ -28,6 +28,8 @@ export interface DesiredService {
     readonly registryAuth?: RegistryAuth;
     /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
     readonly environment?: DesiredEnvironment;
+    /** Its pre-deploy Job's id (decision 173); null: none any more; left out: as it is. */
+    readonly preDeployJobId?: string | null;
 }
 
 export type DeployPlan =
@@ -53,6 +55,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
                 ...(desired.homeSite === undefined ? {} : { homeSite: desired.homeSite }),
                 ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
                 ...desired.environment,
+                ...(typeof desired.preDeployJobId === 'string' ? { preDeployJobId: desired.preDeployJobId } : {}),
             },
         };
     }
@@ -64,7 +67,8 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
         homeSite: desired.homeSite,
     }) as [keyof ServicePatch, number | Site | null | undefined][]).filter(([key, value]) => value !== undefined && existing[key as keyof ServiceDetails] !== value);
     const environment = environmentChange(existing, desired.environment ?? {});
-    if (changed.length === 0 && Object.keys(environment).length === 0 && desired.image === existing.image && desired.registryAuth === undefined) {
+    const preDeploy = desired.preDeployJobId === undefined || desired.preDeployJobId === existing.preDeployJobId ? {} : { preDeployJobId: desired.preDeployJobId };
+    if (changed.length === 0 && Object.keys(environment).length === 0 && Object.keys(preDeploy).length === 0 && desired.image === existing.image && desired.registryAuth === undefined) {
         return { kind: 'redeploy', serviceId: existing.id };
     }
     return {
@@ -75,6 +79,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
             image: desired.image,
             ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
             ...environment,
+            ...preDeploy,
         },
     };
 }
@@ -86,11 +91,20 @@ export const formatServices = (services: readonly ServiceDetails[]): string[] =>
             `${service.name.padEnd(24)} ${service.state.padEnd(10)} ${String(service.replicas).padStart(2)}×  ${service.image} (${service.imageDigest.slice(0, 19)})`,
     );
 
-/** Until the Service is `running`, or the time is up; every state it passes through is reported once. */
+/**
+ * Until the Service is `running`, or the time is up; every state it passes
+ * through is reported once. A pre-deploy run that failed ends the wait at
+ * once: nothing rolls out after it (decision 173).
+ */
 export async function waitUntilRunning(
     read: () => Promise<{ readonly ok: true; readonly value: ServiceDetails } | { readonly ok: false; readonly error: { readonly message: string } }>,
     options: { readonly timeoutMs: number; readonly intervalMs: number; readonly report: (state: ServiceState) => void },
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-    const running = await waitUntil(read, (service) => service.state === 'running', options);
-    return running.ok ? { ok: true } : running;
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string; readonly preDeployRun?: string | null }> {
+    const ended = await waitUntil(read, (service) => service.state === 'running' || service.state === 'pre-deploy-failed', options);
+    if (!ended.ok) {
+        return ended;
+    }
+    return ended.value.state === 'running'
+        ? { ok: true }
+        : { ok: false, error: 'its pre-deploy Job failed, so nothing was rolled out and it runs what it ran before', preDeployRun: ended.value.preDeploy?.runId ?? null };
 }

@@ -162,6 +162,14 @@ oup site deploy dist --bucket my-site
   `--remove-secret`, `--set-env` and `--unset-env` change one entry and
   keep the rest; the two kinds do not go together for one list. Without
   any of them a deploy leaves both lists as they are.
+- `oup service deploy <name> … --pre-deploy <job>` names a Job of the
+  Project that is run, and waited for, before each rollout of the Service
+  (ARCHITECTURE.md, decision 173): a migration, for example. Deploy the
+  Job first, so it runs the new image. `oup` then waits for the run and
+  for the rollout. When the run fails, nothing is rolled out, the Service
+  runs what it ran before, and `oup` exits 1 and says where the run's
+  output is; the next deploy runs it again. `--no-pre-deploy` takes it
+  off. A deploy without either leaves it as it is.
 - `oup service list`, `oup service show <name>` (JSON, with the Secrets it
   names, its Variables with their values, and under `overridden` those the
   platform's own variable of that name replaces),

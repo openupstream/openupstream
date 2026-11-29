@@ -25,6 +25,8 @@ export async function applyAndPrune(
     wanted: readonly KubeObject[],
     prunedKinds: readonly { readonly apiVersion: string; readonly kind: string }[],
     labelSelector: string,
+    /** Objects that stay as they are: neither applied nor pruned. */
+    kept: readonly KubeObject[] = [],
 ): Promise<OwnedReport> {
     const namespaceOf = (object: KubeObject) => object.metadata.namespace ?? object.metadata.name;
     const byNamespace = new Map<string, KubeObject[]>();
@@ -41,7 +43,7 @@ export async function applyAndPrune(
     const outcomes = (await Promise.all([...byNamespace.values()].map(applyChain))).flat();
     const applied = outcomes.filter(({ result }) => result.ok).map(({ ref }) => ref);
     const failed = outcomes.flatMap(({ ref, result }) => (result.ok ? [] : [{ ref, error: result.error }]));
-    const wantedKeys = new Set(wanted.map((object) => keyOf(refOf(object))));
+    const wantedKeys = new Set([...wanted, ...kept].map((object) => keyOf(refOf(object))));
     const removed: ObjectRef[] = [];
     for (const { apiVersion, kind } of prunedKinds) {
         const listed = await kube.list(apiVersion, kind, labelSelector);

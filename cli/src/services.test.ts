@@ -22,6 +22,8 @@ const existing: ServiceDetails = {
     createdAt: '2026-11-01T00:00:00Z',
     state: 'running',
     overridden: [],
+    preDeployJobId: null,
+    preDeploy: null,
 };
 
 test('a new Service is created with the defaults for what the flags leave out; it needs a port', () => {
