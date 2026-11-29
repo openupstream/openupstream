@@ -33,4 +33,6 @@ peak, and most a limit of twice that (decision 184), so the scheduler counts
 what monitoring really holds. Check them again when the platform grows:
 the dashboard's "Sites & nodes" page marks a namespace that uses more than
 it requests, and Prometheus's need grows with its series
-(`prometheus_tsdb_head_series`).
+(`prometheus_tsdb_head_series`). `values.test.mjs` holds the measured
+peaks and checks that each request is at least its peak, at the path its
+chart reads; change both together.
