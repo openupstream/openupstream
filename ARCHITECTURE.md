@@ -1292,11 +1292,15 @@ grants and their newest calls), the demo app `keys` and the guide
   records the id of its key-encryption key, so the key-encryption key can be
   rotated by rewrapping the data keys without touching the values.
 - The key-encryption key is a Kubernetes Secret in the control plane's
-  namespace (`secrets-kek`); k3s secrets encryption at rest is on. On the
-  production cluster a copy is kept outside it, with the maintainer's
-  credentials: without the key, neither the cluster nor a restore of the
-  control plane's Database can read any Secret. The dev cluster's is
-  generated per session and thrown away with it.
+  namespace (`secrets-kek`); k3s secrets encryption at rest is on. It is in
+  no backup: without the key, neither the cluster nor a restore of the
+  control plane's Database can read any Secret or any Key, and a Key's
+  loss makes what the customer encrypted with it unreadable for good. So
+  whoever installs a cluster that is kept saves a copy outside it, by hand
+  today: an `age`-encrypted file in two places, checked against the
+  cluster monthly (`docs/runbooks/recover-control-plane.md`; how the
+  install makes sure of it is Open question 40). A throwaway dev
+  cluster's is generated per session and thrown away with it.
 - A Secret reaches the containers of the Services and Jobs whose
   definition names it, and no others (decision 170,
   [ADR-0013](docs/adr/0013-a-container-gets-what-its-definition-names.md)).
@@ -1524,7 +1528,10 @@ grants and their newest calls), the demo app `keys` and the guide
   restore accepted just before the source's retention ends still finds its
   archive. The platform's own
   Databases, whose loss stops the API, are restored by runbook:
-  `docs/runbooks/restore-from-backup.md`.
+  `docs/runbooks/recover-control-plane.md` (a draft, not run yet). They
+  have fixed ids, and a restore never goes into its source's id (decision
+  51), so each is created again under its id from its old archive, with
+  manifests edited by hand; the key-encryption key is put back first.
 
 ## Observability and customer logs
 
@@ -2147,6 +2154,30 @@ Decisions table once it is settled.
     away that role's grants and nothing else. It runs as a role that
     cannot log in; the role the control plane connects as (`oup_admin`)
     can call it and do nothing more. Tried on the dev cluster.
+
+38. **Writes the control plane's Database loses in a failover or a
+    restore.** Replication and archiving are asynchronous (decision 4), so
+    the last seconds can be lost. For most rows that means doing something
+    again. For a Key it does not: a Key created or rotated and used to
+    encrypt in those seconds leaves ciphertexts nothing can read.
+    Candidates: commit a new Key version synchronously to the standby
+    before the call answers (create and rotate get slower and fail while
+    the standby is away); let a new version encrypt only once it is
+    archived; accept and document it.
+
+39. **A second place for the platform Project's backups.** All backups are
+    in one bucket in one Hetzner project (decision 27, which set archiving
+    to two stores aside). Losing that account together with the cluster
+    loses every Key. Candidates: a daily copy of the platform Project's
+    folder to another provider, which still holds only ciphertext; a
+    second archive target for those two Databases alone.
+
+40. **Making sure the key-encryption key is saved.** Today a runbook step
+    by hand (`docs/runbooks/recover-control-plane.md`), which an installer
+    can skip without noticing. Candidates: the install stops until the
+    copy is confirmed; the dashboard shows the installation's admins a
+    task until they confirm it; both, with the reason next to it. Also
+    open: a second holder, and a recovery never tried on a cluster.
 
 ## Build order
 
