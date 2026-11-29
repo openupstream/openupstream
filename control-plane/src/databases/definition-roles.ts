@@ -52,23 +52,59 @@ export async function syncDefinitionRoles(
     const has = await pool.query<{ database_id: string }>(`select database_id from definition_roles where ${column} = $1 and active`, [definition.id]);
     const there = new Set(has.rows.map((row) => row.database_id));
     for (const databaseId of own.filter((id) => !there.has(id))) {
-        const id = randomUUID();
-        const sealed = await sealProjectValue(pool, kek, projectId, sealedName(id), generatePassword());
+        // A role taken over keeps its id; a new one gets one.
+        const taken = await pool.query<{ id: string }>('select id from definition_roles where database_id = $1 and name = $2', [databaseId, name]);
+        const id = taken.rows[0]?.id ?? randomUUID();
+        // The role is one per Postgres server (decision 189): where the definition has it in another Database
+        // of the same server, this row gets that password, so both Secrets hold the one the role has.
+        const sibling = await siblingPassword(pool, kek, projectId, definition, databaseId);
+        if (!sibling.ok) {
+            return sibling;
+        }
+        const sealed = await sealProjectValue(pool, kek, projectId, sealedName(id), sibling.value ?? generatePassword());
         if (!sealed.ok) {
             return sealed;
         }
         // Waits for a cleanup of that role that is under way (./cleanup.ts), which holds its row.
         const made = await pool.query<{ id: string }>(
             `insert into definition_roles (id, database_id, ${column}, name, password) values ($1, $2, $3, $4, $5)
-             on conflict (database_id, name) do update set ${column} = excluded.${column}, active = true, dropped_at = null, ready_at = null
+             on conflict (database_id, name) do update set ${column} = excluded.${column}, active = true, dropped_at = null, ready_at = null,
+                 password = case when $6 then excluded.password else definition_roles.password end
              returning id`,
-            [id, databaseId, definition.id, name, sealed.value],
+            [id, databaseId, definition.id, name, sealed.value, sibling.value !== undefined],
         );
         // A role taken over keeps its id, and so its Secret's name: a removal queued when it was dropped is taken back.
         await pool.query('delete from env_secret_removals where project_id = $1 and name = $2', [projectId, databaseRoleSecret({ id: made.rows[0]?.id ?? id })]);
     }
     await pool.query(`update definition_roles set active = false, ready_at = null where ${column} = $1 and active and not (database_id = any ($2::uuid[]))`, [definition.id, [...own]]);
     return ok(undefined);
+}
+
+/**
+ * The password of the definition's role in another Database on the same
+ * Postgres server as `databaseId`, opened; undefined when it has none
+ * there. The oldest such row's, so every row agrees on one.
+ */
+async function siblingPassword(
+    pool: pg.Pool,
+    kek: KeyEncryptionKey,
+    projectId: Id,
+    definition: Definition,
+    databaseId: Id,
+): Promise<Result<string | undefined, SecretStoreError>> {
+    const { rows } = await pool.query<{ id: string; password: Buffer }>(
+        `select r.id, r.password from definition_roles r
+         join databases d on d.id = r.database_id
+         join databases target on target.id = $2 and target.server_id = d.server_id
+         where r.${ownerColumn(definition)} = $1 and r.database_id <> $2 and r.dropped_at is null
+         order by r.created_at, r.id limit 1`,
+        [definition.id, databaseId],
+    );
+    const row = rows[0];
+    if (row === undefined) {
+        return ok(undefined);
+    }
+    return openProjectValue(pool, kek, projectId, sealedName(row.id), row.password);
 }
 
 export interface DefinitionRole {

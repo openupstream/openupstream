@@ -256,6 +256,27 @@ Turned down:
 - The owner with `CREATEROLE`: customers' roles outside the platform,
   which decision 173 turned down.
 
+Decided while building step 2 (2026-11-29):
+
+- `oup_admin` is one role per server, so its password is one per server:
+  kept on the server's founding Database row (the one whose id is the
+  server's), which stays as long as the server, also once that Database
+  is deleted.
+- A Service's or Job's role rows stay one per definition and Database,
+  each with its Secret; where a definition has rows in two Databases of
+  one server, the second gets the first's password, so both Secrets hold
+  the one Postgres role's.
+- A server records its bootstrap database (`initdb_name`), which its
+  Cluster names for good, and its deleted Databases' Postgres names
+  (`retired_postgres_names`): the operator keeps their owner and groups
+  absent, and no new Database on that server may take such a name.
+- Deleting a Database from a server that lives on drops its Postgres
+  database (the CloudNativePG `Database` resource is removed, with the
+  reclaim policy `delete`). The Members' and tokens' roles for it stay in
+  the server, without `CONNECT` anywhere, until the server goes: they
+  are named by their rows' ids, not by the Database, so nothing reuses
+  them.
+
 ### 4. A Pooler per Database
 
 - Each Database keeps its own two Poolers (`rw` and, with a standby, `ro`,

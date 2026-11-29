@@ -24,9 +24,10 @@ test('the platform rows are seeded once and listed like any Database', async () 
     await seedPlatform(db.pool, { billing: false, homeSite: 'home-a' });
     await seedPlatform(db.pool, { billing: false, homeSite: 'home-a' });
     const project = { ...PLATFORM.project, createdAt: '2026-10-17T00:00:00.000Z' };
+    const server = (database: { id: string; name: string }) => ({ id: database.id, name: database.name, layout: 'app', retiredPostgresNames: [] });
     assert.deepEqual(await listDatabaseRows(db.pool), [
-        { project, database: { ...PLATFORM.database, homeSite: 'home-a', createdAt: '2026-10-17T00:00:00.000Z' } },
-        { project, database: { ...PLATFORM.authDatabase, homeSite: 'home-a', createdAt: '2026-10-17T00:00:00.000Z' } },
+        { project, database: { ...PLATFORM.database, homeSite: 'home-a', createdAt: '2026-10-17T00:00:00.000Z' }, server: server(PLATFORM.database), setUp: true },
+        { project, database: { ...PLATFORM.authDatabase, homeSite: 'home-a', createdAt: '2026-10-17T00:00:00.000Z' }, server: server(PLATFORM.authDatabase), setUp: true },
     ]);
 });
 

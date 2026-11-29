@@ -76,7 +76,11 @@ export const OPERATOR_GRACE = '5 minutes';
  */
 export const RESTORE_GRACE = '1 day';
 
-/** A deleted server's objects; each Database is the only one on its server, with the server's id (decision 189). */
+/**
+ * A deleted server's objects (decision 189), named by its id, which its
+ * founding Database shares: those of the Cluster, and the Poolers and
+ * Secrets of that Database.
+ */
 const runningObjects = (database: { id: string; projectId: string }): ObjectRef[] => {
     const namespace = projectNamespace(database.projectId);
     return [
@@ -89,6 +93,23 @@ const runningObjects = (database: { id: string; projectId: string }): ObjectRef[
         { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppVerifierSecret(database) },
         // And `oup_admin`'s (decision 173), in a Database that has the cleanup function.
         { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAdminSecret(database) },
+    ];
+};
+
+/**
+ * The objects of one Database on a server that lives on (decision 189):
+ * its Poolers, its owner's Secrets and its CloudNativePG `Database`
+ * resource, named by the Database's id; that resource's `delete` reclaim
+ * policy makes CloudNativePG drop the Postgres database.
+ */
+const databaseObjects = (database: { id: string; projectId: string }): ObjectRef[] => {
+    const namespace = projectNamespace(database.projectId);
+    return [
+        { apiVersion: CNPG, kind: 'Pooler', namespace, name: poolerName(database) },
+        { apiVersion: CNPG, kind: 'Pooler', namespace, name: readPoolerName(database) },
+        { apiVersion: CNPG, kind: 'Database', namespace, name: clusterName(database) },
+        { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppSecret(database) },
+        { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppVerifierSecret(database) },
     ];
 };
 
@@ -110,7 +131,17 @@ async function removeRunningObjects(deps: CleanupDeps): Promise<void> {
         [OPERATOR_GRACE],
     );
     for (const row of rows) {
-        const error = await removeAll(deps.kube, runningObjects({ id: row.id, projectId: row.project_id }));
+        // And the objects of every other Database on it whose own have not gone yet, with each Database resource.
+        const others = await deps.pool.query<{ id: string }>(
+            'select id from databases where server_id = $1 and id <> $1 and objects_removed_at is null order by created_at, id',
+            [row.id],
+        );
+        const server = { id: row.id, projectId: row.project_id };
+        const error = await removeAll(deps.kube, [
+            ...runningObjects(server),
+            { apiVersion: CNPG, kind: 'Database', namespace: projectNamespace(row.project_id), name: clusterName(server) },
+            ...others.rows.flatMap((other) => databaseObjects({ id: other.id, projectId: row.project_id })),
+        ]);
         if (error !== undefined) {
             deps.log({ msg: 'cleanup: cannot remove Database objects', database: row.id, error });
             continue;
@@ -118,6 +149,33 @@ async function removeRunningObjects(deps: CleanupDeps): Promise<void> {
         if (row.settled) {
             await deps.pool.query('update postgres_servers set objects_removed_at = now() where id = $1', [row.id]);
             deps.log({ msg: 'cleanup: Database objects removed, backups kept', database: row.id, retention: deps.retention });
+        }
+    }
+}
+
+/**
+ * A Database deleted from a server that lives on (decision 189): its own
+ * objects go, on every pass within the grace period as a running object's
+ * do, and its backups with the server's. Its roles' absence is the
+ * operator's (the server's retired names).
+ */
+async function removeDeletedDatabases(deps: CleanupDeps): Promise<void> {
+    const { rows } = await deps.pool.query<DeletedDatabase & { settled: boolean }>(
+        `select d.id, d.project_id, d.deleted_at < now() - $1::interval as settled
+         from databases d join postgres_servers s on s.id = d.server_id
+         where d.deleted_at is not null and d.objects_removed_at is null and s.deleted_at is null
+         order by d.deleted_at`,
+        [OPERATOR_GRACE],
+    );
+    for (const row of rows) {
+        const error = await removeAll(deps.kube, databaseObjects({ id: row.id, projectId: row.project_id }));
+        if (error !== undefined) {
+            deps.log({ msg: 'cleanup: cannot remove the objects of a deleted Database', database: row.id, error });
+            continue;
+        }
+        if (row.settled) {
+            await deps.pool.query('update databases set objects_removed_at = now() where id = $1', [row.id]);
+            deps.log({ msg: 'cleanup: objects of a Database deleted from its server removed', database: row.id });
         }
     }
 }
@@ -266,6 +324,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     // The key API's records are kept 30 days (decision 169).
     await purgeOldKeyCalls(deps.pool);
     await removeRunningObjects(deps);
+    await removeDeletedDatabases(deps);
     await removeDeletedNamespaces(deps);
     await recordFinishedRestores(deps);
     await purgeExpiredDatabases(deps);

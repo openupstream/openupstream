@@ -148,6 +148,8 @@ test('a deleted Database loses its running objects at once, keeps its backups un
         `Secret ${namespace}/db-${databaseId}-app`,
         `Secret ${namespace}/db-${databaseId}-app-scram`,
         `Secret ${namespace}/db-${databaseId}-admin`,
+        // Its CloudNativePG Database resource (decision 189).
+        `Database ${namespace}/db-${databaseId}`,
     ];
     assert.deepEqual(removed, running);
     assert.deepEqual(prefixes, []);
@@ -375,4 +377,29 @@ test('retention in days, as the DatabaseConfig writes it', () => {
     assert.equal(retentionInterval('7d'), '7 days');
     assert.equal(retentionInterval('7 days'), undefined);
     assert.equal(retentionInterval('1w'), undefined);
+});
+
+test('a Database deleted from a server that lives on loses its own objects, the server keeps running (decision 189)', async () => {
+    const { removed, prefixes, deps } = fakes();
+    const added = (
+        await db.pool.query<{ id: string }>(
+            `insert into databases (project_id, name, server_id, deleted_at) values ($1, 'auth', $2, now() - interval '6 minutes') returning id`,
+            [projectId, databaseId],
+        )
+    ).rows[0]?.id ?? '';
+    await cleanupPass(deps());
+    const namespace = `project-${projectId}`;
+    assert.deepEqual(removed, [
+        `Pooler ${namespace}/db-${added}-pooler`,
+        `Pooler ${namespace}/db-${added}-pooler-ro`,
+        `Database ${namespace}/db-${added}`,
+        `Secret ${namespace}/db-${added}-app`,
+        `Secret ${namespace}/db-${added}-app-scram`,
+    ]);
+    assert.deepEqual(prefixes, [], 'the backups are the server\'s');
+    const { rows } = await db.pool.query<{ objects_removed_at: Date | null }>('select objects_removed_at from databases where id = $1', [added]);
+    assert.notEqual(rows[0]?.objects_removed_at, null, 'recorded once past the grace period');
+    removed.length = 0;
+    await cleanupPass(deps());
+    assert.deepEqual(removed, [], 'and not removed again');
 });

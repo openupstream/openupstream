@@ -2819,7 +2819,18 @@ Decisions table once it is settled.
     and the dashboard, and a new server's per-Database layout. Step 2: a
     second Database on a server (`--server`): its `Database` resource,
     managed roles and the call of `oup.setup()` (ADR-0015 section 3a),
-    its Poolers and policies.
+    its Poolers and policies. Of step 2, built (2026-11-29), in the
+    control plane only, nothing creates such a Database yet:
+    `addDatabase` on a server of the per-Database layout, refused on one
+    from before and for a Postgres name the server has or had; the
+    setup pass that calls `oup.setup()` as `oup_admin` in an added
+    Database and records `setup_at`; a Database deleted from a server
+    that lives on retires its Postgres name on the server and has its
+    Poolers, Secrets and `Database` resource removed by the cleanup; a
+    server's `initdb_name`; a Service's or Job's role rows in two
+    Databases of one server sharing one password; `oup_admin`'s password
+    on the server's founding Database row; the rows the operator reads
+    carry their server.
     Step 3: restores of servers in place of restores of Databases. Step 4:
     ProjectMatch and its sign-in service as two Databases on one server.
 

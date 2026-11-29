@@ -54,7 +54,7 @@ rules:
     resources: [clusters]
     verbs: [get, delete]
   - apiGroups: [postgresql.cnpg.io]
-    resources: [poolers, scheduledbackups]
+    resources: [poolers, scheduledbackups, databases]
     verbs: [delete]
   - apiGroups: [barmancloud.cnpg.io]
     resources: [objectstores]
