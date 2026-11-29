@@ -249,8 +249,9 @@ Steps 3 and 4 on two compute VMs of 10 GB, from `main`, with swap files of
   - With LimitedSwap the kubelet marked each resize Infeasible: "In-place
     resize of containers with swap is not supported". Hence `NoSwap`. A
     resize the kubelet marked Infeasible is not tried again until the
-    pod's spec changes; with `NoSwap` that leaves only requests above the
-    node's memory, which a request at or below its limit never is.
+    pod's spec changes; with `NoSwap` that leaves a raise above the node's
+    allocatable memory (a Service configured larger than its node), which
+    stays as it is until the Service's next deploy.
 - With `NoSwap` the app container's cgroup has `memory.swap.max` 0 (it
   holds nothing under gVisor), the sandbox's is unlimited, and the pod's
   is the agent's (limit less request: 760 MiB for `api`). `memory.reclaim`
