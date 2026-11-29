@@ -1,12 +1,14 @@
 'use client';
 
-import { type ResourceUsage, type ServiceDetails, type ServiceInput, type ServicePatch } from '@openupstream/sdk';
+import { type NamedDatabase, type ResourceUsage, type ServiceDetails, type ServiceInput, type ServicePatch } from '@openupstream/sdk';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { NEW_SERVICE, type ServiceFields, type ServiceWanted, fieldsOf, serviceInput, serviceNameProblem, servicePatch, serviceWanted, shortDigest } from '../lib/services';
 import { Logs } from './logs';
 import { SiteName, SiteOptions } from './sites';
 import { type Environment, type EnvironmentFields as EnvironmentState, NO_ENVIRONMENT, environmentFieldsOf, environmentInput, environmentPatch, environmentSummary, environmentWanted, withEnvironment } from '../lib/environment';
 import { EnvironmentFields } from './environment';
+import { namedInput, namedPatch, namedProblem, namedSummary, preDeployInput, preDeployPatch, preDeploySummary, withChanges } from '../lib/named-databases';
+import { DatabasesFields } from './named-databases';
 import { Usage } from './usage';
 
 /** A Service: what runs, its state and usage, and the ways to change it. */
@@ -15,6 +17,9 @@ export function ServiceCard(props: {
     readonly usage: ResourceUsage | undefined;
     /** The names of the Project's Secrets, for the Service to name. */
     readonly secrets: readonly string[];
+    /** The names of the Project's Databases, for the Service to reach, and its Jobs, for one to run before each rollout. */
+    readonly databases: readonly string[];
+    readonly jobs: readonly JobChoice[];
     readonly onChange: (patch: ServicePatch) => Promise<string | undefined>;
     readonly onRedeploy: () => Promise<string | undefined>;
     readonly onDelete: () => Promise<string | undefined>;
@@ -66,11 +71,15 @@ export function ServiceCard(props: {
                     </>
                 )}
                 {service.registryAuth && ', pulled with registry credentials'}
-                {environmentSummary(service) !== undefined && (
-                    <>
-                        <br />
-                        {environmentSummary(service)}
-                    </>
+                {[namedSummary(service.databases), preDeploySummary(service, props.jobs), environmentSummary(service)].flatMap((line) =>
+                    line === undefined
+                        ? []
+                        : [
+                              <span key={line}>
+                                  <br />
+                                  {line}
+                              </span>,
+                          ],
                 )}
             </small>
             {problem !== undefined && <p role="alert">{problem}</p>}
@@ -78,11 +87,22 @@ export function ServiceCard(props: {
                 <FieldsForm
                     initial={fieldsOf(service)}
                     submit="Save"
-                    note="A change starts new replicas and stops the old ones once the new are ready. A new image resolves its tag again. Its containers get the Secrets ticked here and no others."
+                    note="A change starts new replicas and stops the old ones once the new are ready. A new image resolves its tag again. Its containers get the Secrets ticked here and no others, and reach the Databases chosen here and no others."
                     environment={environmentFieldsOf(service)}
                     secrets={props.secrets}
-                    onSubmit={async (wanted, environment) => {
-                        const patch = withEnvironment(servicePatch(service, wanted), environmentPatch(service, environment));
+                    named={service.databases}
+                    databases={props.databases}
+                    preDeployJobId={service.preDeployJobId}
+                    jobs={props.jobs}
+                    onSubmit={async (wanted, environment, named, preDeployJobId) => {
+                        const unfit = namedProblem(service.name, named);
+                        if (unfit !== undefined) {
+                            return unfit;
+                        }
+                        const patch = withChanges(withEnvironment(servicePatch(service, wanted), environmentPatch(service, environment)), {
+                            ...namedPatch(service.databases, named),
+                            ...preDeployPatch(service.preDeployJobId, preDeployJobId),
+                        });
                         if (typeof patch === 'string') {
                             return patch;
                         }
@@ -100,7 +120,19 @@ export function ServiceCard(props: {
     );
 }
 
-export function ServiceForm(props: { readonly existing: readonly ServiceDetails[]; readonly secrets: readonly string[]; readonly onCreate: (input: ServiceInput) => Promise<string | undefined> }) {
+/** A Job a Service may run before each rollout. */
+export interface JobChoice {
+    readonly id: string;
+    readonly name: string;
+}
+
+export function ServiceForm(props: {
+    readonly existing: readonly ServiceDetails[];
+    readonly secrets: readonly string[];
+    readonly databases: readonly string[];
+    readonly jobs: readonly JobChoice[];
+    readonly onCreate: (input: ServiceInput) => Promise<string | undefined>;
+}) {
     const [name, setName] = useState('');
     // A new form after each Service, so its fields start over.
     const [created, setCreated] = useState(0);
@@ -114,18 +146,22 @@ export function ServiceForm(props: { readonly existing: readonly ServiceDetails[
                 resetOn={name}
                 environment={NO_ENVIRONMENT}
                 secrets={props.secrets}
+                named={[]}
+                databases={props.databases}
+                preDeployJobId={null}
+                jobs={props.jobs}
                 note={
                     <>
                         The image must be public; one from a private registry is deployed with <a href="/cli">oup service deploy</a>, which takes the registry&apos;s password.
                     </>
                 }
-                onSubmit={async (wanted, environment) => {
+                onSubmit={async (wanted, environment, named, preDeployJobId) => {
                     const trimmed = name.trim();
-                    const found = serviceNameProblem(trimmed, props.existing);
+                    const found = serviceNameProblem(trimmed, props.existing) ?? namedProblem(trimmed, named);
                     if (found !== undefined) {
                         return found;
                     }
-                    const refusal = await props.onCreate({ ...serviceInput(trimmed, wanted), ...environmentInput(environment) });
+                    const refusal = await props.onCreate({ ...serviceInput(trimmed, wanted), ...environmentInput(environment), ...namedInput(named), ...preDeployInput(preDeployJobId) });
                     if (refusal === undefined) {
                         setName('');
                         setCreated(created + 1);
@@ -148,19 +184,27 @@ function FieldsForm(props: {
     /** The Secrets it names and its Variables to start from, and the Project's Secrets to choose from. */
     readonly environment: EnvironmentState;
     readonly secrets: readonly string[];
+    /** The Databases it names to start from, and the Project's to choose from. */
+    readonly named: readonly NamedDatabase[];
+    readonly databases: readonly string[];
+    /** Its pre-deploy Job to start from, and the Project's Jobs to choose from. */
+    readonly preDeployJobId: string | null;
+    readonly jobs: readonly JobChoice[];
     readonly submit: string;
     readonly note: ReactNode;
     /** The further fields' values: a change of them takes the message away, as a change of these fields does. */
     readonly resetOn?: string;
     readonly children?: ReactNode;
-    readonly onSubmit: (wanted: ServiceWanted, environment: Environment) => Promise<string | undefined>;
+    readonly onSubmit: (wanted: ServiceWanted, environment: Environment, named: readonly NamedDatabase[], preDeployJobId: string | null) => Promise<string | undefined>;
 }) {
     const [fields, setFields] = useState(props.initial);
     const [environment, setEnvironment] = useState(props.environment);
+    const [named, setNamed] = useState<readonly NamedDatabase[]>(props.named);
+    const [preDeployJobId, setPreDeployJobId] = useState(props.preDeployJobId);
     const [busy, setBusy] = useState(false);
     // What was wrong is about what was typed then: kept with it, and gone once anything differs.
     const [problem, setProblem] = useState<{ readonly text: string; readonly about: string } | undefined>(undefined);
-    const typed = JSON.stringify([fields, environment, props.resetOn]);
+    const typed = JSON.stringify([fields, environment, named, preDeployJobId, props.resetOn]);
     const set = (field: keyof ServiceFields) => (event: { readonly target: { readonly value: string } }) => setFields({ ...fields, [field]: event.target.value });
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -169,13 +213,13 @@ function FieldsForm(props: {
             setProblem({ text: wanted, about: typed });
             return;
         }
-        const named = environmentWanted(environment);
-        if (typeof named === 'string') {
-            setProblem({ text: named, about: typed });
+        const meant = environmentWanted(environment);
+        if (typeof meant === 'string') {
+            setProblem({ text: meant, about: typed });
             return;
         }
         setBusy(true);
-        const refusal = await props.onSubmit(wanted, named);
+        const refusal = await props.onSubmit(wanted, meant, named, preDeployJobId);
         setProblem(refusal === undefined ? undefined : { text: refusal, about: typed });
         setBusy(false);
     };
@@ -209,6 +253,18 @@ function FieldsForm(props: {
                     <SiteOptions current={fields.homeSite} />
                 </select>
             </label>
+            <label>
+                Pre-deploy Job (run before each rollout)
+                <select value={preDeployJobId ?? ''} onChange={(event) => setPreDeployJobId(event.target.value === '' ? null : event.target.value)}>
+                    <option value="">None</option>
+                    {props.jobs.map((job) => (
+                        <option key={job.id} value={job.id}>
+                            {job.name}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            <DatabasesFields value={named} available={props.databases} onChange={setNamed} />
             <EnvironmentFields value={environment} available={props.secrets} onChange={setEnvironment} />
             <button type="submit" disabled={busy}>
                 {busy ? 'Working…' : props.submit}

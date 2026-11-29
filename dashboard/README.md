@@ -74,6 +74,13 @@ What it does now:
     its Variables as rows of a name and a value (`lib/environment.ts`,
     `components/environment.tsx`). Its card says what its containers get,
     and which names the platform's own variables replace.
+  - The Databases a Service or Job reaches (decision 173), in the same
+    forms: for each of the Project's Databases not at all, with a role of
+    its own, or as the owner, and which one `DATABASE_URL` points at (the
+    first of the list). A Service's form also chooses its pre-deploy Job
+    from the Project's Jobs. The card says both, with how the pre-deploy
+    run of the latest deploy stands (`lib/named-databases.ts`,
+    `components/named-databases.tsx`).
   - Keys (decisions 167 to 169): each with its version, state and the
     Services and Jobs that may encrypt or decrypt with it, and behind
     "Calls" its newest 50 calls (when, who, the outcome, the context;
