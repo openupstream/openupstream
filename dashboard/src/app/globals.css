@@ -516,6 +516,7 @@ label.tick {
 
 .variable input {
     flex: 1 1 12rem;
+}
 
 /* The header's two halves: brand, Account and pages; admin pages and the user. */
 .header-part {
