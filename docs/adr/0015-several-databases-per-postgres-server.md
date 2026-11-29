@@ -1,9 +1,11 @@
 # ADR-0015: Several Databases in one Postgres server
 
 Date: 2026-11-29
-Status: proposed
+Status: accepted
 
-Designed on 2026-11-29 with the maintainer; not built. Decision 189 in
+Designed on 2026-11-29 with the maintainer. Steps 1 and 2 built
+(2026-11-29); step 3 (restores of servers) and step 4 (ProjectMatch) not
+yet. Decision 189 in
 `ARCHITECTURE.md` indexes it. It changes what a Database is (decision 51's
 restore, 108, 154, 173 and the glossary), see "What it changes".
 

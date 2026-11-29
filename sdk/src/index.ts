@@ -23,6 +23,7 @@ import type {
     CustomDomainInput,
     DatabaseDetails,
     DatabaseInput,
+    DatabaseOnServerInput,
     DatabasePatch,
     PostgresServer,
     PostgresServerDetails,
@@ -266,7 +267,7 @@ export class OpenUpstreamClient {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/databases`);
     }
 
-    createDatabase(projectId: Id, input: DatabaseInput): Promise<ApiResult<DatabaseDetails>> {
+    createDatabase(projectId: Id, input: DatabaseInput | DatabaseOnServerInput): Promise<ApiResult<DatabaseDetails>> {
         return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/databases`, input);
     }
 

@@ -20,7 +20,7 @@ import {
 } from '@openupstream/sdk';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api, refused } from '../lib/session';
-import { databaseNameProblem, databaseSizes, databaseUrlVariable, resizeOf } from '../lib/usage';
+import { databaseNameProblem, databaseSizes, databaseUrlVariable, resizeOf, serversOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
 import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
@@ -284,7 +284,12 @@ export function ProjectPage({ id }: { readonly id: string }) {
                         none={databases.length === 0 ? 'No Databases yet. A Database is Postgres with a standby in a second data centre, PgBouncer in front and continuous backups.' : undefined}
                         create={{
                             label: 'New Database',
-                            form: (done) => <DatabaseForm existing={databases} onCreate={(input) => done(change((client) => client.createDatabase(project.id, input)))} />,
+                            form: (done) => (
+                                <>
+                                    <DatabaseForm existing={databases} onCreate={(input) => done(change((client) => client.createDatabase(project.id, input)))} />
+                                    <DatabaseOnServerForm existing={databases} onCreate={(input) => done(change((client) => client.createDatabase(project.id, input)))} />
+                                </>
+                            ),
                         }}
                     >
                         <ul className="resources">
@@ -293,6 +298,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                     key={database.id}
                                     database={database}
                                     usage={usageOf('postgres_server', database.serverId)}
+                                    sharedWith={databases.filter((other) => other.serverId === database.serverId && other.id !== database.id).map((other) => other.name)}
                                     onResize={(patch) => change((client) => client.updateDatabase(project.id, database.id, patch))}
                                     onDelete={() => change((client) => client.deleteDatabase(project.id, database.id))}
                                 />
@@ -588,6 +594,8 @@ function Kind(props: {
 function DatabaseCard(props: {
     readonly database: DatabaseDetails;
     readonly usage: ResourceUsage | undefined;
+    /** The other Databases on its Postgres server (decision 189), whose sizes are the same ones. */
+    readonly sharedWith: readonly string[];
     readonly onResize: (patch: { memoryMb?: number; storageGb?: number }) => Promise<string | undefined>;
     readonly onDelete: () => Promise<string | undefined>;
 }) {
@@ -621,6 +629,7 @@ function DatabaseCard(props: {
             <small>
                 {database.memoryMb} MB memory, {database.storageGb} GB storage
                 {database.autoGrow ? (database.maxStorageGb === null ? ', grows by itself' : `, grows by itself up to ${database.maxStorageGb} GB`) : ''}, primary in <SiteName id={database.homeSite} />
+                {props.sharedWith.length > 0 ? `; on one Postgres server with ${props.sharedWith.join(', ')}, which shares these sizes` : ''}
             </small>
             {problem !== undefined && <p role="alert">{problem}</p>}
             {resizing && (
@@ -711,6 +720,65 @@ function DatabaseForm(props: {
                     </select>
                 </label>
             </SizesForm>
+        </>
+    );
+}
+
+/** A new Database on an existing Postgres server of the Project (decision 189): no sizes, those are the server's. */
+function DatabaseOnServerForm(props: {
+    readonly existing: readonly DatabaseDetails[];
+    readonly onCreate: (input: { name: string; server: string }) => Promise<string | undefined>;
+}) {
+    // A server from before (its Database named `app` inside, no postgresName) takes no second Database.
+    const servers = serversOf(props.existing.filter((database) => database.postgresName !== undefined));
+    const [name, setName] = useState('');
+    const [server, setServer] = useState(servers[0]?.name ?? '');
+    const [problem, setProblem] = useState<string | undefined>(undefined);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => setProblem(undefined), [name, server]);
+    if (servers.length === 0) {
+        return null;
+    }
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        const trimmed = name.trim();
+        const found = trimmed === '' ? 'Enter a name.' : databaseNameProblem(trimmed, props.existing);
+        if (found !== undefined) {
+            setProblem(found);
+            return;
+        }
+        setBusy(true);
+        const refusal = await props.onCreate({ name: trimmed, server });
+        setProblem(refusal);
+        setBusy(false);
+        if (refusal === undefined) {
+            setName('');
+        }
+    };
+    return (
+        <>
+            <h3>Or on an existing Postgres server</h3>
+            <form onSubmit={(event) => void submit(event)}>
+                <label>
+                    Name
+                    <input value={name} placeholder="auth" maxLength={51} onChange={(event) => setName(event.target.value)} />
+                </label>
+                <label>
+                    Server
+                    <select value={server} onChange={(event) => setServer(event.target.value)}>
+                        {servers.map((candidate) => (
+                            <option key={candidate.id} value={candidate.name}>
+                                {candidate.name}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                <button type="submit" disabled={busy}>
+                    Create Database
+                </button>
+                <small>It shares the server's memory, storage and backups; only its own Services and Jobs reach it.</small>
+                {problem !== undefined && <small role="alert">{problem}</small>}
+            </form>
         </>
     );
 }

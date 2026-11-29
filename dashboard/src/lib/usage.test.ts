@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseNameProblem, databaseSizes, databaseUrlVariable, formatBytes, formatCpu, formatMeasured, resizeOf, usedShare } from './usage';
+import { databaseNameProblem, databaseSizes, databaseUrlVariable, formatBytes, formatCpu, formatMeasured, resizeOf, serversOf, usedShare } from './usage';
 
 test('bytes in the largest unit, CPU in CPUs', () => {
     assert.deepEqual([0, 512, 1024, 138_092_544, 2 ** 30, 1.5 * 2 ** 30, 250 * 2 ** 30, 2 ** 50].map(formatBytes), ['0 B', '512 B', '1.0 KB', '132 MB', '1.0 GB', '1.5 GB', '250 GB', '1024 TB']);
@@ -39,4 +39,20 @@ test('a resize sends only what changes and never shrinks storage', () => {
 
 test("the variable with a Database's URL", () => {
     assert.equal(databaseUrlVariable('orders-eu'), 'DATABASE_URL_ORDERS_EU');
+});
+
+test('the Postgres servers of a Project, by the Databases on them (decision 189)', () => {
+    assert.deepEqual(
+        serversOf([
+            { id: 's1', name: 'main', serverId: 's1' },
+            { id: 'd2', name: 'auth', serverId: 's1' },
+            { id: 'd3', name: 'other', serverId: 's2' },
+            { id: 'd4', name: 'left', serverId: 's3' },
+        ]),
+        [
+            { id: 's1', name: 'main' },
+            { id: 's2', name: 'other' },
+            { id: 's3', name: 'left' },
+        ],
+    );
 });

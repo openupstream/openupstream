@@ -241,6 +241,34 @@ oup pg restore main main-restored --time 2026-11-10T09:30:00Z
 Backups are kept in a third location that runs neither instance of the
 Database.
 
+## Several Databases on one server
+
+A Database runs on a **Postgres server**, which has its memory, storage,
+standby and backups. `oup pg create` gives each Database a server of its
+own. To save memory and storage, put a second Database on an existing
+server instead:
+
+```sh
+oup pg create auth --server main
+```
+
+It shares the server's sizes and backups, and nothing else:
+
+- It is its own Postgres database, with its own owner and groups
+  (`oup_write_auth`, …). A grant in one Database never opens another.
+- Its own PgBouncer, which admits only its database.
+- A Service or Job reaches it only if its deploy names it
+  (`--database auth`), and gets `DATABASE_URL_AUTH` for it.
+
+So a sign-in service can keep its tables apart from the rest of your
+app at the cost of one server. What they share: a heavy query in one
+slows the other, and a resize or failover is the server's. Resize the
+server with `oup pg server resize main --memory 1024`; list servers with
+`oup pg server list`. Deleting a Database drops its database and leaves
+the server running; its name can then not be used on that server again.
+A server created before Databases could share one takes no second
+Database.
+
 ## Delete
 
 ```sh
