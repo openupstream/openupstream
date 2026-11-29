@@ -274,7 +274,9 @@ Decided while building step 2 (2026-11-29):
 - A server records its bootstrap database (`initdb_name`), which its
   Cluster names for good, and its deleted Databases' Postgres names
   (`retired_postgres_names`): the operator keeps their owner and groups
-  absent, and no new Database on that server may take such a name until
+  absent once CloudNativePG has dropped the database (no `Database`
+  resource names it any more; CloudNativePG drops a managed role only at
+  a change of the Cluster, so one tried before would fail and stay), and no new Database on that server may take such a name until
   it is freed (below).
 - A retired name is free again once Postgres has neither its database
   nor its roles (a control-plane pass asks as `oup_admin`), decided with

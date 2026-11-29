@@ -271,6 +271,12 @@ export const firstDatabaseSQL = (names: PostgresNames): readonly string[] => [
 export interface LiveCluster {
     readonly memoryMb?: number;
     readonly sharedBuffersMb?: number;
+    /**
+     * The Postgres names of the CloudNativePG `Database` resources that name
+     * this Cluster, one being deleted included; absent when they could not
+     * be listed.
+     */
+    readonly databaseNames?: readonly string[];
 }
 
 const numberIn = (value: unknown, unit: string): number | undefined => {
@@ -1048,8 +1054,12 @@ export function serverManifests(
         ];
     });
     // But the bootstrap's owner: CloudNativePG sets its password from the Cluster's application Secret whenever an
-    // instance becomes primary, so that role stays while the server lives; its database and groups go.
-    const retired = server.retiredPostgresNames.flatMap((postgresName) => {
+    // instance becomes primary, so that role stays while the server lives; its database and groups go. Only once no
+    // `Database` resource names the database any more, so CloudNativePG has dropped it: it drops managed roles only
+    // when the Cluster changes, and a drop tried before fails (the database's owner, its privileges) and is not tried
+    // again (seen on the dev cluster 2026-11-29). Their entries appearing then is that change.
+    const dropped = (postgresName: string) => live?.databaseNames !== undefined && !live.databaseNames.includes(postgresName);
+    const retired = server.retiredPostgresNames.filter(dropped).flatMap((postgresName) => {
         const names = postgresNamesOf({ postgresName });
         return [...(postgresName === server.initdbName ? [] : [absent(names.owner)]), absent(names.connect), absent(names.read), absent(names.write)];
     });

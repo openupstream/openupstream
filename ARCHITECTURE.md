@@ -2859,7 +2859,11 @@ Decisions table once it is settled.
     connections stay per Database); a Service's role entries merged into
     one per server; an added Database's groups and owner as managed roles;
     the retired names' roles absent but the bootstrap owner's, which
-    CloudNativePG sets a password for at every promotion; the restart
+    CloudNativePG sets a password for at every promotion, and only once
+    no CloudNativePG `Database` resource names the retired database any
+    more (CloudNativePG drops managed roles only at a change of the
+    Cluster, and one tried while the database was still there failed and
+    was not tried again, seen on the Incus cluster 2026-11-29); the restart
     guard pausing every read-write Pooler a Cluster's annotation names; a
     Database's egress policy opening its server's instances and its own
     Poolers only; an added Database's Poolers metered and shown with its
