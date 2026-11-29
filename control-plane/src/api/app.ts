@@ -102,7 +102,7 @@ import { createDatabase, deleteDatabase, getDatabase, getRestoreSource, listData
 import type { TxtLookup } from '../domains/dns.js';
 import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
 import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
-import { type JobChanges, createJob, deleteJob, getJob, jobRegistryAuthName, listJobRows, listJobs, sealedJobRegistryAuth, updateJob } from '../jobs/store.js';
+import { type JobChanges, createJob, deleteJob, getJob, jobRegistryAuthName, listJobRows, listJobs, sealedJobRegistryAuth, updateJob, wantedJobVersion } from '../jobs/store.js';
 import { byNewest, isRunOf, runManifest, runOf } from '../jobs/runs.js';
 import { isTimeZone, scheduleError } from '../jobs/schedule.js';
 import { type ClusterStatus, type ControlPlaneKube, jobStateOf, serviceStateOf, stateOf } from '../kube.js';
@@ -2477,7 +2477,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             deps.log?.({ msg: 'cannot read CronJob', job: job.id, error: cronJob.error });
             return 'unknown';
         }
-        return jobStateOf(cronJob.value, wanted === undefined ? '' : jobSpecVersion(wanted));
+        return jobStateOf(cronJob.value, wantedJobVersion(wanted));
     };
     /** The Jobs with their state; the rows they are compared with are read once for all of them. */
     const jobsDetails = async (jobs: readonly Job[]): Promise<JobDetails[]> => {
@@ -2752,7 +2752,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         const wanted = (await listJobRows(pool, site, job.projectId)).find((row) => row.job.id === job.id);
         // Started from an older template, the run would not be what the Job says now.
-        if (cronJob.value === undefined || wanted === undefined || jobStateOf(cronJob.value, jobSpecVersion(wanted)) !== 'ready') {
+        if (cronJob.value === undefined || wanted === undefined || jobStateOf(cronJob.value, wantedJobVersion(wanted)) !== 'ready') {
             return c.json({ error: 'the Job is still deploying; start the run once it is ready' }, 409);
         }
         const manifest = runManifest(job.projectId, job.id, cronJob.value, { args, env });

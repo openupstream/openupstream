@@ -238,8 +238,14 @@ the Incus dev cluster.
 The maintainer chose to build the pre-deploy Job first, so the order of
 role, SQL and rollout is never wrong once the roles exist.
 
-1. The pre-deploy Job. Built (2026-11-29), without "makes sure the
-   Service's roles exist", which has nothing to wait for until step 2.
+1. The pre-deploy Job. Built (2026-11-29). "Makes sure the Service's
+   roles exist" came after step 2 (decision 186): a role is ready once
+   the control plane has asked its Database, Postgres itself as
+   `oup_admin` or the Cluster's status for a Database from before it,
+   and until then the run does not start, the Service's and the Job's
+   objects stay as they are, and a Job starts no run. CloudNativePG's
+   status alone does not say it: it keeps a dropped role listed, and
+   shows a role with memberships the owner granted as never reconciled.
 2. `databases` on Services and Jobs (rows, the migration, the API's
    checks, the sdk, `oup`'s flags, the dashboard's forms); a role and its
    Secret per definition and Database; the three group roles; the

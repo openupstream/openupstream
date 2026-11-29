@@ -55,6 +55,7 @@ import { secretsPass } from './secrets/render.js';
 import { deployMetrics, deployTimesPass } from './services/deploy-times.js';
 import { preDeployPass } from './services/pre-deploy.js';
 import { definitionRolesPass, runCleanup } from './databases/cleanup.js';
+import { readLogins, roleReadinessPass } from './databases/readiness.js';
 import { listServiceRows } from './services/store.js';
 import { listJobRows } from './jobs/store.js';
 import { createWaitlistSite } from './waitlist/site.js';
@@ -71,7 +72,11 @@ const ROLE_CLEANUP_LOCK = 7_310_006;
 /** How often a waiting pre-deploy run is looked at: a deploy waits for it, so far more often than the other passes. */
 const PRE_DEPLOY_INTERVAL_MS = 3_000;
 const METERING_LOCK = 7_310_004;
-const DEPLOY_TIMES_LOCK = 7_310_006;
+// Not ROLE_CLEANUP_LOCK's number, which it had: each skipped its pass while the other ran.
+const DEPLOY_TIMES_LOCK = 7_310_007;
+const ROLE_READINESS_LOCK = 7_310_008;
+/** How often the roles that nothing has confirmed are asked about: a deploy waits for it, and a pass without one is one query. */
+const ROLE_READINESS_INTERVAL_MS = 1_000;
 /** How often the open deploys are looked at: a deploy's end is the one step timed by the pass itself (decision 177). */
 const DEPLOY_TIMES_INTERVAL_MS = 3_000;
 
@@ -308,6 +313,15 @@ async function main(): Promise<void> {
         runExclusively('cleanup', pool, CLEANUP_LOCK, () => cleanupPass(cleanupDeps), interval, stop.signal, log),
         runExclusively('secrets', pool, SECRETS_LOCK, () => secretsPass(secretsDeps), interval, stop.signal, log),
         runExclusively('role cleanup', pool, ROLE_CLEANUP_LOCK, () => definitionRolesPass({ pool, kek: config.value.kek, runCleanup, log }), interval, stop.signal, log),
+        runExclusively(
+            'role readiness',
+            pool,
+            ROLE_READINESS_LOCK,
+            () => roleReadinessPass({ pool, kek: config.value.kek, kube, readLogins, log }),
+            ROLE_READINESS_INTERVAL_MS,
+            stop.signal,
+            log,
+        ),
         runExclusively(
             'pre-deploy',
             pool,

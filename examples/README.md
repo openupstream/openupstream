@@ -137,10 +137,11 @@ oup job run enqueue -- 100
 after it (`svc_worker`, `job_enqueue`, `job_cleanup`), which can connect
 and nothing else. The worker's deploy runs `migrate` first and starts its
 replicas only once that succeeded, so they find the table and their
-rights. `migrate` waits up to a minute for a role it is to grant to,
-since a role appears a few seconds after the deploy that names the
-Database, and fails if one never does: deploy `enqueue` and `cleanup`
-before the worker, as above. A later change to what a role may do is a
+rights. The platform starts `migrate` only once the worker's own role is
+there (decision 186); `migrate` itself waits up to a minute for the
+other two, which belong to Jobs deployed on their own, and fails if one
+never appears: deploy `enqueue` and `cleanup` before the worker, as
+above. A later change to what a role may do is a
 change to `migrate` and the next deploy of the worker.
 
 `oup job run enqueue -- 100` exits 0 once both replicas have done all 100

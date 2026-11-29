@@ -60,19 +60,19 @@ _Avoid_: tenant, environment, resource group, namespace
 
 **Resource**:
 Anything billable that a Project contains: a Database (a Postgres server
-once decision 186 is built), a Bucket, a Service or a Job. A Key is one too, though not billed yet.
+once decision 187 is built), a Bucket, a Service or a Job. A Key is one too, though not billed yet.
 
 ## Products
 
 **Database**:
 One Postgres database owned by a Project, in a Postgres server. Until
-decision 186 is built, every Postgres server holds exactly one Database.
+decision 187 is built, every Postgres server holds exactly one Database.
 _Avoid_: cluster, instance (both are implementation words)
 
 **Postgres server**:
 The running Postgres of a Project, in two Sites, holding one or more of
 its Databases; what is sized, backed up, restored and billed (decision
-186, designed).
+187, designed).
 _Avoid_: cluster, instance
 
 **Bucket**:

@@ -8,14 +8,16 @@
  * resolved again) sets it `pending` in the statement that stores the
  * change (./store.ts), and the Services operator leaves the Service's
  * objects as they are while it is `pending`, `running` or `failed`. This
- * pass starts the run once the Job is ready, then reads its outcome:
+ * pass starts the run once the Job is ready and the Service's own roles
+ * are there in their Databases (databases/readiness.ts), so the run can
+ * grant them what the Service needs, then reads its outcome:
  * `succeeded` lets the rollout go; `failed` holds it until the next
  * deploy. A deploy counts its number (`pre_deploy_seq`), which is in the
  * run's name, so a pass crossing a newer deploy changes nothing.
  */
-import { JOB_ID_LABEL, type Site, jobObjectName, jobSpecVersion, projectNamespace } from '@openupstream/sdk';
+import { JOB_ID_LABEL, type Site, jobObjectName, projectNamespace } from '@openupstream/sdk';
 import type pg from 'pg';
-import { listJobRows } from '../jobs/store.js';
+import { listJobRows, wantedJobVersion } from '../jobs/store.js';
 import { runManifest, runName, runOf } from '../jobs/runs.js';
 import { type ControlPlaneKube, jobStateOf } from '../kube.js';
 
@@ -35,6 +37,8 @@ interface Waiting {
     seq: string;
     /** Whether its Account has a Hold: no run is started for it, as none is through the API (402). */
     on_hold: boolean;
+    /** Whether a role of the Service's own is not ready in a Database it names: a run now could not grant it anything. */
+    awaits_role: boolean;
 }
 
 /**
@@ -63,7 +67,7 @@ async function step(deps: PreDeployDeps, site: Site, waiting: Waiting): Promise<
     const name = preDeployRunName(waiting.job_id, waiting.id, waiting.seq);
     if (waiting.state === 'pending') {
         // Waits until the Hold is lifted; the Service runs what it ran before.
-        if (waiting.on_hold) {
+        if (waiting.on_hold || waiting.awaits_role) {
             return;
         }
         const cronJob = await deps.kube.readCronJob(namespace, jobObjectName({ id: waiting.job_id }));
@@ -74,7 +78,7 @@ async function step(deps: PreDeployDeps, site: Site, waiting: Waiting): Promise<
         const wanted = (await listJobRows(deps.pool, site, waiting.project_id)).find((row) => row.job.id === waiting.job_id);
         // Started from an older template, the run would not be what the Job says now: a deploy script deploys
         // the Job right before the Service, and the run waits for that to arrive.
-        if (cronJob.value === undefined || wanted === undefined || jobStateOf(cronJob.value, jobSpecVersion(wanted)) !== 'ready') {
+        if (cronJob.value === undefined || wanted === undefined || jobStateOf(cronJob.value, wantedJobVersion(wanted)) !== 'ready') {
             return;
         }
         const manifest = runManifest(waiting.project_id, waiting.job_id, cronJob.value, {}, name);
@@ -108,7 +112,12 @@ async function step(deps: PreDeployDeps, site: Site, waiting: Waiting): Promise<
 export async function preDeployPass(deps: PreDeployDeps, serviceId?: string): Promise<void> {
     const { rows } = await deps.pool.query<Waiting>(
         `select s.id, s.project_id, s.pre_deploy_job_id as job_id, s.pre_deploy_state as state, s.pre_deploy_seq as seq,
-                exists (select 1 from account_holds h where h.account_id = p.account_id) as on_hold
+                exists (select 1 from account_holds h where h.account_id = p.account_id) as on_hold,
+                exists (select 1 from jsonb_array_elements(s.databases) x(e)
+                        join databases d on d.id = (x.e->>'id')::uuid and d.deleted_at is null
+                        where x.e->>'access' = 'own'
+                          and not exists (select 1 from definition_roles r
+                                          where r.database_id = d.id and r.service_id = s.id and r.active and r.ready_at is not null)) as awaits_role
          from services s join projects p on p.id = s.project_id
          where p.deleted_at is null and s.pre_deploy_job_id is not null and s.pre_deploy_state in ('pending', 'running')
            and ($1::uuid is null or s.id = $1)

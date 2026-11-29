@@ -79,7 +79,9 @@ is a running example: its `migrate` Job creates a table and grants a
 Service and two Jobs each the rights it needs on it.
 
 A role exists once a deploy has named the Database, so a grant to
-`svc_api` fails before `api` was deployed for the first time. The role
+`svc_api` fails before `api` was deployed for the first time. The
+platform waits until the role is there before it starts the Service's
+containers or its pre-deploy Job, usually a second or two. The role
 stays while the Service exists: take the Database off its list and the
 role can no longer log in, name it again and it has its grants back.
 Delete the Service and its role is deleted, with its grants and with

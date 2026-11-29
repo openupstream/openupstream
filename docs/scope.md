@@ -34,7 +34,7 @@ deletes it all.
    retention window), pgvector enabled. Minor versions are updated for you;
    the major version is shown and changes only when you ask (minutes of
    downtime), or after notice before it reaches end of life. Designed,
-   not built (decision 186): several Databases of a Project in one
+   not built (decision 187): several Databases of a Project in one
    Postgres server, which is what is sized, billed and restored, each
    Database with its own roles and Poolers, so one service's tables stay
    out of another's reach without a second server.
