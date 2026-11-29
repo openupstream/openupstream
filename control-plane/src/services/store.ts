@@ -8,11 +8,17 @@
  * Deleting removes the row at once: a Service keeps no data, and the
  * Services operator removes its Deployment within one pass, as it does for
  * every object of its own no row asks for.
+ *
+ * A public Service has a hostname of its own (decision 182): a Domain of
+ * the kind `service` with one Route `/` to it, which the Routes operator
+ * serves like any other. It goes with the Service, or when the Service is
+ * made private again.
  */
 import { type DefinitionDatabaseAccess, type NamedDatabase, type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
+import { inTransaction } from '../db/transaction.js';
 import { parseImageReference, pinnedImage } from '../registry.js';
 import { type Result, err, ok } from '../result.js';
 
@@ -35,8 +41,11 @@ interface Row {
     pre_deploy_job_id: string | null;
     pre_deploy_state: PreDeployState | null;
     pre_deploy_run: string | null;
+    public_hostname: string | null;
     created_at: Date;
 }
+
+type Db = pg.Pool | pg.PoolClient;
 
 /**
  * The Databases the row of the table or alias `t` names, in its order, as a
@@ -60,7 +69,8 @@ export interface StoredDatabase {
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}replicas, ${t}memory_mb,
      ${t}cpu_millicores, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
-     ${t}variables, ${namedDatabasesSql(t === '' ? 'services' : t.slice(0, -1))} as named_databases, ${t}pre_deploy_job_id, ${t}pre_deploy_state, ${t}pre_deploy_run, ${t}created_at`;
+     ${t}variables, ${namedDatabasesSql(t === '' ? 'services' : t.slice(0, -1))} as named_databases, ${t}pre_deploy_job_id, ${t}pre_deploy_state, ${t}pre_deploy_run,
+     (select d.hostname from domains d where d.service_id = ${t === '' ? 'services.' : t}id) as public_hostname, ${t}created_at`;
 const COLUMNS = columns();
 
 const toService = (row: Row): Service => ({
@@ -81,6 +91,7 @@ const toService = (row: Row): Service => ({
     databases: row.named_databases,
     preDeployJobId: row.pre_deploy_job_id,
     preDeploy: row.pre_deploy_state === null ? null : { state: row.pre_deploy_state, runId: row.pre_deploy_run },
+    publicHostname: row.public_hostname,
     createdAt: row.created_at.toISOString(),
 });
 
@@ -92,7 +103,7 @@ export async function listServices(pool: pg.Pool, projectId: string): Promise<Se
     return rows.map(toService);
 }
 
-export async function getService(pool: pg.Pool, projectId: string, id: string): Promise<Service | undefined> {
+export async function getService(pool: Db, projectId: string, id: string): Promise<Service | undefined> {
     const { rows } = await pool.query<Row>(`select ${COLUMNS} from services where id = $1 and project_id = $2`, [id, projectId]);
     return rows.map(toService)[0];
 }
@@ -126,7 +137,24 @@ export interface ServiceRecord {
     readonly preDeployJobId?: string | undefined;
     /** The Databases it names (decision 173), by id; none when left out. */
     readonly databases?: readonly StoredDatabase[] | undefined;
+    /** Its own hostname, when it is public (decision 182); it needs a port. */
+    readonly publicHostname?: string | undefined;
 }
+
+/**
+ * Gives the Service the hostname, with a Route `/` to it, unless it has one
+ * already. The caller has the Service's row locked, with its port.
+ */
+const makePublic = (client: pg.PoolClient, projectId: string, serviceId: string, hostname: string) =>
+    client.query(
+        `with domain as (
+             insert into domains (project_id, hostname, kind, verified_at, service_id) values ($1, $3, 'service', now(), $2)
+             on conflict (service_id) where service_id is not null do nothing
+             returning id
+         )
+         insert into routes (project_id, domain_id, path_prefix, service_id) select $1, id, '/', $2 from domain`,
+        [projectId, serviceId, hostname],
+    );
 
 /**
  * Every stored change of a Service is a deploy, and each one gets its row in
@@ -151,8 +179,17 @@ export async function createService(
     record: ServiceRecord,
     requestedAt?: Date,
 ): Promise<Result<Service, CreateServiceError>> {
+    return inTransaction(pool, (client) => insertService(client, projectId, record, requestedAt), (result) => result.ok);
+}
+
+async function insertService(
+    client: pg.PoolClient,
+    projectId: string,
+    record: ServiceRecord,
+    requestedAt?: Date,
+): Promise<Result<Service, CreateServiceError>> {
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateServiceError>(
-        pool.query<Row>(
+        client.query<Row>(
             `with created as (
                  insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
                                        secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases)
@@ -186,7 +223,15 @@ export async function createService(
             [FOREIGN_KEY_VIOLATION]: { kind: 'project-deleted' },
         },
     );
-    return inserted.ok ? ok(toService(inserted.value.rows[0] as Row)) : inserted;
+    if (!inserted.ok) {
+        return inserted;
+    }
+    const service = toService(inserted.value.rows[0] as Row);
+    if (record.publicHostname === undefined) {
+        return ok(service);
+    }
+    await makePublic(client, projectId, service.id, record.publicHostname);
+    return ok({ ...service, publicHostname: record.publicHostname });
 }
 
 /**
@@ -210,9 +255,16 @@ export interface ServiceChanges {
     readonly preDeployJobId?: string | null | undefined;
     /** Replaces the whole list. */
     readonly databases?: readonly StoredDatabase[] | undefined;
+    /**
+     * Makes it public with this hostname, unless it is public already; null
+     * makes it private. Not a deploy: its pods stay as they are.
+     */
+    readonly publicHostname?: string | null | undefined;
 }
 
-const COLUMN_OF: Record<keyof ServiceChanges, string> = {
+type ColumnChange = Exclude<keyof ServiceChanges, 'publicHostname'>;
+
+const COLUMN_OF: Record<ColumnChange, string> = {
     image: 'image',
     imageDigest: 'image_digest',
     replicas: 'replicas',
@@ -228,16 +280,21 @@ const COLUMN_OF: Record<keyof ServiceChanges, string> = {
 };
 
 /** The pre-deploy Job a Service has after `changes`, as SQL over the statement's parameters and the row before it. */
-const preDeployJobSql = (changes: ServiceChanges, entries: readonly (keyof ServiceChanges)[]): string =>
+const preDeployJobSql = (changes: ServiceChanges, entries: readonly ColumnChange[]): string =>
     changes.preDeployJobId === undefined ? 'pre_deploy_job_id' : `$${entries.indexOf('preDeployJobId') + 3}::uuid`;
 
 /** A change's value as its column takes it: the Variables as JSON, the rest as they are. */
-const columnValue = (changes: ServiceChanges, key: keyof ServiceChanges): unknown =>
+const columnValue = (changes: ServiceChanges, key: ColumnChange): unknown =>
     key === 'variables' ? JSON.stringify(changes.variables) : key === 'databases' ? JSON.stringify(changes.databases) : key === 'secrets' ? [...(changes.secrets ?? [])] : changes[key];
 
-export type UpdateServiceError = 'not-found' | 'routed';
+export type UpdateServiceError = 'not-found' | 'routed' | 'no-port';
 
-/** The changed Service; `routed` when the change removes the port of a Service a Route serves. */
+/**
+ * The changed Service; `routed` when the change removes the port of a
+ * Service a Route serves (its own hostname's too, unless it is made private
+ * with the same change), `no-port` when a Service without a port is made
+ * public.
+ */
 export async function updateService(
     pool: pg.Pool,
     projectId: string,
@@ -245,7 +302,21 @@ export async function updateService(
     changes: ServiceChanges,
     requestedAt?: Date,
 ): Promise<Result<Service, UpdateServiceError>> {
-    const entries = (Object.keys(COLUMN_OF) as (keyof ServiceChanges)[]).filter((key) => changes[key] !== undefined);
+    return inTransaction(pool, (client) => changeService(client, projectId, id, changes, requestedAt), (result) => result.ok);
+}
+
+async function changeService(
+    client: pg.PoolClient,
+    projectId: string,
+    id: string,
+    changes: ServiceChanges,
+    requestedAt?: Date,
+): Promise<Result<Service, UpdateServiceError>> {
+    if (changes.publicHostname === null) {
+        // First, so the same change may remove the port its Route held.
+        await client.query("delete from domains where service_id = $1 and project_id = $2 and kind = 'service'", [id, projectId]);
+    }
+    const entries = (Object.keys(COLUMN_OF) as ColumnChange[]).filter((key) => changes[key] !== undefined);
     const assignments = [
         ...entries.map((key, i) => `${COLUMN_OF[key]} = $${i + 3}`),
         ...(changes.imageDigest === undefined ? [] : ['deployed_at = now()']),
@@ -268,9 +339,9 @@ export async function updateService(
     ];
     const updated =
         assignments.length === 0
-            ? ok(await getService(pool, projectId, id))
+            ? ok(await getService(client, projectId, id))
             : await unlessCodes(
-                  pool
+                  client
                       .query<Row>(
                           `with updated as (update services set ${assignments.join(', ')} where id = $1 and project_id = $2 returning ${COLUMNS}, pre_deploy_seq),
                                 deploy as (${recordDeploySql('updated', `$${entries.length + 3}`)})
@@ -283,23 +354,42 @@ export async function updateService(
     if (!updated.ok) {
         return updated;
     }
-    if (updated.value !== undefined && changes.secrets?.length === 0) {
-        // It names no Secret any more: its Kubernetes Secret goes (decision 170).
-        await queueEnvSecretRemoval(pool, projectId, serviceEnvSecret({ id }));
+    if (updated.value === undefined) {
+        return err('not-found');
     }
-    return updated.value === undefined ? err('not-found') : ok(updated.value);
+    if (changes.secrets?.length === 0) {
+        // It names no Secret any more: its Kubernetes Secret goes (decision 170).
+        await queueEnvSecretRemoval(client, projectId, serviceEnvSecret({ id }));
+    }
+    if (typeof changes.publicHostname !== 'string' || updated.value.publicHostname !== null) {
+        return ok(updated.value);
+    }
+    // Share-locked until the Route is committed, so the port cannot go under it (as createServiceRoute does).
+    const locked = await client.query<{ port: number | null }>('select port from services where id = $1 and project_id = $2 for share', [id, projectId]);
+    if ((locked.rows[0]?.port ?? null) === null) {
+        return err('no-port');
+    }
+    await makePublic(client, projectId, id, changes.publicHostname);
+    const changed = await getService(client, projectId, id);
+    return changed === undefined ? err('not-found') : ok(changed);
 }
 
 /** Leaves a definition's Kubernetes Secret for the secrets pass to delete, which tries until it is gone. */
-export async function queueEnvSecretRemoval(pool: pg.Pool, projectId: string, name: string): Promise<void> {
+export async function queueEnvSecretRemoval(pool: Db, projectId: string, name: string): Promise<void> {
     await pool.query('insert into env_secret_removals (project_id, name) values ($1, $2) on conflict do nothing', [projectId, name]);
 }
 
 export type DeleteServiceOutcome = 'deleted' | 'not-found' | 'routed';
 
-/** A Service that a Route still targets is not deleted. */
+/**
+ * A Service that a Route of one of the Project's Domains still targets is
+ * not deleted; its own hostname goes with it (the foreign key cascades).
+ */
 export async function deleteService(pool: pg.Pool, projectId: string, id: string): Promise<DeleteServiceOutcome> {
-    const routed = await pool.query('select 1 from routes where service_id = $1', [id]);
+    const routed = await pool.query(
+        "select 1 from routes r join domains d on d.id = r.domain_id where r.service_id = $1 and d.kind <> 'service'",
+        [id],
+    );
     if ((routed.rowCount ?? 0) > 0) {
         return 'routed';
     }

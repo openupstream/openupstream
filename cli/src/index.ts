@@ -131,8 +131,8 @@ const USAGE = `usage:
   oup pg proxy <name> [--access read|write|owner] [--port <n>]
   oup service list
   oup service show <name>
-  oup service deploy <name> --image <ref> [--port <n> | --no-port] [--replicas <n>] [--memory <MB>] [--cpu <millicores>]
-                     [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
+  oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>] [--memory <MB>]
+                     [--cpu <millicores>] [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
                      [--database <name>[:owner]]… [--no-databases] [--add-database <name>[:owner]]… [--remove-database <name>]…
@@ -626,6 +626,8 @@ async function service(args: string[]): Promise<void> {
             image: { type: 'string' },
             port: { type: 'string' },
             'no-port': { type: 'boolean' },
+            public: { type: 'boolean' },
+            'no-public': { type: 'boolean' },
             ...ENVIRONMENT_OPTIONS,
             'pre-deploy': { type: 'string' },
             'no-pre-deploy': { type: 'boolean' },
@@ -649,7 +651,7 @@ async function service(args: string[]): Promise<void> {
     if (verb !== 'logs' && logFlag !== undefined) {
         return fail(`oup service ${verb} does not take --${logFlag}`);
     }
-    const environmentFlag = [...ENVIRONMENT_FLAGS, 'pre-deploy' as const, 'no-pre-deploy' as const].find((flag) => values[flag] !== undefined);
+    const environmentFlag = [...ENVIRONMENT_FLAGS, 'pre-deploy' as const, 'no-pre-deploy' as const, 'public' as const, 'no-public' as const].find((flag) => values[flag] !== undefined);
     if (verb !== 'deploy' && environmentFlag !== undefined) {
         return fail(`oup service ${verb} does not take --${environmentFlag}`);
     }
@@ -696,7 +698,7 @@ async function serviceDeploy(
     client: OpenUpstreamClient,
     project: Project,
     existing: Parameters<typeof planServiceDeploy>[0],
-    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; replicas?: string; memory?: string; cpu?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
+    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; public?: boolean; 'no-public'?: boolean; replicas?: string; memory?: string; cpu?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
 ): Promise<void> {
     if (flags.image === undefined) {
         return fail('oup service deploy needs --image');
@@ -706,6 +708,9 @@ async function serviceDeploy(
     }
     if (flags.port !== undefined && flags['no-port'] === true) {
         return fail('--port and --no-port exclude each other');
+    }
+    if (flags.public === true && flags['no-public'] === true) {
+        return fail('--public and --no-public exclude each other');
     }
     if (flags['pre-deploy'] !== undefined && flags['no-pre-deploy'] === true) {
         return fail('--pre-deploy and --no-pre-deploy exclude each other');
@@ -738,6 +743,7 @@ async function serviceDeploy(
         ...(registryAuth === undefined ? {} : { registryAuth }),
         environment,
         ...(preDeployJobId === undefined ? {} : { preDeployJobId }),
+        ...(flags.public === true ? { public: true } : flags['no-public'] === true ? { public: false } : {}),
     };
     const plan = planServiceDeploy(existing, desired);
     const deployed =
@@ -756,6 +762,12 @@ async function serviceDeploy(
     }
     const verb = plan.kind === 'create' ? 'Created' : plan.kind === 'update' ? 'Changed' : 'Deployed';
     console.log(`${verb} ${flags.name}: ${deployed.value.image} at ${deployed.value.imageDigest}`);
+    if (deployed.value.publicHostname !== null) {
+        // The Routes operator serves a new hostname within its next pass, up to 30 s.
+        console.log(`  public at https://${deployed.value.publicHostname}`);
+    } else if (existing?.publicHostname != null) {
+        console.log(`  no longer public: https://${existing.publicHostname} goes`);
+    }
     if (flags['no-wait'] === true) {
         return;
     }

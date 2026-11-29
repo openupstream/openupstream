@@ -3,7 +3,10 @@
  * Project has its default Domain, `<project>-<random>.<customer domain>`,
  * created with the Project and kept when it is renamed (decision 71).
  * Custom domains are claimed with a token, and verified once the token is
- * published as a TXT record (decisions 14 and 85).
+ * published as a TXT record (decisions 14 and 85). A public Service's own
+ * hostname is a Domain too, of the kind `service` (decision 182); it belongs
+ * to the Service (services/store.ts) and is none of the Project's Domains
+ * here.
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import { type Domain, type TxtRecord, txtRecordName } from '@openupstream/sdk';
@@ -24,7 +27,8 @@ export const randomSuffix = (): string =>
 
 /**
  * The default hostname for a Project name, cut so the label stays within 63
- * characters, and never ending in a hyphen before the suffix.
+ * characters, and never ending in a hyphen before the suffix. A public
+ * Service's hostname is made the same way from its name.
  */
 export const defaultHostname = (projectName: string, customerDomain: string, suffix: string = randomSuffix()): string =>
     `${projectName.slice(0, 63 - SUFFIX_LENGTH - 1).replace(/-+$/, '')}-${suffix}.${customerDomain}`;
@@ -56,17 +60,20 @@ const toDomain = (row: DomainRow): Domain =>
 
 const COLUMNS = 'id, project_id, hostname, kind, verification_token, verified_at, created_at';
 
+/** The Project's own Domains: not the hostnames of its public Services, which are theirs. */
+const PROJECT_DOMAIN = "kind <> 'service'";
+
 /** The default Domain first, then the others by age. */
 export async function listDomains(pool: pg.Pool, projectId: string): Promise<Domain[]> {
     const { rows } = await pool.query<DomainRow>(
-        `select ${COLUMNS} from domains where project_id = $1 order by kind = 'default' desc, created_at, id`,
+        `select ${COLUMNS} from domains where project_id = $1 and ${PROJECT_DOMAIN} order by kind = 'default' desc, created_at, id`,
         [projectId],
     );
     return rows.map(toDomain);
 }
 
 export async function getDomain(pool: pg.Pool, projectId: string, id: string): Promise<Domain | undefined> {
-    const { rows } = await pool.query<DomainRow>(`select ${COLUMNS} from domains where id = $1 and project_id = $2`, [id, projectId]);
+    const { rows } = await pool.query<DomainRow>(`select ${COLUMNS} from domains where id = $1 and project_id = $2 and ${PROJECT_DOMAIN}`, [id, projectId]);
     return rows.map(toDomain)[0];
 }
 
@@ -120,7 +127,7 @@ export async function verifyDomain(
     projectId: string,
     id: string,
 ): Promise<Result<Domain, VerifyDomainError>> {
-    const { rows } = await pool.query<DomainRow>(`select ${COLUMNS} from domains where id = $1 and project_id = $2`, [id, projectId]);
+    const { rows } = await pool.query<DomainRow>(`select ${COLUMNS} from domains where id = $1 and project_id = $2 and ${PROJECT_DOMAIN}`, [id, projectId]);
     const row = rows[0];
     if (row === undefined) {
         return err({ kind: 'not-found' });
@@ -169,7 +176,7 @@ export async function deleteDomain(
     return inTransaction(
         pool,
         async (client): Promise<Result<{ readonly websiteErrors: readonly string[] }, DeleteDomainError>> => {
-            const domain = await client.query<{ kind: DomainRow['kind'] }>('select kind from domains where id = $1 and project_id = $2 for update', [
+            const domain = await client.query<{ kind: DomainRow['kind'] }>(`select kind from domains where id = $1 and project_id = $2 and ${PROJECT_DOMAIN} for update`, [
                 id,
                 projectId,
             ]);

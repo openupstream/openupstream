@@ -70,7 +70,7 @@ const isRouting = (value: unknown): value is DomainRouting =>
     typeof value['projectName'] === 'string' &&
     typeof value['domainId'] === 'string' &&
     typeof value['hostname'] === 'string' &&
-    (value['kind'] === 'default' || value['kind'] === 'custom') &&
+    (value['kind'] === 'default' || value['kind'] === 'custom' || value['kind'] === 'service') &&
     Array.isArray(value['routes']) &&
     value['routes'].every(
         (route: unknown) =>

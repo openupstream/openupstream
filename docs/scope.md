@@ -50,7 +50,8 @@ deletes it all.
    run twice). Each pod has 2 GiB of scratch disk and 300 Mbit/s each
    way, less while its node's uplink is nearly full.
 5. **Routing**: `Domain → [(path prefix → Bucket | Service | Function)]` per Project,
-   automatic TLS. Every Project gets a default hostname; custom domains are
+   automatic TLS. Every Project gets a default hostname, and a Service may
+   ask for one of its own (public, decision 182); custom domains are
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
 6. **Secrets**: encrypted key-value store injected as environment variables.

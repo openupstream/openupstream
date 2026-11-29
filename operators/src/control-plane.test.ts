@@ -79,6 +79,8 @@ test('the routing table is checked for its shape', () => {
         routes: [{ id: 'r', pathPrefix: '/', kind: 'bucket', bucketName: 'shop-site', spaFallback: false }],
     };
     assert.deepEqual(parseRoutings([routing]), { ok: true, value: [routing] });
+    // A public Service's own hostname (decision 182).
+    assert.deepEqual(parseRoutings([{ ...routing, kind: 'service' }]), { ok: true, value: [{ ...routing, kind: 'service' }] });
     assert.equal(parseRoutings([{ ...routing, kind: 'other' }]).ok, false);
     assert.equal(parseRoutings([{ ...routing, routes: [{ id: 'r' }] }]).ok, false);
     assert.equal(parseRoutings({}).ok, false);

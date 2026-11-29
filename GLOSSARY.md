@@ -150,6 +150,12 @@ hostname under the platform's customer domain, or a custom domain whose
 ownership the Account has proven.
 _Avoid_: host, vhost
 
+**Public Service**:
+A Service with a hostname of its own under the platform's customer domain,
+which serves only that Service. Not one of the Project's Domains: it has no
+Routes of its own to manage, and goes with the Service.
+_Avoid_: exposed service, service URL
+
 **Route**:
 One entry under a Domain: everything below a path prefix goes to a Bucket, a
 Service or a Function of the same Project.

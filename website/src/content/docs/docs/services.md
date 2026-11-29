@@ -22,6 +22,7 @@ leave out keep what the Service has.
 | `--image <ref>` | | The image, from any registry. Without a tag it means `latest`. |
 | `--port <n>` | | The port your container listens on for HTTP. |
 | `--no-port` | | A worker that serves no HTTP. |
+| `--public` | | A hostname of its own; see [Make it public](#make-it-public). `--no-public` takes it away. |
 | `--replicas <n>` | 1 | How many containers run. |
 | `--memory <MB>` | 256 | Memory of each replica. |
 | `--cpu <millicores>` | 250 | CPU of each replica. |
@@ -131,11 +132,31 @@ A worker cannot be the target of a Route.
 | Network | 300 Mbit/s per container in each direction, less while its server's uplink is nearly full. |
 | Outgoing connections | The internet, the Project's Databases and its Buckets at their public hostnames. No private addresses. |
 
+## Make it public
+
+```sh
+oup service deploy web --image ghcr.io/acme/web:v3 --port 3000 --public
+```
+
+A public Service gets a hostname of its own,
+`<service>-<random>.openupstream.app`, with a certificate: every path there
+goes to this Service. `oup` prints it, `oup service list` shows it, and
+the dashboard has a Public box for it. Use it when two Services of one
+Project each need a whole hostname, such as two frontends.
+
+- A worker cannot be public, and a public Service keeps its port.
+- `--no-public` takes the hostname away. Made public again, the Service
+  gets a new one.
+- A new hostname is served within 30 seconds.
+- The hostname goes with the Service: deleting the Service deletes it.
+- A Service is private unless you say so.
+
 ## Serve it at a Domain
 
 A Route sends a path prefix of a Domain to the Service; see
 [Domains and Routes](/docs/domains/). The Service gets the request with
-its path as it came, prefix included.
+its path as it came, prefix included. A Service can be public and served
+by Routes at the same time.
 
 ## Delete
 
@@ -144,4 +165,4 @@ oup service delete api
 ```
 
 A Service that a Route still serves cannot be deleted; delete the Route
-first.
+first. Its own hostname, if it is public, goes with it.

@@ -1225,6 +1225,20 @@ grants and their newest calls), the demo app `keys` and the guide
   certificate, `*.openupstream.app`, is the default certificate of
   Traefik's TLS store, so no default Domain needs one of its own (#84).
   Bucket hostnames (`<bucket>.s3.openupstream.app`) live there too.
+- A public Service (decision 182) has a hostname of its own there,
+  `<service>-<random>.openupstream.app`, made like a default hostname
+  from the Service's name: asked for with `public: true` when the Service
+  is created or changed (`oup service deploy --public`, a box on the
+  dashboard), shown as its `publicHostname`. It is a Domain row of the
+  kind `service`, verified from the start and tied to the Service by a
+  foreign key that cascades, with one Route `/` to that Service, so the
+  Routes operator, the wildcard certificate and metering treat it like a
+  default Domain. It is none of the Project's Domains in the API: not
+  listed, and no Route can be added to it or deleted from it. `public:
+  false` deletes it, and with it its Route; public again, the Service gets
+  a new hostname. Only a Service with a port can be public, and a public
+  one keeps its port unless the same change makes it private. Toggling it
+  is no deploy: the pods stay.
 - `openupstream.com` is only for our own services (#67). The hosted
   service is at `console.openupstream.com`, its platform domain (#123): the
   dashboard, madAuth under `/auth/*` and `/.well-known/*` (on the same site
@@ -1260,7 +1274,8 @@ grants and their newest calls), the demo app `keys` and the guide
   Like the platform's own routes, Traefik gives up connecting to a
   Service's pod after 1 s and retries GET and HEAD on another; the longer
   prefix always wins, whatever the method (explicit rule priorities). A Bucket or Service that a
-  Route still targets cannot be deleted; deleting a Domain deletes its
+  Route of one of the Project's Domains still targets cannot be deleted (a
+  public Service's own Route goes with it); deleting a Domain deletes its
   Routes, and deleting a Project deletes its Domains at once, so nothing of
   it is served any more.
 - The Routes operator applies, every 30 s, one IngressRoute per Domain and
@@ -1907,6 +1922,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 179 | The key-encryption key is in no backup. Whoever installs a cluster that is kept saves it outside the cluster by hand: a file encrypted with `age` under a passphrase, in two places that are neither the cluster nor the backup bucket's provider, the passphrase in a password manager, the copy's SHA-256 compared with the cluster's monthly (`docs/runbooks/recover-control-plane.md`, a draft whose recovery steps are not run yet). Decision 180 replaces the command with a task in the dashboard once it is built | a copy in the backup bucket; relying on the cluster alone; a cloud KMS wrapping it | since Keys (decision 167) the control plane's Database holds what a customer cannot make again, and it is unreadable without this key; a copy next to the backups undoes the envelope (decision 20); a cloud KMS is a second provider (Open question 8) |
 | 180 | Designed, not built (2026-11-29; settles Open question 41): the dashboard shows the installation's admins (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes) a task "Save the key-encryption key" until one of them confirms it, with the reason next to it: the key is in no backup, and without it a restore reads no Secret and no Key. The task shows the key and its SHA-256 to copy into a password manager; the admin confirms by entering that SHA-256, which the control plane compares with its own key's, and stores who confirmed which key id and when. Once confirmed the key is shown no more, and a new key id (a rotation) opens the task again. The install does not ask | the install stops until the copy is confirmed; both; the task shows a `kubectl` command and the key never passes the API (the assistant's recommendation) | the maintainer chose the task alone, so the install stays quick and unattended, and the download, so an admin needs neither `kubectl` nor `age`. Accepted with it: the control plane gets a route that returns its key-encryption key, so a stolen admin session or a script injected into the dashboard can take it until the task is confirmed, and the key is unsaved between the install and the first admin's visit. That the key is shown as text for a password manager, not written to a file, is the assistant's choice, to be confirmed when it is built |
 | 181 | A Service with a port gets a startup probe (TCP every second, `failureThreshold` 300: the kubelet restarts a pod that does not listen within 5 minutes) before its readiness probe every 5 s; a worker counts as available after 5 s (`minReadySeconds`, 10 s before) | the readiness probe every second for a pod's whole life (`failureThreshold` 15 to keep its 15 s tolerance); worker waits of 2 s or 10 s | measured (Open question 38): with the operator woken at once, the readiness probe (5 to 6 s, as the first probe came before the server listened) and a worker's 10 s were most of what was left. Probing every second only while a pod starts gives the speed without a probe per second per running pod; a running pod is judged as before. Nearly every start crash (a missing variable, a wrong URL) comes within 5 s, and one later now replaces the old pod and reads degraded until the next deploy. Adding the probe changes every pod template, so each Service rolls once when the operator is updated, starting the new pod first |
+| 182 | A Service may have a hostname of its own: `public: true` on create or `PATCH` (`oup service deploy --public`, a box on the dashboard) gives it `<service>-<random>.<customer domain>` with one Route `/` to it, kept as a Domain row of the new kind `service` with a cascading foreign key to the Service, verified from the start and hidden from the Project's Domains in the API; `public: false` deletes it, and public again draws a new hostname. Opt-in, only with a port, and no deploy. Services still reach each other only through public hostnames; a private address per Service stays undecided | more generated Domains per Project, routed by hand; every Service with a port public by default (Render's `<service>.onrender.com`); the hostname as a column of the Service that the operator reads; keeping the hostname across private and public | a Project had one generated hostname, so two Services that each need `/` (ProjectMatch's frontend and a separate trendmonitor3 frontend on the Incus dev cluster) needed a custom domain, whose HTTP-01 certificate a cluster unreachable from the internet never gets. Railway's per-service "Generate domain" is the model: set when the Service is made, nothing public unless asked, so a worker's or an internal API's port is not exposed. A Domain row reuses the routing table, the Routes operator, the wildcard certificate and metering unchanged, and the unique index on verified hostnames covers it; hiding it from the Project's Domains keeps a Route to another Service off a hostname that goes with its Service. Costs: a Service's hostname is a random one and changes when it is made private and public again; a custom domain is still the way to a stable name; the Routes operator serves it within its 30 s pass, not at once |
 
 ## Open questions
 
@@ -2294,6 +2310,16 @@ Decisions table once it is settled.
     installation's admins, not a step of the install. Still open: a second
     holder, and a recovery never tried on a cluster
     (`docs/runbooks/recover-control-plane.md`).
+
+42. **A private address per Service** (decision 182). Services of one
+    Project reach each other only through a public hostname and Traefik,
+    though `project-isolation` and `service-egress` already let their pods
+    connect within the namespace, and each Service with a port has a
+    Kubernetes Service `svc-<id>`, an id no customer knows. Candidates: a
+    name per Service inside its Project (`http://<service>`, as Compose,
+    Render's private network and Railway's `<service>.railway.internal`
+    give), against keeping one way in, through the ingress, which meters
+    and limits every request.
 
 ## Build order
 
