@@ -10,11 +10,13 @@
  *   A Database's CPU follows its memory (decision 151) and is in the price
  *   of its memory, so it has no CPU event. Until decision 195 the unit was
  *   `cpu_seconds`, the CPU used, from the CPU agent.
- * - `memory_gb_hours`: the reserved size. A Database's from its row, once
+ * - `memory_gb_hours`: the configured size. A Database's from its row, once
  *   (its standby is in the price), for the part of the hour it existed; a
- *   Service's and Job's from Prometheus, each running pod's memory request
+ *   Service's and Job's from Prometheus, each running pod's memory limit
  *   for the minutes it ran, so replicas, rollouts and runs count and a
- *   deleted Service's last hour is not lost.
+ *   deleted Service's last hour is not lost. The limit, not the request:
+ *   a Service's request is to follow its measured use (decision 193), its
+ *   limit stays the memory it configured, which is what it pays for.
  * - `storage_gb_hours`: a Database's volume size from its row, once; a
  *   Bucket's bytes as Garage counts them.
  * - `egress_gb`: the response bytes Traefik sent for the rules of the
@@ -62,7 +64,7 @@ export interface MeteredBucket {
     readonly deletedAt: Date | undefined;
 }
 
-/** One run of a Job (a pod), from kube-state-metrics: when it started and ended, and its memory and CPU requests. */
+/** One run of a Job (a pod), from kube-state-metrics: when it started and ended, its memory limit and its CPU request. */
 export interface JobRun {
     readonly namespace: string;
     readonly pod: string;
@@ -77,7 +79,7 @@ export interface JobRun {
 export interface HourFigures {
     /** CPU requested by running Service pods, in core-minutes, per (namespace, pod). */
     readonly cpu: readonly PrometheusSample[];
-    /** Memory requested by running Service pods, in byte-minutes, per (namespace, pod). */
+    /** Memory limits of running Service pods, in byte-minutes, per (namespace, pod). */
     readonly memory: readonly PrometheusSample[];
     /** Job runs that overlapped the hour: their memory and CPU for exactly the time they ran (a run lasts seconds, too short to sample). */
     readonly jobRuns: readonly JobRun[];
@@ -173,22 +175,26 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
 }
 
 const PROJECTS = 'namespace=~"project-.*"';
-/** What Service pods request of a resource while Running, summed minute by minute over the hour. */
-const serviceRequestMinutes = (resource: 'memory' | 'cpu') =>
-    `sum by (namespace, pod) (sum_over_time((sum by (namespace, pod) (kube_pod_container_resource_requests{${PROJECTS}, resource="${resource}", pod=~"svc-.*"}) * on (namespace, pod) (max by (namespace, pod) (kube_pod_status_phase{${PROJECTS}, phase="Running"}) == 1))[1h:1m]))`;
-/** Byte-minutes of memory requested by Service pods while Running. */
-export const MEMORY_QUERY = serviceRequestMinutes('memory');
-/** Core-minutes of CPU requested by Service pods while Running (decision 195): the configured CPU, not what they used. */
-export const CPU_QUERY = serviceRequestMinutes('cpu');
+/**
+ * A resource of Service pods while Running, from their requests or limits,
+ * summed minute by minute over the hour: each is the configured size where
+ * billing reads it.
+ */
+const serviceMinutes = (metric: 'requests' | 'limits', resource: 'memory' | 'cpu') =>
+    `sum by (namespace, pod) (sum_over_time((sum by (namespace, pod) (kube_pod_container_resource_${metric}{${PROJECTS}, resource="${resource}", pod=~"svc-.*"}) * on (namespace, pod) (max by (namespace, pod) (kube_pod_status_phase{${PROJECTS}, phase="Running"}) == 1))[1h:1m]))`;
+/** Byte-minutes of Service pods' memory limits while Running: the configured memory (decision 193). */
+export const MEMORY_QUERY = serviceMinutes('limits', 'memory');
+/** Core-minutes of CPU requested by Service pods while Running (decision 195): the configured CPU, not what they used nor their limit of twice it. */
+export const CPU_QUERY = serviceMinutes('requests', 'cpu');
 const JOB_PODS = `${PROJECTS}, pod=~"job-.*"`;
-/** Job runs seen in the hour: start (epoch seconds), completion, last seen, memory and CPU requests. */
+/** Job runs seen in the hour: start (epoch seconds), completion, last seen, memory limit and CPU request. */
 export const JOB_START_QUERY = `max by (namespace, pod) (max_over_time(kube_pod_start_time{${JOB_PODS}}[1h]))`;
 export const JOB_COMPLETION_QUERY = `max by (namespace, pod) (max_over_time(kube_pod_completion_time{${JOB_PODS}}[1h]))`;
 export const JOB_LAST_SEEN_QUERY = `max by (namespace, pod) (max_over_time(timestamp(kube_pod_start_time{${JOB_PODS}})[1h:30s]))`;
-export const JOB_MEMORY_QUERY = `sum by (namespace, pod) (max_over_time(kube_pod_container_resource_requests{${JOB_PODS}, resource="memory"}[1h]))`;
+export const JOB_MEMORY_QUERY = `sum by (namespace, pod) (max_over_time(kube_pod_container_resource_limits{${JOB_PODS}, resource="memory"}[1h]))`;
 export const JOB_CPU_QUERY = `sum by (namespace, pod) (max_over_time(kube_pod_container_resource_requests{${JOB_PODS}, resource="cpu"}[1h]))`;
 
-/** Job runs from the five queries' answers; a run needs at least a start and a memory request. */
+/** Job runs from the five queries' answers; a run needs at least a start and a memory limit. */
 export function jobRunsOf(
     starts: readonly PrometheusSample[],
     completions: readonly PrometheusSample[],
