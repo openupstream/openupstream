@@ -544,6 +544,11 @@ export interface DatabaseInput {
     /** Default null: no limit. At least storageGb. */
     maxStorageGb?: number | null;
     restoreFrom?: DatabaseRestore;
+    /**
+     * The name of the Postgres server created with it (decision 189);
+     * default: the Database's name.
+     */
+    serverName?: string;
 }
 
 /**

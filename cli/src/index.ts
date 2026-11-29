@@ -128,6 +128,7 @@ const USAGE = `usage:
   oup pg show <name>
   oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg create <name> --server <server> [--no-wait]
+  oup pg create <name> --server-name <new server> … (names the server created with it)
   oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]
   oup pg delete <name>
@@ -428,7 +429,7 @@ const PG_FLAGS = {
     list: [],
     show: [],
     delete: [],
-    create: ['memory', 'storage', 'site', 'no-wait', 'max-storage', 'no-auto-grow', 'server'],
+    create: ['memory', 'storage', 'site', 'no-wait', 'max-storage', 'no-auto-grow', 'server', 'server-name'],
     restore: ['memory', 'storage', 'site', 'no-wait', 'time', 'max-storage', 'no-auto-grow'],
     resize: ['memory', 'storage', 'no-wait', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'],
     proxy: ['access', 'port'],
@@ -559,6 +560,7 @@ async function pg(args: string[]): Promise<void> {
             access: { type: 'string' },
             port: { type: 'string' },
             server: { type: 'string' },
+            'server-name': { type: 'string' },
         },
     });
     if (verb === undefined || !Object.hasOwn(PG_FLAGS, verb)) {
@@ -632,7 +634,7 @@ async function pg(args: string[]): Promise<void> {
         case 'create':
             if (values.server !== undefined) {
                 // On an existing server (decision 189): its sizes and Site are the server's.
-                const sizing = ['memory', 'storage', 'site', 'max-storage', 'no-auto-grow'].find((flag) => flag in values);
+                const sizing = ['memory', 'storage', 'site', 'max-storage', 'no-auto-grow', 'server-name'].find((flag) => flag in values);
                 if (sizing !== undefined) {
                     return fail(`--${sizing} is the server's: oup pg server resize ${values.server} …`);
                 }
@@ -654,6 +656,7 @@ async function pg(args: string[]): Promise<void> {
                               memoryMb: memoryMb ?? DATABASE_DEFAULTS.memoryMb,
                               storageGb: storageGb ?? DATABASE_DEFAULTS.storageGb,
                               ...(homeSite === undefined ? {} : { homeSite }),
+                              ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
                           },
                       }
                     : planRestore(databases.value, {

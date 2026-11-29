@@ -57,6 +57,7 @@ import { preDeployPass } from './services/pre-deploy.js';
 import { definitionRolesPass, runCleanup } from './databases/cleanup.js';
 import { readLogins, roleReadinessPass } from './databases/readiness.js';
 import { runSetup, setupPass } from './databases/setup.js';
+import { readLeftovers, retiredNamesPass } from './databases/retired.js';
 import { listServiceRows } from './services/store.js';
 import { listJobRows } from './jobs/store.js';
 import { createWaitlistSite } from './waitlist/site.js';
@@ -78,6 +79,8 @@ const DEPLOY_TIMES_LOCK = 7_310_007;
 const ROLE_READINESS_LOCK = 7_310_008;
 /** The setup of Databases added to a running server (decision 189). */
 const DATABASE_SETUP_LOCK = 7_310_009;
+/** Freeing a deleted Database's name on its server once it is gone (decision 189). */
+const RETIRED_NAMES_LOCK = 7_310_010;
 /** How often the roles that nothing has confirmed are asked about: a deploy waits for it, and a pass without one is one query. */
 const ROLE_READINESS_INTERVAL_MS = 1_000;
 /** How often the open deploys are looked at: a deploy's end is the one step timed by the pass itself (decision 177). */
@@ -326,6 +329,7 @@ async function main(): Promise<void> {
             log,
         ),
         runExclusively('database setup', pool, DATABASE_SETUP_LOCK, () => setupPass({ pool, kek: config.value.kek, runSetup, log }), ROLE_READINESS_INTERVAL_MS * 5, stop.signal, log),
+        runExclusively('retired names', pool, RETIRED_NAMES_LOCK, () => retiredNamesPass({ pool, kek: config.value.kek, readLeftovers, log }), ROLE_READINESS_INTERVAL_MS * 15, stop.signal, log),
         runExclusively(
             'pre-deploy',
             pool,

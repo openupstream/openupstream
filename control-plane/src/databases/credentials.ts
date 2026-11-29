@@ -61,6 +61,30 @@ const sealedName = (databaseId: Id): string => `database-app/${databaseId}`;
 export const sealNewAppPassword = (pool: pg.Pool, kek: KeyEncryptionKey, database: { readonly id: Id; readonly projectId: Id }): Promise<Result<Buffer, SecretStoreError>> =>
     sealProjectValue(pool, kek, database.projectId, sealedName(database.id), generatePassword());
 
+/**
+ * The password of the server's bootstrap owner for a new Database of the
+ * bootstrap database's name (decision 189): that owner stays while the
+ * server lives and becomes the new Database's owner, so the new row's
+ * Secrets must hold its password. Opened from the server's founding row and
+ * sealed again for the new Database's id. Undefined when the server has no
+ * such password (a server from before decision 156).
+ */
+export async function sealBootstrapOwnerPassword(
+    pool: pg.Pool,
+    kek: KeyEncryptionKey,
+    projectId: Id,
+    serverId: Id,
+    newDatabaseId: Id,
+): Promise<Result<Buffer | undefined, SecretStoreError>> {
+    const { rows } = await pool.query<{ app_password: Buffer | null }>('select app_password from databases where id = $1', [serverId]);
+    const sealed = rows[0]?.app_password ?? null;
+    if (sealed === null) {
+        return ok(undefined);
+    }
+    const opened = await openProjectValue(pool, kek, projectId, sealedName(serverId), sealed);
+    return opened.ok ? sealProjectValue(pool, kek, projectId, sealedName(newDatabaseId), opened.value) : opened;
+}
+
 export interface AppCredentials {
     readonly databaseId: Id;
     /** The owner's name: `app` in a Database from before, `oup_owner_<postgresName>` since decision 189. */
