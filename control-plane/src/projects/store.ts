@@ -129,21 +129,26 @@ export async function deleteProject(pool: pg.Pool, accountIds: readonly string[]
     return rowCount === 1;
 }
 
-/** A live Project with its Account's name (decision 183). */
+/** A Project with its Account's name (decision 183); `deletedAt` set for one deleted whose namespace may still be there. */
 export interface ProjectWithAccount {
     readonly id: string;
     readonly name: string;
     readonly accountId: string;
     readonly accountName: string;
+    readonly deletedAt: Date | null;
 }
 
-/** Every live Project of every Account, for the installation's admins only (decision 183). */
+/**
+ * Every live Project of every Account, and the deleted ones whose namespace
+ * the cleanup has not removed yet (decision 188), for the installation's
+ * admins only (decision 183).
+ */
 export async function listAllProjects(pool: pg.Pool): Promise<ProjectWithAccount[]> {
-    const { rows } = await pool.query<{ id: string; name: string; account_id: string; account_name: string }>(
-        `select p.id, p.name, p.account_id, a.name as account_name
+    const { rows } = await pool.query<{ id: string; name: string; account_id: string; account_name: string; deleted_at: Date | null }>(
+        `select p.id, p.name, p.account_id, a.name as account_name, p.deleted_at
            from projects p join accounts a on a.id = p.account_id
-          where p.deleted_at is null
+          where p.namespace_removed_at is null
           order by a.name, p.name, p.id`,
     );
-    return rows.map((row) => ({ id: row.id, name: row.name, accountId: row.account_id, accountName: row.account_name }));
+    return rows.map((row) => ({ id: row.id, name: row.name, accountId: row.account_id, accountName: row.account_name, deletedAt: row.deleted_at }));
 }

@@ -1275,7 +1275,7 @@ describe('Databases', () => {
                 ],
             );
             const mine = report.namespaces.find((row) => row.namespace === `project-${projectId}`);
-            assert.deepEqual(mine?.project, { id: projectId, name: 'db-tests', accountId: accountA, accountName: 'A' });
+            assert.deepEqual(mine?.project, { id: projectId, name: 'db-tests', accountId: accountA, accountName: 'A', deletedAt: null });
             assert.deepEqual(mine?.memoryBytes, { requested: GiB, used: 0 });
             assert.deepEqual(report.namespaces.at(-1), {
                 namespace: 'monitoring',

@@ -61,10 +61,19 @@ function PodsCells({ cpu, memory }: { readonly cpu: PodsAmount; readonly memory:
 }
 
 function NamespaceRow({ row }: { readonly row: NamespaceCapacity }) {
+    const deletedAt = row.project?.deletedAt ?? null;
     return (
         <tr>
-            <td>{row.project === null ? <code>{row.namespace}</code> : row.project.name}</td>
-            <td>{row.project?.accountName ?? (row.platform ? '' : 'deleted Project')}</td>
+            <td>
+                {row.project === null ? <code>{row.namespace}</code> : row.project.name}
+                {deletedAt !== null && (
+                    <>
+                        <br />
+                        <small className="state failed">deleted {new Date(deletedAt).toLocaleString()}</small>
+                    </>
+                )}
+            </td>
+            <td>{row.project?.accountName ?? (row.platform ? '' : 'no Project')}</td>
             <td>{row.pods}</td>
             <PodsCells cpu={row.cpuMillicores} memory={row.memoryBytes} />
         </tr>
@@ -187,6 +196,12 @@ export function Capacity({ report }: { readonly report: CapacityReport }) {
                 <NamespaceGroup title="Customers" rows={customers} />
                 <NamespaceGroup title="Platform" rows={platform} />
             </table>
+            <p>
+                <small>
+                    A deleted Project shows here while something of it still runs: the cleanup removes its namespace, with its Services, Jobs and
+                    database tunnel, a few minutes after the delete. Its Databases&apos; backups stay until their retention is over.
+                </small>
+            </p>
         </>
     );
 }

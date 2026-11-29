@@ -202,8 +202,14 @@ export interface PodsAmount {
  */
 export interface NamespaceCapacity {
     namespace: string;
-    /** The Project the namespace belongs to, with its Account; null for a namespace of the platform or of a Project already deleted. */
-    project: { id: Id; name: string; accountId: Id; accountName: string } | null;
+    /**
+     * The Project the namespace belongs to, with its Account; null for a
+     * namespace of the platform, or of a Project whose row is gone.
+     * `deletedAt` is set for a deleted Project whose namespace the cleanup
+     * has not removed yet, which it does a few minutes after the delete
+     * (decision 188).
+     */
+    project: { id: Id; name: string; accountId: Id; accountName: string; deletedAt: Timestamp | null } | null;
     /** The platform's: its own Project or one of its namespaces. */
     platform: boolean;
     /** Its pods that are scheduled or waiting to be, not those that ended. */
@@ -222,7 +228,7 @@ export interface CapacityReport {
     /** Prometheus answered: the `used` figures are filled where it has them. */
     measured: boolean;
     nodes: NodeCapacity[];
-    /** Every live Project, with or without pods, then every other namespace that has pods. */
+    /** Every live Project, with or without pods, each deleted Project with pods, then every other namespace that has pods. */
     namespaces: NamespaceCapacity[];
     /**
      * Per compute Site as the Home site: the most memory a new Database
