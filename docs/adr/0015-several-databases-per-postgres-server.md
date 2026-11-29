@@ -179,6 +179,18 @@ created later is a copy of `template1`, so it has them:
   calls `SELECT oup.setup()` in it as `oup_admin`, and the Database is
   `ready` only after that call succeeded. Calling it again changes
   nothing.
+- A new server's first Database needs no call: CloudNativePG creates its
+  database and owner at bootstrap (`initdb`'s `database` and `owner`),
+  `postInitSQL` its three groups and the server's two roles, and
+  `postInitApplicationSQL` grants `CONNECT` and runs `SELECT oup.setup()`
+  as the superuser, right after `template1` was prepared. Its owner is
+  then not a managed role, as `app` is not today, so CloudNativePG never
+  reconciles the owner's memberships. Built that way in step 1
+  (2026-11-29) and tried on CloudNativePG 1.31.0-rc1: the owner had ADMIN
+  on its groups, an `owner` role acting as it created tables that the
+  read role read and a Service's role wrote after the owner's grant, and
+  there was no `app` role. A Database added later (step 2) has an owner
+  made by managed roles, hence the next point.
 - The groups are in the owner's `inRoles` because CloudNativePG revokes
   every membership of a managed role that its `inRoles` does not list
   (`REVOKE … FROM …` as the superuser, whose grants these are). Listed,

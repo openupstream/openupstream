@@ -52,17 +52,25 @@ for a Job `nightly-report`. The role can connect and nothing else. What
 it may do, you say in SQL, as the Database's owner:
 
 ```sql
--- every table: read and change rows, no schema changes
-GRANT oup_write TO svc_api;
+-- every table of main: read and change rows, no schema changes
+GRANT oup_write_main TO svc_api;
 -- or read only
-GRANT oup_read TO svc_api;
+GRANT oup_read_main TO svc_api;
 -- or exactly these tables
 GRANT SELECT, INSERT, UPDATE ON projects, skills TO job_scraper;
 ```
 
-`oup_read` and `oup_write` cover tables you create later. A grant on
-single tables does not: grant again after a migration, or use
-`ALTER DEFAULT PRIVILEGES`.
+The two groups are named after the Database, `-` as `_`: `oup_write_main`
+reaches the tables of `main` and nothing else, so a grant in one Database
+never opens another. They cover the tables the Database's owner creates,
+also later ones; a table another role creates is that role's to grant.
+A grant on single tables does not cover later tables: grant again after
+a migration, or use `ALTER DEFAULT PRIVILEGES`. A Database created before
+these groups had names of their own has `oup_write` and `oup_read`, which
+reach every table it has.
+
+A new Database's name has at most 51 characters, so the names of its
+groups fit Postgres's limit of 63.
 
 Run the grants where you run your migrations: in a Job that names the
 Database as its owner, set as the Service's
@@ -155,8 +163,10 @@ may do:
 
 - `read`, the default: read every table
 - `write`: also insert, update and delete rows, not change the schema
-- `owner`: act as `app`, the role your Services use, so migrations work
-  and the tables they create belong to `app`
+- `owner`: act as the Database's owner (`oup_owner_main` for `main`; `app`
+  for a Database from before), the role of its owner's connection, so
+  migrations work and the tables they create belong to the owner. This
+  needs `oup` 0.8 or later for a new Database
 
 `read` and `write` go through PgBouncer, like a Service. `owner` goes to
 the primary, so migration tools that take an advisory lock work; it

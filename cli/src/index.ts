@@ -216,7 +216,7 @@ the Project: credentials belong in a Secret.
 A Service or Job reaches the Databases its deploy names and no others:
 --database main gives it DATABASE_URL as a Postgres role of its own
 (svc_<name> or job_<name>), which can connect and nothing else until the
-Database's owner grants it rights in SQL, e.g. GRANT oup_write TO svc_api.
+Database's owner grants it rights in SQL, e.g. GRANT oup_write_main TO svc_api.
 --database main:owner gives it the owner's connection, for the Job that
 changes the schema and runs those grants. Without --database it gets no
 DATABASE_URL. The flags work like --secret: --database states the whole
