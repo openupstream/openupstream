@@ -281,7 +281,6 @@ interface OperatorRow extends Row {
     account_id: string;
     project_created_at: Date;
     site: Site;
-    secrets_version: string;
     env_version: string;
     databases: RowDatabase[];
     key_access: boolean;
@@ -290,15 +289,15 @@ interface OperatorRow extends Row {
 /**
  * Every Service of a live Project (or of one Project), as the Services
  * operator needs it, and as the API compares it with the Deployment: the
- * pinned image, where a single replica runs, and the version of the
- * Project's Secrets that is in the cluster (secrets/render.ts).
+ * pinned image, where a single replica runs, what it names for its
+ * containers and the version of its named Secrets that is in the cluster
+ * (secrets/render.ts).
  */
 export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectId?: string): Promise<ServiceRow[]> {
     const { rows } = await pool.query<OperatorRow>(
         `select ${columns('s.')},
                 p.name as project_name, p.account_id, p.created_at as project_created_at,
                 ${siteOf('s', '$2')} as site,
-                coalesce(p.secrets_version, '') as secrets_version,
                 coalesce(s.env_version, '') as env_version,
                 ${databasesOf('s')} as databases,
                 exists (select 1 from key_grants kg where kg.service_id = s.id) as key_access
@@ -329,7 +328,6 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 },
                 pinnedImage: pinnedImage(image.value, service.imageDigest),
                 site: row.site,
-                secretsVersion: row.secrets_version,
                 secrets: row.secret_names,
                 variables: row.variables,
                 envVersion: row.env_version,

@@ -825,12 +825,12 @@ export interface LogQuery {
 export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/;
 
 /**
- * At most this many bytes (UTF-8) per value, and all of a Project's values
- * together at most SECRETS_MAX_TOTAL_BYTES: they go into one Kubernetes
- * Secret (1 MiB at most) and into every container's environment.
+ * At most this many bytes (UTF-8) per value. The values one Service or Job
+ * names together are limited by ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes.
  */
 export const SECRET_VALUE_MAX_BYTES = 64 * 1024;
-export const SECRETS_MAX_TOTAL_BYTES = 512 * 1024;
+/** At most this many Secrets per Project: what bounds a Project's Secrets, since no limit is on their size together. */
+export const SECRETS_MAX_PER_PROJECT = 1000;
 
 /**
  * A Secret's value is write-only: the API accepts it and hands it to the

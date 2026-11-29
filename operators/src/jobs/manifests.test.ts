@@ -32,6 +32,8 @@ const row = (overrides: Partial<JobRow['job']> = {}): JobRow => ({
     pinnedImage: `ghcr.io/acme/api@${digest}`,
     site: 'ovh-lim',
     databases: [],
+    secrets: [],
+    variables: {},
 });
 
 interface CronJobSpec {
@@ -107,7 +109,7 @@ test('a run is one attempt under gVisor with the pinned image, its timeout, the 
     assert.equal(container?.image, `ghcr.io/acme/api@${digest}`);
     assert.deepEqual(container?.command, ['node', 'dist/nightly.js']);
     assert.deepEqual(container?.args, ['--full']);
-    assert.deepEqual(container?.envFrom, [{ secretRef: { name: 'project-secrets' } }]);
+    assert.equal(container?.envFrom, undefined, 'it names no Secret');
     // A Service's limits: CPU and memory reserved in full, 2 GiB of disk, 300 Mbit/s each way.
     assert.deepEqual(container?.resources, {
         requests: { cpu: '250m', memory: '256Mi', 'ephemeral-storage': '100Mi' },
@@ -215,5 +217,4 @@ test("a run gets the Job's Variables and the Kubernetes Secret of the Secrets it
     assert.deepEqual(named?.envFrom, [{ secretRef: { name: `job-${row().job.id}-env` } }]);
     assert.deepEqual(named?.env?.[0], { name: 'SITES', value: 'a,b' });
     assert.equal(container({ secrets: [], variables: {} })?.envFrom, undefined);
-    assert.deepEqual(container({})?.envFrom, [{ secretRef: { name: 'project-secrets' } }]);
 });

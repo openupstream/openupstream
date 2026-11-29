@@ -27,7 +27,9 @@ const row = (overrides: Partial<ServiceRow['service']> = {}, site: ServiceRow['s
     },
     pinnedImage: `ghcr.io/acme/api@${digest}`,
     site,
-    secretsVersion: 'v1',
+    secrets: [],
+    variables: {},
+    envVersion: 'v1',
     databases: [],
 });
 
@@ -91,14 +93,14 @@ test("the container gets a DATABASE_URL and a DATABASE_READ_URL per Database of 
     ]);
 });
 
-test('the pod runs the pinned image under gVisor, with the Project Secrets and registry credentials, and no API token', () => {
+test('the pod runs the pinned image under gVisor, with the registry credentials, and no API token', () => {
     const pod = podOf(planServices([row()], NODE_BLOCKS).find((o) => o.kind === 'Deployment'));
     assert.equal(pod.spec.runtimeClassName, 'gvisor');
     assert.equal(pod.spec.automountServiceAccountToken, false);
     assert.deepEqual(pod.spec.imagePullSecrets, [{ name: 'project-registry-auth' }]);
     const [container] = pod.spec.containers;
     assert.equal(container?.image, `ghcr.io/acme/api@${digest}`);
-    assert.deepEqual(container?.envFrom, [{ secretRef: { name: 'project-secrets' } }]);
+    assert.equal(container?.envFrom, undefined, 'it names no Secret');
     assert.deepEqual(container?.ports, [{ name: 'http', containerPort: 8080, protocol: 'TCP' }]);
     assert.equal(pod.metadata.annotations['openupstream.io/secrets-version'], 'v1');
 });
@@ -192,7 +194,7 @@ test("Service pods reach Traefik's pods on their two ports, for the platform's p
 
 test('new Secrets roll the Service: the version is on the pod template', () => {
     const before = podOf(planServices([row()], NODE_BLOCKS).find((o) => o.kind === 'Deployment'));
-    const after = podOf(planServices([{ ...row(), secretsVersion: 'v2' }], NODE_BLOCKS).find((o) => o.kind === 'Deployment'));
+    const after = podOf(planServices([{ ...row(), envVersion: 'v2' }], NODE_BLOCKS).find((o) => o.kind === 'Deployment'));
     assert.notDeepEqual(before.metadata.annotations, after.metadata.annotations);
 });
 
@@ -267,7 +269,7 @@ test('without the Nodes nothing is applied or deleted, so the egress policy in p
 
 test('the Deployment carries the spec version the control plane compares its row with', () => {
     const deployment = planServices([row()], NODE_BLOCKS).find((o) => o.kind === 'Deployment');
-    assert.equal(deployment?.metadata.annotations?.['openupstream.io/spec-version'], `ghcr.io/acme/api@${digest}|1|256|250|8080|ovh-lim|v1`);
+    assert.equal(deployment?.metadata.annotations?.['openupstream.io/spec-version'], `ghcr.io/acme/api@${digest}|1|256|250|8080|ovh-lim|env:v1|[[],[]]`);
 });
 
 test('an old pod keeps serving 5 s after it leaves the endpoints, then has the rest of 120 s to finish its requests', () => {
@@ -367,13 +369,10 @@ test("a Service's containers get its Variables and the Kubernetes Secret of the 
     const none = container({ secrets: [], variables: {} });
     assert.equal(none?.envFrom, undefined, 'names no Secret: waits for none');
     assert.equal(none?.env, undefined);
-    // A row of a control plane from before decision 170.
-    assert.deepEqual(container({})?.envFrom, [{ secretRef: { name: 'project-secrets' } }]);
 });
 
 test('a Service rolls on the version of the Secrets it names', () => {
     const annotation = (overrides: Partial<ServiceRow>) =>
         podOf(planServices([{ ...row(), ...overrides }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')).metadata.annotations['openupstream.io/secrets-version'];
-    assert.equal(annotation({ secrets: ['A'], envVersion: 'e1', secretsVersion: 'v9' }), 'e1');
-    assert.equal(annotation({ secretsVersion: 'v9' }), 'v9');
+    assert.equal(annotation({ secrets: ['A'], envVersion: 'e1' }), 'e1');
 });

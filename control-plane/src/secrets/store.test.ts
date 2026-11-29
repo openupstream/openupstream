@@ -128,3 +128,16 @@ test('a Project without Secrets reads as empty; deleted Secrets are gone', async
     assert.deepEqual(await deleteSecret(db.pool, projectId, 'TOKEN'), { kind: 'not-found' });
     assert.deepEqual(await listSecrets(db.pool, projectId), []);
 });
+
+test('a Project has at most 1000 Secrets; replacing one of them is not one more', async () => {
+    const projectId = await createProject();
+    // The first one gives the Project its data key, which the rows refer to.
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'FIRST', value: 'v' })).ok);
+    await db.pool.query(
+        `insert into secrets (project_id, name, ciphertext) select $1, 'S_' || n, decode('00', 'hex') from generate_series(1, 998) n`,
+        [projectId],
+    );
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'LAST', value: 'v' })).ok);
+    assert.deepEqual(await putSecret(db.pool, kek, projectId, { name: 'ONE_MORE', value: 'v' }), { ok: false, error: { kind: 'too-many', projectId } });
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'LAST', value: 'w' })).ok);
+});

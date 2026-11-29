@@ -90,12 +90,18 @@ test('Services from the control plane: only rows with an image pinned by digest,
         service: { id: 's', name: 'api', image: 'nginx', imageDigest: `sha256:${'a'.repeat(64)}`, replicas: 1, memoryMb: 128, cpuMillicores: 100, port: 80 },
         pinnedImage: `docker.io/library/nginx@sha256:${'a'.repeat(64)}`,
         site: 'hetzner-fsn1',
-        secretsVersion: 'v',
+        secrets: ['API_KEY'],
+        variables: { MODE: 'test' },
+        envVersion: 'v',
     };
     assert.ok(parseServiceRows([row]).ok);
     assert.equal(parseServiceRows([{ ...row, pinnedImage: 'docker.io/library/nginx:latest' }]).ok, false);
     assert.equal(parseServiceRows([{ ...row, site: 'home-a' }]).ok, true, 'which Sites exist is the nodes\' (ADR-0007)');
     assert.equal(parseServiceRows([{ ...row, site: 'not a site' }]).ok, false);
+    // What it names for its containers is part of every row (decision 170).
+    assert.equal(parseServiceRows([{ ...row, secrets: undefined }]).ok, false);
+    assert.equal(parseServiceRows([{ ...row, variables: { MODE: 1 } }]).ok, false);
+    assert.equal(parseServiceRows([{ ...row, envVersion: undefined }]).ok, false);
     // A worker (decision 98) has no port; it must not make the whole list malformed.
     assert.ok(parseServiceRows([row, { ...row, service: { ...row.service, port: null } }]).ok);
     assert.equal(parseServiceRows([{ ...row, service: { ...row.service, port: '80' } }]).ok, false);
@@ -119,8 +125,12 @@ test('Jobs from the control plane: only rows with an image pinned by digest, a c
         },
         pinnedImage: `docker.io/library/nginx@sha256:${'a'.repeat(64)}`,
         site: 'hetzner-fsn1',
+        secrets: [],
+        variables: {},
     };
     assert.ok(parseJobRows([row]).ok);
+    assert.equal(parseJobRows([{ ...row, secrets: [1] }]).ok, false);
+    assert.equal(parseJobRows([{ ...row, variables: undefined }]).ok, false);
     assert.equal(parseJobRows([{ ...row, pinnedImage: 'docker.io/library/nginx:latest' }]).ok, false);
     assert.equal(parseJobRows([{ ...row, job: { ...row.job, command: [1] } }]).ok, false);
     assert.equal(parseJobRows([{ ...row, job: { ...row.job, schedule: 5 } }]).ok, false);

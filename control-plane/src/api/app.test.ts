@@ -2022,8 +2022,10 @@ describe('Keys', () => {
 
 describe('Secrets', () => {
     let projectId: string;
+    let reader: ServiceDetails;
     const path = (name = '') => `/v1/projects/${projectId}/secrets${name === '' ? '' : `/${name}`}`;
-    const latest = () => appliedSecrets.filter((secret) => secret.metadata.name === 'project-secrets').at(-1);
+    /** The Kubernetes Secret of the Service that names the Secrets under test: what its containers get. */
+    const latest = () => appliedSecrets.filter((secret) => secret.metadata.name === `svc-${reader.id}-env`).at(-1);
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     /** The API writes the Kubernetes Secret in the background: retries `check` for up to a second. */
     const eventually = async (check: () => void) => {
@@ -2047,26 +2049,33 @@ describe('Secrets', () => {
     };
     const decoded = (secret: SecretManifest | undefined) =>
         Object.fromEntries(Object.entries(secret?.data ?? {}).map(([name, value]) => [name, Buffer.from(value, 'base64').toString('utf8')]));
+    const naming = async (names: string[]) => assert.equal((await call('PATCH', `/v1/projects/${projectId}/services/${reader.id}`, 'alice', { secrets: names })).status, 200);
 
     before(async () => {
         const response = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'secret-tests' });
         projectId = ((await response.json()) as Project).id;
+        images.set('acme/reader:v1', `sha256:${'8'.repeat(64)}`);
+        const created = await call('POST', `/v1/projects/${projectId}/services`, 'alice', { name: 'reader', image: 'ghcr.io/acme/reader:v1', memoryMb: 256, cpuMillicores: 250 });
+        reader = (await created.json()) as ServiceDetails;
     });
 
-    test("created with PUT, and written into the Project's Kubernetes Secret at once", async () => {
+    test('created with PUT; written into the Kubernetes Secret of a Service once it names it, and into no Secret of the whole Project', async () => {
         const created = await call('PUT', path('API_TOKEN'), 'alice', { value: 's3cr3t ✓' });
         assert.equal(created.status, 201);
         const secret = (await created.json()) as Secret;
         assert.equal(secret.name, 'API_TOKEN');
         assert.ok(!('value' in secret));
+        await naming(['API_TOKEN']);
         await eventually(() => assert.deepEqual(decoded(latest()), { API_TOKEN: 's3cr3t ✓' }));
-        assert.equal(latest()?.metadata.name, 'project-secrets');
         assert.equal(latest()?.metadata.namespace, `project-${projectId}`);
+        assert.ok(appliedSecrets.every((applied) => applied.metadata.name !== 'project-secrets'));
     });
 
-    test('a second PUT replaces the value: 200; the list has names only', async () => {
+    test('a second PUT replaces the value: 200, written at once; the list has names only', async () => {
         assert.equal((await call('PUT', path('API_TOKEN'), 'alice', { value: 'rotated' })).status, 200);
         assert.equal((await call('PUT', path('DATABASE_URL'), 'alice', { value: 'postgres://x' })).status, 201);
+        await eventually(() => assert.deepEqual(decoded(latest()), { API_TOKEN: 'rotated' }));
+        await naming(['API_TOKEN', 'DATABASE_URL']);
         await eventually(() => assert.deepEqual(decoded(latest()), { API_TOKEN: 'rotated', DATABASE_URL: 'postgres://x' }));
         const listed = (await (await call('GET', path(), 'alice')).json()) as Secret[];
         assert.deepEqual(listed.map((s) => s.name), ['API_TOKEN', 'DATABASE_URL']);
@@ -2080,22 +2089,29 @@ describe('Secrets', () => {
         assert.equal((await call('PUT', path('NO_VALUE'), 'alice', {})).status, 400);
     });
 
-    test("all of a Project's values together are limited", async () => {
-        for (const n of [1, 2, 3, 4, 5, 6, 7]) {
-            assert.equal((await call('PUT', path(`CHUNK_${n}`), 'alice', { value: 'x'.repeat(64 * 1024) })).status, 201);
+    test('the values a Service names together are limited; a Project may hold more than one Service can name', async () => {
+        const chunk = 'x'.repeat(64 * 1024);
+        for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+            assert.equal((await call('PUT', path(`CHUNK_${n}`), 'alice', { value: chunk })).status, 201, 'no limit for the Project');
         }
-        const refused = await call('PUT', path('CHUNK_8'), 'alice', { value: 'x'.repeat(64 * 1024) });
-        assert.equal(refused.status, 400);
-        // Replacing a value counts the new one instead of the old.
+        const chunks = (count: number) => Array.from({ length: count }, (_, n) => `CHUNK_${n + 1}`);
+        const patch = (names: string[]) => call('PATCH', `/v1/projects/${projectId}/services/${reader.id}`, 'alice', { secrets: names });
+        assert.equal((await patch(chunks(9))).status, 400, 'more than 512 KiB together');
+        assert.equal((await patch(chunks(8))).status, 200);
+        // A named value cannot grow past the limit either; one that nothing names can.
+        assert.equal((await call('PUT', path('CHUNK_8'), 'alice', { value: `${chunk}x` })).status, 400);
+        assert.equal((await call('PUT', path('CHUNK_9'), 'alice', { value: 'small' })).status, 200);
         assert.equal((await call('PUT', path('CHUNK_7'), 'alice', { value: 'small' })).status, 200);
-        for (const n of [1, 2, 3, 4, 5, 6, 7]) {
+        await naming(['API_TOKEN', 'DATABASE_URL']);
+        for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
             assert.equal((await call('DELETE', path(`CHUNK_${n}`), 'alice')).status, 204);
         }
     });
 
-    test('DELETE removes the value from the Kubernetes Secret; an unknown name: 404', async () => {
-        assert.equal((await call('DELETE', path('DATABASE_URL'), 'alice')).status, 204);
+    test('DELETE of a Secret nothing names: 204; an unknown name: 404', async () => {
+        await naming(['API_TOKEN']);
         await eventually(() => assert.deepEqual(decoded(latest()), { API_TOKEN: 'rotated' }));
+        assert.equal((await call('DELETE', path('DATABASE_URL'), 'alice')).status, 204);
         assert.equal((await call('DELETE', path('DATABASE_URL'), 'alice')).status, 404);
     });
 
@@ -2113,14 +2129,21 @@ describe('Secrets', () => {
         const created = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'secret-order' });
         const orderProject = ((await created.json()) as Project).id;
         const order = `/v1/projects/${orderProject}/secrets/ORDER`;
-        const writes = () => appliedSecrets.filter((s) => s.metadata.name === 'project-secrets' && s.metadata.namespace === `project-${orderProject}`);
+        assert.equal((await call('PUT', order, 'alice', { value: 'zeroth' })).status, 201);
+        const service = (await (
+            await call('POST', `/v1/projects/${orderProject}/services`, 'alice', { name: 'reader', image: 'ghcr.io/acme/reader:v1', memoryMb: 256, cpuMillicores: 250, secrets: ['ORDER'] })
+        ).json()) as ServiceDetails;
+        const writes = () => appliedSecrets.filter((s) => s.metadata.name === `svc-${service.id}-env` && s.metadata.namespace === `project-${orderProject}`);
         const written = () => decoded(writes().at(-1));
+        await eventually(() => assert.deepEqual(written(), { ORDER: 'zeroth' }));
+        await pause(100);
+        const settled = writes().length;
         let reached = () => {};
         let release = () => {};
         const blocked = new Promise<void>((resolve) => (reached = resolve));
         secretHold = { namespace: `project-${orderProject}`, reached, released: new Promise<void>((resolve) => (release = resolve)) };
 
-        assert.equal((await call('PUT', order, 'alice', { value: 'first' })).status, 201);
+        assert.equal((await call('PUT', order, 'alice', { value: 'first' })).status, 200);
         await blocked; // the first write has read 'first' and waits to land
         assert.equal((await call('PUT', order, 'alice', { value: 'second' })).status, 200);
         assert.equal((await call('PUT', order, 'alice', { value: 'third' })).status, 200);
@@ -2129,7 +2152,7 @@ describe('Secrets', () => {
         await eventually(() => assert.deepEqual(written(), { ORDER: 'third' }));
         await pause(100);
         assert.deepEqual(written(), { ORDER: 'third' });
-        assert.equal(writes().length, 2);
+        assert.equal(writes().length - settled, 2);
     });
 
     test("another Account's Project: 404; a read-only key lists but cannot write", async () => {
@@ -2308,10 +2331,12 @@ describe('Services', () => {
         const api = rows.find((row) => row.service.name === 'api');
         assert.equal(api?.pinnedImage, `ghcr.io/acme/api@${digest('5')}`);
         assert.equal(api?.site, 'hetzner-fsn1');
-        const before = api?.secretsVersion;
+        const before = api?.envVersion;
         assert.equal((await call('PUT', `/v1/projects/${projectId}/secrets/TOKEN`, 'alice', { value: 'x' })).status, 201);
+        assert.equal((await call('PATCH', path(`/${service.id}`), 'alice', { secrets: ['TOKEN'] })).status, 200);
+        assert.equal((await call('PUT', `/v1/projects/${projectId}/secrets/TOKEN`, 'alice', { value: 'y' })).status, 200);
         // The version moves once the new values are in the cluster, which the API writes right after answering.
-        const versionNow = async () => (await listServiceRows(db.pool, 'hetzner-fsn1')).find((row) => row.service.id === service.id)?.secretsVersion;
+        const versionNow = async () => (await listServiceRows(db.pool, 'hetzner-fsn1')).find((row) => row.service.id === service.id)?.envVersion;
         for (let attempt = 0; attempt < 50 && (await versionNow()) === before; attempt++) {
             await new Promise((resolve) => setTimeout(resolve, 20));
         }

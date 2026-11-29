@@ -153,7 +153,7 @@ what the control plane sees.
 | `GET /v1/projects/{id}/jobs/{id}/runs/{runId}/logs` | the run's output, as for a Service; its pod is found by the label the Job controller sets (`batch.kubernetes.io/job-name`). A followed stream ends once the run has finished |
 | `DELETE /v1/projects/{id}/jobs/{id}/runs/{runId}` | 204: stops it if it still runs, and removes it with its pod |
 | `GET /v1/projects/{id}/secrets` | the Project's Secrets, names and times only, each with `usedBy`: the Services and Jobs whose definition names it (`{kind, id, name}`); empty for one that reaches no container |
-| `PUT /v1/projects/{id}/secrets/{name}` | `{value}` → 201 for a new Secret, 200 for a new value; written into the Kubernetes Secret of each Service and Job that names it right after the answer (or by the next secrets pass, before the Project has a namespace), which then rolls those Services. The name is an environment variable name; 400 for a value over 64 KiB, or if the values a naming definition names, or the Project's, together would pass 512 KiB |
+| `PUT /v1/projects/{id}/secrets/{name}` | `{value}` → 201 for a new Secret, 200 for a new value; written into the Kubernetes Secret of each Service and Job that names it right after the answer (or by the next secrets pass, before the Project has a namespace), which then rolls those Services. The name is an environment variable name; 400 for a value over 64 KiB, or if the values a Service or Job that names it names together would pass 512 KiB; 409 for more than 1000 Secrets in the Project |
 | `DELETE /v1/projects/{id}/secrets/{name}` | 204; 409 with `usedBy` while a Service or Job names it |
 | `GET /v1/projects/{id}/keys` | the Project's Keys (decision 167), those pending deletion included: `{id, name, version, state, deletesAt, createdAt, rotatedAt}`, never any key material |
 | `POST /v1/projects/{id}/keys` | `{name}` (a DNS label) → 201 with the Key at version 1; 409 for a name in use (a Key pending deletion keeps its name) and for more than 20 Keys in the Project; 402 for an Account with a Hold |
@@ -374,9 +374,7 @@ Secrets (decision 170; the rules are in `src/environment/rules.ts`), the
 values it names into a Kubernetes Secret of its own (`svc-<id>-env`,
 `job-<id>-env`) in the Project's namespace, records the version of those
 Secrets on the row once they are written (`src/environment/version.ts`),
-and deletes the Kubernetes Secrets queued in `env_secret_removals`. It
-still writes all of a Project's values into `project-secrets` too, for
-pods from before decision 170, until the next release. It writes the Services' and Jobs'
+and deletes the Kubernetes Secrets queued in `env_secret_removals`. It writes the Services' and Jobs'
 registry credentials into the dockerconfigjson Secret `project-registry-auth`, with server-side apply under the
 field manager `openupstream-control-plane`: the API does so after every
 change, queued per Project so that each write reads the values when it
