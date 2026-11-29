@@ -224,8 +224,9 @@ role, SQL and rollout is never wrong once the roles exist.
    Service's roles exist", which has nothing to wait for until step 2.
 2. `databases` on Services and Jobs (rows, the migration, the API's
    checks, the sdk, `oup`'s flags, the dashboard's forms); a role and its
-   Secret per definition and Database; the three group roles and
-   `oup_admin`, with the deletion of a deleted definition's roles; a
+   Secret per definition and Database; the three group roles; the
+   cleanup function with `oup_cleaner` and `oup_admin`, and the deletion
+   of a deleted definition's roles; a
    connection limit on the Poolers; the URLs from the list; the
    NetworkPolicy per Database. From here a container that
    names no Database reaches none.
@@ -343,27 +344,49 @@ question 37). The maintainer decided (2026-11-29):
     Service's role with the same grants and the owner's tables were
     untouched. As a member of the Service's role alone it could not.
 
-So every Database gets one more role, `oup_admin`: a login role that
-CloudNativePG manages (`managed.roles`), a member of `oup_connect`, of
-`app` and of every Service's and Job's role in that Database. The control
-plane generates and seals its password as it does `app`'s. When a Service
-or Job is deleted, the control plane connects to each Database it had a
-role in as `oup_admin`, runs `DROP OWNED BY` for that role and nothing
-else, and the role is then removed from the Cluster (`ensure: absent`).
+That role would be able to do what the owner can, which the maintainer
+did not want the control plane to hold. Tried the same day, and chosen:
+**the cleanup is a function, and the control plane's role can call it
+and do nothing else.**
+
+- `oup_cleaner`, a role that **cannot log in** and has no password, is a
+  member of `app` and of every Service's and Job's role in the Database.
+  It is the one that has what the cleanup takes, and nobody can connect
+  as it.
+- `oup.drop_owned(role_name)`, a function owned by `oup_cleaner` that
+  runs with its owner's rights (`SECURITY DEFINER`, with a fixed
+  `search_path`). It takes a name of the form `svc_…` or `job_…`, refuses
+  any other, and runs `DROP OWNED BY` for it. It lives in a schema `oup`
+  that belongs to the superuser and on which the Database's owner has no
+  right.
+- `oup_admin`, the login role the control plane connects as, is a member
+  of `oup_connect` and may execute that one function. Nothing else.
+
+In the trial `oup_admin` could not read a table, drop one or become
+`oup_cleaner`; the function refused `app` and `oup_write`; called for
+`svc_api` it took away all its grants without a warning, after which the
+role dropped (the cleaner's membership in it went with it), and another
+Service's role was untouched. A Service's role and the owner could not
+call the function, and the owner could neither replace nor drop it or its
+schema.
+
+So when a Service or Job is deleted, the control plane connects to each
+Database it had a role in as `oup_admin`, calls the function for that
+role, and the role is then removed from the Cluster (`ensure: absent`).
 A delete that cannot reach the Database is tried again by a pass, and
-the role cannot log in meanwhile. In the trial a superuser made
-`oup_admin` and its memberships by SQL; that `managed.roles` does the
-same with `inRoles` is how a Member's roles get theirs today, and is
+the role cannot log in meanwhile. The schema, the function and the two
+roles are made by the SQL that runs at a Database's creation;
+`oup_cleaner`'s memberships and `oup_admin`'s password are
+`managed.roles`' to keep, as a Member's roles' are today, which is
 checked again when it is built.
 
-What that costs: `oup_admin` can do what the owner can, read and drop
-every table. The control plane holds the owner's password already
-(decision 156), so it holds no kind of secret it did not; new is that it
-opens connections into Projects' Databases, which the Database's
-NetworkPolicy has to admit from the control plane's pods, and that a
-mistake in the one statement it runs there would be costly: it is built
-to take a role's name the platform made (`svc_…`, `job_…`) and never
-another.
+What that costs: whoever takes over the control plane can take away the
+grants of every Service's and Job's role, which fails their queries until
+their SQL has run again, and can do nothing to the data. The control
+plane opens connections into Projects' Databases, which it never did and
+which the Database's NetworkPolicy has to admit. And one more thing of
+the platform's sits in every Database, in a schema of its own, which a
+customer sees and cannot use.
 
 ## Consequences
 
@@ -392,8 +415,8 @@ another.
   and the operator to create, rotate and remove, and more server
   connections on a Database that many definitions name.
 - The control plane connects to customers' Databases, which it never did:
-  as `oup_admin`, to delete a deleted Service's or Job's role. A role
-  that can do what the owner can exists in every Database for it.
+  as `oup_admin`, which can call one function there, to delete a deleted
+  Service's or Job's role.
 - A Database that a definition names cannot be deleted until the
   definition stops naming it; today deleting one restarts the Services.
 - What this does not limit: a role of its own that was granted
