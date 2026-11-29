@@ -588,7 +588,9 @@ nothing. The Services and Jobs operators are also woken by a change
 plane answers once they differ from what the operator has, woken by a
 Postgres notification that a trigger sends on every write to a table the
 rows are read from; a deploy then reaches the operator in about a second,
-and the interval's pass stays for what the long-poll misses. A new Database ran 61 s after its row was inserted on the dev
+and the interval's pass stays for what the long-poll misses (dev cluster,
+2026-11-29: the step fell from 18 s to under a second, a deploy from 27–43 s
+to 7–17 s; Open question 38). A new Database ran 61 s after its row was inserted on the dev
 cluster. Each operator's RBAC is in `operators/deploy/`; the Databases
 operator may create and patch, not delete.
 `operators/scripts/reconcile-databases.ts` runs a single pass from this
@@ -2241,6 +2243,11 @@ Decisions table once it is settled.
     of a small image (2.5 s cold) and the container start under gVisor
     (about 1 s) cost little. The wait for the operator is settled by
     decision 178: the Services and Jobs operators are woken by a change.
+    The same 17 deploys with it (2026-11-29): the operator's step 0 to
+    0.5 s (2 to 3 s after a pre-deploy run, which the pre-deploy pass
+    looks at every 3 s), and a deploy 7 to 16 s, a worker 12 to 13 s,
+    one with a pre-deploy Job 14 to 17 s. What is left is mostly the
+    readiness probe and a worker's 10 s.
     Candidates for the rest: probe every second until first ready (a
     `startupProbe`); a shorter `minReadySeconds`; `maxSurge` of the
     replica count.
