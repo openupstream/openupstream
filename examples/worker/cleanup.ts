@@ -15,11 +15,11 @@ if (!hours.ok) {
 }
 const pool = poolFromEnv(2);
 if (pool === undefined) {
-    log({ msg: 'DATABASE_URL is not set: name a Database on the deploy (--database main:owner)' });
+    log({ msg: 'DATABASE_URL is not set: name a Database on the deploy (--database main)' });
     process.exit(1);
 }
 
-const queue = await postgresQueue(pool, 'cleanup');
+const queue = postgresQueue(pool, 'cleanup');
 const deleted = await queue.deleteDone(hours.value);
 log({ msg: 'done tasks deleted', deleted, olderThanHours: hours.value });
 await pool.end();

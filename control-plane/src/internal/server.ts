@@ -5,6 +5,7 @@
  * ServiceAccount token; each route answers only the ServiceAccounts listed
  * for it.
  */
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import {
     type AccountRecord,
@@ -24,6 +25,7 @@ import {
     UUID,
 } from '@openupstream/sdk';
 import type { Authenticate } from './auth.js';
+import type { Changes } from '../db/changes.js';
 import type { Result } from '../result.js';
 
 export interface InternalApi {
@@ -56,8 +58,20 @@ export interface InternalApi {
     readonly removeUser: (subject: string) => Promise<void>;
     /** Drops a revoked API key's Postgres roles; nothing to do is no error. */
     readonly revokeApiKey: (subject: string, apiKeyId: string) => Promise<void>;
+    /** Changes to the Services' and Jobs' rows, which a long-poll waits for (decision 178). */
+    readonly changes: Changes;
+    /** How long a long-poll waits at most before it answers 304; default 25 s. */
+    readonly waitTimeoutMs?: number;
+    /** Ends the long-polls waiting now (on shutdown): they answer 304. */
+    readonly stop?: AbortSignal;
     readonly log?: (entry: Record<string, unknown>) => void;
 }
+
+/** Below the operators' 35 s for an answer and the usual idle timeouts of proxies. */
+const WAIT_TIMEOUT_MS = 25_000;
+
+/** What the rows are, as an operator sends it back in `?wait=`: a hash of their JSON. */
+export const rowsTag = (rows: readonly unknown[]): string => createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 32);
 
 /** 503 when the rows cannot be made now; the operator tries again on its next pass. */
 const rowsReply = (rows: Result<readonly unknown[], string>, log: InternalApi['log']): Reply => {
@@ -71,7 +85,36 @@ const rowsReply = (rows: Result<readonly unknown[], string>, log: InternalApi['l
 interface Reply {
     readonly status: number;
     readonly body?: unknown;
+    readonly headers?: Readonly<Record<string, string>>;
 }
+
+/**
+ * The Services' or Jobs' rows, with their tag in `ETag`. With `wait`, the
+ * tag the operator has, it answers only once the rows differ from that,
+ * looking again after each change heard, or 304 once `waitTimeoutMs` has
+ * passed (decision 178): the operator then makes its pass at once instead
+ * of at the end of its interval. Without `wait` it answers at once.
+ */
+const rowsWhenChanged = async (api: InternalApi, list: () => Promise<Result<readonly unknown[], string>>, wait: string | null): Promise<Reply> => {
+    const deadline = Date.now() + (api.waitTimeoutMs ?? WAIT_TIMEOUT_MS);
+    // Read before the rows, so a change between the two is not missed.
+    let seen = api.changes.version();
+    for (;;) {
+        const rows = await list();
+        if (!rows.ok) {
+            return rowsReply(rows, api.log);
+        }
+        const tag = rowsTag(rows.value);
+        if (wait === null || tag !== wait) {
+            return { status: 200, body: rows.value, headers: { etag: `"${tag}"` } };
+        }
+        const outcome = await api.changes.after(seen, Math.max(0, deadline - Date.now()), api.stop);
+        if (outcome === 'timeout') {
+            return { status: 304, headers: { etag: `"${tag}"` } };
+        }
+        seen = api.changes.version();
+    }
+};
 
 interface Route {
     readonly methods: readonly string[];
@@ -83,11 +126,11 @@ const notFound: Reply = { status: 404, body: { error: 'not found' } };
 
 const send = (res: ServerResponse, reply: Reply): void => {
     if (reply.body === undefined) {
-        res.writeHead(reply.status);
+        res.writeHead(reply.status, { ...reply.headers });
         res.end();
         return;
     }
-    res.writeHead(reply.status, { 'content-type': 'application/json' });
+    res.writeHead(reply.status, { ...reply.headers, 'content-type': 'application/json' });
     res.end(JSON.stringify(reply.body));
 };
 
@@ -120,14 +163,14 @@ function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route
         return {
             methods: ['GET'],
             callers: api.servicesCallers,
-            handle: async () => rowsReply(await api.listServiceRows(), api.log),
+            handle: () => rowsWhenChanged(api, api.listServiceRows, query.get('wait')),
         };
     }
     if (path === INTERNAL_JOBS_PATH) {
         return {
             methods: ['GET'],
             callers: api.jobsCallers,
-            handle: async () => rowsReply(await api.listJobRows(), api.log),
+            handle: () => rowsWhenChanged(api, api.listJobRows, query.get('wait')),
         };
     }
     const account = accountPath.exec(path);

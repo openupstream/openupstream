@@ -248,7 +248,9 @@ role, SQL and rollout is never wrong once the roles exist.
    connection limit on the Poolers; the URLs from the list; the
    NetworkPolicy per Database. From here a container that
    names no Database reaches none.
-3. ProjectMatch's install narrowed; the docs and the demo apps.
+3. ProjectMatch's install narrowed; the docs and the demo apps. Built
+   (2026-11-29): the docs, and the worker demo with a `migrate` Job that
+   grants each of its containers' roles its rights. Open: ProjectMatch.
 
 How step 1 is built, where section 4 left it open:
 

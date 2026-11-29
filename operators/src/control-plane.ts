@@ -206,3 +206,50 @@ function fetchInternal<T>(
         return parse(body);
     };
 }
+
+/** A long-poll's answer: the rows' tag (undefined from a control plane without long-polls), and whether they differ from the tag sent. */
+export interface RowsTag {
+    readonly tag: string | undefined;
+    readonly changed: boolean;
+}
+
+/**
+ * Asks whether the rows behind `path` differ from `tag` (decision 178):
+ * the control plane answers once they do, or after 25 s with 304. Without
+ * a tag it answers at once with the current one.
+ */
+export type WatchRows = (tag: string | undefined, signal: AbortSignal) => Promise<Result<RowsTag, FetchRowsError>>;
+
+/** Longer than the control plane's 25 s before it answers 304. */
+const WATCH_TIMEOUT_MS = 35_000;
+
+export function controlPlaneWatch(baseUrl: string, path: string, token: () => Promise<string>): WatchRows {
+    return async (tag, signal) => {
+        const url = new URL(path, baseUrl);
+        if (tag !== undefined) {
+            url.searchParams.set('wait', tag);
+        }
+        const response = await token()
+            .then((bearer) =>
+                fetch(url, {
+                    headers: { authorization: `Bearer ${bearer.trim()}` },
+                    signal: AbortSignal.any([signal, AbortSignal.timeout(WATCH_TIMEOUT_MS)]),
+                }),
+            )
+            .then(
+                (value) => ok(value),
+                (error: unknown) => err({ kind: 'unreachable', message: describe(error) } as const),
+            );
+        if (!response.ok) {
+            return response;
+        }
+        // The rows themselves are the pass's to read; only their tag matters here.
+        const body = await response.value.text().catch(() => '');
+        const status = response.value.status;
+        if (status !== 200 && status !== 304) {
+            return err({ kind: 'status', status, body: body.slice(0, 500) });
+        }
+        const etag = response.value.headers.get('etag')?.replaceAll('"', '');
+        return ok({ tag: etag, changed: status === 200 && tag !== undefined && etag !== tag });
+    };
+}

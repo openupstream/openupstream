@@ -68,18 +68,22 @@ sleep 5
 platform=project-00000000-0000-4000-8000-000000000002
 # The control plane's Database is the platform's first (ADR-0007), its database `app`.
 primary=$(kubectl -n "$platform" get pods -l cnpg.io/cluster=db-00000000-0000-4000-8000-000000000003,cnpg.io/instanceRole=primary -o name)
+# Seconds of an interval, blank when unknown and never below 0, as the pass counts them
+# (Kubernetes keeps whole seconds, so a pod can carry the second before the change).
+secs() { echo "round(case when ($1) is null then null else greatest(0, extract(epoch from $1)) end::numeric, 1)"; }
 kubectl -n "$platform" exec "$primary" -c postgres -- psql -d app -P pager=off -c "
   select s.name, d.outcome, d.new_pods as pods,
-         round(extract(epoch from d.stored_at - d.requested_at)::numeric, 1) as registry,
-         round(greatest(0, extract(epoch from d.pre_deploy_started_at - d.stored_at))::numeric, 1) as pre_wait,
-         round(extract(epoch from d.pre_deploy_finished_at - d.pre_deploy_started_at)::numeric, 1) as pre_run,
-         round(extract(epoch from d.pods_created_at - coalesce(d.pre_deploy_finished_at, d.stored_at))::numeric, 1) as operator,
-         round(extract(epoch from d.scheduled_at - d.pods_created_at)::numeric, 1) as sched,
+         $(secs 'd.stored_at - d.requested_at') as registry,
+         $(secs 'd.pre_deploy_started_at - d.stored_at') as pre_wait,
+         $(secs 'd.pre_deploy_finished_at - d.pre_deploy_started_at') as pre_run,
+         $(secs 'd.pods_created_at - coalesce(d.pre_deploy_finished_at, d.stored_at)') as operator,
+         $(secs 'd.scheduled_at - d.pods_created_at') as sched,
          round(d.image_pull_seconds::numeric, 1) as pull,
-         round((extract(epoch from d.started_at - d.scheduled_at) - coalesce(d.image_pull_seconds, 0))::numeric, 1) as start,
-         round(extract(epoch from d.ready_at - d.started_at)::numeric, 1) as ready,
-         round(extract(epoch from d.last_ready_at - d.ready_at)::numeric, 1) as more,
-         round(extract(epoch from d.finished_at - coalesce(d.last_ready_at, d.pre_deploy_finished_at, d.stored_at))::numeric, 1) as compl,
-         round(extract(epoch from d.finished_at - d.requested_at)::numeric, 1) as total
+         round(case when d.started_at is null then null
+                    else greatest(0, extract(epoch from d.started_at - d.scheduled_at) - coalesce(d.image_pull_seconds, 0)) end::numeric, 1) as start,
+         $(secs 'd.ready_at - d.started_at') as ready,
+         $(secs 'd.last_ready_at - d.ready_at') as more,
+         $(secs 'd.finished_at - coalesce(d.last_ready_at, d.pre_deploy_finished_at, d.stored_at)') as compl,
+         $(secs 'd.finished_at - d.requested_at') as total
   from service_deploys d left join services s on s.id = d.service_id
   where d.requested_at >= '$started' order by d.id"

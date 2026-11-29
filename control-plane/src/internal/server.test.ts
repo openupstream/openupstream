@@ -20,7 +20,8 @@ import {
 } from '@openupstream/sdk';
 import { err, ok } from '../result.js';
 import type { Authenticate } from './auth.js';
-import { createInternalServer } from './server.js';
+import { changeCounter } from '../db/changes.js';
+import { createInternalServer, rowsTag } from './server.js';
 
 const operator = 'system:serviceaccount:openupstream-system:databases-operator';
 const billing = 'system:serviceaccount:project-00000000-0000-4000-8000-000000000002:billing';
@@ -98,6 +99,9 @@ const authenticate: Authenticate = async (token) =>
 
 let listFails = false;
 let rowsFail = false;
+/** The Services' rows as the fake store has them now, and its changes. */
+let serviceRowsNow: ServiceRow[] = [];
+const changes = changeCounter();
 /** The one Account's Holds, as the fake store keeps them. */
 const holds = new Set<string>();
 let server: Server;
@@ -123,7 +127,7 @@ before(async () => {
         removeUser: async (subject) => void madauthCalls.push(`user ${subject}`),
         revokeApiKey: async (subject, keyId) => void madauthCalls.push(`key ${subject} ${keyId}`),
         listDomainRoutings: async () => routings,
-        listServiceRows: async () => (rowsFail ? err('cannot read the default Site') : ok(serviceRows)),
+        listServiceRows: async () => (rowsFail ? err('cannot read the default Site') : ok(serviceRowsNow)),
         listJobRows: async () => (rowsFail ? err('cannot read the default Site') : ok(jobRows)),
         listDatabaseRows: async () => {
             if (listFails) {
@@ -144,7 +148,10 @@ before(async () => {
                 : undefined,
         placeHold: async (id, reason) => id === accountId && (holds.add(reason), true),
         liftHold: async (id, reason) => id === accountId && (holds.delete(reason), true),
+        changes,
+        waitTimeoutMs: 300,
     });
+    serviceRowsNow = serviceRows;
     await new Promise<void>((resolve) => server.listen(0, resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -282,4 +289,39 @@ test("madAuth's sidecar removes deleted users and revokes API keys; nobody else 
     assert.equal((await get(madauthSidecar, internalUserPath('usr.x'), 'DELETE')).status, 404);
     assert.equal((await get(madauthSidecar, INTERNAL_ACCOUNTS_PATH + '/' + accountId)).status, 403);
     assert.equal(madauthCalls.length, 2);
+});
+
+test('a long-poll answers when the rows differ from what the operator has, or 304 after its time (decision 178)', async () => {
+    const get = (query = '') => fetch(`${base}${INTERNAL_SERVICES_PATH}${query}`, { headers: { authorization: `Bearer ${servicesOperator}` } });
+    const plain = await get();
+    const tag = rowsTag(serviceRows);
+    assert.equal(plain.headers.get('etag'), `"${tag}"`);
+    // Another tag: the rows differ from it, so at once.
+    const other = await get('?wait=0123');
+    assert.equal(other.status, 200);
+    assert.deepEqual(await other.json(), serviceRows);
+
+    // The same rows: it waits, a change heard that leaves the rows as they are wakes nothing, then 304.
+    const started = Date.now();
+    const waiting = get(`?wait=${tag}`);
+    setTimeout(() => changes.bump(), 50);
+    const unchanged = await waiting;
+    assert.equal(unchanged.status, 304);
+    assert.equal(unchanged.headers.get('etag'), `"${tag}"`);
+    assert.ok(Date.now() - started >= 250);
+
+    // A change of the rows: answered once it is heard, well before the time is up.
+    const changed = [{ ...serviceRows[0], service: { ...serviceRows[0]!.service, replicas: 3 } }] as ServiceRow[];
+    const begun = Date.now();
+    const next = get(`?wait=${tag}`);
+    setTimeout(() => {
+        serviceRowsNow = changed;
+        changes.bump();
+    }, 50);
+    const answered = await next;
+    assert.equal(answered.status, 200);
+    assert.ok(Date.now() - begun < 250);
+    assert.deepEqual(await answered.json(), changed);
+    assert.equal(answered.headers.get('etag'), `"${rowsTag(changed)}"`);
+    serviceRowsNow = serviceRows;
 });
