@@ -297,8 +297,9 @@ four things the design leaned on, and what they changed in it:
    server connections. The Poolers set no pool size, so PgBouncer's
    default of 20 per role applies in each of the two Pooler pods, against
    `max_connections` of 100: three busy roles could use it up, where the
-   one shared `app` could not. Step 2 sets a limit per Database on the
-   Pooler, so that more roles queue instead of failing.
+   one shared `app` could not. So each Pooler pod opens at most 40
+   connections to Postgres (`max_db_connections`), and a client past
+   that waits for a free one instead of being refused. Built.
 4. **Policies of the Database's own: work.** With `project-isolation`
    no longer selecting the Database's pods (`cnpg.io/cluster` does not
    exist) and one policy for them that admits the Database's own pods,
