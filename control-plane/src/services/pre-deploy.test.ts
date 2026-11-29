@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { jobSpecVersion } from '@openupstream/sdk';
+import { liftHold, placeHold } from '../accounts/store.js';
 import { createJob, deleteJob, listJobRows } from '../jobs/store.js';
 import type { ControlPlaneKube, CronJobStatus, KubeJob } from '../kube.js';
 import { err, ok } from '../result.js';
@@ -144,7 +145,7 @@ test('a new Service with one is held until its run succeeded; the run starts onc
     assert.deepEqual(await now(), { state: 'pending', runId: null }, 'Kubernetes down: tried again');
     setDown(false);
     await preDeployPass(deps(kube));
-    const name = preDeployRunName(jobId, 1);
+    const name = preDeployRunName(jobId, id, 1);
     assert.deepEqual([...runs.keys()], [name]);
     assert.deepEqual(runs.get(name)?.metadata.ownerReferences?.[0]?.uid, 'cron-uid');
     assert.deepEqual(await now(), { state: 'running', runId: name });
@@ -169,7 +170,7 @@ test('every later deploy runs it again; a failed run holds the rollout until the
     const { kube, runs, ready, finish } = cluster(projectId, jobId);
     await ready();
     await preDeployPass(deps(kube));
-    finish(preDeployRunName(jobId, 1), 'Complete');
+    finish(preDeployRunName(jobId, id, 1), 'Complete');
     await preDeployPass(deps(kube));
     assert.equal(await held(projectId, id), false);
 
@@ -178,7 +179,7 @@ test('every later deploy runs it again; a failed run holds the rollout until the
     assert.deepEqual(deployed.value.preDeploy, { state: 'pending', runId: null });
     assert.equal(await held(projectId, id), true, 'in the statement that stored the change');
     await preDeployPass(deps(kube));
-    const second = preDeployRunName(jobId, 2);
+    const second = preDeployRunName(jobId, id, 2);
     assert.ok(runs.has(second));
     finish(second, 'Failed');
     await preDeployPass(deps(kube));
@@ -193,7 +194,7 @@ test('every later deploy runs it again; a failed run holds the rollout until the
     // The next deploy tries again.
     assert.ok((await updateService(db.pool, projectId, id, { replicas: 2 })).ok);
     await preDeployPass(deps(kube));
-    assert.ok(runs.has(preDeployRunName(jobId, 3)));
+    assert.ok(runs.has(preDeployRunName(jobId, id, 3)));
 });
 
 test('a run that is gone before it finished counts as failed; an outcome of an older deploy changes nothing', async () => {
@@ -204,14 +205,14 @@ test('a run that is gone before it finished counts as failed; an outcome of an o
     const { kube, runs, ready, finish } = cluster(projectId, jobId);
     await ready();
     await preDeployPass(deps(kube));
-    runs.delete(preDeployRunName(jobId, 1));
+    runs.delete(preDeployRunName(jobId, id, 1));
     await preDeployPass(deps(kube));
     assert.equal((await getService(db.pool, projectId, id))?.preDeploy?.state, 'failed');
 
     // Deploy 2 is running when deploy 3 arrives: the pass that read deploy 2 records nothing over it.
     assert.ok((await updateService(db.pool, projectId, id, { replicas: 2 })).ok);
     await preDeployPass(deps(kube));
-    finish(preDeployRunName(jobId, 2), 'Complete');
+    finish(preDeployRunName(jobId, id, 2), 'Complete');
     const crossing: ControlPlaneKube = {
         ...kube,
         listJobs: async (namespace, selector) => {
@@ -238,4 +239,46 @@ test('taking the pre-deploy Job off releases the Service; a Job that a Service n
     // Naming one is a deploy that waits for it.
     const again = await updateService(db.pool, projectId, created.value.id, { preDeployJobId: jobId });
     assert.ok(again.ok && again.value.preDeploy?.state === 'pending');
+});
+
+test("two Services that name one Job each get a run of their own; a deleted Project takes its Services and Jobs along", async () => {
+    const { projectId, jobId, service } = await setup();
+    const api = await createService(db.pool, projectId, service(jobId));
+    const web = await createService(db.pool, projectId, service(jobId, 'web'));
+    assert.ok(api.ok && web.ok);
+    const { kube, runs, ready, finish } = cluster(projectId, jobId);
+    await ready();
+    await preDeployPass(deps(kube));
+    const [first, second] = [preDeployRunName(jobId, api.value.id, 1), preDeployRunName(jobId, web.value.id, 1)];
+    assert.notEqual(first, second);
+    // The pass also visits what earlier tests left waiting; these are the two of this Job.
+    assert.deepEqual([...runs.keys()].filter((name) => name.startsWith(`job-${jobId}-`)).sort(), [first, second].sort());
+    assert.match(first, /^job-[0-9a-f-]{36}-p[0-9a-f]{8}1$/);
+    assert.ok(first.length <= 63);
+    finish(first, 'Complete');
+    await preDeployPass(deps(kube));
+    assert.equal(await held(projectId, api.value.id), false);
+    assert.equal(await held(projectId, web.value.id), true, 'its own run is still going');
+
+    // The Service's reference to its Job does not keep the Project's rows from going together.
+    await db.pool.query('delete from projects where id = $1', [projectId]);
+    assert.equal((await db.pool.query('select 1 from services where project_id = $1', [projectId])).rowCount, 0);
+});
+
+test('while its Account has a Hold no run is started; it starts once the Hold is lifted', async () => {
+    const { projectId, jobId, service } = await setup();
+    const created = await createService(db.pool, projectId, service(jobId));
+    assert.ok(created.ok);
+    const { kube, runs, ready } = cluster(projectId, jobId);
+    await ready();
+    const account = await db.pool.query<{ account_id: string }>('select account_id from projects where id = $1', [projectId]);
+    const accountId = account.rows[0]?.account_id as string;
+    await placeHold(db.pool, accountId, 'unpaid');
+    const own = () => [...runs.keys()].filter((name) => name.startsWith(`job-${jobId}-`)).length;
+    await preDeployPass(deps(kube));
+    assert.equal(own(), 0);
+    assert.deepEqual((await getService(db.pool, projectId, created.value.id))?.preDeploy, { state: 'pending', runId: null });
+    await liftHold(db.pool, accountId, 'unpaid');
+    await preDeployPass(deps(kube));
+    assert.equal(own(), 1);
 });

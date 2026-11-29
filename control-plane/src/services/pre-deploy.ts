@@ -33,10 +33,19 @@ interface Waiting {
     job_id: string;
     state: 'pending' | 'running';
     seq: string;
+    /** Whether its Account has a Hold: no run is started for it, as none is through the API (402). */
+    on_hold: boolean;
 }
 
-/** The name of the run of a Service's deploy number `seq`; one per deploy, so starting it twice is starting it once. */
-export const preDeployRunName = (jobId: string, seq: number | string): string => runName(jobId, `pd${seq}`);
+/**
+ * The name of the run of a Service's deploy number `seq`: one per Service
+ * and deploy, so starting it twice is starting it once, and two Services
+ * that name one Job, or a Service created again under its name, never
+ * find each other's run. The suffix is the start of the Service's id and
+ * the number in base 36, within the 16 characters a run's suffix has.
+ */
+export const preDeployRunName = (jobId: string, serviceId: string, seq: number | string): string =>
+    runName(jobId, `p${serviceId.replaceAll('-', '').slice(0, 8)}${Number(seq).toString(36)}`);
 
 /** Stores the outcome, unless a newer deploy has started meanwhile. */
 const record = (pool: pg.Pool, waiting: Waiting, state: 'running' | 'succeeded' | 'failed', run: string) =>
@@ -51,8 +60,12 @@ const record = (pool: pg.Pool, waiting: Waiting, state: 'running' | 'succeeded' 
 /** One Service's step: starts its run, or reads how it went. Errors of Kubernetes leave it for the next pass. */
 async function step(deps: PreDeployDeps, site: Site, waiting: Waiting): Promise<void> {
     const namespace = projectNamespace(waiting.project_id);
-    const name = preDeployRunName(waiting.job_id, waiting.seq);
+    const name = preDeployRunName(waiting.job_id, waiting.id, waiting.seq);
     if (waiting.state === 'pending') {
+        // Waits until the Hold is lifted; the Service runs what it ran before.
+        if (waiting.on_hold) {
+            return;
+        }
         const cronJob = await deps.kube.readCronJob(namespace, jobObjectName({ id: waiting.job_id }));
         if (!cronJob.ok) {
             deps.log({ msg: 'pre-deploy: cannot read the CronJob', service: waiting.id, error: cronJob.error });
@@ -94,7 +107,8 @@ async function step(deps: PreDeployDeps, site: Site, waiting: Waiting): Promise<
 /** One pass over the Services of live Projects whose rollout waits for its pre-deploy Job. */
 export async function preDeployPass(deps: PreDeployDeps, serviceId?: string): Promise<void> {
     const { rows } = await deps.pool.query<Waiting>(
-        `select s.id, s.project_id, s.pre_deploy_job_id as job_id, s.pre_deploy_state as state, s.pre_deploy_seq as seq
+        `select s.id, s.project_id, s.pre_deploy_job_id as job_id, s.pre_deploy_state as state, s.pre_deploy_seq as seq,
+                exists (select 1 from account_holds h where h.account_id = p.account_id) as on_hold
          from services s join projects p on p.id = s.project_id
          where p.deleted_at is null and s.pre_deploy_job_id is not null and s.pre_deploy_state in ('pending', 'running')
            and ($1::uuid is null or s.id = $1)
