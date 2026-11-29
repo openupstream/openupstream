@@ -253,8 +253,7 @@ test("platform.sh refuses a WEBSITE_PROJECT_ID that is not a Project's id, befor
  * with the SDK and tsx, at `installedAt` seconds after package-lock.json,
  * `built` the SDK's build, at `builtAt` seconds after its source.
  */
-function repository({ installed = true, installedAt = 60, built = true, builtAt = 60 } = {}) {
-    const root = mkdtempSync(join(tmpdir(), 'dev-cluster-root-'));
+function repository({ installed = true, installedAt = 60, built = true, builtAt = 60, root = mkdtempSync(join(tmpdir(), 'dev-cluster-root-')) } = {}) {
     mkdirSync(join(root, 'sdk/src'), { recursive: true });
     for (const [name, at] of [['index.ts', 1000], ['index.test.ts', 9000]]) {
         writeFileSync(join(root, 'sdk/src', name), '');
@@ -364,6 +363,36 @@ test('every install step refuses a branch on a cluster installed from main, befo
         assert.match(stderr, /installed from main only/, step);
         assert.equal(log, '', step);
     }
+});
+
+test('the install scripts refuse a branch on a cluster installed from main before they record a layout', () => {
+    const { root } = checkout({ onBranch: true });
+    const env = { ROOT_STUB: repository({ root }), DEPLOY_SOURCE_STUB: 'main', PLATFORM_DOMAIN: 'a.example.com', CUSTOMER_DOMAIN: 'b.example.app' };
+    const results = [
+        run('./install-multi-node.sh', { NODES_JSON_STUB: valid, ...env }),
+        run('./install-single-node.sh', { NODES_JSON_STUB: nodes(['a', 's', { compute: true, default: true }]), ...env }),
+    ];
+    for (const { status, stderr, log } of results) {
+        assert.notEqual(status, 0);
+        assert.match(stderr, /installed from main only/);
+        assert.equal(log, '', 'records no layout');
+    }
+});
+
+test("platform.sh refuses images of a commit that is not merged on a cluster installed from main, before it changes anything", () => {
+    const branch = checkout({ onBranch: true });
+    const { root } = checkout();
+    // The other checkout's commit: one this checkout does not have, as a branch nobody fetched here.
+    const { status, stderr, log } = run('./platform.sh', {
+        LAYOUT_STUB: 'multi-node',
+        CLUSTER_ID_STUB: '20261127-a1b2c3',
+        DEPLOY_SOURCE_STUB: 'main',
+        ROOT_STUB: repository({ root }),
+        IMAGE_TAG: branch.head,
+    });
+    assert.notEqual(status, 0);
+    assert.match(stderr, /the images' commit .* is not on origin\/main/);
+    assert.equal(log, '');
 });
 
 test('platform.sh refuses a repository that is not installed before it records a cluster id', () => {

@@ -57,6 +57,14 @@ VOLUME_SIZE=${VOLUME_SIZE:-40GiB}
 [[ ${#SITES[@]} -eq 3 ]] ||
   { echo "SITES needs three Site ids: two compute Sites, then the third" >&2; exit 1; }
 
+# A cluster made before the state folder moved to the main checkout
+# (decision 176) has its token in the .state of the checkout that made it.
+# A new token here would lock out a VM that still has to join.
+if [[ ! -f $STATE/token && -f .state/token && ! .state -ef $STATE ]]; then
+  echo "this checkout's .state holds a k3s token, and $STATE has none:" \
+    "if it is this cluster's, move it there first (mv $PWD/.state $STATE), otherwise remove it" >&2
+  exit 1
+fi
 mkdir -p "$STATE"
 chmod 700 "$STATE"
 [[ -f $STATE/token ]] || openssl rand -hex 32 >"$STATE/token"
