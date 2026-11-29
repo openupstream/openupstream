@@ -566,9 +566,10 @@ decision 87), as a client an admin registers once per madAuth:
 1. Make yourself madAuth's first admin: set `INITIAL_ADMIN_EMAIL` to your
    address (`infra/dev-cluster/platform.sh` passes it to madAuth), sign up
    or sign in with it and confirm the address. As an admin you also get
-   the dashboard's "Sites & nodes" page and, read-only, its "Platform"
-   page: the platform's own Databases and components, how each is and
-   in which Site it runs (decision 164).
+   the dashboard's "Sites & nodes" page, with how full each node is and
+   what each Project requests and uses (decision 183), and, read-only, its
+   "Platform" page: the platform's own Databases and components, how each
+   is and in which Site it runs (decision 164).
 2. Register the client; it asks for your e-mail and password, so neither
    ends up in the shell history:
 

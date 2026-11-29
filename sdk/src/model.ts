@@ -162,6 +162,79 @@ export interface PlatformReport {
 }
 
 /**
+ * A node's CPU (millicores) or memory (bytes) as the installation's admins
+ * see it (`GET /v1/admin/capacity`, decision 183).
+ */
+export interface NodeAmount {
+    /** What Kubernetes may place on the node (its allocatable). */
+    allocatable: number;
+    /** What the pods on it request: what the scheduler counts as taken. */
+    requested: number;
+    /** What the whole machine uses now, its system and k3s included; null when not measured. */
+    used: number | null;
+}
+
+/** A node with its CPU and memory: given, requested, used. */
+export interface NodeCapacity {
+    name: string;
+    /** Its Site; null when it has none. */
+    site: Site | null;
+    /** Labelled a node of a compute Site: Databases, Services and Jobs run there. */
+    compute: boolean;
+    /** Kubernetes reports it Ready; one that is not adds no room for a new Database. */
+    ready: boolean;
+    cpuMillicores: NodeAmount;
+    memoryBytes: NodeAmount;
+}
+
+/** CPU (millicores) or memory (bytes) of a namespace's pods. */
+export interface PodsAmount {
+    /** What its pods request. */
+    requested: number;
+    /** What its pods use now; null when not measured. */
+    used: number | null;
+}
+
+/**
+ * One namespace with what its running pods request and use: a customer's
+ * Project, the platform's own Project, or a namespace of the platform
+ * (monitoring, Garage, Kubernetes' own).
+ */
+export interface NamespaceCapacity {
+    namespace: string;
+    /** The Project the namespace belongs to, with its Account; null for a namespace of the platform or of a Project already deleted. */
+    project: { id: Id; name: string; accountId: Id; accountName: string } | null;
+    /** The platform's: its own Project or one of its namespaces. */
+    platform: boolean;
+    /** Its pods that are scheduled or waiting to be, not those that ended. */
+    pods: number;
+    cpuMillicores: PodsAmount;
+    memoryBytes: PodsAmount;
+}
+
+/**
+ * How full the installation's nodes are and who fills them, for its admins
+ * (`GET /v1/admin/capacity`, decision 183). Requests from Kubernetes, use
+ * from the platform's Prometheus. Not what is billed.
+ */
+export interface CapacityReport {
+    measuredAt: Timestamp;
+    /** Prometheus answered: the `used` figures are filled where it has them. */
+    measured: boolean;
+    nodes: NodeCapacity[];
+    /** Every live Project, with or without pods, then every other namespace that has pods. */
+    namespaces: NamespaceCapacity[];
+    /**
+     * Per compute Site as the Home site: the most memory a new Database
+     * could get now, its standby in another compute Site included, by what
+     * the Ready nodes have left to request (decision 151). Disk is not counted.
+     */
+    largestDatabase: { site: Site; memoryBytes: number }[];
+    /** The compute Sites with their descriptions, to name the Sites above. */
+    sites: SiteInfo[];
+}
+
+/**
  * The task "save the key-encryption key" of an installation's admins
  * (decision 180). The key makes the control plane's Database readable and
  * is in no backup.

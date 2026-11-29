@@ -8,7 +8,7 @@
  * The API surface is defined here first and implemented in control-plane/.
  */
 
-export const SDK_VERSION = '0.10.0';
+export const SDK_VERSION = '0.11.0';
 
 export * from './model.js';
 export * from './internal.js';
@@ -18,6 +18,7 @@ import type {
     Bucket,
     BucketDetails,
     BucketInput,
+    CapacityReport,
     CliLogin,
     CustomDomainInput,
     DatabaseDetails,
@@ -204,6 +205,11 @@ export class OpenUpstreamClient {
     /** Every node and what is wrong with the Site labels; only for madAuth's `admin` role, signed in (ADR-0008). */
     listNodes(): Promise<ApiResult<NodesReport>> {
         return this.#call('GET', '/v1/admin/nodes');
+    }
+
+    /** How full the nodes are and which Project fills them how much; only for madAuth's `admin` role, signed in (decision 183). */
+    getCapacity(): Promise<ApiResult<CapacityReport>> {
+        return this.#call('GET', '/v1/admin/capacity');
     }
 
     /** Names a Site, or removes its name with null; only for madAuth's `admin` role, signed in (ADR-0009). */

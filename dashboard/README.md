@@ -35,8 +35,14 @@ What it does now:
   153 and 155): every Site with its role and default label, whose name
   (description) they change in place; every node with its Site, role
   (compute or quorum-only) and state; and what is wrong with the Site
-  labels, each problem with the `kubectl` command that fixes it; asked
-  again every 30 seconds while it is in front
+  labels, each problem with the `kubectl` command that fixes it; then how
+  full the nodes are (decision 183): each node's CPU and memory requested
+  of its allocatable, used by the whole machine, and free, with the totals
+  of the compute nodes and of all nodes, the largest new Database that fits
+  now per Home site, and every customer Project with its Account, then the
+  platform's namespaces, with what their pods request and use (memory used
+  beyond a request marked); asked again every 30 seconds while it is in
+  front
 - for madAuth's admins, "Platform" (`/platform`, decision 164), read-only:
   the platform Account's Project, its Databases (control plane, madAuth,
   billing where it runs) with state, whether each failed over, and the

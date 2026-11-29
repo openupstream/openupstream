@@ -1,7 +1,8 @@
 'use client';
 
-import type { NodeInfo, NodesReport, SiteDetails, SiteProblem } from '@openupstream/sdk';
+import type { CapacityReport, NodeInfo, NodesReport, SiteDetails, SiteProblem } from '@openupstream/sdk';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { Capacity } from './capacity';
 import { MAX_DESCRIPTION_LENGTH, descriptionProblem, nodeRole, problemsByNode } from '../lib/nodes';
 import { api, refused } from '../lib/session';
 import { siteLabel } from '../lib/sites';
@@ -93,16 +94,24 @@ function NodeRow({ node, sites, problems }: { readonly node: NodeInfo; readonly 
 /**
  * The installation's Sites, which admins name here (ADR-0009), and its
  * nodes, with what is wrong with their Site labels and the command that
- * fixes it (ADR-0008); for madAuth's admins.
+ * fixes it (ADR-0008), then how full the nodes are and who fills them
+ * (decision 183); for madAuth's admins.
  */
 export function NodesPage() {
     const [report, setReport] = useState<NodesReport | undefined>(undefined);
     const [problem, setProblem] = useState<string | undefined>(undefined);
+    const [capacity, setCapacity] = useState<CapacityReport | undefined>(undefined);
+    const [capacityProblem, setCapacityProblem] = useState<string | undefined>(undefined);
     const refresh = useCallback(async () => {
-        const result = await (await api()).listNodes();
+        const client = await api();
+        const [result, load] = await Promise.all([client.listNodes(), client.getCapacity()]);
         setProblem(result.ok ? undefined : refused(result.error));
         if (result.ok) {
             setReport(result.value);
+        }
+        setCapacityProblem(load.ok ? undefined : refused(load.error));
+        if (load.ok) {
+            setCapacity(load.value);
         }
     }, []);
     useEffect(() => {
@@ -195,6 +204,8 @@ export function NodesPage() {
                     node only etcd, Garage and Loki.
                 </small>
             </p>
+            {capacityProblem !== undefined && <p role="alert">{capacityProblem}</p>}
+            {capacity === undefined ? capacityProblem === undefined && <p aria-busy="true">Loading the capacity…</p> : <Capacity report={capacity} />}
         </section>
     );
 }
