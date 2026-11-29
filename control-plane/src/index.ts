@@ -14,12 +14,12 @@
  * pending migrations and seeds the platform's own rows. Settings:
  * src/config.ts.
  */
-import { setTimeout as sleep } from 'node:timers/promises';
 import { serve } from '@hono/node-server';
 import { KubeConfig } from '@kubernetes/client-node';
 import { INTERNAL_API_AUDIENCE, KEYS_AUDIENCE } from '@openupstream/sdk';
 import pg from 'pg';
 import { createApi } from './api/app.js';
+import { lockPool, runExclusively } from './exclusive.js';
 import { accessTokenVerifier, apiKeyVerifier, keysFrom, madauthAuthenticator, sessionVerifier } from './api/auth.js';
 import { removeUser } from './accounts/members.js';
 import { getAccountRecord, liftHold, placeHold } from './accounts/store.js';
@@ -85,51 +85,8 @@ const RETIRED_NAMES_LOCK = 7_310_010;
 const ROLE_READINESS_INTERVAL_MS = 1_000;
 /** How often the open deploys are looked at: a deploy's end is the one step timed by the pass itself (decision 177). */
 const DEPLOY_TIMES_INTERVAL_MS = 3_000;
-
-/**
- * Runs `pass` every interval until stopped. Both replicas run the loop; a
- * session advisory lock lets only one of them do a pass at a time. A failed
- * pass is logged and the next one retries.
- */
-async function runExclusively(
-    name: string,
-    pool: pg.Pool,
-    lock: number,
-    pass: () => Promise<void>,
-    intervalMs: number,
-    signal: AbortSignal,
-    log: (entry: Record<string, unknown>) => void,
-): Promise<void> {
-    while (!signal.aborted) {
-        const connected = await pool.connect().then(
-            (client) => ({ ok: true as const, client }),
-            (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }),
-        );
-        if (!connected.ok) {
-            // E.g. our Database is failing over: wait for the next pass.
-            log({ msg: `${name} pass skipped: no database connection`, error: connected.error });
-            await sleep(intervalMs, undefined, { signal }).catch(() => undefined);
-            continue;
-        }
-        const { client } = connected;
-        const attempt = client
-            .query<{ locked: boolean }>('select pg_try_advisory_lock($1) as locked', [lock])
-            .then(async ({ rows }) => {
-                if (rows[0]?.locked === true) {
-                    await pass().finally(() => client.query('select pg_advisory_unlock($1)', [lock]));
-                }
-            });
-        await attempt.then(
-            () => client.release(),
-            (error: unknown) => {
-                log({ msg: `${name} pass failed`, error: error instanceof Error ? error.message : String(error) });
-                // The connection may hold the lock in an unknown state; do not reuse it.
-                client.release(true);
-            },
-        );
-        await sleep(intervalMs, undefined, { signal }).catch(() => undefined);
-    }
-}
+/** How long a request or pass waits for one of the pool's connections before it fails. */
+const POOL_WAIT_MS = 10_000;
 
 /** A request for usage waits this long for Prometheus, then answers unmeasured; the passes wait longer. */
 const USAGE_PROMETHEUS_TIMEOUT_MS = 5_000;
@@ -143,7 +100,9 @@ async function main(): Promise<void> {
     const { databaseUrl, auth, backup } = config.value;
     const applied = await migrate(databaseUrl);
     log({ msg: 'migrations applied', applied });
-    const pool = new pg.Pool({ connectionString: databaseUrl });
+    // A request or pass waits this long for a free connection, then fails
+    // and is logged, rather than hanging (decision 191).
+    const pool = new pg.Pool({ connectionString: databaseUrl, connectionTimeoutMillis: POOL_WAIT_MS });
     // A failover or switchover of our Database ends idle connections; without
     // a listener the pool's 'error' event would end the process.
     pool.on('error', (error) => log({ msg: 'idle database connection lost', error: error.message }));
@@ -315,24 +274,31 @@ async function main(): Promise<void> {
     const secretsDeps = { pool, kube, kek: config.value.kek, log };
     const interval = config.value.cleanupIntervalMs;
     const prometheusUrl = config.value.prometheusUrl;
+    // Each loop's lock on a connection of its own, never one of `pool`'s (decision 191).
+    const lockPools: pg.Pool[] = [];
+    const locks = (name: string) => {
+        const locking = lockPool(databaseUrl, name, log);
+        lockPools.push(locking);
+        return locking;
+    };
     await Promise.all([
-        runExclusively('cleanup', pool, CLEANUP_LOCK, () => cleanupPass(cleanupDeps), interval, stop.signal, log),
-        runExclusively('secrets', pool, SECRETS_LOCK, () => secretsPass(secretsDeps), interval, stop.signal, log),
-        runExclusively('role cleanup', pool, ROLE_CLEANUP_LOCK, () => definitionRolesPass({ pool, kek: config.value.kek, runCleanup, log }), interval, stop.signal, log),
+        runExclusively('cleanup', locks('cleanup'), CLEANUP_LOCK, () => cleanupPass(cleanupDeps), interval, stop.signal, log),
+        runExclusively('secrets', locks('secrets'), SECRETS_LOCK, () => secretsPass(secretsDeps), interval, stop.signal, log),
+        runExclusively('role cleanup', locks('role cleanup'), ROLE_CLEANUP_LOCK, () => definitionRolesPass({ pool, kek: config.value.kek, runCleanup, log }), interval, stop.signal, log),
         runExclusively(
             'role readiness',
-            pool,
+            locks('role readiness'),
             ROLE_READINESS_LOCK,
             () => roleReadinessPass({ pool, kek: config.value.kek, kube, readLogins, log }),
             ROLE_READINESS_INTERVAL_MS,
             stop.signal,
             log,
         ),
-        runExclusively('database setup', pool, DATABASE_SETUP_LOCK, () => setupPass({ pool, kek: config.value.kek, runSetup, log }), ROLE_READINESS_INTERVAL_MS * 5, stop.signal, log),
-        runExclusively('retired names', pool, RETIRED_NAMES_LOCK, () => retiredNamesPass({ pool, kek: config.value.kek, readLeftovers, log }), ROLE_READINESS_INTERVAL_MS * 15, stop.signal, log),
+        runExclusively('database setup', locks('database setup'), DATABASE_SETUP_LOCK, () => setupPass({ pool, kek: config.value.kek, runSetup, log }), ROLE_READINESS_INTERVAL_MS * 5, stop.signal, log),
+        runExclusively('retired names', locks('retired names'), RETIRED_NAMES_LOCK, () => retiredNamesPass({ pool, kek: config.value.kek, readLeftovers, log }), ROLE_READINESS_INTERVAL_MS * 15, stop.signal, log),
         runExclusively(
             'pre-deploy',
-            pool,
+            locks('pre-deploy'),
             PRE_DEPLOY_LOCK,
             () => preDeployPass({ pool, kube, defaultSite, log }),
             PRE_DEPLOY_INTERVAL_MS,
@@ -341,7 +307,7 @@ async function main(): Promise<void> {
         ),
         runExclusively(
             'deploy-times',
-            pool,
+            locks('deploy-times'),
             DEPLOY_TIMES_LOCK,
             () => deployTimesPass({ pool, kube, defaultSite, metrics: deploys, log }),
             DEPLOY_TIMES_INTERVAL_MS,
@@ -351,13 +317,14 @@ async function main(): Promise<void> {
         // Shared volumes report their node's disk, not the Database's, and cannot grow (decision 124).
         ...(prometheusUrl === undefined || config.value.databaseVolumes === 'shared'
             ? []
-            : [runExclusively('growth', pool, GROWTH_LOCK, () => growthPass({ pool, kube, prometheus: prometheusClient(prometheusUrl), log }), interval, stop.signal, log)]),
+            : [runExclusively('growth', locks('growth'), GROWTH_LOCK, () => growthPass({ pool, kube, prometheus: prometheusClient(prometheusUrl), log }), interval, stop.signal, log)]),
         ...(prometheusUrl === undefined
             ? []
-            : [runExclusively('metering', pool, METERING_LOCK, () => meteringPass({ pool, prometheus: prometheusClient(prometheusUrl), storage, log }), interval, stop.signal, log)]),
+            : [runExclusively('metering', locks('metering'), METERING_LOCK, () => meteringPass({ pool, prometheus: prometheusClient(prometheusUrl), storage, log }), interval, stop.signal, log)]),
     ]);
     // What was counted since the last minute's flush, before the pool goes.
     await limited.flush();
+    await Promise.all(lockPools.map((locking) => locking.end()));
     await pool.end();
 }
 

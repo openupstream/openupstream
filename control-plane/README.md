@@ -243,6 +243,17 @@ by someone else adds links and breaks none. A link works for 48 hours
 until the address is confirmed, and from then on until the address is
 removed.
 
+## Background passes
+
+The cleanup and the other passes (`src/index.ts`) run in both replicas;
+`runExclusively` in `src/exclusive.ts` takes a Postgres session advisory lock
+per kind of pass, so one replica runs it at a time. Each loop holds its lock
+on a pool of its own with one connection (`lockPool`), never on the shared
+pool its pass and the API use: a lock from that pool would hold one of its
+connections for the whole pass, and with as many loops as connections the
+passes would wait for each other forever (decision 191). The shared pool waits
+at most 10 s for a connection, then the request or pass fails.
+
 ## Cleanup
 
 Deleting only marks rows (`deleted_at`): the operator stops seeing them at
