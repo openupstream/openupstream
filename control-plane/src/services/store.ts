@@ -188,6 +188,12 @@ export async function updateService(
     const assignments = [
         ...entries.map((key, i) => `${COLUMN_OF[key]} = $${i + 3}`),
         ...(changes.imageDigest === undefined ? [] : ['deployed_at = now()']),
+        // Naming its first Secret changes the pod template anyway (it gets `envFrom`): the version is recorded with
+        // it, so the Service rolls once and not again when the secrets pass has written the values. With a list
+        // before, the pass records it after its write, so no pod restarts into the old values.
+        ...(changes.secrets === undefined
+            ? []
+            : [`env_version = case when cardinality(secret_names) = 0 then ${envVersionSql('services.project_id', `$${entries.indexOf('secrets') + 3}::text[]`)} else env_version end`]),
     ];
     const updated =
         assignments.length === 0

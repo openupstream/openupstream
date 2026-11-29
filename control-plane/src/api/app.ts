@@ -113,6 +113,7 @@ import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { syncProjectSecrets } from '../secrets/render.js';
 import { type EnvironmentInput, environmentProblem } from '../environment/rules.js';
+import { whileNaming } from '../environment/lock.js';
 import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
 import { listKeyCalls } from '../keys/calls.js';
 import { createKey, deleteKeyGrant, getKey, listKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
@@ -1680,6 +1681,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
      * container starts), and the named values' size together. `kept` is
      * what the definition keeps of the list a change leaves out.
      */
+    const unknownRefusal = (c: Context<Env>, unknown: readonly string[]) =>
+        c.json({ error: `the Project has no Secret ${unknown.join(', ')}; set ${unknown.length === 1 ? 'it' : 'them'} first (oup secret set)`, unknown }, 409);
+
     const environmentRefusal = async (c: Context<Env>, projectId: string, given: EnvironmentInput, kept: EnvironmentInput = {}) => {
         const problem = environmentProblem(given, kept);
         if (problem !== undefined) {
@@ -1688,7 +1692,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const names = given.secrets ?? [];
         const unknown = await unknownSecrets(pool, projectId, names);
         if (unknown.length > 0) {
-            return c.json({ error: `the Project has no Secret ${unknown.join(', ')}; set ${unknown.length === 1 ? 'it' : 'them'} first (oup secret set)`, unknown }, 409);
+            return unknownRefusal(c, unknown);
         }
         const bytes = names.length === 0 ? 0 : await namedSecretsBytes(pool, projectId, names);
         return bytes > ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes
@@ -2020,15 +2024,22 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (sealed !== undefined && !sealed.ok) {
             return sealed.error.kind === 'project-not-found' ? c.json(notFound, 404) : Promise.reject(new Error(`cannot seal: ${sealed.error.kind}`));
         }
-        const created = await createService(pool, project.id, {
-            ...rest,
-            id,
-            imageDigest: digest.value,
-            port: rest.port ?? null,
-            replicas: replicas ?? 1,
-            homeSite: homeSite ?? null,
-            registryAuth: sealed?.value ?? null,
-        });
+        // Checked again with the write, which a Secret's delete cannot cross (environment/lock.ts).
+        const named = await whileNaming(pool, project.id, rest.secrets, () =>
+            createService(pool, project.id, {
+                ...rest,
+                id,
+                imageDigest: digest.value,
+                port: rest.port ?? null,
+                replicas: replicas ?? 1,
+                homeSite: homeSite ?? null,
+                registryAuth: sealed?.value ?? null,
+            }),
+        );
+        if (!named.ok) {
+            return unknownRefusal(c, named.error.unknown);
+        }
+        const created = named.value;
         if (!created.ok) {
             switch (created.error.kind) {
                 case 'held':
@@ -2080,7 +2091,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return unresolved(c, change.error.image, change.error.error);
         }
         const changes: ServiceChanges = { ...rest, ...change.value };
-        const updated = await updateService(pool, service.projectId, service.id, changes);
+        const named = await whileNaming(pool, service.projectId, rest.secrets, () => updateService(pool, service.projectId, service.id, changes));
+        if (!named.ok) {
+            return unknownRefusal(c, named.error.unknown);
+        }
+        const updated = named.value;
         if (!updated.ok) {
             return updated.error === 'routed'
                 ? c.json({ error: 'a Route serves this Service, so it keeps a port; delete the Route first' }, 409)
@@ -2308,15 +2323,21 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (sealed !== undefined && !sealed.ok) {
             return sealed.error.kind === 'project-not-found' ? c.json(notFound, 404) : Promise.reject(new Error(`cannot seal: ${sealed.error.kind}`));
         }
-        const created = await createJob(pool, project.id, {
-            ...rest,
-            ...shape,
-            id,
-            imageDigest: digest.value,
-            timeoutSeconds: timeoutSeconds ?? JOB_LIMITS.defaultTimeoutSeconds,
-            homeSite: homeSite ?? null,
-            registryAuth: sealed?.value ?? null,
-        });
+        const named = await whileNaming(pool, project.id, rest.secrets, () =>
+            createJob(pool, project.id, {
+                ...rest,
+                ...shape,
+                id,
+                imageDigest: digest.value,
+                timeoutSeconds: timeoutSeconds ?? JOB_LIMITS.defaultTimeoutSeconds,
+                homeSite: homeSite ?? null,
+                registryAuth: sealed?.value ?? null,
+            }),
+        );
+        if (!named.ok) {
+            return unknownRefusal(c, named.error.unknown);
+        }
+        const created = named.value;
         if (!created.ok) {
             switch (created.error.kind) {
                 case 'held':
@@ -2379,7 +2400,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return unresolved(c, change.error.image, change.error.error);
         }
         const changes: JobChanges = { ...rest, timeZone, ...change.value };
-        const updated = await updateJob(pool, job.projectId, job.id, changes);
+        const named = await whileNaming(pool, job.projectId, rest.secrets, () => updateJob(pool, job.projectId, job.id, changes));
+        if (!named.ok) {
+            return unknownRefusal(c, named.error.unknown);
+        }
+        const updated = named.value;
         if (updated === undefined) {
             return c.json(notFound, 404);
         }

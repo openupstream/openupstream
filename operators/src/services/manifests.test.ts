@@ -349,13 +349,16 @@ test("a Service's containers get its Variables and the Kubernetes Secret of the 
     const database = { id: '44444444-4444-4444-8444-444444444444', name: 'main' };
     const named = container({
         secrets: ['API_KEY'],
-        variables: { LOG_LEVEL: 'debug', BASE_URL: 'https://x', DATABASE_URL: 'postgres://mine' },
+        variables: { LOG_LEVEL: 'debug', BASE_URL: 'https://x', DATABASE_URL: 'postgres://mine', PRICE: 'US$ 5, $(BASE_URL) and $$' },
         envVersion: 'e1',
         databases: [database],
     });
     assert.deepEqual(named?.envFrom, [{ secretRef: { name: 'svc-22222222-2222-4222-8222-222222222222-env' } }]);
     const env = named?.env as { name: string; value?: string }[];
-    assert.deepEqual(env.slice(0, 2), [{ name: 'BASE_URL', value: 'https://x' }, { name: 'LOG_LEVEL', value: 'debug' }]);
+    assert.deepEqual(env.slice(0, 3).map((entry) => entry.name), ['BASE_URL', 'LOG_LEVEL', 'PRICE']);
+    assert.deepEqual(env[0], { name: 'BASE_URL', value: 'https://x' });
+    // As given: Kubernetes would replace $(BASE_URL) and halve $$.
+    assert.equal(env.find((entry) => entry.name === 'PRICE')?.value, 'US$$ 5, $$(BASE_URL) and $$$$');
     // The platform's DATABASE_URL wins, and each name is there once, as Kubernetes asks.
     assert.equal(env.filter((entry) => entry.name === 'DATABASE_URL').length, 1);
     assert.match(env.find((entry) => entry.name === 'DATABASE_URL')?.value ?? '', /^postgres:\/\/app:/);

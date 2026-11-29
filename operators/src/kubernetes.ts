@@ -159,6 +159,13 @@ export const databaseMetricsPolicyFor = (projectId: Id) => ({
  * `secrets` undefined is a row from a control plane before decision 170:
  * the pod then reads every Secret of its Project from `legacySecret`.
  */
+/**
+ * A value as Kubernetes takes it literally in `env`: there `$(NAME)` is
+ * replaced by another variable's value and `$$` stands for `$`, so every
+ * `$` is doubled and the container gets the value as it was given.
+ */
+export const literalEnvValue = (value: string): string => value.replaceAll('$', () => '$$');
+
 export const containerEnvironment = (
     definition: { readonly secrets?: readonly string[] | undefined; readonly variables?: Readonly<Record<string, string>> | undefined },
     ownSecret: string,
@@ -169,7 +176,7 @@ export const containerEnvironment = (
     const variables = Object.entries(definition.variables ?? {})
         .filter(([name]) => !taken.has(name))
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([name, value]) => ({ name, value }));
+        .map(([name, value]) => ({ name, value: literalEnvValue(value) }));
     const env = [...variables, ...platform];
     const source = definition.secrets === undefined ? legacySecret : definition.secrets.length > 0 ? ownSecret : undefined;
     return { ...(source === undefined ? {} : { envFrom: [{ secretRef: { name: source } }] }), ...(env.length === 0 ? {} : { env }) };

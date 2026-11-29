@@ -345,3 +345,39 @@ test("a deleted Service's Kubernetes Secret, and that of one that names no Secre
     assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
     assert.equal(removed.length, 2, 'once');
 });
+
+test('a write that read a definition before it stopped naming Secrets queues the Kubernetes Secret it put back; a first Secret has its version at once', async () => {
+    const projectId = await createProject();
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '1' })).ok);
+    const id = 'dddddddd-0000-4000-8000-000000000001';
+    assert.ok((await createService(db.pool, projectId, serviceRecord(id, 'api', ['A']))).ok);
+    const removed: string[] = [];
+    const base = fakeKube();
+    const remove: ControlPlaneKube['remove'] = async (ref) => {
+        removed.push(ref.name);
+        return ok(undefined);
+    };
+    const kube: ControlPlaneKube = {
+        ...base.kube,
+        // The definition changes while the write is on its way, and the write the change starts finishes first.
+        applySecret: async (secret) => {
+            if (secret.metadata.name === `svc-${id}-env` && removed.length === 0) {
+                assert.ok((await updateService(db.pool, projectId, id, { secrets: [] })).ok);
+                assert.ok((await syncProjectSecrets({ pool: db.pool, kube: { ...base.kube, remove }, kek }, projectId)).ok);
+            }
+            return base.kube.applySecret(secret);
+        },
+        remove,
+    };
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    assert.deepEqual(removed, [`svc-${id}-env`, `svc-${id}-env`], 'removed by the newer write, put back by the older one, and removed again');
+    assert.equal((await db.pool.query('select 1 from env_secret_removals where project_id = $1', [projectId])).rowCount, 0);
+
+    const version = async () => (await db.pool.query<{ env_version: string }>('select env_version from services where id = $1', [id])).rows[0]?.env_version;
+    const none = await version();
+    assert.ok((await updateService(db.pool, projectId, id, { secrets: ['A'] })).ok);
+    const first = await version();
+    assert.notEqual(first, none, 'with the template change, so the Service rolls once');
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube: fakeKube().kube, kek }, projectId)).ok);
+    assert.equal(await version(), first);
+});

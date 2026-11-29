@@ -7,6 +7,7 @@
  * uses to render the Project's Kubernetes Secret.
  */
 import type pg from 'pg';
+import { inTransaction } from '../db/transaction.js';
 import { ENVIRONMENT_LIMITS, SECRET_NAME, SECRETS_MAX_TOTAL_BYTES, type Secret, type SecretInput } from '@openupstream/sdk';
 import { type Result, err, ok } from '../result.js';
 import {
@@ -170,24 +171,37 @@ export async function listSecrets(db: Db, projectId: string): Promise<readonly S
     return result.rows.map(toSecret);
 }
 
+/** The lock that naming a Secret in a definition and deleting a Secret both take, held to the end of the transaction; `projectId` is an SQL expression. */
+export const environmentLockSql = (projectId: string): string => `pg_advisory_xact_lock(hashtextextended('environment:' || ${projectId}::text, 0))`;
+
 export type DeleteSecretOutcome = { readonly kind: 'deleted' } | { readonly kind: 'not-found' } | { readonly kind: 'in-use'; readonly usedBy: Secret['usedBy'] };
 
 /**
  * Deletes the Secret, unless a Service or Job of the Project names it
  * (decision 170): its containers would start without a value their
- * definition says they read. Checked in the deleting statement.
+ * definition says they read. Under the Project's environment lock
+ * (../environment/lock.ts), which a write that names Secrets holds too, so
+ * none comes to name this one while it goes.
  */
-export async function deleteSecret(db: Db, projectId: string, name: string): Promise<DeleteSecretOutcome> {
-    const result = await db.query(
-        `delete from secrets where project_id = $1 and name = $2
-           and not exists (select 1 from services where project_id = $1 and $2 = any (secret_names))
-           and not exists (select 1 from jobs where project_id = $1 and $2 = any (secret_names))`,
-        [projectId, name],
+export async function deleteSecret(pool: pg.Pool, projectId: string, name: string): Promise<DeleteSecretOutcome> {
+    const deleted = await inTransaction(
+        pool,
+        async (client) => {
+            await client.query(`select ${environmentLockSql('$1')}`, [projectId]);
+            const result = await client.query(
+                `delete from secrets where project_id = $1 and name = $2
+                   and not exists (select 1 from services where project_id = $1 and $2 = any (secret_names))
+                   and not exists (select 1 from jobs where project_id = $1 and $2 = any (secret_names))`,
+                [projectId, name],
+            );
+            return result.rowCount === 1;
+        },
+        () => true,
     );
-    if (result.rowCount === 1) {
+    if (deleted) {
         return { kind: 'deleted' };
     }
-    const left = await db.query<SecretRow>(`select ${SECRET_COLUMNS} from secrets s where s.project_id = $1 and s.name = $2`, [projectId, name]);
+    const left = await pool.query<SecretRow>(`select ${SECRET_COLUMNS} from secrets s where s.project_id = $1 and s.name = $2`, [projectId, name]);
     const row = left.rows[0];
     return row === undefined ? { kind: 'not-found' } : { kind: 'in-use', usedBy: row.used_by };
 }

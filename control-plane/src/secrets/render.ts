@@ -105,8 +105,16 @@ async function syncDefinitionSecrets(
             if (!written.ok || written.value === 'no-namespace') {
                 return written;
             }
-            // Named again after a removal was queued: it stays.
-            await deps.pool.query('delete from env_secret_removals where project_id = $1 and name = $2', [projectId, name]);
+            // Named again after a removal was queued: it stays. And the other way: a definition that was deleted or
+            // stopped naming Secrets since this write read it had its Kubernetes Secret removed already, and this
+            // write put it back, so it is queued again.
+            const table = definition.kind === 'service' ? 'services' : 'jobs';
+            await deps.pool.query(
+                `with named as (select 1 from ${table} where id = $3 and cardinality(secret_names) > 0),
+                      kept as (delete from env_secret_removals where project_id = $1 and name = $2 and exists (select 1 from named))
+                 insert into env_secret_removals (project_id, name) select $1, $2 where not exists (select 1 from named) on conflict do nothing`,
+                [projectId, name, definition.id],
+            );
         }
         if (definition.env_version !== definition.version) {
             await deps.pool.query(`update ${definition.kind === 'service' ? 'services' : 'jobs'} set env_version = $2 where id = $1`, [definition.id, definition.version]);

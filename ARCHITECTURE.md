@@ -952,7 +952,8 @@ digest (#55).
   its own Kubernetes Secret `svc-<id>-env` with `envFrom` and does not
   start before it exists; its Variables are in the container's `env`,
   before the platform's entries, and one of a name the platform sets for
-  the pod is left out. A version of the Secrets it names on the pod
+  the pod is left out. A Variable's value arrives as given: each `$` is
+  doubled in the manifest, so Kubernetes replaces no `$(NAME)` in it. A version of the Secrets it names on the pod
   template rolls the Service when one of them changes. The control plane
   records that version only after it wrote the new values, so pods never
   restart into the old ones.
@@ -1266,7 +1267,10 @@ grants and their newest calls), the demo app `keys` and the guide
   cannot be deleted (409, naming them), a name is a Secret or a Variable
   of a definition and not both, and names starting with `OUP_` are the
   platform's (400). At most 256 of each per definition; a Variable's value
-  at most 32 KiB, a definition's Variables together 256 KiB.
+  at most 32 KiB, a definition's Variables together 256 KiB. A write that
+  names Secrets and the delete of a Secret take the same lock of the
+  Project (an advisory lock), so a Secret cannot go between a
+  definition's check and its write.
 - The control plane writes one Kubernetes `Secret` per Service and per Job
   that names Secrets, `svc-<id>-env` and `job-<id>-env`, in the Project's
   namespace, with the values that definition names: right after
@@ -1283,10 +1287,12 @@ grants and their newest calls), the demo app `keys` and the guide
   Secret, and its pods wait for none. When a Service or Job is deleted, or
   stops naming any Secret, its Kubernetes Secret is queued for removal in
   the same statement (`env_secret_removals`) and deleted by the next
-  write or pass, which tries until it is gone.
+  write or pass, which tries until it is gone; a write that put one back
+  for a definition that has since stopped naming Secrets queues it again.
 - Each Service's row carries the version of the Secrets it names: their
   names and update times. The control plane records it after it wrote the
-  values, a new Service has it from creation on, and the Services operator
+  values; a new Service, and one that names its first Secret, has it with
+  that change, since its pods are new anyway. The Services operator
   puts it on the pod template: changing a Secret restarts the Services
   that name it and no other. A Job's runs read their values when they
   start.
