@@ -37,6 +37,7 @@ const routings: DomainRouting[] = [
     },
 ];
 const rows: DatabaseRow[] = [{ project: PLATFORM.project, database: { ...PLATFORM.database, homeSite: 'hetzner-fsn1' } }];
+let databaseRowsNow = rows;
 const servicesOperator = 'system:serviceaccount:openupstream-system:services-operator';
 const serviceRows: ServiceRow[] = [
     {
@@ -133,7 +134,7 @@ before(async () => {
             if (listFails) {
                 throw new Error('database down');
             }
-            return rows;
+            return databaseRowsNow;
         },
         getAccount: async (id) => (id === accountId ? record() : undefined),
         accountUsage: async (id, month) =>
@@ -324,4 +325,30 @@ test('a long-poll answers when the rows differ from what the operator has, or 30
     assert.deepEqual(await answered.json(), changed);
     assert.equal(answered.headers.get('etag'), `"${rowsTag(changed)}"`);
     serviceRowsNow = serviceRows;
+});
+
+test("the Databases operator's long-poll answers once a Service's role is in its rows (decisions 173 and 178)", async () => {
+    const get = (query = '') => fetch(`${base}${INTERNAL_DATABASES_PATH}${query}`, { headers: { authorization: `Bearer ${operator}` } });
+    const plain = await get();
+    const tag = rowsTag(rows);
+    assert.equal(plain.headers.get('etag'), `"${tag}"`);
+    assert.deepEqual(await plain.json(), rows);
+
+    // A write elsewhere, which leaves these rows as they are, wakes nothing.
+    const waiting = get(`?wait=${tag}`);
+    setTimeout(() => changes.bump(), 50);
+    assert.equal((await waiting).status, 304);
+
+    const withRole = [{ ...rows[0]!, roles: [{ id: '77777777-7777-4777-8777-777777777777', name: 'svc_api', login: true }] }] as DatabaseRow[];
+    const begun = Date.now();
+    const next = get(`?wait=${tag}`);
+    setTimeout(() => {
+        databaseRowsNow = withRole;
+        changes.bump();
+    }, 50);
+    const answered = await next;
+    assert.equal(answered.status, 200);
+    assert.ok(Date.now() - begun < 250);
+    assert.deepEqual(await answered.json(), withRole);
+    databaseRowsNow = rows;
 });

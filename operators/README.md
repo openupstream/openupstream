@@ -106,7 +106,7 @@ Traefik already implements is configured, not reimplemented.
   which authenticates with the projected ServiceAccount token (audience
   `openupstream-control-plane`) and rereads it every pass. A pass without
   rows applies nothing.
-- `src/follow.ts`: the Services and Jobs operators' long-poll of their
+- `src/follow.ts`: the Databases, Services and Jobs operators' long-poll of their
   rows (decision 178): a change wakes the pass at once, so a deploy no
   longer waits for the interval; the pass every 30 s stays.
 - `src/kube.ts`: the Kubernetes calls the operators make (server-side

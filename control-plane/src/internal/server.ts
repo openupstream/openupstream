@@ -26,7 +26,7 @@ import {
 } from '@openupstream/sdk';
 import type { Authenticate } from './auth.js';
 import type { Changes } from '../db/changes.js';
-import type { Result } from '../result.js';
+import { type Result, ok } from '../result.js';
 
 export interface InternalApi {
     readonly authenticate: Authenticate;
@@ -58,7 +58,7 @@ export interface InternalApi {
     readonly removeUser: (subject: string) => Promise<void>;
     /** Drops a revoked API key's Postgres roles; nothing to do is no error. */
     readonly revokeApiKey: (subject: string, apiKeyId: string) => Promise<void>;
-    /** Changes to the Services' and Jobs' rows, which a long-poll waits for (decision 178). */
+    /** Changes to the Databases', Services' and Jobs' rows, which a long-poll waits for (decision 178). */
     readonly changes: Changes;
     /** How long a long-poll waits at most before it answers 304; default 25 s. */
     readonly waitTimeoutMs?: number;
@@ -89,7 +89,7 @@ interface Reply {
 }
 
 /**
- * The Services' or Jobs' rows, with their tag in `ETag`. With `wait`, the
+ * The Databases', Services' or Jobs' rows, with their tag in `ETag`. With `wait`, the
  * tag the operator has, it answers only once the rows differ from that,
  * looking again after each change heard, or 304 once `waitTimeoutMs` has
  * passed (decision 178): the operator then makes its pass at once instead
@@ -149,7 +149,7 @@ function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route
         return {
             methods: ['GET'],
             callers: api.allowedCallers,
-            handle: async () => ({ status: 200, body: await api.listDatabaseRows() }),
+            handle: () => rowsWhenChanged(api, async () => ok(await api.listDatabaseRows()), query.get('wait')),
         };
     }
     if (path === INTERNAL_ROUTES_PATH) {
