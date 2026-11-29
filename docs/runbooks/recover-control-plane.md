@@ -37,7 +37,18 @@ would undo the protection.
 ## Save the key-encryption key
 
 Once per cluster, right after the install, and again after the key is
-rotated. The maintainer runs this, since it handles a secret. Needs `age`
+rotated. Two ways; one is enough, both is better.
+
+**In the dashboard** (decision 180). An admin (madAuth's role `admin`)
+sees "To do: save the key-encryption key" on every page until one admin
+has done it. On the Platform page the task shows the key and its SHA-256:
+save both as one entry in a password manager, the key as the two lines the
+Copy button gives (`SECRETS_KEK_ID=…` and `SECRETS_KEK=…`), then enter the
+SHA-256 to confirm. From then on the dashboard shows who saved the key and
+when, and the key no more. Run locally 2026-11-29, not yet on a cluster.
+
+**As an encrypted file**, for a copy outside the password manager. The
+maintainer runs this, since it handles a secret. Needs `age`
 (`brew install age`), `jq` and the cluster's `KUBECONFIG`. The commands
 below name the copy after the cluster's id:
 
@@ -77,6 +88,9 @@ kubectl -n project-00000000-0000-4000-8000-000000000002 get secret secrets-kek -
 age -d ~/secrets-kek-$CLUSTER_ID.age | jq -j .SECRETS_KEK | shasum -a 256
 ```
 
+It is the SHA-256 the dashboard's task showed: compare it with the one in
+the password manager entry too.
+
 ## Which case
 
 - **One instance or one Site is lost.** Nothing to recover: the standby in
@@ -106,6 +120,14 @@ kubectl create namespace project-00000000-0000-4000-8000-000000000002 --dry-run=
 
 ```bash
 age -d ~/secrets-kek-$CLUSTER_ID.age | jq '{apiVersion: "v1", kind: "Secret", type: "Opaque", metadata: {name: "secrets-kek", namespace: "project-00000000-0000-4000-8000-000000000002"}, stringData: .}' | kubectl apply -f -
+```
+
+From a password manager entry instead _(not run)_: this reads the two
+lines from the terminal, so the key is in no file and not in the shell's
+history. Paste them, then press Ctrl-D.
+
+```bash
+kubectl -n project-00000000-0000-4000-8000-000000000002 create secret generic secrets-kek --from-env-file=/dev/stdin
 ```
 
 Then compare the checksums as above.

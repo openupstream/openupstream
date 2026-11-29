@@ -161,6 +161,27 @@ export interface PlatformReport {
     sites: SiteInfo[];
 }
 
+/**
+ * The task "save the key-encryption key" of an installation's admins
+ * (decision 180). The key makes the control plane's Database readable and
+ * is in no backup.
+ */
+export interface KeyEncryptionKeyTask {
+    /** The id of the key the control plane runs with, e.g. `kek-20261128`. */
+    id: string;
+    /** Who confirmed having saved this key and when; null while the task is open. */
+    saved: { by: string; at: Timestamp } | null;
+}
+
+/** The key itself, returned only while its task is open. */
+export interface KeyEncryptionKeyCopy {
+    id: string;
+    /** Base64 of the 32 bytes: the value of `SECRETS_KEK`. */
+    key: string;
+    /** SHA-256 of `key` in hex, which confirms the copy. */
+    sha256: string;
+}
+
 /** The customer: pays, receives one invoice, owns Projects. */
 export interface Account {
     id: Id;

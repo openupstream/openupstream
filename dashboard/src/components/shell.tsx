@@ -4,9 +4,11 @@ import type { MadauthUser } from '@madauth/web';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { MEMBER_PAGES, isCurrentPage } from '../lib/accounts';
+import { KEK_TASK_PAGE } from '../lib/kek-task';
 import { isAdmin } from '../lib/nodes';
 import { type User, manageApiKeys, signIn, signOut, useUser } from '../lib/session';
 import { AccountsProvider, useAccounts } from './accounts';
+import { KekTaskNotice } from './kek-task';
 
 /** A menu item, marked while its page, or one below it, is shown. */
 function PageLink({ href, children }: { readonly href: string; readonly children: ReactNode }) {
@@ -141,6 +143,7 @@ function Header({ user }: { readonly user: User }) {
 /** The header and the sign-in: `children` is what a signed-in Member sees. */
 export function Shell({ children }: { readonly children: (user: MadauthUser) => ReactNode }) {
     const { user, problem } = useUser();
+    const pathname = usePathname();
     return (
         // A key per user: another sign-in starts without the Accounts of the one before.
         <AccountsProvider key={user?.id ?? ''} userId={user?.id}>
@@ -159,7 +162,10 @@ export function Shell({ children }: { readonly children: (user: MadauthUser) => 
                         </button>
                     </section>
                 ) : (
-                    children(user)
+                    <>
+                        {isAdmin(user.claims) && pathname !== KEK_TASK_PAGE && <KekTaskNotice key={pathname} />}
+                        {children(user)}
+                    </>
                 )}
             </main>
         </AccountsProvider>
