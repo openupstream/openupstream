@@ -291,6 +291,10 @@ const call = async (method: string, path: string, subject?: string, body?: unkno
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
 
+/** What `GET /v1/projects` says a Project holds, for alice (decision 173). */
+const heldBy = async (projectId: string) =>
+    ((await (await call('GET', '/v1/projects', 'alice')).json()) as Project[]).find((project) => project.id === projectId)?.resources;
+
 describe('the dashboard: the session cookie from a page of the same origin', () => {
     const withCookie = async (method: string, site: string | undefined, value?: string) =>
         api.request('/v1/projects', {
@@ -1122,8 +1126,7 @@ describe('Databases', () => {
     });
 
     test('the Project list counts it, and no longer once it is deleted', async () => {
-        const resources = async () =>
-            ((await (await call('GET', '/v1/projects', 'alice')).json()) as Project[]).find((project) => project.id === projectId)?.resources;
+        const resources = () => heldBy(projectId);
         assert.deepEqual(await resources(), { databases: 1, services: 0, jobs: 0, buckets: 0 });
         const other = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'counted', memoryMb: 512, storageGb: 10 });
         assert.equal(other.status, 201);
@@ -1607,6 +1610,7 @@ describe('Buckets', () => {
         assert.equal(response.status, 201);
         bucket = (await response.json()) as BucketDetails;
         const garage = storage.buckets.get('shop-assets');
+        assert.deepEqual(await heldBy(projectId), { databases: 0, services: 0, jobs: 0, buckets: 1 }, 'counted in the Project list');
         assert.ok(garage !== undefined);
         assert.deepEqual(bucket.access, {
             endpoint: 'https://shop-assets.s3.openupstream.test',
@@ -1665,6 +1669,7 @@ describe('Buckets', () => {
         assert.equal((await call('GET', path(`/${bucket.id}`), 'alice')).status, 404);
         assert.equal((await call('DELETE', path(`/${bucket.id}`), 'alice')).status, 404);
         assert.deepEqual(await (await call('GET', path(), 'alice')).json(), []);
+        assert.equal((await heldBy(projectId))?.buckets, 0, 'no longer counted in the Project list');
         assert.equal((await call('POST', path(), 'alice', { name: 'shop-assets' })).status, 409);
     });
 
@@ -2198,6 +2203,7 @@ describe('Services', () => {
         service = (await response.json()) as ServiceDetails;
         assert.equal(service.imageDigest, digest('1'));
         assert.equal(service.replicas, 1);
+        assert.deepEqual(await heldBy(projectId), { databases: 0, services: 1, jobs: 0, buckets: 0 }, 'counted in the Project list');
         assert.equal(service.homeSite, null);
         assert.equal(service.registryAuth, false);
         assert.equal(service.state, 'deploying');
@@ -2439,6 +2445,7 @@ describe('Jobs', () => {
         job = (await response.json()) as JobDetails;
         assert.equal(job.imageDigest, digest('1'));
         assert.deepEqual(job.command, ['node', 'dist/nightly.js']);
+        assert.deepEqual(await heldBy(projectId), { databases: 0, services: 0, jobs: 1, buckets: 0 }, 'counted in the Project list');
         assert.equal(job.args, null);
         assert.equal(job.timeoutSeconds, 3600);
         assert.equal(job.schedule, null);
