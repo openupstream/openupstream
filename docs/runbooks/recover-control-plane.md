@@ -211,6 +211,10 @@ holds the users that the control plane's rows point at.
    npx tsx scripts/render-platform-recovery.ts config.json --home-site <site id> --from-cluster <lost cluster id> > recovery.yaml
    ```
 
+   Add `--billing` on an installation with a billing service
+   (`BILLING_CALLERS` set), whose Database is the platform Project's
+   third _(not run)_; wait for its Cluster too in step 5.
+
    That replays each archive to its end, which is what a recovery after a
    loss wants. `--target-time <RFC 3339 with a zone>` stops earlier, to go
    back before data was damaged. Postgres refuses a target later than the

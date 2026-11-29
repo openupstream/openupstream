@@ -4,30 +4,36 @@
  * (docs/runbooks/recover-control-plane.md):
  *
  *   npx tsx scripts/render-platform-recovery.ts <config.json> --home-site <site>
- *     --from-cluster <lost cluster id> [--target-time <RFC 3339>]
+ *     --from-cluster <lost cluster id> [--target-time <RFC 3339>] [--billing]
  *
  * <config.json> is this cluster's DatabaseConfig, whose backup prefix is its
  * own cluster id; --home-site is the default Site, as at the install.
+ * --billing adds the billing service's Database, which an installation
+ * with BILLING_CALLERS set has (decision 79).
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { platformRows } from '@openupstream/sdk';
+import { PLATFORM, platformRows } from '@openupstream/sdk';
 import { stringify } from 'yaml';
 import { platformRecoveryManifests } from '../src/databases/recovery.js';
 
 const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { 'home-site': { type: 'string' }, 'from-cluster': { type: 'string' }, 'target-time': { type: 'string' } },
+    options: { 'home-site': { type: 'string' }, 'from-cluster': { type: 'string' }, 'target-time': { type: 'string' }, billing: { type: 'boolean' } },
 });
 const [configPath] = positionals;
 const homeSite = values['home-site'];
 const fromClusterId = values['from-cluster'];
 if (configPath === undefined || homeSite === undefined || fromClusterId === undefined) {
-    console.error('usage: render-platform-recovery.ts <config.json> --home-site <site> --from-cluster <lost cluster id> [--target-time <time>]');
+    console.error('usage: render-platform-recovery.ts <config.json> --home-site <site> --from-cluster <lost cluster id> [--target-time <time>] [--billing]');
     process.exit(2);
 }
 const config = JSON.parse(readFileSync(configPath, 'utf8'));
-const rendered = platformRows(homeSite).map(({ project, database }) =>
+const rows = [
+    ...platformRows(homeSite),
+    ...(values.billing === true ? [{ project: PLATFORM.project, database: { ...PLATFORM.billingDatabase, homeSite } }] : []),
+];
+const rendered = rows.map(({ project, database }) =>
     platformRecoveryManifests(project, database, config, { fromClusterId, targetTime: values['target-time'] }),
 );
 const failed = rendered.flatMap((result) => (result.ok ? [] : result.error));
