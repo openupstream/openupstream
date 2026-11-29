@@ -1,6 +1,6 @@
 -- Up Migration
 
--- CPU is billed as configured, not as measured (decision 194): Services and
+-- CPU is billed as configured, not as measured (decision 195): Services and
 -- Jobs get `cpu_hours`, the CPU their pods request times the hours they
 -- run; a Database's CPU follows its memory (decision 151) and is in the
 -- price of its memory. `cpu_seconds` stays for the events from before.

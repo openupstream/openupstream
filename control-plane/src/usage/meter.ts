@@ -4,11 +4,11 @@
  * billing service rates once a month.
  *
  * - `cpu_hours`: the configured CPU, as Services' and Jobs' pods request it,
- *   in cores × hours (decision 194): each running Service pod for the
+ *   in cores × hours (decision 195): each running Service pod for the
  *   minutes it ran, each Job run for exactly the seconds it ran. What a pod
- *   bursts beyond its request (up to twice it, decision 191) is not billed.
+ *   bursts beyond its request (up to twice it, decision 192) is not billed.
  *   A Database's CPU follows its memory (decision 151) and is in the price
- *   of its memory, so it has no CPU event. Until decision 194 the unit was
+ *   of its memory, so it has no CPU event. Until decision 195 the unit was
  *   `cpu_seconds`, the CPU used, from the CPU agent.
  * - `memory_gb_hours`: the reserved size. A Database's from its row, once
  *   (its standby is in the price), for the part of the hour it existed; a
@@ -178,7 +178,7 @@ const serviceRequestMinutes = (resource: 'memory' | 'cpu') =>
     `sum by (namespace, pod) (sum_over_time((sum by (namespace, pod) (kube_pod_container_resource_requests{${PROJECTS}, resource="${resource}", pod=~"svc-.*"}) * on (namespace, pod) (max by (namespace, pod) (kube_pod_status_phase{${PROJECTS}, phase="Running"}) == 1))[1h:1m]))`;
 /** Byte-minutes of memory requested by Service pods while Running. */
 export const MEMORY_QUERY = serviceRequestMinutes('memory');
-/** Core-minutes of CPU requested by Service pods while Running (decision 194): the configured CPU, not what they used. */
+/** Core-minutes of CPU requested by Service pods while Running (decision 195): the configured CPU, not what they used. */
 export const CPU_QUERY = serviceRequestMinutes('cpu');
 const JOB_PODS = `${PROJECTS}, pod=~"job-.*"`;
 /** Job runs seen in the hour: start (epoch seconds), completion, last seen, memory and CPU requests. */

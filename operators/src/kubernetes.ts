@@ -297,7 +297,7 @@ export const POD_DISK_REQUEST = '100Mi';
 
 /**
  * How far a Service's or Job's container may burst beyond its configured
- * CPU into idle cores (decision 191): its CPU limit is this many times the
+ * CPU into idle cores (decision 192): its CPU limit is this many times the
  * configured CPU. It caps a runaway loop's reach on a node, keeps speed
  * between 1× and 2× of what a customer tried, and gVisor shows the
  * container that many CPUs (rounded up), so runtimes size their thread
@@ -306,7 +306,7 @@ export const POD_DISK_REQUEST = '100Mi';
 export const CPU_BURST_FACTOR = 2;
 
 /**
- * A customer container's requests and limits (decisions 93, 191 and 194):
+ * A customer container's requests and limits (decisions 93, 192 and 195):
  * the configured CPU and memory are reserved and billed as configured,
  * memory is also the limit, and the disk is limited. The CPU limit is
  * CPU_BURST_FACTOR times the configured CPU: the container is guaranteed

@@ -25,7 +25,7 @@ export const formatMeasured = (measured: Measured, format: (value: number) => st
 /** The used share of what was allocated, 0 to 1; undefined when it cannot be said. */
 /**
  * CPU, where what was given is a guaranteed share, not a cap: Services, Jobs
- * and Databases use idle cores beyond it (decisions 151 and 191).
+ * and Databases use idle cores beyond it (decisions 151 and 192).
  * `1.40 CPU, 0.25 CPU guaranteed`.
  */
 export const formatGuaranteed = (measured: Measured, format: (value: number) => string): string | undefined =>

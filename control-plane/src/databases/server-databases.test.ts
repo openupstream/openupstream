@@ -149,8 +149,8 @@ test('a restored server copies every Database the source held at the time, with 
     assert.ok(auth.ok);
     const gone = await addDatabase(db.pool, projectId, 'main', 'gone');
     assert.ok(gone.ok);
-    // Deleted after the time restored to: it is in the copy.
-    const at = new Date();
+    // Deleted after the time restored to: it is in the copy. Postgres's clock, which stamps the rows: a container's may run ahead of this one's.
+    const at = (await db.pool.query<{ at: Date }>('select clock_timestamp() as at')).rows[0]?.at ?? new Date();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(await deleteDatabase(db.pool, projectId, gone.value.id), true);
     const held = await databasesAt(db.pool, main.serverId, at);

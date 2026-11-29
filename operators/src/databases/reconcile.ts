@@ -214,6 +214,13 @@ export interface ReconcileOptions {
     readonly tunnel?: TunnelSettings;
 }
 
+/** The Postgres names of the `Database` resources that name the Cluster. */
+const databaseNamesOf = (resources: readonly KubeObject[], namespace: string, cluster: string): string[] =>
+    resources.flatMap((resource) => {
+        const spec = (resource as { readonly spec?: { readonly cluster?: { readonly name?: unknown }; readonly name?: unknown } }).spec;
+        return resource.metadata.namespace === namespace && spec?.cluster?.name === cluster && typeof spec.name === 'string' ? [spec.name] : [];
+    });
+
 /** One pass: read the backup credentials, plan, apply. Never throws. */
 export async function reconcileDatabases(
     kube: Kube,
@@ -238,8 +245,19 @@ export async function reconcileDatabases(
     // when they cannot be listed, no Cluster is applied in this pass; the
     // rest (namespaces, credentials, tunnels, Poolers) is.
     const clusters = await kube.listObjects('postgresql.cnpg.io/v1', 'Cluster', `${LABELS.managedBy}=${MANAGED_BY}`);
+    // A retired name's roles are dropped only once its database is (serverManifests); not knowing, they wait.
+    const databaseResources = await kube.listObjects('postgresql.cnpg.io/v1', 'Database', `${LABELS.managedBy}=${MANAGED_BY}`);
     const live = new Map(
-        (clusters.ok ? clusters.value : []).map((cluster) => [liveClusterKey(cluster.metadata.namespace ?? '', cluster.metadata.name), liveClusterOf(cluster)]),
+        (clusters.ok ? clusters.value : []).map((cluster) => {
+            const namespace = cluster.metadata.namespace ?? '';
+            return [
+                liveClusterKey(namespace, cluster.metadata.name),
+                {
+                    ...liveClusterOf(cluster),
+                    ...(databaseResources.ok ? { databaseNames: databaseNamesOf(databaseResources.value, namespace, cluster.metadata.name) } : {}),
+                },
+            ];
+        }),
     );
     const plan = planDatabases(rows, config, credentials.value, options.tunnel, live);
     const dryRun = options.dryRun ?? false;

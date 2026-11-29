@@ -3,9 +3,9 @@
 Date: 2026-11-29
 Status: accepted
 
-Designed on 2026-11-29 with the maintainer. Decisions 191 (CPU bursting,
-built), 192 (memory, designed, not built), 193 (CPU requests for Traefik
-and the PgBouncers, built) and 194 (CPU billed as configured, built) in
+Designed on 2026-11-29 with the maintainer. Decisions 192 (CPU bursting,
+built), 193 (memory, designed, not built), 194 (CPU requests for Traefik
+and the PgBouncers, built) and 195 (CPU billed as configured, built) in
 `ARCHITECTURE.md` index it. It settles Open question 23, changes decision
 93 ("requests = limits") for CPU, and for memory once step 4 is built,
 and changes the goal "customers pay for what they consume" and decisions
@@ -81,7 +81,7 @@ k3s 1.36):
 
 ## Decision
 
-### CPU (decision 191, built)
+### CPU (decision 192, built)
 
 A Service's or Job's pod requests its configured CPU and has a CPU limit
 of twice that (`CPU_BURST_FACTOR`). It is guaranteed its request when the
@@ -110,7 +110,7 @@ differ when the node has idle cores:
 - gVisor shows the container its limit, rounded up, as its number of
   cores, and Go and the JVM read the quota too, so thread pools size to
   about 2× the configured CPU, not 16.
-- With CPU billed as configured (decision 194), bursts are free; without
+- With CPU billed as configured (decision 195), bursts are free; without
   a cap they would be unlimited free CPU.
 
 The cost: a burst beyond 2× is throttled by the CFS quota, so a burst of
@@ -127,7 +127,7 @@ so the RuntimeClass overhead of 64 MiB holds (not measured on the
 `oup usage`; Traefik's pods requested 100m and every PgBouncer 25m, which
 CloudNativePG merged into its own container.
 
-### CPU billed as configured (decision 194, built)
+### CPU billed as configured (decision 195, built)
 
 Services and Jobs are billed `cpu_hours`: their pods' CPU request times
 the time they run, read from kube-state-metrics as their memory is
@@ -152,7 +152,7 @@ and 256 MiB: 0.1 against 0.05; a Job run of 250m and 256 MiB for 339 s:
 0.0235 for both, although it used twice its CPU), no `cpu_seconds` event
 and no CPU event for a Database.
 
-### Memory (decision 192, designed, not built)
+### Memory (decision 193, designed, not built)
 
 A Service's memory limit stays its configured memory, and is what it is
 billed for. Its request, what the scheduler counts, follows measured use:
@@ -224,11 +224,11 @@ billed for. Its request, what the scheduler counts, follows measured use:
 - Pods that request no CPU (the BestEffort class: Traefik, the Databases'
   PgBouncer Poolers, decision 157) had only Databases to compete with for
   idle cores; now every busy Service competes with them, and they got the
-  lowest weight on the node. Decision 193 gives them small CPU requests
+  lowest weight on the node. Decision 194 gives them small CPU requests
   (Traefik 100m, each PgBouncer 25m) in the same change.
 - A busy Service can take idle cores a Database would have burst into, up
   to twice its CPU. Each keeps its request.
-- Rolling decision 191 out restarts every Service once (start before stop)
+- Rolling decision 192 out restarts every Service once (start before stop)
   and changes the next run of every Job.
 - An idle Service still holds its configured CPU in the scheduler's count,
   now paid for: a node fits only as many Services as their configured CPU

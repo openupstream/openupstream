@@ -29,7 +29,7 @@ export const formatMeasured = (measured: Measured, format: (value: number) => st
 
 /**
  * CPU, where what was given is a guaranteed share, not a cap: Services,
- * Jobs and Databases use idle cores beyond it (decisions 151 and 191).
+ * Jobs and Databases use idle cores beyond it (decisions 151 and 192).
  * `0.51 CPU, 0.25 CPU guaranteed`.
  */
 export const formatGuaranteed = (measured: Measured, format: (value: number) => string): string =>

@@ -190,7 +190,7 @@ test('PgBouncer follows the primary, one per Site', () => {
     assert.deepEqual(pooler.spec.cluster, { name: cluster.metadata.name });
     assert.equal(pooler.spec.instances, 2);
     assert.deepEqual(pooler.spec.pgbouncer.poolMode, 'transaction');
-    // A small CPU request, so busy Services do not starve it (decision 193).
+    // A small CPU request, so busy Services do not starve it (decision 194).
     assert.deepEqual(pooler.spec.template?.spec?.containers, [{ name: 'pgbouncer', resources: { requests: { cpu: '25m' } } }]);
     assert.deepEqual(pooler.spec.template?.spec?.affinity?.podAntiAffinity?.requiredDuringSchedulingIgnoredDuringExecution, [
         { labelSelector: { matchLabels: { 'cnpg.io/poolerName': pooler.metadata.name } }, topologyKey: ZONE_LABEL },
@@ -627,7 +627,7 @@ test('a server of the per-Database layout is one Cluster with a Pooler pair, Dat
             { database: auth, roles: [apiInAuth], appCredentials: true },
         ],
         config,
-        undefined,
+        { databaseNames: ['orders', 'auth'] },
         true,
     );
     assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
@@ -677,7 +677,9 @@ test('a server of the per-Database layout is one Cluster with a Pooler pair, Dat
 
 test('a server whose first Database was deleted keeps its bootstrap and is rendered from the Databases left', () => {
     const auth = { ...database, id: 'b1b2c3d4-0000-4000-8000-000000000002', name: 'auth', postgresName: 'auth', serverId: database.id };
-    const made = serverManifests(project, { id: database.id, name: 'orders', initdbName: 'orders', retiredPostgresNames: ['orders'] }, [{ database: auth }], config);
+    const made = serverManifests(project, { id: database.id, name: 'orders', initdbName: 'orders', retiredPostgresNames: ['orders'] }, [{ database: auth }], config, {
+        databaseNames: ['auth'],
+    });
     assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
     assert.equal(made.value.cluster.metadata.name, `db-${database.id}`);
     assert.equal(made.value.cluster.spec.bootstrap?.initdb?.database, 'orders');
@@ -693,6 +695,24 @@ test('a server whose first Database was deleted keeps its bootstrap and is rende
         ],
         'its groups go, with what was granted through them',
     );
+});
+
+test("a retired name's roles are dropped only once no Database resource names its database: CloudNativePG tries a drop once, at a Cluster change", () => {
+    const main = { ...database, postgresName: 'orders' };
+    const retiredRoles = (live: LiveCluster | undefined) => {
+        const made = serverManifests(project, { id: database.id, name: 'orders', initdbName: 'orders', retiredPostgresNames: ['auth'] }, [{ database: main }], config, live);
+        assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
+        return (made.value.cluster.spec.managed?.roles ?? []).filter((role) => role.name.endsWith('_auth')).map((role) => [role.name, role.ensure]);
+    };
+    assert.deepEqual(retiredRoles({ databaseNames: ['orders', 'auth'] }), [], 'its database not dropped yet: the roles are left alone');
+    assert.deepEqual(retiredRoles(undefined), [], 'not known: they wait');
+    assert.deepEqual(retiredRoles({}), [], 'the resources could not be listed: they wait');
+    assert.deepEqual(retiredRoles({ databaseNames: ['orders'] }), [
+        ['oup_owner_auth', 'absent'],
+        ['oup_connect_auth', 'absent'],
+        ['oup_read_auth', 'absent'],
+        ['oup_write_auth', 'absent'],
+    ]);
 });
 
 test("a new Database with the bootstrap database's name, once that name is free again, gets the groups back and the bootstrap owner (decision 189)", () => {

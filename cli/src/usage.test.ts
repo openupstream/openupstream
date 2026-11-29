@@ -73,7 +73,7 @@ test('nothing to show, and nothing measured', () => {
     assert.match(formatUsage({ ...usage, measured: false }, 'shop', { instances: false }).at(-1) ?? '', /not measured right now/);
 });
 
-test('CPU beyond what was given reads as a guaranteed share, not a cap (decision 191)', () => {
+test('CPU beyond what was given reads as a guaranteed share, not a cap (decision 192)', () => {
     assert.equal(formatGuaranteed({ used: 510, allocated: 250 }, formatCpu), '0.51 CPU, 0.25 CPU guaranteed');
     assert.equal(formatGuaranteed({ used: null, allocated: 250 }, formatCpu), '0.25 CPU guaranteed');
     assert.equal(formatGuaranteed({ used: 10, allocated: null }, formatCpu), '0.01 CPU');

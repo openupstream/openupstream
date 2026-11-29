@@ -38,7 +38,7 @@ rules:
     resources: [clusters, poolers, scheduledbackups, databases]
     verbs: [create, patch]
   - apiGroups: [postgresql.cnpg.io]
-    resources: [clusters, poolers]
+    resources: [clusters, poolers, databases]
     verbs: [list]
   # The restart guard (src/databases/pause.ts) reads a primary's pod to see
   # when it serves again, and resumes the Pooler it paused.

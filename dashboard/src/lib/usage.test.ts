@@ -57,7 +57,7 @@ test('the Postgres servers of a Project, by the Databases on them (decision 189)
     );
 });
 
-test('CPU beyond what was given reads as a guaranteed share, not a cap (decision 191)', () => {
+test('CPU beyond what was given reads as a guaranteed share, not a cap (decision 192)', () => {
     assert.equal(formatGuaranteed({ used: 1400, allocated: 250 }, formatCpu), '1.40 CPU, 0.25 CPU guaranteed');
     assert.equal(formatGuaranteed({ used: null, allocated: 250 }, formatCpu), '0.25 CPU guaranteed');
     assert.equal(formatGuaranteed({ used: 129, allocated: null }, formatCpu), '0.13 CPU');

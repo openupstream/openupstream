@@ -286,3 +286,23 @@ test("a restoring server of the per-Database layout replays its source server's 
     assert.deepEqual(cluster.spec.externalClusters[0]?.plugin.parameters, { barmanObjectName: `db-${SOURCE}`, serverName: `db-${SOURCE}` });
     assert.equal(plan.databases.flat().filter((object) => object.kind === 'Cluster').length, 1, 'one Cluster for both');
 });
+
+test("reconcile drops a retired name's roles once no Database resource names its database (decision 189)", async () => {
+    const SERVER = 'd0d0d0d0-0000-4000-8000-000000000001';
+    const server = { id: SERVER, name: 'main', layout: 'databases' as const, initdbName: 'main', retiredPostgresNames: ['auth'] };
+    const main = database(SERVER, 'main', { postgresName: 'main', serverId: SERVER });
+    const namespace = `project-${project.id}`;
+    const clusterObject = { apiVersion: 'postgresql.cnpg.io/v1', kind: 'Cluster', metadata: { name: `db-${SERVER}`, namespace } };
+    const resource = (name: string) => ({ apiVersion: 'postgresql.cnpg.io/v1', kind: 'Database', metadata: { name: `db-${name}`, namespace }, spec: { cluster: { name: `db-${SERVER}` }, name } });
+    const retiredRoles = async (databases: Result<KubeObject[], KubeError>) => {
+        const { kube, applied } = fakeKube(credentials);
+        const listing: Kube = { ...kube, listObjects: async (_apiVersion, kind) => (kind === 'Database' ? databases : ok([clusterObject])) };
+        const result = await reconcileDatabases(listing, [{ project, database: main, server }], config, options);
+        assert.ok(result.ok);
+        const cluster = applied.find(({ object }) => object.kind === 'Cluster')?.object as unknown as { spec: { managed?: { roles: { name: string }[] } } };
+        return (cluster.spec.managed?.roles ?? []).map((role) => role.name).filter((name) => name.endsWith('_auth'));
+    };
+    assert.deepEqual(await retiredRoles(ok([resource('main'), resource('auth')])), [], 'CloudNativePG has not dropped the database yet');
+    assert.deepEqual(await retiredRoles(err({ status: 403, message: 'forbidden' })), [], 'not known');
+    assert.deepEqual(await retiredRoles(ok([resource('main')])), ['oup_owner_auth', 'oup_connect_auth', 'oup_read_auth', 'oup_write_auth']);
+});

@@ -28,7 +28,7 @@ test('the share of an hour a Resource existed', () => {
 });
 
 describe('eventsForHour', () => {
-    test("the configured CPU: a Service's running pods' core-minutes, summed over its replicas (decision 194)", () => {
+    test("the configured CPU: a Service's running pods' core-minutes, summed over its replicas (decision 195)", () => {
         const pod = (name: string, value: number) => ({ labels: { namespace: ns, pod: name }, value });
         const { events, unattributed } = eventsForHour(hour, {
             ...empty,
@@ -40,7 +40,7 @@ describe('eventsForHour', () => {
         assert.ok(events.every((e) => e.accountId === account && e.projectId === project));
     });
 
-    test("a Database has no CPU event: its CPU follows its memory and is in that price (decisions 151 and 194)", () => {
+    test("a Database has no CPU event: its CPU follows its memory and is in that price (decisions 151 and 195)", () => {
         const { events } = eventsForHour(hour, {
             ...empty,
             databases: [{ id: db, projectId: project, memoryMb: 1024, storageGb: 10, createdAt: new Date(0), deletedAt: undefined }],
