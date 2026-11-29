@@ -15,6 +15,7 @@ section 10, has what it needs outside the cluster.
 | `loki-values.yaml` | Loki single-binary three times in three different Sites, a non-compute Site included (replication factor 3; once with factor 1 on a single-node dev cluster), its data in the Garage bucket `openupstream.platform-logs`, kept 14 days, and a PodDisruptionBudget, so a drain stops one at a time (decision 160) |
 | `alloy-values.yaml` | Alloy on every node, shipping the logs of the platform's namespaces only |
 | `ses-smtp-password.mjs` | derives the SES SMTP password from the send-only key, for Alertmanager |
+| `no-logs-values.yaml` | laid over the stack's values with `PLATFORM_LOGS=off` (decision 189): no Loki data source in Grafana |
 
 Customer workloads are not monitored as such: their logs are never
 collected (decision 21), and the workload alerts cover the platform's

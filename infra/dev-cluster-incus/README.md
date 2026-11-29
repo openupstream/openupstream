@@ -136,7 +136,9 @@ kubectl -n project-00000000-0000-4000-8000-000000000002 get configmap madauth-co
 `platform.sh` rolls madAuth, the control plane, the dashboard and the
 operators to that commit's images; `operators.sh`, `ingress.sh`,
 `garage.sh` and `monitoring.sh` are run again only when what they install
-changed. Take a snapshot first when the update has a migration you may
+changed. This cluster runs monitoring lean (decision 189: one Prometheus,
+no Loki, Alloy or Grafana), recorded in the cluster, so `monitoring.sh`
+keeps it that way without settings. Take a snapshot first when the update has a migration you may
 want to undo.
 
 A cluster made before the mark existed gets it once:
