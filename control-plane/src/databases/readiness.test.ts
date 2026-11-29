@@ -87,6 +87,9 @@ test('a Service waits for its role until Postgres, asked as oup_admin, says it i
     await passWith(asked, () => err('connection refused'));
     assert.equal((await row())?.held, true, 'a Database that cannot be asked: asked again');
     assert.equal(logs.at(-1)?.['error'], 'connection refused');
+    const logged = logs.length;
+    await passWith(asked, () => err('connection refused'));
+    assert.equal(logs.length, logged, 'logged when it starts, not every second');
     await passWith(asked, (call) => ok(call.roles));
     assert.deepEqual([(await row())?.held, (await row())?.databases[0]?.role?.name], [undefined, 'svc_api']);
     const before = asked.postgres.length;

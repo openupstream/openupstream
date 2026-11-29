@@ -78,7 +78,7 @@ async function step(deps: PreDeployDeps, site: Site, waiting: Waiting): Promise<
         const wanted = (await listJobRows(deps.pool, site, waiting.project_id)).find((row) => row.job.id === waiting.job_id);
         // Started from an older template, the run would not be what the Job says now: a deploy script deploys
         // the Job right before the Service, and the run waits for that to arrive.
-        if (cronJob.value === undefined || jobStateOf(cronJob.value, wantedJobVersion(wanted)) !== 'ready') {
+        if (cronJob.value === undefined || wanted === undefined || jobStateOf(cronJob.value, wantedJobVersion(wanted)) !== 'ready') {
             return;
         }
         const manifest = runManifest(waiting.project_id, waiting.job_id, cronJob.value, {}, name);

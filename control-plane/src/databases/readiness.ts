@@ -71,7 +71,14 @@ export interface ReadinessDeps {
     readonly kube: Pick<ControlPlaneKube, 'readCluster'>;
     readonly readLogins: ReadLogins;
     readonly log: (entry: Record<string, unknown>) => void;
+    /** The time, for how often a Database that cannot be asked is logged; the clock's when absent. */
+    readonly now?: () => number;
 }
+
+/** A Database that cannot be asked is logged when that starts and then this often: the pass comes by every second. */
+const LOG_EVERY_MS = 60_000;
+/** When each Database that cannot be asked was last logged; forgotten once it answers. */
+const lastLogged = new Map<Id, number>();
 
 interface Waiting {
     id: string;
@@ -115,9 +122,14 @@ export async function roleReadinessPass(deps: ReadinessDeps): Promise<void> {
         const projectId = waiting[0]?.project_id ?? '';
         const logins = await loginsOf(deps, { id: databaseId, projectId }, waiting);
         if (!logins.ok) {
-            deps.log({ msg: 'role readiness: cannot ask the Database; asked again', database: databaseId, error: logins.error });
+            const now = (deps.now ?? Date.now)();
+            if (now - (lastLogged.get(databaseId) ?? -LOG_EVERY_MS) >= LOG_EVERY_MS) {
+                lastLogged.set(databaseId, now);
+                deps.log({ msg: 'role readiness: cannot ask the Database; asked again', database: databaseId, error: logins.error });
+            }
             continue;
         }
+        lastLogged.delete(databaseId);
         const there = new Set(logins.value);
         const ready = waiting.filter((role) => there.has(role.name)).map((role) => role.id);
         if (ready.length > 0) {

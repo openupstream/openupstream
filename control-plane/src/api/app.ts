@@ -2752,7 +2752,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         const wanted = (await listJobRows(pool, site, job.projectId)).find((row) => row.job.id === job.id);
         // Started from an older template, the run would not be what the Job says now.
-        if (cronJob.value === undefined || jobStateOf(cronJob.value, wantedJobVersion(wanted)) !== 'ready') {
+        if (cronJob.value === undefined || wanted === undefined || jobStateOf(cronJob.value, wantedJobVersion(wanted)) !== 'ready') {
             return c.json({ error: 'the Job is still deploying; start the run once it is ready' }, 409);
         }
         const manifest = runManifest(job.projectId, job.id, cronJob.value, { args, env });
