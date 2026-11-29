@@ -58,8 +58,14 @@ What it does now:
     the list is open, with stop and remove. A Job from the page runs the
     image's own command, from a public image; another command and a run's
     arguments and variables are given to `oup` (decision 129).
-  - Secrets: names with the time their value was set, delete. A value is
+  - Secrets: names with the time their value was set and the Services and
+    Jobs that name each, delete (not while one names it). A value is
     set with `oup secret set`, never typed into the page (decision 129).
+  - The environment of a Service or Job (decision 170), in its form for a
+    new one and under Change: the Project's Secrets as boxes to tick and
+    its Variables as rows of a name and a value (`lib/environment.ts`,
+    `components/environment.tsx`). Its card says what its containers get,
+    and which names the platform's own variables replace.
   - Keys (decisions 167 to 169): each with its version, state and the
     Services and Jobs that may encrypt or decrypt with it, and behind
     "Calls" its newest 50 calls (when, who, the outcome, the context;

@@ -219,6 +219,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
     const { project, databases, services, jobs, secrets, keys, buckets, domains, routes, usage, sites } = loaded;
+    const secretNames = secrets.map((secret) => secret.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
     const targets = { buckets, services };
     const allRoutes = Object.values(routes).flat();
@@ -268,6 +269,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                 key={service.id}
                                 service={service}
                                 usage={usageOf('service', service.id)}
+                                secrets={secretNames}
                                 onChange={(patch) => change((client) => client.updateService(project.id, service.id, patch))}
                                 onRedeploy={() => change((client) => client.deployService(project.id, service.id))}
                                 onDelete={() => change((client) => client.deleteService(project.id, service.id))}
@@ -275,7 +277,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                         ))}
                     </ul>
                 )}
-                <ServiceForm existing={services} onCreate={(input) => change((client) => client.createService(project.id, input))} />
+                <ServiceForm existing={services} secrets={secretNames} onCreate={(input) => change((client) => client.createService(project.id, input))} />
             </section>
 
             <section>
@@ -289,6 +291,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                 key={job.id}
                                 job={job}
                                 usage={usageOf('job', job.id)}
+                                secrets={secretNames}
                                 onChange={(patch) => change((client) => client.updateJob(project.id, job.id, patch))}
                                 onRedeploy={() => change((client) => client.deployJob(project.id, job.id))}
                                 onRun={() => change((client) => client.startJobRun(project.id, job.id))}
@@ -297,7 +300,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                         ))}
                     </ul>
                 )}
-                <JobForm existing={jobs} onCreate={(input) => change((client) => client.createJob(project.id, input))} />
+                <JobForm existing={jobs} secrets={secretNames} onCreate={(input) => change((client) => client.createJob(project.id, input))} />
             </section>
 
             <section>
