@@ -7,6 +7,8 @@ import { shortDigest } from '../lib/services';
 import { api, refused } from '../lib/session';
 import { LogView } from './logs';
 import { SiteName, SiteOptions } from './sites';
+import { type Environment, type EnvironmentFields as EnvironmentState, NO_ENVIRONMENT, environmentFieldsOf, environmentInput, environmentPatch, environmentSummary, environmentWanted, withEnvironment } from '../lib/environment';
+import { EnvironmentFields } from './environment';
 import { Usage } from './usage';
 
 /** What a change answers: undefined when it was done, what the API refused otherwise. */
@@ -20,6 +22,8 @@ const IDLE_REFRESH_MS = 30_000;
 export function JobCard(props: {
     readonly job: JobDetails;
     readonly usage: ResourceUsage | undefined;
+    /** The names of the Project's Secrets, for the Job to name. */
+    readonly secrets: readonly string[];
     readonly onChange: (patch: JobPatch) => Change;
     readonly onRedeploy: () => Change;
     readonly onRun: () => Change;
@@ -80,6 +84,12 @@ export function JobCard(props: {
                     </>
                 )}
                 {job.registryAuth && ', pulled with registry credentials'}
+                {environmentSummary(job) !== undefined && (
+                    <>
+                        <br />
+                        {environmentSummary(job)}
+                    </>
+                )}
                 {(job.command !== null || job.args !== null) && (
                     <>
                         <br />
@@ -97,8 +107,10 @@ export function JobCard(props: {
                             Later runs get the change; a running one goes on as it is. A new image resolves its tag again. The command is changed with <a href="/cli">oup job deploy</a>.
                         </>
                     }
-                    onSubmit={async (wanted) => {
-                        const patch = jobPatch(job, wanted);
+                    environment={environmentFieldsOf(job)}
+                    secrets={props.secrets}
+                    onSubmit={async (wanted, environment) => {
+                        const patch = withEnvironment(jobPatch(job, wanted), environmentPatch(job, environment));
                         if (typeof patch === 'string') {
                             return patch;
                         }
@@ -231,7 +243,7 @@ function Runs(props: { readonly projectId: string; readonly jobId: string; reado
     );
 }
 
-export function JobForm(props: { readonly existing: readonly JobDetails[]; readonly onCreate: (input: JobInput) => Change }) {
+export function JobForm(props: { readonly existing: readonly JobDetails[]; readonly secrets: readonly string[]; readonly onCreate: (input: JobInput) => Change }) {
     const [name, setName] = useState('');
     // A new form after each Job, so its fields start over.
     const [created, setCreated] = useState(0);
@@ -243,19 +255,21 @@ export function JobForm(props: { readonly existing: readonly JobDetails[]; reado
                 initial={NEW_JOB}
                 submit="Deploy Job"
                 resetOn={name}
+                environment={NO_ENVIRONMENT}
+                secrets={props.secrets}
                 note={
                     <>
                         The Job runs the image&apos;s own command, and the image must be public: another command, or an image from a private registry, is given to{' '}
                         <a href="/cli">oup job deploy</a>.
                     </>
                 }
-                onSubmit={async (wanted) => {
+                onSubmit={async (wanted, environment) => {
                     const trimmed = name.trim();
                     const found = jobNameProblem(trimmed, props.existing);
                     if (found !== undefined) {
                         return found;
                     }
-                    const refusal = await props.onCreate(jobInput(trimmed, wanted));
+                    const refusal = await props.onCreate({ ...jobInput(trimmed, wanted), ...environmentInput(environment) });
                     if (refusal === undefined) {
                         setName('');
                         setCreated(created + 1);
@@ -275,18 +289,22 @@ export function JobForm(props: { readonly existing: readonly JobDetails[]; reado
 /** A Job's fields with a button; `children` are further fields in front. Shows what `onSubmit` returns. */
 function FieldsForm(props: {
     readonly initial: JobFields;
+    /** The Secrets it names and its Variables to start from, and the Project's Secrets to choose from. */
+    readonly environment: EnvironmentState;
+    readonly secrets: readonly string[];
     readonly submit: string;
     readonly note: ReactNode;
     /** The further fields' values: a change of them takes the message away, as a change of these fields does. */
     readonly resetOn?: string;
     readonly children?: ReactNode;
-    readonly onSubmit: (wanted: JobWanted) => Change;
+    readonly onSubmit: (wanted: JobWanted, environment: Environment) => Change;
 }) {
     const [fields, setFields] = useState(props.initial);
+    const [environment, setEnvironment] = useState(props.environment);
     const [busy, setBusy] = useState(false);
     // What was wrong is about what was typed then: kept with it, and gone once anything differs.
     const [problem, setProblem] = useState<{ readonly text: string; readonly about: string } | undefined>(undefined);
-    const typed = JSON.stringify([fields, props.resetOn]);
+    const typed = JSON.stringify([fields, environment, props.resetOn]);
     const set = (field: keyof JobFields) => (event: { readonly target: { readonly value: string } }) => setFields({ ...fields, [field]: event.target.value });
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -295,8 +313,13 @@ function FieldsForm(props: {
             setProblem({ text: wanted, about: typed });
             return;
         }
+        const named = environmentWanted(environment);
+        if (typeof named === 'string') {
+            setProblem({ text: named, about: typed });
+            return;
+        }
         setBusy(true);
-        const refusal = await props.onSubmit(wanted);
+        const refusal = await props.onSubmit(wanted, named);
         setProblem(refusal === undefined ? undefined : { text: refusal, about: typed });
         setBusy(false);
     };
@@ -334,6 +357,7 @@ function FieldsForm(props: {
                     <SiteOptions current={fields.homeSite} />
                 </select>
             </label>
+            <EnvironmentFields value={environment} available={props.secrets} onChange={setEnvironment} />
             <button type="submit" disabled={busy}>
                 {busy ? 'Working…' : props.submit}
             </button>

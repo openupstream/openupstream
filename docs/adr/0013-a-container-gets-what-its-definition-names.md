@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Status: accepted
 
-Designed on 2026-11-29. Built but for the dashboard's forms. One deviation: `project-secrets` is still
+Designed on 2026-11-29. Built (Build order 11, steps 1 and 2). One deviation: `project-secrets` is still
 written until the release after, not deleted once no pod reads it
 (`ARCHITECTURE.md`, Secrets). Decision 170 in `ARCHITECTURE.md`
 indexes it. It replaces decision 91's "every Service of the Project gets
