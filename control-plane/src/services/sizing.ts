@@ -63,19 +63,26 @@ export function requestFor({ limitMb, peakBytes, historyMs, currentMb }: SizingI
     if (wanted >= limitMb) {
         return null;
     }
-    if (currentMb === null || currentMb >= limitMb) {
-        return wanted;
+    // At the limit, the limit is what a change is measured from.
+    const current = currentMb === null || currentMb >= limitMb ? limitMb : currentMb;
+    const small = Math.abs(wanted - current) < current * HYSTERESIS;
+    if (current === limitMb) {
+        return small ? null : wanted;
     }
-    const small = Math.abs(wanted - currentMb) < currentMb * HYSTERESIS;
-    const usedAbove = peakBytes > currentMb * MiB;
-    return small && !usedAbove ? currentMb : wanted;
+    const usedAbove = peakBytes > current * MiB;
+    return small && !usedAbove ? current : wanted;
 }
 
 const UUID_PATTERN = UUID.source.replace(/^\^|\$$/g, '');
 const SERVICE_POD = new RegExp(`^svc-(${UUID_PATTERN})-`);
 
-/** Each pod's peak working set over 7 days, from cAdvisor's pod-level series. */
-export const PEAK_QUERY = 'max by (pod) (max_over_time(container_memory_working_set_bytes{namespace=~"project-.*", pod=~"svc-.*", container="", image=""}[7d]))';
+/**
+ * Each pod's peak working set over 7 days, from cAdvisor's pod-level series:
+ * the peak of every 5 minutes, so a pass reads 2,016 points per pod rather
+ * than every 30-second sample.
+ */
+export const PEAK_QUERY =
+    'max by (pod) (max_over_time(max_over_time(container_memory_working_set_bytes{namespace=~"project-.*", pod=~"svc-.*", container="", image=""}[5m])[7d:5m]))';
 
 /** The peak per Service id over all its pods. */
 export const peaksByService = (samples: readonly { readonly labels: Readonly<Record<string, string>>; readonly value: number }[]): Map<string, number> => {

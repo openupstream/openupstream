@@ -331,8 +331,13 @@ async function changeService(
         // sees the new definition without the hold. The Job is the one this change gives, else the one it has.
         // A deploy rolls the Service, so its pod template takes over the request the sizing pass wants (decision 193);
         // a new memory size starts the history again, at the limit. Right-hand sides read the row as it was.
+        // Only a memory size that differs from the stored one resets; one sent unchanged is an ordinary deploy.
         ...(changes.memoryMb !== undefined
-            ? ['memory_request_mb = null', 'template_memory_request_mb = null', 'memory_sized_since = now()']
+            ? [
+                  `memory_request_mb = case when memory_mb = $${entries.indexOf('memoryMb') + 3}::integer then memory_request_mb end`,
+                  `template_memory_request_mb = case when memory_mb = $${entries.indexOf('memoryMb') + 3}::integer then memory_request_mb end`,
+                  `memory_sized_since = case when memory_mb = $${entries.indexOf('memoryMb') + 3}::integer then memory_sized_since else now() end`,
+              ]
             : entries.length === 0
               ? []
               : ['template_memory_request_mb = memory_request_mb']),

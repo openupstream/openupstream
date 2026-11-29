@@ -24,6 +24,7 @@ test("a Service's request: its peak times the margin, at least 64 MiB, the limit
     assert.equal(at(100, 8 * DAY), 125);
     assert.equal(at(10, 8 * DAY), 64, 'the floor');
     assert.equal(at(900, 2 * HOUR), null, 'twice the peak is above the limit');
+    assert.equal(at(470, 2 * HOUR), null, '940 is less than 10% below the limit: it stays at the limit');
     assert.equal(at(undefined, 8 * DAY, 300), 300, 'nothing measured: what it has stays');
     assert.equal(at(undefined, 8 * DAY), null);
 });
@@ -125,6 +126,10 @@ test('the pass lowers a Service after an hour and resizes its running pods in pl
 
     // A deploy rolls the Service anyway: its template takes the request over.
     assert.ok((await updateService(db.pool, projectId, id, { replicas: 3 })).ok);
+    assert.equal((await row())?.memoryRequestMb, 300);
+
+    // The same memory size sent again is an ordinary deploy: the history goes on.
+    assert.ok((await updateService(db.pool, projectId, id, { memoryMb: 1024, replicas: 2 })).ok);
     assert.equal((await row())?.memoryRequestMb, 300);
 
     // A new memory size starts the history again, at the limit.
