@@ -48,12 +48,18 @@ fi
 
 command -v cryptsetup >/dev/null || { apt-get update -qq && apt-get install -y -qq cryptsetup >/dev/null; }
 
-changed=0
+names=()
 i=0
 for source in "${sources[@]}"; do
   name=oupswap$i
   i=$((i + 1))
-  if ! grep -q "^$name " /etc/crypttab 2>/dev/null; then
+  names+=("$name")
+  existing=$(awk -v name="$name" '$1 == name {print $2}' /etc/crypttab 2>/dev/null)
+  if [[ -n $existing && $existing != "$source" ]]; then
+    echo "$name is $existing in /etc/crypttab, not $source; remove its lines from /etc/crypttab and /etc/fstab by hand first" >&2
+    exit 1
+  fi
+  if [[ -z $existing ]]; then
     # A partition must hold nothing: never turn a disk with data into swap.
     if [[ -b $source && -n $(wipefs -n "$source") ]]; then
       echo "$source is not empty; wipe it by hand if it may become swap" >&2
@@ -61,14 +67,15 @@ for source in "${sources[@]}"; do
     fi
     echo "$name $source /dev/urandom swap,cipher=aes-xts-plain64,size=512,sector-size=4096" >>/etc/crypttab
     echo "/dev/mapper/$name none swap sw,pri=$SWAP_PRIORITY 0 0" >>/etc/fstab
-    changed=1
   fi
 done
-if [[ $changed == 1 ]]; then
-  systemctl daemon-reload
-  systemctl start cryptsetup.target
-  swapon -a
-fi
+# The generator makes a unit per crypttab line; each is started by name,
+# since an already active cryptsetup.target pulls in nothing new.
+systemctl daemon-reload
+for name in "${names[@]}"; do
+  systemctl start "systemd-cryptsetup@$name.service"
+done
+swapon -a
 swapon --show
 
 mkdir -p "$(dirname "$KUBELET_DROPIN")"

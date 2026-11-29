@@ -33,6 +33,8 @@ kubeConfig.loadFromDefault();
 const core = kubeConfig.makeApiClient(CoreV1Api);
 
 const text = (path: string): Promise<string | undefined> => readFile(path, 'utf8').then((value) => value, () => undefined);
+/** What was written last per pod, so a value something else keeps changing is logged once, not every pass. */
+const written = new Map<string, number>();
 
 async function pass(): Promise<void> {
     const listed = await core.listPodForAllNamespaces({ fieldSelector: `spec.nodeName=${node},status.phase=Running` }).then(
@@ -45,11 +47,23 @@ async function pass(): Promise<void> {
     if (listed === undefined) {
         return;
     }
-    for (const write of writesFor(root, listed.items)) {
+    const writes = writesFor(root, listed.items);
+    const present = new Set(writes.map((write) => write.uid));
+    for (const uid of written.keys()) {
+        if (!present.has(uid)) {
+            written.delete(uid);
+        }
+    }
+    for (const write of writes) {
         // A pod whose cgroup is not there (yet, or any more) reads undefined and is skipped.
         if (needsWrite(await text(write.file), write.limit)) {
             await writeFile(write.file, String(write.limit)).then(
-                () => log({ msg: 'swap limit set', pod: write.uid, bytes: write.limit }),
+                () => {
+                    if (written.get(write.uid) !== write.limit) {
+                        log({ msg: 'swap limit set', pod: write.uid, bytes: write.limit });
+                    }
+                    written.set(write.uid, write.limit);
+                },
                 (error: unknown) => log({ msg: 'cannot set swap limit', pod: write.uid, error: error instanceof Error ? error.message : String(error) }),
             );
         }
