@@ -100,3 +100,14 @@ test('a connection that fails or ends is made again, and counts as a change', as
     assert.ok(logs.some((entry) => entry['msg'] === 'operator rows: listening ended, connecting again'));
     stop.abort();
 });
+
+test('every table the Services and Jobs rows are read from notifies', async () => {
+    const { rows } = await db.pool.query<{ table: string }>(
+        `select c.relname as table from pg_trigger t join pg_class c on c.oid = t.tgrelid
+         where t.tgfoid = 'notify_operator_rows'::regproc order by 1`,
+    );
+    assert.deepEqual(
+        rows.map((row) => row.table),
+        ['databases', 'definition_roles', 'jobs', 'key_grants', 'projects', 'services'],
+    );
+});

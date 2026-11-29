@@ -2239,11 +2239,11 @@ Decisions table once it is settled.
     6 to 7 s more (one new pod at a time, `maxSurge: 1`); the registry
     lookup 1.3 s; a 3 s pre-deploy run 6 to 9 s. Scheduling, the image pull
     of a small image (2.5 s cold) and the container start under gVisor
-    (about 1 s) cost little. Candidates: wake the Services operator when a
-    row changes (LISTEN/NOTIFY or a call from the control plane, the
-    alternative decision 54 left out) or a shorter interval; probe every
-    second until first ready (a `startupProbe`); a shorter
-    `minReadySeconds`; `maxSurge` of the replica count.
+    (about 1 s) cost little. The wait for the operator is settled by
+    decision 178: the Services and Jobs operators are woken by a change.
+    Candidates for the rest: probe every second until first ready (a
+    `startupProbe`); a shorter `minReadySeconds`; `maxSurge` of the
+    replica count.
 
 ## Build order
 
