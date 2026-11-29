@@ -18,7 +18,7 @@ What it does now:
   madAuth's admins the operator's pages under "Admin"; and the user's
   e-mail address, which opens their API keys and the sign-out
 - Projects (`/`), of the Account shown: list, each with how many
-  Databases, Services, Jobs and Buckets it holds (decision 173), and
+  Databases, Services, Jobs and Buckets it holds (decision 174), and
   create; a Project is deleted at the end of its page's Overview. A Member
   without a role in the Account (decision 139) sees its Projects without
   the counts and without create, and a Project's page with only the

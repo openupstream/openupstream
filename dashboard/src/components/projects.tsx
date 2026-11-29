@@ -8,7 +8,7 @@ import { useAccounts } from './accounts';
 
 /**
  * The Projects of the Account shown (the header names it), each with what it
- * holds (decision 173); the first visit creates an Account (decision 62). A
+ * holds (decision 174); the first visit creates an Account (decision 62). A
  * Project is deleted on its own page.
  */
 export function Projects() {

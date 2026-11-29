@@ -89,6 +89,11 @@ _Avoid_: task, function
 **Cron job**:
 A Job with a schedule: it is started at the times the schedule names.
 
+**Pre-deploy Job**:
+The Job a Service names to be run, and waited for, before each of its
+rollouts: where a schema change and the grants to the Service's role run.
+_Avoid_: release phase, migration job (it may do more than migrate)
+
 **One-off job**:
 One run of a Job started through the API, with its own arguments.
 _Avoid_: task
