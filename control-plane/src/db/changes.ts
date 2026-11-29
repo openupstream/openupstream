@@ -1,8 +1,8 @@
 /**
  * Changes to the rows the Databases, Services and Jobs operators apply (ARCHITECTURE.md,
  * decision 178), heard on the Postgres channel `operator_rows`, which a
- * trigger on each table they are read from notifies (migration
- * 1765000000000). The internal API's long-polls wait on them, so an
+ * trigger on each table they are read from notifies (migrations
+ * 1765000000000 and 1765100000000). The internal API's long-polls wait on them, so an
  * operator learns of a change within a second instead of at its next pass.
  *
  * One connection of its own per replica: LISTEN needs a session, which the
