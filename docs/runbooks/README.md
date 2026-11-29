@@ -9,5 +9,8 @@ for real, or before as a draft marked as such, which the first run fills in.
   upgrade, operating system updates or a repair, and back, without
   downtime for customers (first run 2026-11-28, without the update
   itself).
+- [recover-control-plane.md](recover-control-plane.md): save the
+  key-encryption key outside the cluster, and get the control plane's
+  Database and that key back after losing them (draft, not run yet).
 
 Planned: bootstrap, add-node, rotate-secrets.
