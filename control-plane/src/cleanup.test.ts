@@ -395,6 +395,7 @@ test('a Database deleted from a server that lives on loses its own objects, the 
         `Database ${namespace}/db-${added}`,
         `Secret ${namespace}/db-${added}-app`,
         `Secret ${namespace}/db-${added}-app-scram`,
+        `Service ${namespace}/db-${added}-rw`,
     ]);
     assert.deepEqual(prefixes, [], 'the backups are the server\'s');
     const { rows } = await db.pool.query<{ objects_removed_at: Date | null }>('select objects_removed_at from databases where id = $1', [added]);

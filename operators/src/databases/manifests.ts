@@ -387,7 +387,11 @@ const definitionRole = (database: Pick<Database, 'postgresName'>, role: Definiti
  * Service's and Job's role there is, since CloudNativePG takes away a
  * membership a superuser granted that the Cluster does not name.
  */
-const cleanupRoles = (database: Pick<Database, 'id' | 'postgresName'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[]) => [
+const cleanupRoles = (
+    database: Pick<Database, 'id' | 'postgresName'>,
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[],
+    owners: readonly string[] = [postgresNamesOf(database).owner],
+) => [
     {
         name: ADMIN_ROLE,
         comment: 'openupstream: calls the cleanup function',
@@ -405,7 +409,7 @@ const cleanupRoles = (database: Pick<Database, 'id' | 'postgresName'>, roles: re
         ensure: 'present' as const,
         login: false,
         inherit: true,
-        inRoles: [postgresNamesOf(database).owner, ...roles.flatMap((role) => ('name' in role && role.dropped !== true ? [role.name] : []))],
+        inRoles: [...owners, ...new Set(roles.flatMap((role) => ('name' in role && role.dropped !== true ? [role.name] : [])))],
         connectionLimit: -1,
     },
 ];
@@ -678,7 +682,7 @@ export const POOLER_SERVER_LIMIT = { max_db_connections: '40' } as const;
  * replicas, so nothing answers through it while no standby is ready
  * (decision 157).
  */
-const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, type: 'rw' | 'ro' = 'rw'): PoolerManifest => ({
+const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, type: 'rw' | 'ro' = 'rw', pgHba?: readonly string[]): PoolerManifest => ({
     apiVersion: 'postgresql.cnpg.io/v1',
     kind: 'Pooler',
     metadata: meta,
@@ -697,6 +701,7 @@ const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, ty
                 ...POOLER_LOGIN_RETRY,
                 ...(type === 'ro' ? READ_POOLER : {}),
             },
+            ...(pgHba === undefined ? {} : { pg_hba: [...pgHba] }),
         },
         template: {
             metadata: { labels: inheritedLabels(meta) },
@@ -889,5 +894,218 @@ export function databaseManifests(
         pooler: poolerFor(meta(poolerName(database)), cluster, config),
         ...(instancesFor(config.layout).database > 1 ? { readPooler: poolerFor(meta(readPoolerName(database)), cluster, config, 'ro') } : {}),
         scheduledBackup: scheduledBackupFor(meta(cluster), config),
+    });
+}
+
+/**
+ * What a Pooler of a Database on a server of the per-Database layout
+ * admits (decision 189, ADR-0015 section 4): its own database and no
+ * other. CloudNativePG puts these lines before its own `host all all … md5`
+ * and after the local line its admin console uses.
+ */
+export const poolerHbaFor = (postgresName: string): readonly string[] => [
+    `host ${postgresName} all 0.0.0.0/0 md5`,
+    `host ${postgresName} all ::/0 md5`,
+    'host all all 0.0.0.0/0 reject',
+    'host all all ::/0 reject',
+];
+
+/** The annotation on a Cluster that names its read-write Poolers, for the restart guard (pause.ts). */
+export const POOLERS_ANNOTATION = 'openupstream.io/poolers';
+
+/** A CloudNativePG `Database` resource (no generated type: only these fields are written). */
+export type DatabaseResourceManifest = {
+    readonly apiVersion: 'postgresql.cnpg.io/v1';
+    readonly kind: 'Database';
+    readonly metadata: ObjectMeta;
+    readonly spec: {
+        readonly cluster: { readonly name: string };
+        readonly name: string;
+        readonly owner: string;
+        readonly ensure: 'present';
+        readonly databaseReclaimPolicy: 'delete';
+        readonly permissions: { readonly connect: readonly { readonly name: string; readonly type?: 'grant' | 'revoke' }[] };
+    };
+};
+
+/** A Service named as a Database's primary, selecting its server's primary: `db-<id>-rw` for a Database added to a server. */
+export type PrimaryAliasManifest = {
+    readonly apiVersion: 'v1';
+    readonly kind: 'Service';
+    readonly metadata: ObjectMeta;
+    readonly spec: {
+        readonly selector: Readonly<Record<string, string>>;
+        readonly ports: readonly { readonly name: string; readonly port: number; readonly targetPort: number; readonly protocol: 'TCP' }[];
+    };
+};
+
+/** One Database of a server, as its row has it. */
+export interface ServerDatabase {
+    readonly database: Database;
+    readonly roles?: readonly (DatabaseRoleRow | DefinitionRoleRow)[];
+    readonly appCredentials?: boolean;
+}
+
+export interface ServerManifests {
+    readonly objectStore: ObjectStoreManifest;
+    readonly cluster: ClusterManifest;
+    readonly scheduledBackup: ScheduledBackupManifest;
+    readonly poolers: readonly PoolerManifest[];
+    readonly databases: readonly DatabaseResourceManifest[];
+    readonly primaryAliases: readonly PrimaryAliasManifest[];
+}
+
+/** Several role entries of one Service's or Job's role, one per Database that names it, as one (its role is one per server). */
+const mergeRoles = (entries: readonly ReturnType<typeof managedRoleFor>[]): ReturnType<typeof managedRoleFor>[] => {
+    const merged = new Map<string, ReturnType<typeof managedRoleFor>>();
+    for (const entry of entries) {
+        const known = merged.get(entry.name);
+        if (known === undefined) {
+            merged.set(entry.name, entry);
+            continue;
+        }
+        if (known.ensure === 'absent') {
+            // A dropped entry gives way to a present one of the same role.
+            merged.set(entry.name, entry);
+            continue;
+        }
+        if (entry.ensure === 'present' && 'inRoles' in known && 'inRoles' in entry) {
+            merged.set(entry.name, {
+                ...known,
+                login: known.login || entry.login,
+                inRoles: [...new Set([...(known.inRoles ?? []), ...(entry.inRoles ?? [])])],
+            });
+        }
+    }
+    return [...merged.values()];
+};
+
+/**
+ * The objects of a Postgres server of the per-Database layout and its
+ * Databases (decision 189, ADR-0015): one Cluster, ObjectStore and
+ * ScheduledBackup, named by the server's id and bootstrapped with its
+ * `initdbName`; per Database its Poolers (admitting only its database),
+ * a CloudNativePG `Database` resource (made in the running server for a
+ * Database added later, its connect group and `oup_admin` the only ones
+ * with CONNECT, dropped when the resource is deleted), and for one added
+ * later a `db-<id>-rw` Service to the server's primary. Roles: each
+ * Database's callers' and definitions' (a definition's role is one per
+ * server, its entries merged), the groups and owner of each Database
+ * added later (the first's are made by the bootstrap), and the retired
+ * names' kept absent.
+ */
+export function serverManifests(
+    project: Project,
+    server: { readonly id: string; readonly name: string; readonly initdbName: string; readonly retiredPostgresNames: readonly string[] },
+    members: readonly ServerDatabase[],
+    config: DatabaseConfig,
+    live?: LiveCluster,
+    cleanup = false,
+    restore?: RestoreSource,
+): Result<ServerManifests, (DatabaseManifestError | RestoreError)[]> {
+    const head = members.find((member) => member.database.id === server.id) ?? members[0];
+    if (head === undefined) {
+        return err([]);
+    }
+    const serverDatabase: Database = { ...head.database, id: server.id, name: server.name, postgresName: server.initdbName, serverId: server.id };
+    const rowErrors = members.flatMap((member) => validate(project, member.database, member.roles ?? []));
+    const base =
+        restore === undefined
+            ? databaseManifests(project, serverDatabase, config, [], live, head.appCredentials === true, cleanup)
+            : restoredDatabaseManifests(project, serverDatabase, config, restore, [], live, head.appCredentials === true, cleanup);
+    if (!base.ok || rowErrors.length > 0) {
+        return err([...(base.ok ? [] : base.error), ...rowErrors]);
+    }
+    const added = members.filter((member) => member.database.postgresName !== undefined && member.database.postgresName !== server.initdbName);
+    const groupRole = (name: string) => ({ name, comment: 'openupstream: a group role of a Database', ensure: 'present' as const, login: false, inherit: true, connectionLimit: -1 });
+    const absent = (name: string) => ({ name, comment: 'openupstream: a role of a deleted Database', ensure: 'absent' as const });
+    const ofAdded = added.flatMap((member) => {
+        const names = postgresNamesOf(member.database);
+        return [
+            groupRole(names.connect),
+            groupRole(names.read),
+            groupRole(names.write),
+            // Its two groups listed, or CloudNativePG revokes the ADMIN membership oup.setup() gives it (ADR-0015 section 3a).
+            {
+                name: names.owner,
+                comment: `openupstream: the owner of Database ${member.database.id}`,
+                ensure: 'present' as const,
+                login: true,
+                inherit: true,
+                inRoles: [names.read, names.write],
+                connectionLimit: -1,
+                ...(member.appCredentials === true ? { passwordSecret: { name: databaseAppVerifierSecret(member.database) } } : {}),
+            },
+        ];
+    });
+    // Not the bootstrap's: CloudNativePG sets its owner's password from the Cluster's application Secret whenever an
+    // instance becomes primary, so that role stays while the server lives; only its database goes.
+    const retired = server.retiredPostgresNames.filter((postgresName) => postgresName !== server.initdbName).flatMap((postgresName) => {
+        const names = postgresNamesOf({ postgresName });
+        return [absent(names.owner), absent(names.connect), absent(names.read), absent(names.write)];
+    });
+    const allRoles = members.flatMap((member) => member.roles ?? []);
+    const owners = members.map((member) => postgresNamesOf(member.database).owner);
+    const managed = [
+        ...ofAdded,
+        ...mergeRoles(members.flatMap((member) => (member.roles ?? []).map((role) => managedRoleFor(member.database, role)))),
+        ...retired,
+        ...(cleanup ? cleanupRoles(serverDatabase, allRoles, owners) : []),
+    ];
+    const namespace = projectNamespace(project.id);
+    const cluster = clusterName(serverDatabase);
+    const poolers = members.flatMap((member) => {
+        const labels = labelsFor(project, member.database);
+        const meta = (name: string): ObjectMeta => ({ name, namespace, labels: { ...labels } });
+        const hba = poolerHbaFor(postgresNamesOf(member.database).database);
+        return [
+            poolerFor(meta(poolerName(member.database)), cluster, config, 'rw', hba),
+            ...(instancesFor(config.layout).database > 1 ? [poolerFor(meta(readPoolerName(member.database)), cluster, config, 'ro', hba)] : []),
+        ];
+    });
+    const databases = members.map((member): DatabaseResourceManifest => {
+        const names = postgresNamesOf(member.database);
+        return {
+            apiVersion: 'postgresql.cnpg.io/v1',
+            kind: 'Database',
+            metadata: { name: clusterName(member.database), namespace, labels: labelsFor(project, member.database) },
+            spec: {
+                cluster: { name: cluster },
+                name: names.database,
+                owner: names.owner,
+                ensure: 'present',
+                databaseReclaimPolicy: 'delete',
+                permissions: { connect: [{ name: 'public', type: 'revoke' }, { name: names.connect }, { name: ADMIN_ROLE }] },
+            },
+        };
+    });
+    const primaryAliases = members
+        .filter((member) => member.database.id !== server.id)
+        .map(
+            (member): PrimaryAliasManifest => ({
+                apiVersion: 'v1',
+                kind: 'Service',
+                metadata: { name: `${clusterName(member.database)}-rw`, namespace, labels: labelsFor(project, member.database) },
+                spec: {
+                    selector: { 'cnpg.io/cluster': cluster, 'cnpg.io/instanceRole': 'primary' },
+                    ports: [{ name: 'postgres', port: 5432, targetPort: 5432, protocol: 'TCP' }],
+                },
+            }),
+        );
+    const rwPoolers = poolers.filter((pooler) => pooler.spec.type === 'rw').map((pooler) => pooler.metadata.name);
+    return ok({
+        objectStore: base.value.objectStore,
+        scheduledBackup: base.value.scheduledBackup,
+        cluster: {
+            ...base.value.cluster,
+            metadata: { ...base.value.cluster.metadata, annotations: { [POOLERS_ANNOTATION]: rwPoolers.join(',') } },
+            spec: {
+                ...base.value.cluster.spec,
+                ...(managed.length === 0 ? {} : { managed: { roles: managed } }),
+            },
+        },
+        poolers,
+        databases,
+        primaryAliases,
     });
 }

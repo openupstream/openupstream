@@ -62,6 +62,11 @@ rules:
   - apiGroups: [""]
     resources: [namespaces]
     verbs: [delete]
+  # The `db-<id>-rw` Service the Databases operator gives a Database added
+  # to a server (decision 189), removed by the cleanup with that Database.
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [delete]
   # A Service's state for the API, and the platform's own Deployments
   # (control-plane, madauth, dashboard) on the admins' Platform page
   # (decision 164), which also reads the platform Databases' Clusters (get,

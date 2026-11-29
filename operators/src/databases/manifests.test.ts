@@ -13,6 +13,7 @@ import {
     databaseManifests,
     liveClusterOf,
     restoredDatabaseManifests,
+    serverManifests,
     sharedBuffersMbFor,
 } from './manifests.js';
 
@@ -609,4 +610,76 @@ test('a postgresName that is not what the control plane makes of a name is refus
     for (const postgresName of ['Orders', 'orders-1', 'orders; drop', '1orders', 'a'.repeat(52)]) {
         assert.deepEqual(errorsFor({ postgresName }), [{ kind: 'invalid-name', field: 'database.postgresName', value: postgresName }]);
     }
+});
+
+
+test('a server of the per-Database layout is one Cluster with a Pooler pair, Database resource and roles per Database (decision 189)', () => {
+    const main = { ...database, postgresName: 'orders' };
+    const auth = { ...database, id: 'b1b2c3d4-0000-4000-8000-000000000002', name: 'auth', postgresName: 'auth' };
+    const api = { id: '77777777-7777-4777-8777-777777777777', name: 'svc_api', login: true };
+    const apiInAuth = { id: '78787878-7878-4878-8878-787878787878', name: 'svc_api', login: false };
+    const made = serverManifests(
+        project,
+        { id: database.id, name: 'orders', initdbName: 'orders', retiredPostgresNames: ['old'] },
+        [
+            { database: main, roles: [api], appCredentials: true },
+            { database: auth, roles: [apiInAuth], appCredentials: true },
+        ],
+        config,
+        undefined,
+        true,
+    );
+    assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
+    const { cluster, poolers, databases, primaryAliases } = made.value;
+    assert.equal(cluster.metadata.name, `db-${database.id}`);
+    assert.equal(cluster.spec.bootstrap?.initdb?.database, 'orders', 'bootstrapped with the server\'s first database, for good');
+    assert.equal(cluster.metadata.annotations?.['openupstream.io/poolers'], `db-${database.id}-pooler,db-${auth.id}-pooler`);
+
+    const roles = cluster.spec.managed?.roles ?? [];
+    const role = (name: string) => roles.find((candidate) => candidate.name === name);
+    assert.deepEqual(roles.map((candidate) => [candidate.name, candidate.ensure]), [
+        ['oup_connect_auth', 'present'],
+        ['oup_read_auth', 'present'],
+        ['oup_write_auth', 'present'],
+        ['oup_owner_auth', 'present'],
+        ['svc_api', 'present'],
+        ['oup_owner_old', 'absent'],
+        ['oup_connect_old', 'absent'],
+        ['oup_read_old', 'absent'],
+        ['oup_write_old', 'absent'],
+        ['oup_admin', 'present'],
+        ['oup_cleaner', 'present'],
+    ]);
+    assert.deepEqual([role('svc_api')?.login, role('svc_api')?.inRoles], [true, ['oup_connect_orders', 'oup_connect_auth']], 'one role per server, merged');
+    assert.deepEqual([role('oup_owner_auth')?.inRoles, role('oup_owner_auth')?.passwordSecret?.name], [['oup_read_auth', 'oup_write_auth'], `db-${auth.id}-app-scram`]);
+    assert.deepEqual(role('oup_cleaner')?.inRoles, ['oup_owner_orders', 'oup_owner_auth', 'svc_api']);
+
+    assert.deepEqual(poolers.map((pooler) => [pooler.metadata.name, pooler.spec.cluster.name, pooler.spec.pgbouncer?.pg_hba?.[0]]), [
+        [`db-${database.id}-pooler`, `db-${database.id}`, 'host orders all 0.0.0.0/0 md5'],
+        [`db-${database.id}-pooler-ro`, `db-${database.id}`, 'host orders all 0.0.0.0/0 md5'],
+        [`db-${auth.id}-pooler`, `db-${database.id}`, 'host auth all 0.0.0.0/0 md5'],
+        [`db-${auth.id}-pooler-ro`, `db-${database.id}`, 'host auth all 0.0.0.0/0 md5'],
+    ]);
+    assert.ok(poolers.every((pooler) => pooler.spec.pgbouncer?.pg_hba?.includes('host all all 0.0.0.0/0 reject')), 'and nothing else');
+    assert.deepEqual(databases.map((resource) => [resource.metadata.name, resource.spec.name, resource.spec.owner, resource.spec.databaseReclaimPolicy]), [
+        [`db-${database.id}`, 'orders', 'oup_owner_orders', 'delete'],
+        [`db-${auth.id}`, 'auth', 'oup_owner_auth', 'delete'],
+    ]);
+    assert.deepEqual(databases[1]?.spec.permissions.connect, [{ name: 'public', type: 'revoke' }, { name: 'oup_connect_auth' }, { name: 'oup_admin' }]);
+    assert.deepEqual(primaryAliases.map((alias) => [alias.metadata.name, alias.spec.selector]), [
+        [`db-${auth.id}-rw`, { 'cnpg.io/cluster': `db-${database.id}`, 'cnpg.io/instanceRole': 'primary' }],
+    ]);
+});
+
+test('a server whose first Database was deleted keeps its bootstrap and is rendered from the Databases left', () => {
+    const auth = { ...database, id: 'b1b2c3d4-0000-4000-8000-000000000002', name: 'auth', postgresName: 'auth', serverId: database.id };
+    const made = serverManifests(project, { id: database.id, name: 'orders', initdbName: 'orders', retiredPostgresNames: ['orders'] }, [{ database: auth }], config);
+    assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
+    assert.equal(made.value.cluster.metadata.name, `db-${database.id}`);
+    assert.equal(made.value.cluster.spec.bootstrap?.initdb?.database, 'orders');
+    assert.deepEqual(made.value.databases.map((resource) => resource.spec.name), ['auth']);
+    assert.ok(
+        !(made.value.cluster.spec.managed?.roles ?? []).some((role) => role.name === 'oup_owner_orders'),
+        'the bootstrap owner stays: CloudNativePG sets its password at every promotion',
+    );
 });

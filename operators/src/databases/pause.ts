@@ -21,6 +21,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Kube, KubeObject } from '../kube.js';
 import { LABELS, MANAGED_BY } from '../kubernetes.js';
+import { POOLERS_ANNOTATION } from './manifests.js';
 import type { PassLog } from './loop.js';
 
 /** CloudNativePG's phases while it restarts a primary without a switchover: with a new pod, or in its pod. */
@@ -120,8 +121,15 @@ export const primaryPodOf = (pod: KubeObject | undefined): PrimaryPod | undefine
     return { uid, serving: ready && fields.metadata.labels?.[ROLE_LABEL] === 'primary' && fields.metadata.deletionTimestamp == null };
 };
 
-/** The Pooler of a Cluster, by the names the manifests give them (`poolerName`). */
-const poolerOf = (cluster: string): string => `${cluster}-pooler`;
+/**
+ * The read-write Poolers of a Cluster: those its annotation names, one per
+ * Database on a server of the per-Database layout (decision 189), else
+ * the one the manifests name after the Cluster (`poolerName`).
+ */
+export const poolersOf = (cluster: KubeObject): string[] => {
+    const named = (cluster.metadata as { annotations?: Record<string, string> }).annotations?.[POOLERS_ANNOTATION];
+    return named === undefined || named === '' ? [`${cluster.metadata.name}-pooler`] : named.split(',');
+};
 
 const OURS = `${LABELS.managedBy}=${MANAGED_BY}`;
 
@@ -188,9 +196,15 @@ export async function guardClusters(kube: Kube, states: GuardStates, clusters: r
         const next = step(state, restarting, primaryPodOf(pod?.value), nowMs);
         if (next.action !== 'none') {
             const paused = next.action === 'pause';
-            const applied = await kube.apply(pausePatch(namespace, poolerOf(name), paused), { dryRun: false, fieldManager: GUARD_FIELD_MANAGER });
-            if (!applied.ok) {
-                logs.push({ msg: `restart guard: cannot ${next.action} the Pooler`, cluster: key, error: applied.error });
+            const failed: string[] = [];
+            for (const pooler of poolersOf(cluster)) {
+                const applied = await kube.apply(pausePatch(namespace, pooler, paused), { dryRun: false, fieldManager: GUARD_FIELD_MANAGER });
+                if (!applied.ok) {
+                    failed.push(applied.error.message ?? String(applied.error));
+                }
+            }
+            if (failed.length > 0) {
+                logs.push({ msg: `restart guard: cannot ${next.action} the Pooler`, cluster: key, error: failed.join('; ') });
                 continue;
             }
             const heldMs = state.kind === 'paused' ? nowMs - state.sinceMs : undefined;

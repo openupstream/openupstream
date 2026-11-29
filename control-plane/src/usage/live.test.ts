@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Bucket, Database, Job, Service } from '@openupstream/sdk';
+import type { Bucket, Job, PostgresServer, Service } from '@openupstream/sdk';
 import type { PodInfo } from '../kube.js';
 import { err, ok } from '../result.js';
 import { cpuQuery, diskQuery, measure, memoryQuery, usageOf } from './live.js';
@@ -12,7 +12,7 @@ const JOB = '40000000-0000-4000-8000-000000000001';
 const BUCKET = '50000000-0000-4000-8000-000000000001';
 const NAMESPACE = `project-${PROJECT}`;
 
-const database = { id: DB, projectId: PROJECT, name: 'main', memoryMb: 512, storageGb: 10 } as Database;
+const database = { id: DB, projectId: PROJECT, name: 'main', memoryMb: 512, storageGb: 10, databases: [{ id: DB, name: 'main' }] } as PostgresServer;
 const service = { id: SVC, projectId: PROJECT, name: 'web', replicas: 2, memoryMb: 256, cpuMillicores: 250 } as Service;
 const job = { id: JOB, projectId: PROJECT, name: 'report', memoryMb: 128, cpuMillicores: 100 } as Job;
 const bucket = { id: BUCKET, projectId: PROJECT, name: 'assets' } as Bucket;
@@ -149,4 +149,15 @@ test('the three queries are asked for the Project\'s namespace; a volume\'s figu
 test('Prometheus not answering one query is an error', async () => {
     const down = await measure(async (query) => (query === memoryQuery(NAMESPACE) ? err('connect ECONNREFUSED') : ok([])), PROJECT, 'dedicated');
     assert.deepEqual(down, err('connect ECONNREFUSED'));
+});
+
+test("an added Database's Poolers are instances of its server (decision 189)", () => {
+    const added = '60000000-0000-4000-8000-000000000001';
+    const server = { ...database, databases: [{ id: DB, name: 'main' }, { id: added, name: 'auth' }] };
+    const pod = (name: string) => ({ name, nodeName: 'n1', containers: [{ restartCount: 0 }], ready: true }) as unknown as PodInfo;
+    const [usage] = usageOf({ servers: [server], services: [], jobs: [], buckets: [] }, [pod(`db-${DB}-1`), pod(`db-${added}-pooler-7d9f-abcde`)], new Map(), undefined, new Map());
+    assert.deepEqual(usage?.instances.map((instance) => [instance.name, instance.role]), [
+        ['1', 'database'],
+        ['pooler-7d9f-abcde', 'pooler'],
+    ]);
 });

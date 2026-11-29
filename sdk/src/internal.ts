@@ -324,6 +324,8 @@ export const keysUrl = (): string => `http://${CONTROL_PLANE_NAME}.${projectName
  * decision 173, whose rows name every Database of the Project as owner.
  */
 export type RowDatabase = Pick<Database, 'id' | 'name' | 'postgresName'> & {
+    /** Its Postgres server (decision 189); absent from a control plane before servers. */
+    readonly serverId?: Id;
     readonly access?: DefinitionDatabaseAccess;
     readonly role?: { readonly id: Id; readonly name: string };
 };

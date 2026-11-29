@@ -459,7 +459,15 @@ test("only the Services that name a Database can connect to its pods: the kind's
             matchExpressions: [{ key: 'openupstream.io/service-id', operator: 'In', values: [api.service.id, worker.service.id].sort() }],
         },
         policyTypes: ['Egress'],
-        egress: [{ to: [{ podSelector: { matchLabels: { 'cnpg.io/cluster': `db-${main.id}` } } }], ports: [{ port: 5432, protocol: 'TCP' }] }],
+        egress: [
+        {
+            to: [
+                { podSelector: { matchLabels: { 'cnpg.io/cluster': `db-${main.id}`, 'cnpg.io/podRole': 'instance' } } },
+                { podSelector: { matchExpressions: [{ key: 'cnpg.io/poolerName', operator: 'In', values: [`db-${main.id}-pooler`, `db-${main.id}-pooler-ro`] }] } },
+            ],
+            ports: [{ port: 5432, protocol: 'TCP' }],
+        },
+    ],
     });
     assert.deepEqual((spec(`service-database-${events.id}`).podSelector as { matchExpressions: { values: string[] }[] }).matchExpressions[0]?.values, [api.service.id]);
     // The Service that names none is in neither, and its kind's policy reaches the namespace's pods but a Database's.

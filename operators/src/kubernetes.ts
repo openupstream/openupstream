@@ -21,6 +21,8 @@ import {
     type Project,
     type RowDatabase,
     clusterName,
+    poolerName,
+    readPoolerName,
     databaseAppSecret,
     databaseEnvSuffix,
     databaseRoleSecret,
@@ -240,6 +242,7 @@ export interface ObjectMeta {
     name: string;
     namespace: string;
     labels: Record<string, string>;
+    annotations?: Record<string, string>;
 }
 
 /**
@@ -385,6 +388,10 @@ export const databaseAdminPolicyFor = (projectId: Id) => ({
 
 /** CloudNativePG puts its Cluster's name on a Database's pods, its instances and both Poolers. */
 export const DATABASE_POD_LABEL = 'cnpg.io/cluster';
+/** CloudNativePG's label of an instance (`instance`) or a PgBouncer (`pooler`). */
+export const POD_ROLE_LABEL = 'cnpg.io/podRole';
+/** CloudNativePG's label naming a PgBouncer's Pooler. */
+export const POOLER_NAME_LABEL = 'cnpg.io/poolerName';
 /** Where Postgres and PgBouncer listen. */
 const POSTGRES_PORT = 5432;
 
@@ -403,7 +410,7 @@ export const databaseEgressPolicy = (
     name: string,
     component: string,
     labels: Readonly<Record<string, string>>,
-    database: { readonly id: Id },
+    database: { readonly id: Id; readonly serverId?: Id },
     idLabel: string,
     ids: readonly Id[],
 ) => ({
@@ -413,7 +420,17 @@ export const databaseEgressPolicy = (
     spec: {
         podSelector: { matchLabels: { [COMPONENT_LABEL]: component }, matchExpressions: [{ key: idLabel, operator: 'In', values: [...ids].sort() }] },
         policyTypes: ['Egress'],
-        egress: [{ to: [{ podSelector: { matchLabels: { [DATABASE_POD_LABEL]: clusterName(database) } } }], ports: [{ port: POSTGRES_PORT, protocol: 'TCP' }] }],
+        // Its server's instances, for a direct connection, and its own Poolers (decision 189): not another Database's
+        // on the same server. For a Database alone on its server that is every pod of the Cluster, as before.
+        egress: [
+            {
+                to: [
+                    { podSelector: { matchLabels: { [DATABASE_POD_LABEL]: clusterName({ id: database.serverId ?? database.id }), [POD_ROLE_LABEL]: 'instance' } } },
+                    { podSelector: { matchExpressions: [{ key: POOLER_NAME_LABEL, operator: 'In', values: [poolerName(database), readPoolerName(database)] }] } },
+                ],
+                ports: [{ port: POSTGRES_PORT, protocol: 'TCP' }],
+            },
+        ],
     },
 });
 
@@ -421,14 +438,17 @@ export const databaseEgressPolicy = (
  * The Databases the definitions of one Project name, each with the ids of
  * those that name it, in the order they first appear.
  */
-export const namedBy = (definitions: readonly { readonly id: Id; readonly databases: readonly { readonly id: Id }[] }[]): { readonly id: Id; readonly ids: Id[] }[] => {
-    const byDatabase = new Map<Id, Id[]>();
+export const namedBy = (
+    definitions: readonly { readonly id: Id; readonly databases: readonly { readonly id: Id; readonly serverId?: Id }[] }[],
+): { readonly id: Id; readonly serverId: Id; readonly ids: Id[] }[] => {
+    const byDatabase = new Map<Id, { serverId: Id; ids: Id[] }>();
     for (const definition of definitions) {
         for (const database of definition.databases) {
-            byDatabase.set(database.id, [...(byDatabase.get(database.id) ?? []), definition.id]);
+            const known = byDatabase.get(database.id);
+            byDatabase.set(database.id, { serverId: database.serverId ?? database.id, ids: [...(known?.ids ?? []), definition.id] });
         }
     }
-    return [...byDatabase].map(([id, ids]) => ({ id, ids }));
+    return [...byDatabase].map(([id, { serverId, ids }]) => ({ id, serverId, ids }));
 };
 
 /**

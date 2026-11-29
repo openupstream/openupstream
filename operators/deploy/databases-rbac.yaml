@@ -35,7 +35,7 @@ rules:
     resources: [networkpolicies]
     verbs: [create, patch]
   - apiGroups: [postgresql.cnpg.io]
-    resources: [clusters, poolers, scheduledbackups]
+    resources: [clusters, poolers, scheduledbackups, databases]
     verbs: [create, patch]
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters, poolers]

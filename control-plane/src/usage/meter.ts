@@ -78,6 +78,8 @@ export interface HourFigures {
     /** Response bytes per Traefik service over the hour. */
     readonly egress: readonly PrometheusSample[];
     readonly databases: readonly MeteredDatabase[];
+    /** The server of each Database that is not its server's founding one (decision 189): its Poolers' pods carry its own id. */
+    readonly serverOf?: ReadonlyMap<string, string>;
     readonly buckets: readonly MeteredBucket[];
     /** Each Project's Account, deleted Projects included. */
     readonly accountOf: ReadonlyMap<string, string>;
@@ -125,7 +127,7 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
                 unattributed += 1;
                 continue;
             }
-            add(projectId, kind, pod[2], unit, sample.value * scale);
+            add(projectId, kind, kind === 'postgres_server' ? (figures.serverOf?.get(pod[2]) ?? pod[2]) : pod[2], unit, sample.value * scale);
         }
     };
     fromPods(figures.cpu, 'cpu_seconds', 1);
@@ -329,6 +331,7 @@ async function meterHour(
         deletedAt: row.deleted_at ?? undefined,
     }));
     const projects = await deps.pool.query<{ id: string; account_id: string }>('select id, account_id from projects');
+    const added = await deps.pool.query<{ id: string; server_id: string }>('select id, server_id from databases where id <> server_id');
     const { events, unattributed } = eventsForHour(start, {
         cpu: cpu?.ok ? cpu.value : [],
         memory: memory?.ok ? memory.value : [],
@@ -348,6 +351,7 @@ async function meterHour(
             deletedAt: row.deleted_at ?? undefined,
         })),
         buckets,
+        serverOf: new Map(added.rows.map((row) => [row.id, row.server_id])),
         accountOf: new Map(projects.rows.map((row) => [row.id, row.account_id])),
     });
     // One statement, so the events and the hour land together or not at all.

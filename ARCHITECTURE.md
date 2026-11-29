@@ -2830,7 +2830,25 @@ Decisions table once it is settled.
     server's `initdb_name`; a Service's or Job's role rows in two
     Databases of one server sharing one password; `oup_admin`'s password
     on the server's founding Database row; the rows the operator reads
-    carry their server.
+    carry their server. And in the operators: a server of the
+    per-Database layout rendered from its rows together, one Cluster
+    bootstrapped with its `initdb_name`, per Database its Poolers
+    (PgBouncer's `pg_hba` admits only its database), a CloudNativePG
+    `Database` resource (reclaim policy `delete`, `CONNECT` for its
+    connect group and `oup_admin` only) and, for one added later, a
+    `db-<id>-rw` Service to the server's primary (the tunnel and direct
+    connections stay per Database); a Service's role entries merged into
+    one per server; an added Database's groups and owner as managed roles;
+    the retired names' roles absent but the bootstrap owner's, which
+    CloudNativePG sets a password for at every promotion; the restart
+    guard pausing every read-write Pooler a Cluster's annotation names; a
+    Database's egress policy opening its server's instances and its own
+    Poolers only; an added Database's Poolers metered and shown with its
+    server. Tried on CloudNativePG 1.31.0-rc1 on a throwaway k3s
+    (2026-11-29): the second database made in the running server, set up,
+    granted and written through its Pooler, each Pooler refusing the other
+    database, the alias reaching it, and its deletion dropping it and its
+    roles.
     Step 3: restores of servers in place of restores of Databases. Step 4:
     ProjectMatch and its sign-in service as two Databases on one server.
 
