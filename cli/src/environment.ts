@@ -75,7 +75,8 @@ const pairsOf = (texts: readonly string[], flag: string): Result<[string, string
  */
 export function parseEnvFile(text: string, path: string): Result<[string, string][], string> {
     const pairs: [string, string][] = [];
-    for (const [index, raw] of text.split(/\r?\n/).entries()) {
+    // Without the byte order mark some editors put in front, which would become part of the first name.
+    for (const [index, raw] of text.replace(/^\uFEFF/, '').split(/\r?\n/).entries()) {
         const line = raw.trim();
         if (line === '' || line.startsWith('#')) {
             continue;
@@ -120,6 +121,10 @@ export function desiredEnvironment(existing: Environment | undefined, flags: Env
             return ok(undefined);
         }
         const had = existing?.secrets ?? [];
+        const both = (flags['add-secret'] ?? []).find((name) => (flags['remove-secret'] ?? []).includes(name));
+        if (both !== undefined) {
+            return err(`--add-secret and --remove-secret both name ${both}`);
+        }
         const missing = (flags['remove-secret'] ?? []).find((name) => !had.includes(name));
         if (missing !== undefined) {
             return err(`--remove-secret ${missing}: it does not name that Secret`);
@@ -155,6 +160,10 @@ export function desiredEnvironment(existing: Environment | undefined, flags: Env
         const set = pairsOf(flags['set-env'] ?? [], '--set-env');
         if (!set.ok) {
             return set;
+        }
+        const both = set.value.find(([name]) => (flags['unset-env'] ?? []).includes(name));
+        if (both !== undefined) {
+            return err(`--set-env and --unset-env both name ${both[0]}`);
         }
         const unset = new Set(flags['unset-env'] ?? []);
         return ok(Object.fromEntries([...Object.entries(had), ...set.value].filter(([name]) => !unset.has(name))));

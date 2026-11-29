@@ -47,12 +47,14 @@ test('what cannot be meant is refused', () => {
     assert.match(refused({ env: ['NOVALUE'] }) ?? '', /--env takes NAME=value, not NOVALUE/);
     assert.match(refused({ 'set-env': ['=x'] }) ?? '', /--set-env takes NAME=value/);
     assert.match(refused({ 'remove-secret': ['NOPE'] }) ?? '', /does not name that Secret/);
+    assert.equal(refused({ 'add-secret': ['API_KEY'], 'remove-secret': ['API_KEY'] }), '--add-secret and --remove-secret both name API_KEY');
+    assert.equal(refused({ 'set-env': ['LOG_LEVEL=debug'], 'unset-env': ['LOG_LEVEL'] }), '--set-env and --unset-env both name LOG_LEVEL');
     assert.match(refused({ 'unset-env': ['NOPE'] }) ?? '', /no Variable of that name/);
     assert.equal(refused({}, [{ path: 'bad.env', text: 'OK=1\nnot a pair' }]), 'bad.env, line 2: expected NAME=value');
 });
 
 test('an env file: comments and empty lines skipped, export dropped, one pair of quotes taken off, nothing else read into it', () => {
-    const parsed = parseEnvFile(['# settings', '', 'A=1', 'export B=two words', 'C="quoted # not a comment"', "D='single'", 'E=$A and "half', ' F = spaced ', 'G='].join('\r\n'), '.env');
+    const parsed = parseEnvFile(['\uFEFF# settings', '', 'A=1', 'export B=two words', 'C="quoted # not a comment"', "D='single'", 'E=$A and "half', ' F = spaced ', 'G='].join('\r\n'), '.env');
     assert.deepEqual(parsed, {
         ok: true,
         value: [
@@ -65,6 +67,7 @@ test('an env file: comments and empty lines skipped, export dropped, one pair of
             ['G', ''],
         ],
     });
+    assert.deepEqual(parseEnvFile('\uFEFFA=1', '.env'), { ok: true, value: [['A', '1']] });
 });
 
 test('a change holds only a list that differs, whatever its order; the names that go are told', () => {
