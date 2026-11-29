@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { grantedDatabases, projectNameProblem, projectsOf } from './projects';
+import { grantedDatabases, projectNameProblem, projectsOf, resourcesLabel } from './projects';
 
 test('a Project name is a DNS label that the Account does not have yet', () => {
     assert.equal(projectNameProblem('staging', [{ name: 'production' }]), undefined);
@@ -30,4 +30,11 @@ test("a Member without a role sees only the Databases they hold a grant on, with
         ['orders:read', 'audit:owner'],
     );
     assert.deepEqual(grantedDatabases(databases, []), []);
+});
+
+test('what a Project holds is counted per kind, without the kinds it has none of', () => {
+    assert.equal(resourcesLabel({ databases: 1, services: 2, jobs: 0, buckets: 1 }), '1 Database, 2 Services, 1 Bucket');
+    assert.equal(resourcesLabel({ databases: 0, services: 0, jobs: 4, buckets: 0 }), '4 Jobs');
+    assert.equal(resourcesLabel({ databases: 0, services: 0, jobs: 0, buckets: 0 }), 'empty');
+    assert.equal(resourcesLabel(undefined), undefined);
 });

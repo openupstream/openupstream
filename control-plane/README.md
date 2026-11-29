@@ -111,7 +111,7 @@ what the control plane sees.
 | `POST /v1/accounts/{id}/account-tokens/{id}/roll` | `{expiresAt}` → 200 with a new `secret` and `previousSecretValidUntil`: the old secret works 24 hours more (not past its own expiry), name, rights and Postgres roles stay. Also brings back an expired token. Owners only, never with an API key |
 | `DELETE /v1/accounts/{id}/account-tokens/{id}` | 204: revoked at once, its secrets deleted, its Postgres roles dropped (and the tunnel pod deleted where it had `owner`). Owners only, never with an API key |
 | `PUT`, `DELETE /v1/accounts/{id}/account-tokens/{id}/grants/{databaseId}` | as a Member's grants: `{access}` → 201 or 200, 204 on removal; they count while the token has no role |
-| `GET /v1/projects` | the Projects of the caller's Accounts |
+| `GET /v1/projects` | the Projects of the caller's Accounts, each with `resources`: `{databases, services, jobs, buckets}`, how many it holds (decision 173); a Project reached through a grant alone comes without it |
 | `POST /v1/projects` | `{accountId, name}` → 201, with its default Domain `<name>-<random>.<CUSTOMER_DOMAIN>`; 409 if the name is taken in the Account |
 | `GET /v1/projects/{id}` | |
 | `GET /v1/projects/{id}/usage` | what each Resource uses now: `{measuredAt, measured, resources: [{kind, id, name, cpuMillicores, memoryBytes, storageBytes: {used, allocated}, instances: [{name, role, site, state, restarts, startedAt, cpuMillicores, memoryBytes, storageBytes}]}]}`; `used` is null where nothing was measured. 503 when the cluster does not answer |

@@ -263,7 +263,20 @@ export function ProjectPage({ id }: { readonly id: string }) {
 
                 {/* Every section stays in the page, the others hidden: what is typed or open in one is kept while another is looked at. */}
                 <div>
-                    <Overview hidden={section !== 'overview'} loaded={loaded} defaultHostname={defaultHostname} />
+                    <Overview
+                        hidden={section !== 'overview'}
+                        loaded={loaded}
+                        defaultHostname={defaultHostname}
+                        onDelete={async () => {
+                            // Not through `change`: there is nothing left to load again, so the page goes to the Projects.
+                            const result = await (await api()).deleteProject(project.id);
+                            if (!result.ok) {
+                                return refused(result.error);
+                            }
+                            window.location.assign('/');
+                            return undefined;
+                        }}
+                    />
                     <Section
                         hidden={section !== 'databases'}
                         title="Databases"
@@ -461,9 +474,21 @@ function Section(props: {
     );
 }
 
-/** Everything the Project has, one line each with its state; a kind's heading leads to its section. */
-function Overview({ hidden, loaded, defaultHostname }: { readonly hidden: boolean; readonly loaded: Loaded; readonly defaultHostname: string | undefined }) {
-    const { databases, services, jobs, secrets, keys, buckets, domains } = loaded;
+/** Everything the Project has, one line each with its state; a kind's heading leads to its section. Last, deleting the Project. */
+function Overview({
+    hidden,
+    loaded,
+    defaultHostname,
+    onDelete,
+}: {
+    readonly hidden: boolean;
+    readonly loaded: Loaded;
+    readonly defaultHostname: string | undefined;
+    readonly onDelete: () => Promise<string | undefined>;
+}) {
+    const { project, databases, services, jobs, secrets, keys, buckets, domains } = loaded;
+    const [refusal, setRefusal] = useState<string | undefined>(undefined);
+    const [deleting, setDeleting] = useState(false);
     const empty = [databases, services, jobs, secrets, keys, buckets].every((list) => list.length === 0);
     return (
         <section className="overview" hidden={hidden}>
@@ -504,6 +529,28 @@ function Overview({ hidden, loaded, defaultHostname }: { readonly hidden: boolea
                     detail: domain.kind === 'default' ? 'default' : domain.verification.state === 'pending' ? 'not verified yet' : 'verified',
                 }))}
             />
+            <h2>Delete this Project</h2>
+            <p>
+                <small>Deletes {project.name} with everything in it: its Databases and their data, Services, Jobs, Secrets, Keys, Buckets and Domains. This cannot be undone.</small>
+            </p>
+            {refusal !== undefined && <p role="alert">{refusal}</p>}
+            <button
+                type="button"
+                className="link danger"
+                disabled={deleting}
+                onClick={() => {
+                    if (window.confirm(`Delete the Project ${project.name} and everything in it? This cannot be undone.`)) {
+                        setDeleting(true);
+                        void onDelete().then((refused) => {
+                            setRefusal(refused);
+                            // Stays disabled once deleted: the page is leaving.
+                            setDeleting(refused === undefined);
+                        });
+                    }
+                }}
+            >
+                Delete Project
+            </button>
         </section>
     );
 }

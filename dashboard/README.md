@@ -17,11 +17,13 @@ What it does now:
   Account); "Projects", "Account" and "CLI", the current one marked; for
   madAuth's admins the operator's pages under "Admin"; and the user's
   e-mail address, which opens their API keys and the sign-out
-- Projects (`/`), of the Account shown: list, create, delete; a Member
+- Projects (`/`), of the Account shown: list, each with how many
+  Databases, Services, Jobs and Buckets it holds (decision 173), and
+  create; a Project is deleted at the end of its page's Overview. A Member
   without a role in the Account (decision 139) sees its Projects without
-  create and delete, and a Project's page with only the Databases their
-  grants name, each with its level and the `oup pg proxy` command to reach
-  it
+  the counts and without create, and a Project's page with only the
+  Databases their grants name, each with its level and the `oup pg proxy`
+  command to reach it
 - the Account (`/account`): the caller's role, its Holds, its Members
   with their role or grants, and its Account tokens with what they reach,
   their expiry and last use. An owner changes a Member's role, removes a

@@ -684,7 +684,9 @@ describe('Grants on Databases', () => {
     });
 
     test('a grant shows its Database and the Project name, and nothing else of the Account', async () => {
-        assert.deepEqual(((await (await call('GET', '/v1/projects', 'gus')).json()) as Project[]).map((project) => project.name), ['shop']);
+        const reached = (await (await call('GET', '/v1/projects', 'gus')).json()) as Project[];
+        assert.deepEqual(reached.map((project) => project.name), ['shop']);
+        assert.equal(reached[0]?.resources, undefined, 'not how many Resources the Project holds');
         assert.equal((await call('GET', `/v1/projects/${shop}`, 'gus')).status, 200);
         assert.equal((await call('GET', `/v1/projects/${other}`, 'gus')).status, 404);
         const listed = (await (await call('GET', `/v1/projects/${shop}/databases`, 'gus')).json()) as DatabaseDetails[];
@@ -1117,6 +1119,17 @@ describe('Databases', () => {
         });
         assert.deepEqual(database.readConnection, { ...database.connection, host: `db-${database.id}-pooler-ro.project-${projectId}.svc.cluster.local` }, 'its standby, read-only (decision 157)');
         assert.equal(response.headers.get('location'), `/v1/projects/${projectId}/databases/${database.id}`);
+    });
+
+    test('the Project list counts it, and no longer once it is deleted', async () => {
+        const resources = async () =>
+            ((await (await call('GET', '/v1/projects', 'alice')).json()) as Project[]).find((project) => project.id === projectId)?.resources;
+        assert.deepEqual(await resources(), { databases: 1, services: 0, jobs: 0, buckets: 0 });
+        const other = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'counted', memoryMb: 512, storageGb: 10 });
+        assert.equal(other.status, 201);
+        assert.equal((await resources())?.databases, 2);
+        assert.equal((await call('DELETE', `/v1/projects/${projectId}/databases/${((await other.json()) as DatabaseDetails).id}`, 'alice')).status, 202);
+        assert.equal((await resources())?.databases, 1);
     });
 
     test("the operator sees it at once, with the app user's password ours and its Secrets written (decision 156)", async () => {
