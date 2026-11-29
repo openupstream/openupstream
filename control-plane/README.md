@@ -98,7 +98,7 @@ what the control plane sees.
 | Route | |
 | --- | --- |
 | `GET /v1/login` | no token needed: `{issuer, clientId}`, where `oup login` signs in with the device grant; 404 without `CLI_CLIENT_ID` |
-| `GET /v1/admin/capacity` | how full the nodes are and who fills them (decision 183): `{measuredAt, measured, nodes, namespaces, largestDatabase, sites}`; each node with `ready`, `cpuMillicores` and `memoryBytes` as `{allocatable, requested, used}` (`used`: the whole machine, from node-exporter), each namespace (every live Project, then the platform's) with its `project` (`{id, name, accountId, accountName}`, or null), `platform`, `pods` and `{requested, used}` (its pods: the CPU agent, cAdvisor where the agent does not run, and the working set); `largestDatabase` counts the Ready compute nodes only; `used` is null where Prometheus has nothing or does not answer (`measured: false`). Only madAuth's role `admin`, signed in; 503 when the nodes or pods cannot be read |
+| `GET /v1/admin/capacity` | how full the nodes are and who fills them (decision 183): `{measuredAt, measured, nodes, namespaces, largestDatabase, sites}`; each node with `ready`, `cpuMillicores` and `memoryBytes` as `{allocatable, requested, used}` (`used`: the whole machine, from node-exporter), each namespace (every live Project, each deleted one that still has pods, then the platform's) with its `project` (`{id, name, accountId, accountName, deletedAt}`, `deletedAt` set for a deleted Project, decision 188; or null), `platform`, `pods` and `{requested, used}` (its pods: the CPU agent, cAdvisor where the agent does not run, and the working set); `largestDatabase` counts the Ready compute nodes only; `used` is null where Prometheus has nothing or does not answer (`measured: false`). Only madAuth's role `admin`, signed in; 503 when the nodes or pods cannot be read |
 | `GET /v1/admin/platform` | the platform Account's Project, read-only (decision 164): `{account, project, databases, components, sites}`; each Database with its `state`, `failedOver` and `instances` (`{name, site, running, primary}`), the Deployments `control-plane`, `madauth`, `dashboard` with `state`, `replicas`, `availableReplicas` and `instances`, all read live from Kubernetes. Only madAuth's role `admin`, signed in: 403 for anyone else, an API key or an Account token; 503 when the nodes cannot be read |
 | `GET /v1/admin/key-encryption-key` | the task "save the key-encryption key" (decision 180): `{id, saved}`, `saved` null while nobody confirmed this key id, else `{by, at}`; never the key. Only for madAuth's `admin` role, signed in |
 | `POST /v1/admin/key-encryption-key/copy` | `{id, key, sha256}`: the key as `SECRETS_KEK` holds it and the SHA-256 of that text, `cache-control: no-store`, each answer logged with the caller; 409 once the key is confirmed. The only route that returns the key |
@@ -273,8 +273,12 @@ sets CORS rules through the S3 API (decision 165). A Bucket created before
 that has `key_is_owner` false: each pass makes such a key an owner and
 records it.
 
-Once a deleted Project has neither Database nor Bucket rows left, the pass
-removes its namespace and its row.
+A deleted Project's namespace goes once the delete is 5 minutes old and its
+Databases' objects are removed (decision 188), with whatever still runs
+there: its Services, Jobs and database tunnel. The pass records that in
+`projects.namespace_removed_at`. Once the Project has neither Database nor
+Bucket rows left, the pass removes its namespace again (gone already,
+unless it was deleted before decision 188) and its row.
 
 First, before anything that can fail, it deletes the waitlist's addresses
 that were not confirmed within 48 hours of their last e-mail.

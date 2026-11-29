@@ -11,7 +11,11 @@
  * 1. removes a deleted Database's Cluster, Pooler and ScheduledBackup (with
  *    the Cluster go its volumes); it records that only once the deletion is
  *    older than OPERATOR_GRACE, because an operator pass that fetched its
- *    rows before the delete can still re-apply them until then;
+ *    rows before the delete can still re-apply them until then; then
+ *    removes a deleted Project's namespace once the deletion is older than
+ *    OPERATOR_GRACE and its Databases' objects are removed (decision 188),
+ *    with whatever still runs there: its Services, Jobs and database
+ *    tunnel. Its rows stay for the steps below;
  * 2. once the retention window has passed, deletes its backups from the
  *    bucket, then its ObjectStore, then its row. Until then it can be
  *    restored into a new Database; an unfinished restore from it, created
@@ -23,8 +27,9 @@
  *    included;
  * 3. deletes a deleted Bucket's key, objects and Garage bucket, then its
  *    row (decision 82): unlike a Database, nothing of it is kept;
- * 4. removes a deleted Project's namespace once it has no Database or
- *    Bucket rows left, then its row (which cascades to its Secrets and the
+ * 4. once a deleted Project has no Database or Bucket rows left, removes
+ *    its namespace again (gone already, unless it was deleted before
+ *    decision 188), then its row (which cascades to its Secrets and the
  *    like).
  *
  * Every step is idempotent and only recorded after it succeeded, so a failed
@@ -113,6 +118,32 @@ async function removeRunningObjects(deps: CleanupDeps): Promise<void> {
             await deps.pool.query('update databases set objects_removed_at = now() where id = $1', [row.id]);
             deps.log({ msg: 'cleanup: Database objects removed, backups kept', database: row.id, retention: deps.retention });
         }
+    }
+}
+
+/**
+ * A deleted Project's namespace, soon after the delete (decision 188): no
+ * operator applies anything for a deleted Project once its rows have left
+ * their passes, a restore can only target a live Project, and the backups
+ * are in the bucket. Without this its Services, Jobs and database tunnel
+ * ran on until the backups' retention was over.
+ */
+async function removeDeletedNamespaces(deps: CleanupDeps): Promise<void> {
+    const { rows } = await deps.pool.query<{ id: string }>(
+        `select id from projects p
+         where deleted_at < now() - $1::interval and namespace_removed_at is null
+           and not exists (select 1 from databases d where d.project_id = p.id and d.objects_removed_at is null)
+         order by deleted_at`,
+        [OPERATOR_GRACE],
+    );
+    for (const row of rows) {
+        const error = await removeAll(deps.kube, [{ apiVersion: 'v1', kind: 'Namespace', name: projectNamespace(row.id) }]);
+        if (error !== undefined) {
+            deps.log({ msg: 'cleanup: cannot remove namespace', project: row.id, error });
+            continue;
+        }
+        await deps.pool.query('update projects set namespace_removed_at = now() where id = $1', [row.id]);
+        deps.log({ msg: 'cleanup: namespace of a deleted Project removed, rows kept', project: row.id });
     }
 }
 
@@ -232,6 +263,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     // The key API's records are kept 30 days (decision 169).
     await purgeOldKeyCalls(deps.pool);
     await removeRunningObjects(deps);
+    await removeDeletedNamespaces(deps);
     await recordFinishedRestores(deps);
     await purgeExpiredDatabases(deps);
     await purgeDeletedBuckets(deps);
