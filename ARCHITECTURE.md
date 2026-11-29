@@ -934,8 +934,12 @@ digest (#55).
   Service of the same name for its Routes. A Service without a port is a
   worker (#98), such as a queue consumer on `SKIP LOCKED` (#8): no
   Kubernetes Service, no readiness probe (it is ready once it has run for
-  10 s, so one that crashes at start does not replace the old pods), and
-  no Route may serve it, nor may a routed Service drop its port. A single replica has a
+  5 s, so one that crashes at start does not replace the old pods;
+  decision 181), and
+  no Route may serve it, nor may a routed Service drop its port. A pod
+  with a port is probed by TCP every second until it first listens (a
+  startup probe, restarted by the kubelet after 5 minutes without), then
+  every 5 s for readiness (decision 181). A single replica has a
   preferred node affinity for its Site, so it moves to the other when that
   one fails; two or more have a hard topology spread over the compute
   Sites that leaves out a dark Site's tainted node (as in decision 46).
@@ -1902,6 +1906,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 178 | The Services and Jobs operators are woken by a change of their rows: each holds a long-poll on the internal API (`GET /internal/v1/services` and `/jobs` with `?wait=<tag>`, the tag a hash of the rows' JSON, sent back as `ETag`), which the control plane answers once the rows differ from that tag, or with 304 after 25 s. It looks at them again after each notification on the Postgres channel `operator_rows`, sent by a row trigger on every table the rows are read from (one per transaction, none for a statement that writes no row) (`services`, `jobs`, `projects`, `databases`, `definition_roles`, `key_grants`), heard on a connection of its own per replica, straight to the primary (the platform's Databases keep CloudNativePG's Secret, whose URI is not the Pooler's), connected again after a failover and counted as a change. The pass every 30 s stays (decision 54) | a shorter interval (every pass applies every object of every Service, so the Kubernetes API's load grows with it); the same long-poll looking at the rows every second; a call from the control plane to the operator | measured (Open question 38): the wait for the next pass was 18 s of a 30 s deploy, more than all the rest. Waking on a change keeps the level-triggered pass and its safety, costs no query while nothing changes, and needs no port or credentials on the operator; comparing the rows' tag makes a write that changes nothing in them wake no pass, and lets one notification cover every table without knowing which rows it touched |
 | 179 | The key-encryption key is in no backup. Whoever installs a cluster that is kept saves it outside the cluster by hand: a file encrypted with `age` under a passphrase, in two places that are neither the cluster nor the backup bucket's provider, the passphrase in a password manager, the copy's SHA-256 compared with the cluster's monthly (`docs/runbooks/recover-control-plane.md`, a draft whose recovery steps are not run yet). Decision 180 replaces the command with a task in the dashboard once it is built | a copy in the backup bucket; relying on the cluster alone; a cloud KMS wrapping it | since Keys (decision 167) the control plane's Database holds what a customer cannot make again, and it is unreadable without this key; a copy next to the backups undoes the envelope (decision 20); a cloud KMS is a second provider (Open question 8) |
 | 180 | Designed, not built (2026-11-29; settles Open question 41): the dashboard shows the installation's admins (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes) a task "Save the key-encryption key" until one of them confirms it, with the reason next to it: the key is in no backup, and without it a restore reads no Secret and no Key. The task shows the key and its SHA-256 to copy into a password manager; the admin confirms by entering that SHA-256, which the control plane compares with its own key's, and stores who confirmed which key id and when. Once confirmed the key is shown no more, and a new key id (a rotation) opens the task again. The install does not ask | the install stops until the copy is confirmed; both; the task shows a `kubectl` command and the key never passes the API (the assistant's recommendation) | the maintainer chose the task alone, so the install stays quick and unattended, and the download, so an admin needs neither `kubectl` nor `age`. Accepted with it: the control plane gets a route that returns its key-encryption key, so a stolen admin session or a script injected into the dashboard can take it until the task is confirmed, and the key is unsaved between the install and the first admin's visit. That the key is shown as text for a password manager, not written to a file, is the assistant's choice, to be confirmed when it is built |
+| 181 | A Service with a port gets a startup probe (TCP every second, `failureThreshold` 300: the kubelet restarts a pod that does not listen within 5 minutes) before its readiness probe every 5 s; a worker counts as available after 5 s (`minReadySeconds`, 10 s before) | the readiness probe every second for a pod's whole life (`failureThreshold` 15 to keep its 15 s tolerance); worker waits of 2 s or 10 s | measured (Open question 38): with the operator woken at once, the readiness probe (5 to 6 s, as the first probe came before the server listened) and a worker's 10 s were most of what was left. Probing every second only while a pod starts gives the speed without a probe per second per running pod; a running pod is judged as before. Nearly every start crash (a missing variable, a wrong URL) comes within 5 s, and one later now replaces the old pod and reads degraded until the next deploy. Adding the probe changes every pod template, so each Service rolls once when the operator is updated, starting the new pod first |
 
 ## Open questions
 
@@ -2258,10 +2263,14 @@ Decisions table once it is settled.
     0.5 s (2 to 3 s after a pre-deploy run, which the pre-deploy pass
     looks at every 3 s), and a deploy 7 to 16 s, a worker 12 to 13 s,
     one with a pre-deploy Job 14 to 17 s. What is left is mostly the
-    readiness probe and a worker's 10 s.
-    Candidates for the rest: probe every second until first ready (a
-    `startupProbe`); a shorter `minReadySeconds`; `maxSurge` of the
-    replica count.
+    readiness probe and a worker's 10 s, which decision 181 shortens: a
+    startup probe every second, a worker's wait 5 s. The same 17 deploys
+    with both (2026-11-29): Ready 0 to 2 s after the container started
+    (the kubelet runs the readiness probe as soon as the startup probe
+    passes), a deploy 4.5 to 9.4 s, a worker 7.8 to 8.8 s, one with a
+    pre-deploy Job 11.5 to 14.2 s. Still open: `maxSurge` of the replica
+    count, so a second replica starts with the first (2 to 3 s more now),
+    and the pre-deploy run itself (5 to 8 s for a 3 s command).
 
 39. **Writes the control plane's Database loses in a failover or a
     restore.** Replication and archiving are asynchronous (decision 4), so
