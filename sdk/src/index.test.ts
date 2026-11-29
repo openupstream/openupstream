@@ -2,7 +2,7 @@ import { after, before, describe, mock, test } from 'node:test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import assert from 'node:assert/strict';
-import { OpenUpstreamClient, SITE_ID, errorMessage, jobSpecVersion, keysUrl, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
+import { OpenUpstreamClient, SITE_ID, errorMessage, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
 
 test('client defaults to the production API', () => {
     const client = new OpenUpstreamClient({ token: 'x' });
@@ -219,4 +219,26 @@ test('a grant on a Key is part of a spec version only when there is one, so rows
     assert.equal(jobSpecVersion({ ...jobRow, keyAccess: false }), jobSpecVersion(jobRow));
     assert.notEqual(jobSpecVersion({ ...jobRow, keyAccess: true }), jobSpecVersion(jobRow));
     assert.equal(keysUrl(), 'http://control-plane.project-00000000-0000-4000-8000-000000000002.svc.cluster.local:8084');
+});
+
+test("a definition's Secrets and Variables are part of its spec version; rows from before decision 170 keep theirs", () => {
+    const service = { id: 's', name: 'api', image: 'i', imageDigest: 'd', replicas: 1, memoryMb: 256, cpuMillicores: 250, port: 8080 };
+    const old = { service, pinnedImage: 'i@d', site: 'site-1', secretsVersion: 'v1', databases: [] };
+    const row = { ...old, secrets: ['A'], variables: { X: '1', Y: '2' }, envVersion: 'e1' };
+    assert.notEqual(serviceSpecVersion(row), serviceSpecVersion(old));
+    assert.equal(serviceSpecVersion({ ...row, variables: { Y: '2', X: '1' } }), serviceSpecVersion(row), 'whatever order the map has');
+    assert.notEqual(serviceSpecVersion({ ...row, variables: { X: '1', Y: '3' } }), serviceSpecVersion(row));
+    assert.notEqual(serviceSpecVersion({ ...row, secrets: ['A', 'B'] }), serviceSpecVersion(row));
+    assert.notEqual(serviceSpecVersion({ ...row, envVersion: 'e2' }), serviceSpecVersion(row));
+    assert.equal(serviceSpecVersion({ ...row, secretsVersion: 'v2' }), serviceSpecVersion(row), "another Secret of the Project's is not its concern");
+    assert.notEqual(serviceSpecVersion({ ...old, secretsVersion: 'v2' }), serviceSpecVersion(old));
+
+    const job = { id: 'j', name: 'apply', image: 'i', imageDigest: 'd', command: null, args: null, memoryMb: 256, cpuMillicores: 250, timeoutSeconds: 60, schedule: null, timeZone: null };
+    const oldJob = { job, pinnedImage: 'i@d', site: 'site-1', databases: [] };
+    const jobRow = { ...oldJob, secrets: ['A'], variables: { X: '1' } };
+    assert.notEqual(jobSpecVersion(jobRow), jobSpecVersion(oldJob));
+    assert.notEqual(jobSpecVersion({ ...jobRow, secrets: [] }), jobSpecVersion(jobRow));
+    assert.notEqual(jobSpecVersion({ ...jobRow, variables: { X: '2' } }), jobSpecVersion(jobRow));
+    assert.equal(serviceEnvSecret({ id: 's' }), 'svc-s-env');
+    assert.equal(jobEnvSecret({ id: 'j' }), 'job-j-env');
 });

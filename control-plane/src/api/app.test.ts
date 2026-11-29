@@ -2921,3 +2921,146 @@ describe("The platform's own Project, read-only for madAuth's admins", () => {
         }
     });
 });
+
+describe('The environment a definition names (decision 170)', () => {
+    let projectId: string;
+    const digest = `sha256:${'7'.repeat(64)}`;
+    const services = (rest = '') => `/v1/projects/${projectId}/services${rest}`;
+    const jobs = (rest = '') => `/v1/projects/${projectId}/jobs${rest}`;
+    const secrets = (rest = '') => `/v1/projects/${projectId}/secrets${rest}`;
+    const service = { name: 'api', image: 'ghcr.io/acme/env:v1', port: 8080, memoryMb: 256, cpuMillicores: 250 };
+    const job = { name: 'scraper', image: 'ghcr.io/acme/env:v1', memoryMb: 256, cpuMillicores: 250 };
+    const written = (name: string) => {
+        const secret = appliedSecrets.filter((applied) => applied.metadata.namespace === `project-${projectId}` && applied.metadata.name === name).at(-1);
+        return secret === undefined ? undefined : Object.fromEntries(Object.entries(secret.data).map(([key, value]) => [key, Buffer.from(value, 'base64').toString('utf8')]));
+    };
+    const eventually = async (check: () => boolean) => {
+        for (let attempt = 0; attempt < 50 && !check(); attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.ok(check());
+    };
+    let api: ServiceDetails;
+    let scraper: JobDetails;
+
+    before(async () => {
+        const response = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'environment-tests' });
+        projectId = ((await response.json()) as Project).id;
+        images.set('acme/env:v1', digest);
+        for (const name of ['API_KEY', 'SITE_LOGINS']) {
+            assert.equal((await call('PUT', secrets(`/${name}`), 'alice', { value: `value of ${name}` })).status, 201);
+        }
+    });
+
+    test('a Service without secrets and variables gets none; a Secret no definition names is unused', async () => {
+        const response = await call('POST', services(), 'alice', { ...service, name: 'bare' });
+        assert.equal(response.status, 201);
+        const bare = (await response.json()) as ServiceDetails;
+        assert.deepEqual(bare.secrets, []);
+        assert.deepEqual(bare.variables, {});
+        const listed = (await (await call('GET', secrets(), 'alice')).json()) as Secret[];
+        assert.deepEqual(listed.map((secret) => secret.usedBy), [[], []]);
+        const row = (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === bare.id);
+        assert.deepEqual([row?.secrets, row?.variables], [[], {}]);
+    });
+
+    test('names that are no environment variable names, the platform\'s, twice, or both a Secret and a Variable: 400', async () => {
+        for (const environment of [
+            { secrets: ['1X'] },
+            { secrets: ['OUP_KEYS_URL'] },
+            { variables: { OUP_THING: 'x' } },
+            { variables: { 'A-B': 'x' } },
+            { secrets: ['API_KEY', 'API_KEY'] },
+            { secrets: ['API_KEY'], variables: { API_KEY: 'x' } },
+            { variables: { BIG: 'x'.repeat(32 * 1024 + 1) } },
+        ]) {
+            assert.equal((await call('POST', services(), 'alice', { ...service, ...environment })).status, 400, JSON.stringify(environment).slice(0, 60));
+            assert.equal((await call('POST', jobs(), 'alice', { ...job, ...environment })).status, 400);
+        }
+    });
+
+    test('a Secret the Project has not: 409, naming it', async () => {
+        const refused = await call('POST', services(), 'alice', { ...service, secrets: ['API_KEY', 'MISSING'] });
+        assert.equal(refused.status, 409);
+        assert.deepEqual(((await refused.json()) as { unknown: string[] }).unknown, ['MISSING']);
+        assert.equal((await call('POST', jobs(), 'alice', { ...job, secrets: ['MISSING'] })).status, 409);
+        assert.equal((await db.pool.query(`select 1 from services where project_id = $1 and name = 'api'`, [projectId])).rowCount, 0);
+    });
+
+    test('a Service and a Job get a Kubernetes Secret of their own with the values they name; the operators get the lists', async () => {
+        const created = await call('POST', services(), 'alice', { ...service, secrets: ['API_KEY'], variables: { LOG_LEVEL: 'debug', DATABASE_URL: 'postgres://mine' } });
+        assert.equal(created.status, 201);
+        api = (await created.json()) as ServiceDetails;
+        assert.deepEqual(api.secrets, ['API_KEY']);
+        assert.deepEqual(api.variables, { LOG_LEVEL: 'debug', DATABASE_URL: 'postgres://mine' });
+        const createdJob = await call('POST', jobs(), 'alice', { ...job, secrets: ['SITE_LOGINS'], variables: { SITES: 'a,b' } });
+        assert.equal(createdJob.status, 201);
+        scraper = (await createdJob.json()) as JobDetails;
+        assert.deepEqual(scraper.secrets, ['SITE_LOGINS']);
+        await eventually(() => written(`svc-${api.id}-env`) !== undefined && written(`job-${scraper.id}-env`) !== undefined);
+        assert.deepEqual(written(`svc-${api.id}-env`), { API_KEY: 'value of API_KEY' });
+        assert.deepEqual(written(`job-${scraper.id}-env`), { SITE_LOGINS: 'value of SITE_LOGINS' });
+
+        const row = (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === api.id);
+        assert.deepEqual(row?.secrets, ['API_KEY']);
+        assert.deepEqual(row?.variables, { LOG_LEVEL: 'debug', DATABASE_URL: 'postgres://mine' });
+        assert.ok(row?.envVersion);
+        const jobRow = (await listJobRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.job.id === scraper.id);
+        assert.deepEqual([jobRow?.secrets, jobRow?.variables], [['SITE_LOGINS'], { SITES: 'a,b' }]);
+
+        const listed = (await (await call('GET', secrets(), 'alice')).json()) as Secret[];
+        assert.deepEqual(
+            listed.map((secret) => [secret.name, secret.usedBy]),
+            [
+                ['API_KEY', [{ kind: 'service', id: api.id, name: 'api' }]],
+                ['SITE_LOGINS', [{ kind: 'job', id: scraper.id, name: 'scraper' }]],
+            ],
+        );
+    });
+
+    test('a changed Secret rolls the Service that names it and no other', async () => {
+        const versions = async () => Object.fromEntries((await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).map((row) => [row.service.name, row.envVersion]));
+        const before = await versions();
+        assert.equal((await call('PUT', secrets('/API_KEY'), 'alice', { value: 'rotated' })).status, 200);
+        await eventually(() => written(`svc-${api.id}-env`)?.['API_KEY'] === 'rotated');
+        for (let attempt = 0; attempt < 50 && (await versions())['api'] === before['api']; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        const after = await versions();
+        assert.notEqual(after['api'], before['api']);
+        assert.equal(after['bare'], before['bare']);
+    });
+
+    test('a PATCH replaces a list or the map and leaves the one it does not give; a name stays one of the two', async () => {
+        const patched = await call('PATCH', services(`/${api.id}`), 'alice', { variables: { LOG_LEVEL: 'info' } });
+        assert.equal(patched.status, 200);
+        const body = (await patched.json()) as ServiceDetails;
+        assert.deepEqual(body.variables, { LOG_LEVEL: 'info' });
+        assert.deepEqual(body.secrets, ['API_KEY']);
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { variables: { API_KEY: 'x' } })).status, 400, 'API_KEY is one of its Secrets');
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { secrets: ['LOG_LEVEL'] })).status, 400, 'LOG_LEVEL is one of its Variables');
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { secrets: ['NOPE'] })).status, 409);
+        assert.equal((await call('PATCH', jobs(`/${scraper.id}`), 'alice', { secrets: ['NOPE'] })).status, 409);
+        const both = await call('PATCH', jobs(`/${scraper.id}`), 'alice', { secrets: ['SITE_LOGINS', 'API_KEY'], variables: {} });
+        assert.deepEqual(((await both.json()) as JobDetails).secrets, ['SITE_LOGINS', 'API_KEY']);
+        await eventually(() => written(`job-${scraper.id}-env`)?.['API_KEY'] === 'rotated');
+    });
+
+    test('a Secret a definition names cannot be deleted: 409, naming them; a run adds no name of the platform\'s', async () => {
+        const refused = await call('DELETE', secrets('/API_KEY'), 'alice');
+        assert.equal(refused.status, 409);
+        const body = (await refused.json()) as { error: string; usedBy: { kind: string; name: string }[] };
+        assert.deepEqual(body.usedBy.map((user) => `${user.kind} ${user.name}`).sort(), ['job scraper', 'service api']);
+        assert.match(body.error, /Service api/);
+        assert.equal((await call('POST', jobs(`/${scraper.id}/runs`), 'alice', { env: { OUP_KEYS_URL: 'http://evil' } })).status, 400);
+    });
+
+    test('naming no Secret any more, and deleting, removes the Kubernetes Secret; the Secret can then go', async () => {
+        const removedNow = () => removedObjects.filter((object) => object.namespace === `project-${projectId}`).map((object) => `${object.kind} ${object.name}`);
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { secrets: [] })).status, 200);
+        await eventually(() => removedNow().includes(`Secret svc-${api.id}-env`));
+        assert.equal((await call('DELETE', jobs(`/${scraper.id}`), 'alice')).status, 202);
+        await eventually(() => removedNow().includes(`Secret job-${scraper.id}-env`));
+        assert.equal((await call('DELETE', secrets('/API_KEY'), 'alice')).status, 204);
+    });
+});

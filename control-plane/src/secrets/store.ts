@@ -7,7 +7,8 @@
  * uses to render the Project's Kubernetes Secret.
  */
 import type pg from 'pg';
-import { SECRET_NAME, SECRETS_MAX_TOTAL_BYTES, type Secret, type SecretInput } from '@openupstream/sdk';
+import { inTransaction } from '../db/transaction.js';
+import { ENVIRONMENT_LIMITS, SECRET_NAME, SECRETS_MAX_TOTAL_BYTES, type Secret, type SecretInput } from '@openupstream/sdk';
 import { type Result, err, ok } from '../result.js';
 import {
     CIPHERTEXT_OVERHEAD_BYTES,
@@ -26,7 +27,7 @@ export type Db = pg.Pool | pg.PoolClient;
 export type SecretStoreError =
     | { readonly kind: 'project-not-found'; readonly projectId: string }
     | { readonly kind: 'invalid-name'; readonly name: string }
-    | { readonly kind: 'too-large'; readonly projectId: string; readonly bytes: number }
+    | { readonly kind: 'too-large'; readonly projectId: string; readonly bytes: number; readonly of: 'definition' | 'project' }
     | { readonly kind: 'envelope'; readonly projectId: string; readonly error: EnvelopeError };
 
 interface SecretRow {
@@ -35,7 +36,21 @@ interface SecretRow {
     name: string;
     created_at: Date;
     updated_at: Date;
+    used_by: Secret['usedBy'];
 }
+
+/**
+ * A Secret's columns with the Services and Jobs of its Project that name it
+ * (decision 170), Services first, each by name; over the table aliased `s`.
+ */
+const SECRET_COLUMNS = `s.id, s.project_id, s.name, s.created_at, s.updated_at,
+    coalesce(
+        (select json_agg(json_build_object('kind', u.kind, 'id', u.id, 'name', u.name) order by u.kind desc, u.name)
+         from (select 'service' as kind, id, name from services where project_id = s.project_id and s.name = any (secret_names)
+               union all
+               select 'job', id, name from jobs where project_id = s.project_id and s.name = any (secret_names)) u),
+        '[]'::json
+    ) as used_by`;
 
 const toSecret = (row: SecretRow): Secret => ({
     id: row.id,
@@ -43,6 +58,7 @@ const toSecret = (row: SecretRow): Secret => ({
     name: row.name,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
+    usedBy: row.used_by,
 });
 
 async function projectExists(db: Db, projectId: string): Promise<boolean> {
@@ -108,40 +124,105 @@ export async function putSecret(
     if (!dataKey.ok) {
         return dataKey;
     }
-    // The Project's other values plus this one; checked against their plaintext sizes, which the store does not keep.
-    // A soft limit: concurrent PUTs to one Project can pass it together; Kubernetes' 1 MiB per Secret stays far off.
+    // The values a definition names share one Kubernetes Secret (decision 170): for every Service and Job that
+    // names this one, its other named values plus this one, by their plaintext sizes, which the store does not
+    // keep. A soft limit: concurrent PUTs can pass it together; Kubernetes' 1 MiB per Secret stays far off.
     const others = await db.query<{ bytes: string }>(
-        `select coalesce(sum(octet_length(ciphertext) - $3), 0) as bytes from secrets where project_id = $1 and name <> $2`,
+        `select coalesce(max(named.bytes), 0) as bytes
+         from (select secret_names from services where project_id = $1 and $2 = any (secret_names)
+               union all
+               select secret_names from jobs where project_id = $1 and $2 = any (secret_names)) d
+         cross join lateral (
+             select coalesce(sum(octet_length(x.ciphertext) - $3), 0) as bytes
+             from secrets x where x.project_id = $1 and x.name = any (d.secret_names) and x.name <> $2
+         ) named`,
         [projectId, input.name, CIPHERTEXT_OVERHEAD_BYTES],
     );
     const bytes = Number(others.rows[0]?.bytes ?? 0) + Buffer.byteLength(input.value, 'utf8');
-    if (bytes > SECRETS_MAX_TOTAL_BYTES) {
-        return err({ kind: 'too-large', projectId, bytes });
+    if (bytes > ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes) {
+        return err({ kind: 'too-large', projectId, bytes, of: 'definition' });
+    }
+    // And all of the Project's values together, while `project-secrets` is still written with them all
+    // (render.ts): the limit goes with it.
+    const project = await db.query<{ bytes: string }>(
+        `select coalesce(sum(octet_length(ciphertext) - $3), 0) as bytes from secrets where project_id = $1 and name <> $2`,
+        [projectId, input.name, CIPHERTEXT_OVERHEAD_BYTES],
+    );
+    const projectBytes = Number(project.rows[0]?.bytes ?? 0) + Buffer.byteLength(input.value, 'utf8');
+    if (projectBytes > SECRETS_MAX_TOTAL_BYTES) {
+        return err({ kind: 'too-large', projectId, bytes: projectBytes, of: 'project' });
     }
     const ciphertext = encryptSecretValue(dataKey.value, { projectId, name: input.name }, input.value);
-    const result = await db.query<SecretRow>(
+    const written = await db.query<{ id: string }>(
         `insert into secrets (project_id, name, ciphertext) values ($1, $2, $3)
          on conflict (project_id, name) do update set ciphertext = excluded.ciphertext, updated_at = now()
-         returning id, project_id, name, created_at, updated_at`,
+         returning id`,
         [projectId, input.name, ciphertext],
     );
-    const row = result.rows[0];
+    const id = written.rows[0]?.id;
+    const result = id === undefined ? undefined : await db.query<SecretRow>(`select ${SECRET_COLUMNS} from secrets s where s.id = $1`, [id]);
+    const row = result?.rows[0];
     return row ? ok(toSecret(row)) : err({ kind: 'project-not-found', projectId });
 }
 
 /** The Project's Secrets, without values. */
 export async function listSecrets(db: Db, projectId: string): Promise<readonly Secret[]> {
-    const result = await db.query<SecretRow>(
-        'select id, project_id, name, created_at, updated_at from secrets where project_id = $1 order by name',
-        [projectId],
-    );
+    const result = await db.query<SecretRow>(`select ${SECRET_COLUMNS} from secrets s where s.project_id = $1 order by s.name`, [projectId]);
     return result.rows.map(toSecret);
 }
 
-/** Deletes the Secret; false if it did not exist. */
-export async function deleteSecret(db: Db, projectId: string, name: string): Promise<boolean> {
-    const result = await db.query('delete from secrets where project_id = $1 and name = $2', [projectId, name]);
-    return result.rowCount === 1;
+/** The lock that naming a Secret in a definition and deleting a Secret both take, held to the end of the transaction; `projectId` is an SQL expression. */
+export const environmentLockSql = (projectId: string): string => `pg_advisory_xact_lock(hashtextextended('environment:' || ${projectId}::text, 0))`;
+
+export type DeleteSecretOutcome = { readonly kind: 'deleted' } | { readonly kind: 'not-found' } | { readonly kind: 'in-use'; readonly usedBy: Secret['usedBy'] };
+
+/**
+ * Deletes the Secret, unless a Service or Job of the Project names it
+ * (decision 170): its containers would start without a value their
+ * definition says they read. Under the Project's environment lock
+ * (../environment/lock.ts), which a write that names Secrets holds too, so
+ * none comes to name this one while it goes.
+ */
+export async function deleteSecret(pool: pg.Pool, projectId: string, name: string): Promise<DeleteSecretOutcome> {
+    const deleted = await inTransaction(
+        pool,
+        async (client) => {
+            await client.query(`select ${environmentLockSql('$1')}`, [projectId]);
+            const result = await client.query(
+                `delete from secrets where project_id = $1 and name = $2
+                   and not exists (select 1 from services where project_id = $1 and $2 = any (secret_names))
+                   and not exists (select 1 from jobs where project_id = $1 and $2 = any (secret_names))`,
+                [projectId, name],
+            );
+            return result.rowCount === 1;
+        },
+        () => true,
+    );
+    if (deleted) {
+        return { kind: 'deleted' };
+    }
+    const left = await pool.query<SecretRow>(`select ${SECRET_COLUMNS} from secrets s where s.project_id = $1 and s.name = $2`, [projectId, name]);
+    const row = left.rows[0];
+    return row === undefined ? { kind: 'not-found' } : { kind: 'in-use', usedBy: row.used_by };
+}
+
+/** Which of the names are no Secret of the Project. */
+export async function unknownSecrets(db: Db, projectId: string, names: readonly string[]): Promise<readonly string[]> {
+    if (names.length === 0) {
+        return [];
+    }
+    const known = await db.query<{ name: string }>('select name from secrets where project_id = $1 and name = any ($2)', [projectId, [...names]]);
+    const have = new Set(known.rows.map((row) => row.name));
+    return names.filter((name) => !have.has(name));
+}
+
+/** The plaintext bytes of the named Secrets' values together, which share one Kubernetes Secret. */
+export async function namedSecretsBytes(db: Db, projectId: string, names: readonly string[]): Promise<number> {
+    const total = await db.query<{ bytes: string }>(
+        'select coalesce(sum(octet_length(ciphertext) - $3), 0) as bytes from secrets where project_id = $1 and name = any ($2)',
+        [projectId, [...names], CIPHERTEXT_OVERHEAD_BYTES],
+    );
+    return Number(total.rows[0]?.bytes ?? 0);
 }
 
 /** Every Secret of the Project, decrypted: name → value. */

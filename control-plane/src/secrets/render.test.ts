@@ -7,6 +7,8 @@ import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import type { KeyEncryptionKey } from './envelope.js';
 import { registryAuthManifest, projectSecretManifest, secretsPass, syncProjectSecrets } from './render.js';
 import { deleteSecret, putSecret, sealProjectValue } from './store.js';
+import { createService, deleteService, updateService } from '../services/store.js';
+import { createJob } from '../jobs/store.js';
 import { registryAuthName } from '../services/store.js';
 import { sealNewAppPassword } from '../databases/credentials.js';
 import { roleFor } from '../databases/roles.js';
@@ -217,4 +219,165 @@ test("a pass writes the app user's password and verifier of each live Database t
     await secretsPass({ pool: db.pool, kube: second.kube, kek, log: () => undefined });
     assert.equal(decoded(second.applied.get(`project-${projectId}/db-${main.id}-app`)), password);
     assert.equal(decoded(second.applied.get(`project-${projectId}/db-${main.id}-app-scram`)), verifier);
+});
+
+const serviceRecord = (id: string, name: string, secrets: readonly string[]) => ({
+    id,
+    name,
+    image: 'ghcr.io/acme/api:v1',
+    imageDigest: `sha256:${'0'.repeat(64)}`,
+    replicas: 1,
+    memoryMb: 256,
+    cpuMillicores: 250,
+    port: null,
+    homeSite: null,
+    registryAuth: null,
+    secrets,
+});
+
+test('each Service and Job gets a Kubernetes Secret with the values it names and no others; one that names none gets none (decision 170)', async () => {
+    const projectId = await createProject();
+    for (const [name, value] of [['API_KEY', 'a'], ['SITE_LOGINS', 'b'], ['UNUSED', 'c']] as const) {
+        assert.ok((await putSecret(db.pool, kek, projectId, { name, value })).ok);
+    }
+    const [api, scraper, plain, job] = ['aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000002', 'aaaaaaaa-0000-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-000000000004'];
+    assert.ok((await createService(db.pool, projectId, serviceRecord(api, 'api', ['API_KEY']))).ok);
+    assert.ok((await createService(db.pool, projectId, serviceRecord(scraper, 'scraper', ['SITE_LOGINS', 'API_KEY']))).ok);
+    assert.ok((await createService(db.pool, projectId, serviceRecord(plain, 'plain', []))).ok);
+    assert.ok(
+        (
+            await createJob(db.pool, projectId, {
+                id: job,
+                name: 'nightly',
+                image: 'ghcr.io/acme/api:v1',
+                imageDigest: `sha256:${'0'.repeat(64)}`,
+                command: null,
+                args: null,
+                memoryMb: 256,
+                cpuMillicores: 250,
+                timeoutSeconds: 60,
+                schedule: null,
+                timeZone: null,
+                homeSite: null,
+                registryAuth: null,
+                secrets: ['SITE_LOGINS'],
+            })
+        ).ok,
+    );
+    const { kube, applied } = fakeKube();
+    assert.deepEqual(await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId), ok('applied'));
+    const decoded = (name: string) => {
+        const secret = applied.get(`project-${projectId}/${name}`);
+        return secret === undefined ? undefined : Object.fromEntries(Object.entries(secret.data).map(([key, value]) => [key, Buffer.from(value, 'base64').toString('utf8')]));
+    };
+    assert.deepEqual(decoded(`svc-${api}-env`), { API_KEY: 'a' });
+    assert.deepEqual(decoded(`svc-${scraper}-env`), { SITE_LOGINS: 'b', API_KEY: 'a' });
+    assert.deepEqual(decoded(`job-${job}-env`), { SITE_LOGINS: 'b' });
+    assert.equal(decoded(`svc-${plain}-env`), undefined);
+});
+
+test('changing a Secret moves the version of the Services that name it, after their values are written, and of no other', async () => {
+    const projectId = await createProject();
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '1' })).ok);
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'B', value: '1' })).ok);
+    const [readsA, readsB] = ['bbbbbbbb-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-000000000002'];
+    assert.ok((await createService(db.pool, projectId, serviceRecord(readsA, 'reads-a', ['A']))).ok);
+    assert.ok((await createService(db.pool, projectId, serviceRecord(readsB, 'reads-b', ['B']))).ok);
+    const versions = async () => {
+        const { rows } = await db.pool.query<{ id: string; env_version: string | null }>('select id, env_version from services where project_id = $1', [projectId]);
+        return Object.fromEntries(rows.map((row) => [row.id, row.env_version]));
+    };
+    const created = await versions();
+    assert.ok(created[readsA], 'known from creation on, so the first write does not roll the new Service again');
+    const { kube } = fakeKube();
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    assert.deepEqual(await versions(), created);
+
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '2' })).ok);
+    assert.deepEqual(await versions(), created, 'not before the write');
+    // A failed write records nothing.
+    assert.ok(!(await syncProjectSecrets({ pool: db.pool, kube: fakeKube([`project-${projectId}`]).kube, kek }, projectId)).ok);
+    assert.deepEqual(await versions(), created);
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    const after = await versions();
+    assert.notEqual(after[readsA], created[readsA]);
+    assert.equal(after[readsB], created[readsB]);
+
+    // The list is part of it too.
+    assert.ok((await updateService(db.pool, projectId, readsB, { secrets: ['B', 'A'] })).ok);
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    assert.notEqual((await versions())[readsB], after[readsB]);
+});
+
+test("a deleted Service's Kubernetes Secret, and that of one that names no Secret any more, is deleted, and tried again after a failure", async () => {
+    const projectId = await createProject();
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '1' })).ok);
+    const [gone, emptied, back] = ['cccccccc-0000-4000-8000-000000000001', 'cccccccc-0000-4000-8000-000000000002', 'cccccccc-0000-4000-8000-000000000003'];
+    for (const [id, name] of [[gone, 'gone'], [emptied, 'emptied'], [back, 'back']] as const) {
+        assert.ok((await createService(db.pool, projectId, serviceRecord(id, name, ['A']))).ok);
+    }
+    const removed: string[] = [];
+    let failing = true;
+    const base = fakeKube();
+    const kube: ControlPlaneKube = {
+        ...base.kube,
+        remove: async (ref) => {
+            if (failing) {
+                return err('connection refused');
+            }
+            removed.push(`${ref.kind} ${ref.namespace}/${ref.name}`);
+            return ok(undefined);
+        },
+    };
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+
+    assert.equal(await deleteService(db.pool, projectId, gone), 'deleted');
+    assert.ok((await updateService(db.pool, projectId, emptied, { secrets: [] })).ok);
+    // Emptied and named again before the pass: its Secret stays.
+    assert.ok((await updateService(db.pool, projectId, back, { secrets: [] })).ok);
+    assert.ok((await updateService(db.pool, projectId, back, { secrets: ['A'] })).ok);
+
+    assert.ok(!(await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    assert.deepEqual(removed, []);
+    failing = false;
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    assert.deepEqual(removed, [`Secret project-${projectId}/svc-${gone}-env`, `Secret project-${projectId}/svc-${emptied}-env`]);
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    assert.equal(removed.length, 2, 'once');
+});
+
+test('a write that read a definition before it stopped naming Secrets queues the Kubernetes Secret it put back; a first Secret has its version at once', async () => {
+    const projectId = await createProject();
+    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '1' })).ok);
+    const id = 'dddddddd-0000-4000-8000-000000000001';
+    assert.ok((await createService(db.pool, projectId, serviceRecord(id, 'api', ['A']))).ok);
+    const removed: string[] = [];
+    const base = fakeKube();
+    const remove: ControlPlaneKube['remove'] = async (ref) => {
+        removed.push(ref.name);
+        return ok(undefined);
+    };
+    const kube: ControlPlaneKube = {
+        ...base.kube,
+        // The definition changes while the write is on its way, and the write the change starts finishes first.
+        applySecret: async (secret) => {
+            if (secret.metadata.name === `svc-${id}-env` && removed.length === 0) {
+                assert.ok((await updateService(db.pool, projectId, id, { secrets: [] })).ok);
+                assert.ok((await syncProjectSecrets({ pool: db.pool, kube: { ...base.kube, remove }, kek }, projectId)).ok);
+            }
+            return base.kube.applySecret(secret);
+        },
+        remove,
+    };
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
+    assert.deepEqual(removed, [`svc-${id}-env`, `svc-${id}-env`], 'removed by the newer write, put back by the older one, and removed again');
+    assert.equal((await db.pool.query('select 1 from env_secret_removals where project_id = $1', [projectId])).rowCount, 0);
+
+    const version = async () => (await db.pool.query<{ env_version: string }>('select env_version from services where id = $1', [id])).rows[0]?.env_version;
+    const none = await version();
+    assert.ok((await updateService(db.pool, projectId, id, { secrets: ['A'] })).ok);
+    const first = await version();
+    assert.notEqual(first, none, 'with the template change, so the Service rolls once');
+    assert.ok((await syncProjectSecrets({ pool: db.pool, kube: fakeKube().kube, kek }, projectId)).ok);
+    assert.equal(await version(), first);
 });

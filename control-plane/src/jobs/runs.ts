@@ -21,7 +21,11 @@ export const runName = (jobId: string, suffix: string = randomBytes(4).toString(
 export const isRunOf = (jobId: string, runId: string): boolean =>
     runId.startsWith(`${jobObjectName({ id: jobId })}-`) && /^[a-z0-9]{1,16}$/.test(runId.slice(jobObjectName({ id: jobId }).length + 1));
 
-/** What a One-off job changes in its run: the args for this run, and variables added to its environment. */
+/**
+ * What a One-off job changes in its run: the args for this run, and variables added to its environment, each
+ * `$` doubled so Kubernetes takes the value as given and does not replace `$(NAME)` in it (as the operators do
+ * for a definition's Variables).
+ */
 export interface RunOverrides {
     readonly args?: readonly string[] | undefined;
     readonly env?: Readonly<Record<string, string>> | undefined;
@@ -68,7 +72,7 @@ export function runManifest(
         ...(overrides.args === undefined ? {} : { args: overrides.args }),
         ...(overrides.env === undefined
             ? {}
-            : { env: [...(first?.env ?? []), ...Object.entries(overrides.env).map(([key, value]) => ({ name: key, value }))] }),
+            : { env: [...(first?.env ?? []), ...Object.entries(overrides.env).map(([key, value]) => ({ name: key, value: value.replaceAll('$', () => '$$') }))] }),
     };
     return {
         apiVersion: 'batch/v1',

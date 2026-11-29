@@ -54,7 +54,8 @@ test("another Key's material, another Key's id or a changed ciphertext does not 
     // The same material under another Key's id: the id is authenticated.
     assert.deepEqual(opened(ciphertext.replace(keyId, otherKeyId)), { ok: false, error: { kind: 'authentication-failed' } });
     const data = ciphertext.split('.')[3] ?? '';
-    const flipped = `${data.slice(0, -1)}${data.endsWith('A') ? 'B' : 'A'}`;
+    // The first character: the last one's low bits are padding, which a decoder ignores.
+    const flipped = `${data.startsWith('A') ? 'B' : 'A'}${data.slice(1)}`;
     assert.deepEqual(opened(ciphertext.replace(data, flipped)), { ok: false, error: { kind: 'authentication-failed' } });
 });
 

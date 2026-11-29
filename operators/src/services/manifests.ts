@@ -16,9 +16,10 @@
  *
  * Two or more replicas are spread over both compute Sites; a single one
  * prefers its Site (the row's `site`) and moves to the other when that
- * one fails. Every pod reads the Project's Secrets from `project-secrets`
- * and waits for it to exist; the Secrets' version on the pod template rolls
- * the Service when they change.
+ * one fails. A pod reads the Secrets its Service names from the Service's
+ * own Kubernetes Secret and waits for it to exist (decision 170,
+ * containerEnvironment); their version on the pod template rolls the
+ * Service when one of them changes.
  */
 import {
     PROJECT_REGISTRY_AUTH,
@@ -26,6 +27,7 @@ import {
     SERVICE_ID_LABEL,
     SPEC_VERSION_ANNOTATION,
     type ServiceRow,
+    serviceEnvSecret,
     serviceObjectName,
     serviceSpecVersion,
 } from '@openupstream/sdk';
@@ -39,6 +41,7 @@ import {
     ZONE_LABEL,
     customerEgressPolicy,
     customerResources,
+    containerEnvironment,
     databaseEnv,
     keyIdentity,
     keyServiceAccount,
@@ -112,7 +115,10 @@ const deployment = (row: ServiceRow): KubeObject => {
     const { project, service } = row;
     // With a grant on a Key the pods can tell the key API which Service they are (decision 168).
     const identity = row.keyAccess === true ? keyIdentity(serviceObjectName(service)) : undefined;
-    const env = [...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)), ...(identity?.env ?? [])];
+    const environment = containerEnvironment(row, serviceEnvSecret(service), PROJECT_SECRETS, [
+        ...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)),
+        ...(identity?.env ?? []),
+    ]);
     const podLabels = { ...labels(project.id), [SERVICE_ID_LABEL]: service.id, [SERVICE_NAME_LABEL]: service.name };
     return {
         apiVersion: 'apps/v1',
@@ -132,7 +138,8 @@ const deployment = (row: ServiceRow): KubeObject => {
             // Nothing probes a worker: it must run for 10 s before it replaces an old pod, so one that crashes at start does not.
             ...(service.port === null ? { minReadySeconds: WORKER_MIN_READY_SECONDS } : {}),
             template: {
-                metadata: { labels: podLabels, annotations: { [SECRETS_VERSION_ANNOTATION]: row.secretsVersion, ...POD_BANDWIDTH_ANNOTATIONS } },
+                // The version of the values its pods read: its own named Secrets' from decision 170 on, the Project's before.
+                metadata: { labels: podLabels, annotations: { [SECRETS_VERSION_ANNOTATION]: row.secrets === undefined ? row.secretsVersion : (row.envVersion ?? ''), ...POD_BANDWIDTH_ANNOTATIONS } },
                 spec: {
                     terminationGracePeriodSeconds: TERMINATION_GRACE_PERIOD_SECONDS,
                     runtimeClassName: RUNTIME_CLASS,
@@ -147,8 +154,7 @@ const deployment = (row: ServiceRow): KubeObject => {
                             image: row.pinnedImage,
                             // A worker has no port: nothing probes it (minReadySeconds below stands in).
                             ...(service.port === null ? {} : { ports: [{ name: 'http', containerPort: service.port, protocol: 'TCP' }] }),
-                            envFrom: [{ secretRef: { name: PROJECT_SECRETS } }],
-                            ...(env.length === 0 ? {} : { env }),
+                            ...environment,
                             ...identity?.container,
                             // CPU and memory are what is reserved and billed (memory_gb_hours); no Service takes another's CPU or the node's disk.
                             resources: customerResources(service),
