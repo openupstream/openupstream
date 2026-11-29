@@ -363,3 +363,16 @@ deletes it (its README). A single node stays until you remove it:
 volume; remove its DNS records with `DNS_DOMAIN=<domain> ./dns.sh
 --delete` for `PLATFORM_DOMAIN` and, with `DNS_NAMES='* *.s3'`, for
 `CUSTOMER_DOMAIN`.
+
+## Deploy times
+
+`deploy-times-benchmark.sh` deploys test Services the ways customers do
+(a new one, a new Variable, another image, two replicas, a worker, one
+with a pre-deploy Job) and prints each deploy's steps from the control
+plane's `service_deploys` (ARCHITECTURE.md, decision 177). It needs an API
+key (`OUP_API_KEY`, with `OUP_API_URL` and `OUP_PROJECT`, sign-up as
+above) and creates Services and a Job named `bench-*` in that Project;
+`ROUNDS` repeats the cases that keep the image. The same steps, from
+every deploy, are on Grafana's "Service deploys" dashboard. With the dev
+cluster's staging certificate, `NODE_TLS_REJECT_UNAUTHORIZED=0` lets
+`oup` connect.
