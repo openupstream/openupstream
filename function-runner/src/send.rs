@@ -4,16 +4,24 @@
 //! addresses (`egress.rs`). The HTTP exchange follows wasmtime-wasi-http's
 //! `default_send_request` (Apache-2.0 WITH LLVM-exception); only the
 //! connection is opened differently, to the one address that was checked.
+//!
+//! The request's body is read to its end whatever becomes of the request
+//! (`Kept`): a function sends the body, an empty one too, while it waits
+//! for the response, and a body nobody reads any more fails that send.
 
 use crate::config::Origin;
 use crate::egress::may_connect;
+use bytes::Bytes;
 use http::header::HOST;
 use http::uri::Scheme;
 use http::{HeaderValue, Uri};
 use http_body_util::BodyExt;
+use hyper::body::{Body, Frame, SizeHint};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -31,6 +39,59 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 pub struct Hooks {
     pub origins: Arc<BTreeMap<String, Origin>>,
     pub node_addresses: Arc<Vec<IpAddr>>,
+}
+
+/// A request's body that is read to its end even when the request is done
+/// with before: refused, failed, or answered early (an origin that answers
+/// and closes without reading it). The function's side of the body closes
+/// when the host's is dropped, and the function, which sends the body
+/// while it waits for the response (wstd's client, an empty body too),
+/// then fails with "connection reset" and never looks at the response or
+/// at the refusal. So what is left of a dropped body is read, and thrown
+/// away, by a task of its own, until the function has finished it or is
+/// gone.
+pub struct Kept {
+    body: Option<WasiBody>,
+}
+
+impl Kept {
+    pub fn new(body: WasiBody) -> Kept {
+        Kept { body: Some(body) }
+    }
+}
+
+impl Body for Kept {
+    type Data = Bytes;
+    type Error = Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Error>>> {
+        let Some(body) = self.body.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let frame = ready!(Pin::new(body).poll_frame(cx));
+        if !matches!(frame, Some(Ok(_))) {
+            // At its end, or failed: nothing is left to read.
+            self.body = None;
+        }
+        Poll::Ready(frame)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.as_ref().is_none_or(|body| body.is_end_stream())
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.as_ref().map_or_else(|| SizeHint::with_exact(0), |body| body.size_hint())
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // Outside the runtime (it is shutting down) there is no function left to fail.
+        if let (Some(mut body), Ok(runtime)) = (self.body.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(async move { while let Some(Ok(_)) = body.frame().await {} });
+        }
+    }
 }
 
 /// Where an outgoing request goes.
@@ -67,11 +128,13 @@ pub fn target_of(uri: &Uri, origins: &BTreeMap<String, Origin>) -> Result<Target
 impl WasiHttpHooks for Hooks {
     fn send_request(
         &mut self,
-        mut request: http::Request<WasiBody>,
+        request: http::Request<WasiBody>,
         options: Option<RequestOptions>,
         fut: IoFuture,
     ) -> SendFuture {
         drop(fut);
+        // From here on, so that a request refused below has its body read too.
+        let mut request = request.map(Kept::new);
         let target = target_of(request.uri(), &self.origins);
         let node_addresses = self.node_addresses.clone();
         Box::new(async move {
@@ -145,7 +208,7 @@ async fn connect_public(
 /// with a future that ends when the connection does.
 async fn exchange<S>(
     stream: S,
-    mut request: http::Request<WasiBody>,
+    mut request: http::Request<Kept>,
     options: Option<RequestOptions>,
 ) -> Result<(http::Response<WasiBody>, IoFuture), Error>
 where
@@ -182,6 +245,45 @@ mod tests {
 
     fn target(uri: &str) -> Result<Target, Error> {
         target_of(&uri.parse().unwrap(), &origins())
+    }
+
+    /// A body fed through a channel, as a function feeds its request's.
+    struct Fed(tokio::sync::mpsc::Receiver<Bytes>);
+
+    impl Body for Fed {
+        type Data = Bytes;
+        type Error = Error;
+
+        fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Error>>> {
+            self.0.poll_recv(cx).map(|bytes| bytes.map(|bytes| Ok(Frame::data(bytes))))
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_the_body_of_a_request_that_is_done_with_to_its_end() {
+        // Room for one frame: a second send only returns once somebody took the first.
+        let (function, body) = tokio::sync::mpsc::channel::<Bytes>(1);
+        drop(Kept::new(Fed(body).boxed_unsync()));
+        let sends = async {
+            for _ in 0..3 {
+                function.send(Bytes::from_static(b"x")).await.expect("the body is still open");
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), sends).await.expect("what the function sends is read");
+        assert!(!function.is_closed(), "open until the function finishes it");
+    }
+
+    #[tokio::test]
+    async fn hands_on_a_body_that_is_read_and_ends_with_it() {
+        let (function, body) = tokio::sync::mpsc::channel::<Bytes>(1);
+        let mut kept = Kept::new(Fed(body).boxed_unsync());
+        function.send(Bytes::from_static(b"ping")).await.unwrap();
+        let frame = kept.frame().await.unwrap().unwrap();
+        assert_eq!(frame.into_data().unwrap(), Bytes::from_static(b"ping"));
+        assert!(!kept.is_end_stream());
+        drop(function);
+        assert!(kept.frame().await.is_none());
+        assert!(kept.is_end_stream());
     }
 
     #[test]
