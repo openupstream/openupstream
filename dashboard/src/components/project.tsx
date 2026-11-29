@@ -729,7 +729,8 @@ function DatabaseOnServerForm(props: {
     readonly existing: readonly DatabaseDetails[];
     readonly onCreate: (input: { name: string; server: string }) => Promise<string | undefined>;
 }) {
-    const servers = serversOf(props.existing);
+    // A server from before (its Database named `app` inside, no postgresName) takes no second Database.
+    const servers = serversOf(props.existing.filter((database) => database.postgresName !== undefined));
     const [name, setName] = useState('');
     const [server, setServer] = useState(servers[0]?.name ?? '');
     const [problem, setProblem] = useState<string | undefined>(undefined);
