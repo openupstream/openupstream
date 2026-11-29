@@ -12,7 +12,11 @@ import {
     ACCOUNT_TOKEN_ROLES,
     API_KEY_SCOPES,
     BUCKET_NAME,
+    DEFINITION_DATABASE_ACCESS,
     ENVIRONMENT_LIMITS,
+    MAX_NAMED_DATABASES,
+    MAX_NAME_WITH_OWN_ROLE,
+    type DefinitionDatabaseAccess,
     RESERVED_ENVIRONMENT_PREFIX,
     databaseEnvNames,
     KEY_ACCESS,
@@ -114,6 +118,7 @@ import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { syncProjectSecrets } from '../secrets/render.js';
 import { preDeployPass } from '../services/pre-deploy.js';
+import { type Definition, syncDefinitionRoles } from '../databases/definition-roles.js';
 import { type EnvironmentInput, environmentProblem } from '../environment/rules.js';
 import { whileNaming } from '../environment/lock.js';
 import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
@@ -129,6 +134,7 @@ import {
     registryAuthName,
     sealedRegistryAuth,
     updateService,
+    type StoredDatabase,
 } from '../services/store.js';
 import { ADMIN_ROLE, type AccountTokenIdentity, type AuthError, type Authenticate, type Caller, type Identity, accountsOf } from './auth.js';
 
@@ -323,6 +329,11 @@ const serviceFields = {
 const environmentFields = {
     secrets: z.array(z.string()).max(ENVIRONMENT_LIMITS.maxSecrets).optional(),
     variables: z.record(z.string(), z.string()).optional(),
+    // The Databases a definition names (decision 173), by name; whether they exist is checked by databasesFor.
+    databases: z
+        .array(z.strictObject({ name: z.string().regex(DNS_LABEL, 'the name of a Database'), access: z.enum(DEFINITION_DATABASE_ACCESS).optional() }))
+        .max(MAX_NAMED_DATABASES)
+        .optional(),
 };
 
 const serviceInput = z.strictObject({
@@ -1261,7 +1272,22 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     app.delete('/v1/projects/:projectId/databases/:databaseId', async (c) => {
         const database = await databaseOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('databaseId'));
-        const deleted = database !== undefined && (await deleteDatabase(pool, database.projectId, database.id));
+        if (database === undefined) {
+            return c.json(notFound, 404);
+        }
+        // Its containers would start without a Database their definition says they reach (decision 173).
+        const naming = await pool.query<{ kind: string; name: string }>(
+            `select 'Service' as kind, name from services where project_id = $1 and databases @> $2::jsonb
+             union all
+             select 'Job', name from jobs where project_id = $1 and databases @> $2::jsonb
+             order by 1 desc, 2`,
+            [database.projectId, JSON.stringify([{ id: database.id }])],
+        );
+        if (naming.rows.length > 0) {
+            const users = naming.rows.map((row) => `${row.kind} ${row.name}`);
+            return c.json({ error: `${users.join(', ')} ${users.length === 1 ? 'names' : 'name'} this Database; take it out of ${users.length === 1 ? 'its' : 'their'} databases first`, usedBy: naming.rows }, 409);
+        }
+        const deleted = await deleteDatabase(pool, database.projectId, database.id);
         return deleted ? c.body(null, 202) : c.json(notFound, 404);
     });
 
@@ -1682,6 +1708,66 @@ export function createApi(deps: ApiDeps): Hono<Env> {
      * container starts), and the named values' size together. `kept` is
      * what the definition keeps of the list a change leaves out.
      */
+    /**
+     * The Databases a definition is given to name (decision 173), by id, or
+     * the response that refuses them: a name twice (400), a Database the
+     * Project has not (409, naming it), and a role of its own where there
+     * cannot be one: in a Database from before the group roles (409), or
+     * for a definition whose name is too long for a Postgres role (400).
+     * Undefined when none are given: the list stays as it is.
+     */
+    const databasesFor = async (
+        c: Context<Env>,
+        projectId: string,
+        definition: Pick<Definition, 'kind' | 'name'>,
+        given: readonly { readonly name: string; readonly access?: DefinitionDatabaseAccess | undefined }[] | undefined,
+    ): Promise<Result<readonly StoredDatabase[] | undefined, Response>> => {
+        if (given === undefined) {
+            return ok(undefined);
+        }
+        const names = given.map((database) => database.name);
+        const twice = names.find((name, at) => names.indexOf(name) !== at);
+        if (twice !== undefined) {
+            return err(c.json({ error: `the Database ${twice} is named twice` }, 400));
+        }
+        const found = await pool.query<{ id: string; name: string; group_roles: boolean }>(
+            'select id, name, group_roles from databases where project_id = $1 and deleted_at is null and name = any ($2)',
+            [projectId, names],
+        );
+        const unknown = names.filter((name) => !found.rows.some((row) => row.name === name));
+        if (unknown.length > 0) {
+            return err(c.json({ error: `the Project has no Database ${unknown.join(', ')}`, unknown }, 409));
+        }
+        const wanted = given.map((database) => ({ row: found.rows.find((row) => row.name === database.name) as { id: string; name: string; group_roles: boolean }, access: database.access ?? 'own' }));
+        const own = wanted.filter((database) => database.access === 'own');
+        const noun = definition.kind === 'service' ? 'Service' : 'Job';
+        if (own.length > 0 && definition.name.length > MAX_NAME_WITH_OWN_ROLE) {
+            return err(c.json({ error: `a ${noun} with a name longer than ${MAX_NAME_WITH_OWN_ROLE} characters cannot have a role of its own in a Database; name it with access owner, or give the ${noun} a shorter name` }, 400));
+        }
+        const before = own.find((database) => !database.row.group_roles);
+        if (before !== undefined) {
+            return err(
+                c.json({ error: `the Database ${before.row.name} was created before a ${noun} could have a role of its own in it; name it with access owner, or create the Database again` }, 409),
+            );
+        }
+        return ok(wanted.map((database) => ({ id: database.row.id, access: database.access })));
+    };
+    /**
+     * Gives a definition its roles in the Databases it now names with a role
+     * of its own, takes the login from the others it has, and writes their
+     * Secrets. Until then the operators leave the definition as it is.
+     */
+    const syncRoles = async (projectId: string, definition: Definition, stored: readonly StoredDatabase[] | undefined): Promise<void> => {
+        if (stored === undefined) {
+            return;
+        }
+        const synced = await syncDefinitionRoles(pool, deps.kek, projectId, definition, stored.filter((database) => database.access === 'own').map((database) => database.id));
+        if (!synced.ok) {
+            return Promise.reject(new Error(`cannot store the Database roles of ${definition.kind} ${definition.id}: ${synced.error.kind}`));
+        }
+        syncSecrets(projectId);
+    };
+
     const unknownRefusal = (c: Context<Env>, unknown: readonly string[]) =>
         c.json({ error: `the Project has no Secret ${unknown.join(', ')}; set ${unknown.length === 1 ? 'it' : 'them'} first (oup secret set)`, unknown }, 409);
 
@@ -2028,10 +2114,14 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (holds.length > 0) {
             return held(c, holds);
         }
-        const { registryAuth, homeSite, replicas, ...rest } = input.data;
+        const { registryAuth, homeSite, replicas, databases: namedDatabases, ...rest } = input.data;
         const refused = (await environmentRefusal(c, project.id, rest)) ?? (await preDeployRefusal(c, project.id, rest.preDeployJobId));
         if (refused !== undefined) {
             return refused;
+        }
+        const databases = await databasesFor(c, project.id, { kind: 'service', name: rest.name }, namedDatabases);
+        if (!databases.ok) {
+            return databases.error;
         }
         const site = await givenSite(c, homeSite);
         if (!site.ok) {
@@ -2050,6 +2140,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const named = await whileNaming(pool, project.id, rest.secrets, () =>
             createService(pool, project.id, {
                 ...rest,
+                databases: databases.value,
                 id,
                 imageDigest: digest.value,
                 port: rest.port ?? null,
@@ -2075,6 +2166,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (registryAuth !== undefined || created.value.secrets.length > 0) {
             syncSecrets(project.id);
         }
+        await syncRoles(project.id, { kind: 'service', id: created.value.id, name: created.value.name }, databases.value);
         startPreDeploy(created.value);
         c.header('location', `/v1/projects/${project.id}/services/${created.value.id}`);
         // The Services operator creates the Deployment within one pass.
@@ -2104,16 +2196,20 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!site.ok) {
             return site.error;
         }
-        const { image, registryAuth, ...rest } = input.data;
+        const { image, registryAuth, databases: namedDatabases, ...rest } = input.data;
         const refused = (await environmentRefusal(c, service.projectId, rest, service)) ?? (await preDeployRefusal(c, service.projectId, rest.preDeployJobId));
         if (refused !== undefined) {
             return refused;
+        }
+        const databases = await databasesFor(c, service.projectId, { kind: 'service', name: service.name }, namedDatabases);
+        if (!databases.ok) {
+            return databases.error;
         }
         const change = await imageChange(service, image, registryAuth, registryAuthName(service.id), () => storedAuth(service));
         if (!change.ok) {
             return unresolved(c, change.error.image, change.error.error);
         }
-        const changes: ServiceChanges = { ...rest, ...change.value };
+        const changes: ServiceChanges = { ...rest, ...change.value, ...(databases.value === undefined ? {} : { databases: databases.value }) };
         const named = await whileNaming(pool, service.projectId, rest.secrets, () => updateService(pool, service.projectId, service.id, changes));
         if (!named.ok) {
             return unknownRefusal(c, named.error.unknown);
@@ -2127,6 +2223,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (change.value.registryAuth !== undefined || rest.secrets !== undefined) {
             syncSecrets(service.projectId);
         }
+        await syncRoles(service.projectId, { kind: 'service', id: service.id, name: service.name }, databases.value);
         startPreDeploy(updated.value);
         return c.json(await serviceDetails(updated.value));
     });
@@ -2328,10 +2425,14 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }
-        const { registryAuth, homeSite, command, args, timeoutSeconds, schedule, timeZone, ...rest } = input.data;
+        const { registryAuth, homeSite, command, args, timeoutSeconds, schedule, timeZone, databases: namedDatabases, ...rest } = input.data;
         const refused = await environmentRefusal(c, project.id, rest);
         if (refused !== undefined) {
             return refused;
+        }
+        const databases = await databasesFor(c, project.id, { kind: 'job', name: rest.name }, namedDatabases);
+        if (!databases.ok) {
+            return databases.error;
         }
         const site = await givenSite(c, homeSite);
         if (!site.ok) {
@@ -2360,6 +2461,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             createJob(pool, project.id, {
                 ...rest,
                 ...shape,
+                databases: databases.value,
                 id,
                 imageDigest: digest.value,
                 timeoutSeconds: timeoutSeconds ?? JOB_LIMITS.defaultTimeoutSeconds,
@@ -2384,6 +2486,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (registryAuth !== undefined || created.value.secrets.length > 0) {
             syncSecrets(project.id);
         }
+        await syncRoles(project.id, { kind: 'job', id: created.value.id, name: created.value.name }, databases.value);
         c.header('location', `/v1/projects/${project.id}/jobs/${created.value.id}`);
         // The Jobs operator creates the CronJob within one pass.
         return c.json({ ...(await jobDetails(created.value)), state: 'deploying' } satisfies JobDetails, 201);
@@ -2412,10 +2515,14 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!site.ok) {
             return site.error;
         }
-        const { image, registryAuth: givenAuth, ...rest } = input.data;
+        const { image, registryAuth: givenAuth, databases: namedDatabases, ...rest } = input.data;
         const refusedEnvironment = await environmentRefusal(c, job.projectId, rest, job);
         if (refusedEnvironment !== undefined) {
             return refusedEnvironment;
+        }
+        const databases = await databasesFor(c, job.projectId, { kind: 'job', name: job.name }, namedDatabases);
+        if (!databases.ok) {
+            return databases.error;
         }
         // Without a schedule the time zone means nothing: removing the schedule removes it too, unless it is given.
         const timeZone = rest.schedule === null && rest.timeZone === undefined ? null : rest.timeZone;
@@ -2432,7 +2539,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!change.ok) {
             return unresolved(c, change.error.image, change.error.error);
         }
-        const changes: JobChanges = { ...rest, timeZone, ...change.value };
+        const changes: JobChanges = { ...rest, timeZone, ...change.value, ...(databases.value === undefined ? {} : { databases: databases.value }) };
         const named = await whileNaming(pool, job.projectId, rest.secrets, () => updateJob(pool, job.projectId, job.id, changes));
         if (!named.ok) {
             return unknownRefusal(c, named.error.unknown);
@@ -2444,6 +2551,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (change.value.registryAuth !== undefined || rest.secrets !== undefined) {
             syncSecrets(job.projectId);
         }
+        await syncRoles(job.projectId, { kind: 'job', id: job.id, name: job.name }, databases.value);
         return c.json(await jobDetails(updated));
     });
 

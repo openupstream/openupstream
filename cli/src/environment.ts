@@ -7,7 +7,13 @@
  * empty one. `--add-secret`, `--remove-secret`, `--set-env` and
  * `--unset-env` change single entries and leave the rest. Without any of
  * them a list stays as it is. Pure: the files are read by the caller.
+ *
+ * The Databases it reaches (decision 173) work the same: `--database
+ * main` (as a role of its own) or `--database main:owner` state the list,
+ * `--no-databases` empties it, `--add-database` and `--remove-database`
+ * change one entry.
  */
+import { DEFINITION_DATABASE_ACCESS, type DefinitionDatabaseAccess, type NamedDatabase } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 export interface EnvironmentFlags {
@@ -20,6 +26,10 @@ export interface EnvironmentFlags {
     readonly 'no-env'?: boolean | undefined;
     readonly 'set-env'?: readonly string[] | undefined;
     readonly 'unset-env'?: readonly string[] | undefined;
+    readonly database?: readonly string[] | undefined;
+    readonly 'no-databases'?: boolean | undefined;
+    readonly 'add-database'?: readonly string[] | undefined;
+    readonly 'remove-database'?: readonly string[] | undefined;
 }
 
 /** The flags as `parseArgs` options. */
@@ -33,6 +43,10 @@ export const ENVIRONMENT_OPTIONS = {
     'no-env': { type: 'boolean' },
     'set-env': { type: 'string', multiple: true },
     'unset-env': { type: 'string', multiple: true },
+    database: { type: 'string', multiple: true },
+    'no-databases': { type: 'boolean' },
+    'add-database': { type: 'string', multiple: true },
+    'remove-database': { type: 'string', multiple: true },
 } as const;
 
 export const ENVIRONMENT_FLAGS = Object.keys(ENVIRONMENT_OPTIONS) as (keyof EnvironmentFlags)[];
@@ -40,12 +54,69 @@ export const ENVIRONMENT_FLAGS = Object.keys(ENVIRONMENT_OPTIONS) as (keyof Envi
 export interface Environment {
     readonly secrets: readonly string[];
     readonly variables: Readonly<Record<string, string>>;
+    readonly databases: readonly NamedDatabase[];
 }
 
 /** What a deploy asks for; a list left out stays as the definition has it. */
 export interface DesiredEnvironment {
     readonly secrets?: string[];
     readonly variables?: Record<string, string>;
+    readonly databases?: NamedDatabase[];
+}
+
+/** `main` or `main:owner` as a Database to name; `own`, a role of the definition's own, when no access is given. */
+export function parseNamedDatabase(text: string, flag: string): Result<NamedDatabase, string> {
+    const [name = '', access, ...more] = text.split(':');
+    if (name === '' || more.length > 0) {
+        return err(`${flag} takes <database> or <database>:owner, not ${text}`);
+    }
+    if (access !== undefined && !(DEFINITION_DATABASE_ACCESS as readonly string[]).includes(access)) {
+        return err(`${flag} ${text}: the access is ${DEFINITION_DATABASE_ACCESS.join(' or ')}`);
+    }
+    return ok({ name, access: (access as DefinitionDatabaseAccess | undefined) ?? 'own' });
+}
+
+/** The Databases the flags ask for, given what the definition names; undefined: as it is. */
+export function desiredDatabases(existing: readonly NamedDatabase[] | undefined, flags: EnvironmentFlags): Result<NamedDatabase[] | undefined, string> {
+    const whole = given(flags.database) || flags['no-databases'] === true;
+    const single = given(flags['add-database']) || given(flags['remove-database']);
+    if (given(flags.database) && flags['no-databases'] === true) {
+        return err('--database and --no-databases exclude each other');
+    }
+    if (whole && single) {
+        return err('--database and --no-databases state the whole list; --add-database and --remove-database change one entry: use one kind');
+    }
+    if (!whole && !single) {
+        return ok(undefined);
+    }
+    const parsed: NamedDatabase[] = [];
+    for (const text of flags.database ?? flags['add-database'] ?? []) {
+        const database = parseNamedDatabase(text, whole ? '--database' : '--add-database');
+        if (!database.ok) {
+            return database;
+        }
+        parsed.push(database.value);
+    }
+    const twice = parsed.find((database, at) => parsed.findIndex((other) => other.name === database.name) !== at);
+    if (twice !== undefined) {
+        return err(`the Database ${twice.name} is named twice`);
+    }
+    if (whole) {
+        return ok(parsed);
+    }
+    const had = existing ?? [];
+    const removed = flags['remove-database'] ?? [];
+    const both = parsed.find((database) => removed.includes(database.name));
+    if (both !== undefined) {
+        return err(`--add-database and --remove-database both name ${both.name}`);
+    }
+    const missing = removed.find((name) => !had.some((database) => database.name === name));
+    if (missing !== undefined) {
+        return err(`--remove-database ${missing}: it does not name that Database`);
+    }
+    // One that is named already keeps its place and takes the access given now.
+    const kept = had.filter((database) => !removed.includes(database.name)).map((database) => parsed.find((added) => added.name === database.name) ?? database);
+    return ok([...kept, ...parsed.filter((added) => !had.some((database) => database.name === added.name))]);
 }
 
 /** `NAME=value` as a pair; the value is everything after the first `=`. */
@@ -171,7 +242,15 @@ export function desiredEnvironment(existing: Environment | undefined, flags: Env
     if (!variables.ok) {
         return variables;
     }
-    return ok({ ...(secrets.value === undefined ? {} : { secrets: secrets.value }), ...(variables.value === undefined ? {} : { variables: variables.value }) });
+    const databases = desiredDatabases(existing?.databases, flags);
+    if (!databases.ok) {
+        return databases;
+    }
+    return ok({
+        ...(secrets.value === undefined ? {} : { secrets: secrets.value }),
+        ...(variables.value === undefined ? {} : { variables: variables.value }),
+        ...(databases.value === undefined ? {} : { databases: databases.value }),
+    });
 }
 
 const sorted = (names: readonly string[]): string[] => [...names].sort();
@@ -183,13 +262,26 @@ const sameVariables = (a: Readonly<Record<string, string>>, b: Readonly<Record<s
 export const environmentChange = (existing: Environment, desired: DesiredEnvironment): DesiredEnvironment => ({
     ...(desired.secrets === undefined || sameSecrets(existing.secrets, desired.secrets) ? {} : { secrets: desired.secrets }),
     ...(desired.variables === undefined || sameVariables(existing.variables, desired.variables) ? {} : { variables: desired.variables }),
+    // The order counts: the first one's URL is DATABASE_URL.
+    ...(desired.databases === undefined || JSON.stringify(existing.databases) === JSON.stringify(desired.databases) ? {} : { databases: desired.databases }),
 });
 
 /**
  * The names a change takes away from a definition, for `oup` to print:
  * stating a whole list is an easy way to drop the entries not repeated.
  */
-export const removedNames = (existing: Environment | undefined, change: DesiredEnvironment): { readonly secrets: string[]; readonly variables: string[] } => ({
+export const removedNames = (
+    existing: Environment | undefined,
+    change: {
+        readonly secrets?: readonly string[] | undefined;
+        readonly variables?: Readonly<Record<string, string>> | undefined;
+        readonly databases?: readonly { readonly name: string }[] | undefined;
+    },
+): { readonly secrets: string[]; readonly variables: string[]; readonly databases: string[] } => ({
     secrets: change.secrets === undefined ? [] : (existing?.secrets ?? []).filter((name) => !change.secrets?.includes(name)),
     variables: change.variables === undefined ? [] : Object.keys(existing?.variables ?? {}).filter((name) => !Object.hasOwn(change.variables ?? {}, name)),
+    databases:
+        change.databases === undefined
+            ? []
+            : (existing?.databases ?? []).map((database) => database.name).filter((name) => !change.databases?.some((database) => database.name === name)),
 });

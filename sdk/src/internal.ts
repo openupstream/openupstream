@@ -4,7 +4,7 @@
  * public API: it is served on its own port, never routed by ingress, and
  * callers authenticate with their Kubernetes ServiceAccount token.
  */
-import type { Account, Database, DatabaseAccess, DatabaseConnection, Domain, Id, Job, Member, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
+import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, Id, Job, Member, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
 
 /**
  * Kubernetes names, by id (ARCHITECTURE.md, decision 42): the operators
@@ -119,6 +119,8 @@ export const databaseEnvNames = (databases: readonly { readonly name: string }[]
     databases.length === 0
         ? []
         : ['DATABASE_URL', 'DATABASE_READ_URL', ...databases.flatMap((database) => [`DATABASE_URL_${databaseEnvSuffix(database)}`, `DATABASE_READ_URL_${databaseEnvSuffix(database)}`])];
+/** A named Database in a spec version: who the containers log in as is part of it. */
+const rowDatabaseVersion = (database: RowDatabase): string => `${database.id}=${database.name}${database.role === undefined ? '' : `:${database.role.name}`}`;
 /** A map's entries by name, so two maps with the same entries give the same version. */
 const sortedEntries = (map: Readonly<Record<string, string>>): [string, string][] => Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
@@ -309,8 +311,31 @@ export const CONTROL_PLANE_NAME = 'control-plane';
 /** The key API as a pod of any Project reaches it. */
 export const keysUrl = (): string => `http://${CONTROL_PLANE_NAME}.${projectNamespace(PLATFORM.project.id)}.svc.cluster.local:${KEYS_PORT}`;
 
-/** A Database as a Service's or Job's row names it. */
-export type RowDatabase = Pick<Database, 'id' | 'name'>;
+/**
+ * A Database a Service's or Job's row names (decision 173). With `role`,
+ * the definition's own Postgres role there: its containers log in as it,
+ * with the password in `databaseRoleSecret(role)`. Without, as the
+ * Database's owner. `access` is absent from a control plane before
+ * decision 173, whose rows name every Database of the Project as owner.
+ */
+export type RowDatabase = Pick<Database, 'id' | 'name'> & {
+    readonly access?: DefinitionDatabaseAccess;
+    readonly role?: { readonly id: Id; readonly name: string };
+};
+
+/** The name of a Service's or Job's own role in a Database: `svc_<name>` or `job_<name>`, the name's `-` as `_`. */
+export const definitionRoleName = (definition: { readonly kind: 'service' | 'job'; readonly name: string }): string =>
+    `${definition.kind === 'service' ? 'svc' : 'job'}_${definition.name.replaceAll('-', '_')}`;
+
+/** The group role a Service's or Job's own role is a member of, which lets it connect (made at a Database's creation). */
+export const CONNECT_GROUP_ROLE = 'oup_connect';
+
+/** A Service's or Job's role in a Database, as the Databases operator adds it to the Cluster; without `login` it stays and cannot sign in. */
+export interface DefinitionRoleRow {
+    readonly id: Id;
+    readonly name: string;
+    readonly login: boolean;
+}
 
 /** Every node carries its Site's id in this label (ADR-0007). */
 export const ZONE_LABEL = 'topology.kubernetes.io/zone';
@@ -346,7 +371,7 @@ export const serviceSpecVersion = (
         // What it names for its containers, and the version of its named Secrets that is in the cluster.
         `env:${row.envVersion}`,
         JSON.stringify([row.secrets, sortedEntries(row.variables)]),
-        ...row.databases.map((database) => `${database.id}=${database.name}`),
+        ...row.databases.map(rowDatabaseVersion),
         // Only when set, so a Service without a grant keeps the version an operator from before Keys computes.
         ...(row.keyAccess === true ? ['keys'] : []),
     ].join('|');
@@ -405,8 +430,11 @@ export interface DatabaseRow {
      * so it no longer depends on the source's ObjectStore.
      */
     readonly restoring?: boolean;
-    /** The callers' own roles in this Database (decision 126), oldest first. */
-    readonly roles?: readonly DatabaseRoleRow[];
+    /**
+     * The roles in this Database, oldest first: the callers' own (decision
+     * 126), then those of the Services and Jobs that name it (decision 173).
+     */
+    readonly roles?: readonly (DatabaseRoleRow | DefinitionRoleRow)[];
     /**
      * The control plane holds the `app` user's password and writes its
      * Secrets (decision 156): the Cluster then reads the verifier from

@@ -76,13 +76,14 @@ A container gets, as environment variables:
 - the [Secrets](/docs/secrets/) its deploy names (`--secret NAME`) and its
   Variables (`--env NAME=value`, `--env-file`); a Secret it does not name
   is not there
-- `DATABASE_URL` and `DATABASE_URL_<NAME>` for the Project's
-  [Databases](/docs/databases/)
+- `DATABASE_URL` and `DATABASE_URL_<NAME>` for the
+  [Databases](/docs/databases/#connect) its deploy names (`--database
+  main`); a Database it does not name is not there
 - `DATABASE_READ_URL` and `DATABASE_READ_URL_<NAME>` for their standbys,
   read-only
 
-Changing a Secret that it names, or adding or deleting a Database,
-restarts the Service with the new values.
+Changing a Secret that it names, or the Databases it names, restarts the
+Service with the new values.
 
 ## Run a Job before each deploy
 

@@ -27,15 +27,69 @@ for, instead of leaving a Database that never starts.
 
 ## Connect
 
-Every Service and Job of the Project gets a URL per Database in its
-environment:
+A Service or Job reaches the Databases its deploy names, and no others:
+
+```sh
+oup service deploy api --image ghcr.io/acme/api:v3 --port 8080 --database main
+```
+
+It then has a URL per named Database in its environment:
 
 - `DATABASE_URL_<NAME>`, with the Database's name in upper case and `-` as
   `_`, for example `DATABASE_URL_MAIN`
-- `DATABASE_URL`, for the Project's oldest Database
+- `DATABASE_URL`, for the first Database it names
 
-These variables win over a Secret of the same name. When a Database is
-added or deleted, the Project's Services restart to get the new variables.
+These variables win over a Secret or Variable of the same name. One that
+names no Database gets no URL and holds no database password. A Database
+that a Service or Job names cannot be deleted.
+
+### A role of its own
+
+With `--database main` the URL logs in as a Postgres role that belongs to
+this Service alone: `svc_api` for a Service `api`, `job_nightly_report`
+for a Job `nightly-report`. The role can connect and nothing else. What
+it may do, you say in SQL, as the Database's owner:
+
+```sql
+-- every table: read and change rows, no schema changes
+GRANT oup_write TO svc_api;
+-- or read only
+GRANT oup_read TO svc_api;
+-- or exactly these tables
+GRANT SELECT, INSERT, UPDATE ON projects, skills TO job_scraper;
+```
+
+`oup_read` and `oup_write` cover tables you create later. A grant on
+single tables does not: grant again after a migration, or use
+`ALTER DEFAULT PRIVILEGES`.
+
+Run the grants where you run your migrations: in a Job that names the
+Database as its owner, set as the Service's
+[pre-deploy Job](/docs/services/#run-a-job-before-each-deploy), so they
+have run before the new version starts.
+
+```sh
+oup job deploy migrate --image ghcr.io/acme/api:v3 --database main:owner -- node dist/migrate.js
+oup service deploy api --image ghcr.io/acme/api:v3 --database main --pre-deploy migrate
+```
+
+A role exists once a deploy has named the Database, so a grant to
+`svc_api` fails before `api` was deployed for the first time. The role
+stays while the Service exists: take the Database off its list and the
+role can no longer log in, name it again and it has its grants back.
+
+### As the owner
+
+`--database main:owner` gives the container the owner's connection, which
+can change the schema and drop tables. It is for the migration Job, and
+for a small Project that wants to start without writing a grant.
+
+### More than one
+
+`--database` states the whole list, `--add-database` and
+`--remove-database` change one entry, `--no-databases` empties it. A
+Service's name of more than 59 characters leaves no room for a role name:
+name the Database with `:owner`, or shorten the name.
 
 The URL points at PgBouncer, which follows the primary through a failover.
 From outside the Project, a Database is reachable only from your own

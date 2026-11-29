@@ -9,7 +9,7 @@
  * Services operator removes its Deployment within one pass, as it does for
  * every object of its own no row asks for.
  */
-import { type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
+import { type DefinitionDatabaseAccess, type NamedDatabase, type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
@@ -31,17 +31,36 @@ interface Row {
     has_registry_auth: boolean;
     secret_names: string[];
     variables: Record<string, string>;
+    named_databases: NamedDatabase[];
     pre_deploy_job_id: string | null;
     pre_deploy_state: PreDeployState | null;
     pre_deploy_run: string | null;
     created_at: Date;
 }
 
+/**
+ * The Databases the row of the table or alias `t` names, in its order, as a
+ * JSON array of `{name, access}`; one that was deleted since is left out.
+ */
+export const namedDatabasesSql = (t: string): string =>
+    `coalesce(
+        (select json_agg(json_build_object('name', d.name, 'access', x.e->>'access') order by x.ord)
+         from jsonb_array_elements(${t}.databases) with ordinality x(e, ord)
+         join databases d on d.id = (x.e->>'id')::uuid and d.deleted_at is null),
+        '[]'::json
+    )`;
+
+/** What a definition stores of a Database it names. */
+export interface StoredDatabase {
+    readonly id: string;
+    readonly access: DefinitionDatabaseAccess;
+}
+
 /** The columns toService reads, of the table aliased `t` when given. */
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}replicas, ${t}memory_mb,
      ${t}cpu_millicores, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
-     ${t}variables, ${t}pre_deploy_job_id, ${t}pre_deploy_state, ${t}pre_deploy_run, ${t}created_at`;
+     ${t}variables, ${namedDatabasesSql(t === '' ? 'services' : t.slice(0, -1))} as named_databases, ${t}pre_deploy_job_id, ${t}pre_deploy_state, ${t}pre_deploy_run, ${t}created_at`;
 const COLUMNS = columns();
 
 const toService = (row: Row): Service => ({
@@ -59,6 +78,7 @@ const toService = (row: Row): Service => ({
     registryAuth: row.has_registry_auth,
     secrets: row.secret_names,
     variables: row.variables,
+    databases: row.named_databases,
     preDeployJobId: row.pre_deploy_job_id,
     preDeploy: row.pre_deploy_state === null ? null : { state: row.pre_deploy_state, runId: row.pre_deploy_run },
     createdAt: row.created_at.toISOString(),
@@ -104,6 +124,8 @@ export interface ServiceRecord {
     readonly variables?: Readonly<Record<string, string>> | undefined;
     /** Its pre-deploy Job (decision 173): its first rollout then waits for that Job's run. */
     readonly preDeployJobId?: string | undefined;
+    /** The Databases it names (decision 173), by id; none when left out. */
+    readonly databases?: readonly StoredDatabase[] | undefined;
 }
 
 export type CreateServiceError =
@@ -119,9 +141,9 @@ export async function createService(
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateServiceError>(
         pool.query<Row>(
             `insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
-                                   secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq)
+                                   secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases)
              values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')},
-                     $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end)
+                     $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end, $15)
              returning ${COLUMNS}`,
             [
                 record.id,
@@ -138,6 +160,7 @@ export async function createService(
                 [...(record.secrets ?? [])],
                 JSON.stringify(record.variables ?? {}),
                 record.preDeployJobId ?? null,
+                JSON.stringify(record.databases ?? []),
             ],
         ),
         {
@@ -168,6 +191,8 @@ export interface ServiceChanges {
     readonly variables?: Readonly<Record<string, string>> | undefined;
     /** null: no pre-deploy Job any more. */
     readonly preDeployJobId?: string | null | undefined;
+    /** Replaces the whole list. */
+    readonly databases?: readonly StoredDatabase[] | undefined;
 }
 
 const COLUMN_OF: Record<keyof ServiceChanges, string> = {
@@ -182,6 +207,7 @@ const COLUMN_OF: Record<keyof ServiceChanges, string> = {
     secrets: 'secret_names',
     variables: 'variables',
     preDeployJobId: 'pre_deploy_job_id',
+    databases: 'databases',
 };
 
 /** The pre-deploy Job a Service has after `changes`, as SQL over the statement's parameters and the row before it. */
@@ -190,7 +216,7 @@ const preDeployJobSql = (changes: ServiceChanges, entries: readonly (keyof Servi
 
 /** A change's value as its column takes it: the Variables as JSON, the rest as they are. */
 const columnValue = (changes: ServiceChanges, key: keyof ServiceChanges): unknown =>
-    key === 'variables' ? JSON.stringify(changes.variables) : key === 'secrets' ? [...(changes.secrets ?? [])] : changes[key];
+    key === 'variables' ? JSON.stringify(changes.variables) : key === 'databases' ? JSON.stringify(changes.databases) : key === 'secrets' ? [...(changes.secrets ?? [])] : changes[key];
 
 export type UpdateServiceError = 'not-found' | 'routed';
 
@@ -292,16 +318,42 @@ export const siteOf = (t: string, defaultSite: string): string =>
     )`;
 
 /**
- * The live Databases of the Project of the row aliased `t`, oldest first, as
- * a JSON array of `{id, name}`: a Service or Job gets a DATABASE_URL for
- * each (decision 97).
+ * The Databases the row aliased `t` names, in its order, as a JSON array of
+ * `{id, name, access, role}`: its containers get a DATABASE_URL for each
+ * (decisions 97 and 173). `role` is the definition's own role there, when
+ * it names the Database with `own` and the role may log in; `column` is
+ * that definition's in `definition_roles`.
  */
-export const databasesOf = (t: string): string =>
+export const databasesOf = (t: string, column: 'service_id' | 'job_id'): string =>
     `coalesce(
-        (select json_agg(json_build_object('id', d.id, 'name', d.name) order by d.created_at, d.id)
-         from databases d where d.project_id = ${t}.project_id and d.deleted_at is null),
+        (select json_agg(
+                    json_build_object('id', d.id, 'name', d.name, 'access', x.e->>'access',
+                                      'role', case when r.id is null then null else json_build_object('id', r.id, 'name', r.name) end)
+                    order by x.ord)
+         from jsonb_array_elements(${t}.databases) with ordinality x(e, ord)
+         join databases d on d.id = (x.e->>'id')::uuid and d.deleted_at is null
+         left join definition_roles r on r.database_id = d.id and r.${column} = ${t}.id and r.active),
         '[]'::json
     )`;
+
+/** A named Database as the query above gives it. */
+export interface NamedRow {
+    readonly id: string;
+    readonly name: string;
+    readonly access: DefinitionDatabaseAccess;
+    readonly role: { readonly id: string; readonly name: string } | null;
+}
+
+/** The Databases of a row for the operators: with the role where the definition has one. */
+export const rowDatabases = (named: readonly NamedRow[]): RowDatabase[] =>
+    named.map((database) => ({ id: database.id, name: database.name, access: database.access, ...(database.role === null ? {} : { role: database.role }) }));
+
+/**
+ * Whether a definition names a Database with a role of its own that is not
+ * there yet (between the definition's write and its roles'): its pods
+ * would start without that Database's URL, so the operators wait.
+ */
+export const awaitsRole = (named: readonly NamedRow[]): boolean => named.some((database) => database.access === 'own' && database.role === null);
 
 interface OperatorRow extends Row {
     project_name: string;
@@ -309,7 +361,7 @@ interface OperatorRow extends Row {
     project_created_at: Date;
     site: Site;
     env_version: string;
-    databases: RowDatabase[];
+    databases: NamedRow[];
     key_access: boolean;
 }
 
@@ -326,7 +378,7 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 p.name as project_name, p.account_id, p.created_at as project_created_at,
                 ${siteOf('s', '$2')} as site,
                 coalesce(s.env_version, '') as env_version,
-                ${databasesOf('s')} as databases,
+                ${databasesOf('s', 'service_id')} as databases,
                 exists (select 1 from key_grants kg where kg.service_id = s.id) as key_access
          from services s join projects p on p.id = s.project_id
          where p.deleted_at is null and ($1::uuid is null or s.project_id = $1)
@@ -359,8 +411,10 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 variables: row.variables,
                 envVersion: row.env_version,
                 // Only when set, so a Service without a pre-deploy Job has the row it had.
-                ...(row.pre_deploy_state === 'pending' || row.pre_deploy_state === 'running' || row.pre_deploy_state === 'failed' ? { held: true } : {}),
-                databases: row.databases,
+                ...(row.pre_deploy_state === 'pending' || row.pre_deploy_state === 'running' || row.pre_deploy_state === 'failed' || awaitsRole(row.databases)
+                    ? { held: true }
+                    : {}),
+                databases: rowDatabases(row.databases),
                 keyAccess: row.key_access,
             },
         ];

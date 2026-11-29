@@ -404,3 +404,28 @@ test('a Service whose rollout waits for its pre-deploy Job keeps the objects it 
         planServices([{ ...row(), ...(held ? { held } : {}) }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')?.metadata.annotations?.['openupstream.io/spec-version'];
     assert.equal(version(true), version(false));
 });
+
+test("a Service that names a Database with a role of its own logs in as it, with that role's password (decision 173)", () => {
+    const env = (databases: ServiceRow['databases']) =>
+        (podOf(planServices([{ ...row(), databases }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')).spec.containers[0]?.env ?? []) as {
+            name: string;
+            value?: string;
+            valueFrom?: { secretKeyRef: { name: string; key: string } };
+        }[];
+    const main = { id: '44444444-4444-4444-8444-444444444444', name: 'main' };
+    const role = { id: '55555555-5555-4555-8555-555555555555', name: 'svc_api' };
+    const own = env([{ ...main, access: 'own', role }]);
+    assert.deepEqual(own.find((entry) => entry.name === 'OUP_DATABASE_PASSWORD_MAIN')?.valueFrom, { secretKeyRef: { name: `pg-role-${role.id}`, key: 'password' } });
+    assert.match(own.find((entry) => entry.name === 'DATABASE_URL')?.value ?? '', /^postgres:\/\/svc_api:\$\(OUP_DATABASE_PASSWORD_MAIN\)@/);
+    assert.match(own.find((entry) => entry.name === 'DATABASE_READ_URL_MAIN')?.value ?? '', /^postgres:\/\/svc_api:/);
+    // As the owner: the Database's own Secret and user, as before.
+    const owner = env([{ ...main, access: 'owner' }]);
+    assert.deepEqual(owner.find((entry) => entry.name === 'OUP_DATABASE_PASSWORD_MAIN')?.valueFrom, { secretKeyRef: { name: `db-${main.id}-app`, key: 'password' } });
+    assert.match(owner.find((entry) => entry.name === 'DATABASE_URL')?.value ?? '', /^postgres:\/\/app:/);
+    // None named: no URL, and no password in the container.
+    assert.deepEqual(env([]), []);
+    // Who it logs in as is part of what the Deployment is compared with.
+    const version = (databases: ServiceRow['databases']) =>
+        planServices([{ ...row(), databases }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')?.metadata.annotations?.['openupstream.io/spec-version'];
+    assert.notEqual(version([{ ...main, access: 'own', role }]), version([{ ...main, access: 'owner' }]));
+});

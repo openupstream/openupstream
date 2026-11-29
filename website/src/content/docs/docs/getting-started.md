@@ -48,11 +48,15 @@ Falkenstein and the standby in the Frankfurt region.
 ## Deploy a Service
 
 ```sh
-oup service deploy api --image ghcr.io/acme/api:v3 --port 8080
+oup service deploy api --image ghcr.io/acme/api:v3 --port 8080 --database main:owner
 ```
 
-The container finds the Database in the environment variable
+The container finds the Database it names in the environment variable
 `DATABASE_URL`. The command waits until the Service is running.
+
+`main:owner` connects as the Database's owner, which is the quickest way
+to start. `--database main` gives the Service a role of its own that can
+do only what you grant it; see [Databases](/docs/databases/#connect).
 
 ## Add a Secret
 

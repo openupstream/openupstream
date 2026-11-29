@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Secret } from '@openupstream/sdk';
-import { desiredEnvironment, environmentChange, parseEnvFile, removedNames } from './environment.js';
+import { desiredDatabases, desiredEnvironment, environmentChange, parseEnvFile, parseNamedDatabase, removedNames } from './environment.js';
 import { planJobDeploy } from './jobs.js';
 import { formatSecrets, secretSetMessage } from './secrets.js';
 import { planServiceDeploy, waitUntilRunning } from './services.js';
 
-const has = { secrets: ['API_KEY', 'DB_PASSWORD'], variables: { LOG_LEVEL: 'info', BASE_URL: 'https://x' } };
+const has = { secrets: ['API_KEY', 'DB_PASSWORD'], variables: { LOG_LEVEL: 'info', BASE_URL: 'https://x' }, databases: [{ name: 'main', access: 'own' as const }] };
 
 test('without a flag both lists stay as they are', () => {
     assert.deepEqual(desiredEnvironment(has, {}, []), { ok: true, value: {} });
@@ -73,9 +73,10 @@ test('an env file: comments and empty lines skipped, export dropped, one pair of
 test('a change holds only a list that differs, whatever its order; the names that go are told', () => {
     assert.deepEqual(environmentChange(has, { secrets: ['DB_PASSWORD', 'API_KEY'], variables: { BASE_URL: 'https://x', LOG_LEVEL: 'info' } }), {});
     assert.deepEqual(environmentChange(has, { secrets: ['API_KEY'], variables: { LOG_LEVEL: 'debug' } }), { secrets: ['API_KEY'], variables: { LOG_LEVEL: 'debug' } });
-    assert.deepEqual(removedNames(has, { secrets: ['API_KEY'], variables: { LOG_LEVEL: 'debug' } }), { secrets: ['DB_PASSWORD'], variables: ['BASE_URL'] });
-    assert.deepEqual(removedNames(has, {}), { secrets: [], variables: [] });
-    assert.deepEqual(removedNames(undefined, { secrets: ['A'] }), { secrets: [], variables: [] });
+    assert.deepEqual(removedNames(has, { secrets: ['API_KEY'], variables: { LOG_LEVEL: 'debug' } }), { secrets: ['DB_PASSWORD'], variables: ['BASE_URL'], databases: [] });
+    assert.deepEqual(removedNames(has, {}), { secrets: [], variables: [], databases: [] });
+    assert.deepEqual(removedNames(undefined, { secrets: ['A'] }), { secrets: [], variables: [], databases: [] });
+    assert.deepEqual(removedNames(has, { databases: [] }).databases, ['main']);
 });
 
 const service = {
@@ -168,4 +169,42 @@ test('waiting for a deploy ends at once when its pre-deploy Job failed, and says
     );
     assert.deepEqual(seen, ['pre-deploy', 'pre-deploy-failed']);
     assert.deepEqual(ended, { ok: false, error: 'its pre-deploy Job failed, so nothing was rolled out and it runs what it ran before', preDeployRun: 'job-x-pd4' });
+});
+
+test('--database names a Database with a role of its own, or as its owner; the flags work as those for Secrets', () => {
+    assert.deepEqual(parseNamedDatabase('main', '--database'), { ok: true, value: { name: 'main', access: 'own' } });
+    assert.deepEqual(parseNamedDatabase('main:owner', '--database'), { ok: true, value: { name: 'main', access: 'owner' } });
+    assert.match(String((parseNamedDatabase('main:write', '--database') as { error: string }).error), /the access is own or owner/);
+    assert.match(String((parseNamedDatabase(':owner', '--database') as { error: string }).error), /takes <database>/);
+
+    const named = [{ name: 'main', access: 'own' as const }, { name: 'events', access: 'owner' as const }];
+    assert.deepEqual(desiredDatabases(named, {}), { ok: true, value: undefined }, 'no flag: as it is');
+    assert.deepEqual(desiredDatabases(named, { database: ['events', 'audit:owner'] }), { ok: true, value: [{ name: 'events', access: 'own' }, { name: 'audit', access: 'owner' }] });
+    assert.deepEqual(desiredDatabases(named, { 'no-databases': true }), { ok: true, value: [] });
+    // One entry: an added one goes last, one that is named keeps its place and takes the access given.
+    assert.deepEqual(desiredDatabases(named, { 'add-database': ['audit', 'main:owner'], 'remove-database': ['events'] }), {
+        ok: true,
+        value: [{ name: 'main', access: 'owner' }, { name: 'audit', access: 'own' }],
+    });
+    const refused = (flags: Parameters<typeof desiredDatabases>[1]) => {
+        const result = desiredDatabases(named, flags);
+        return result.ok ? undefined : result.error;
+    };
+    assert.match(refused({ database: ['main'], 'no-databases': true }) ?? '', /exclude/);
+    assert.match(refused({ database: ['main'], 'add-database': ['x'] }) ?? '', /one kind/);
+    assert.match(refused({ database: ['main', 'main:owner'] }) ?? '', /named twice/);
+    assert.match(refused({ 'remove-database': ['nope'] }) ?? '', /does not name that Database/);
+    assert.match(refused({ 'add-database': ['main'], 'remove-database': ['main'] }) ?? '', /both name main/);
+});
+
+test('a deploy sends the Databases only when the list differs, in its order', () => {
+    const base = { ...service, preDeployJobId: null, preDeploy: null };
+    assert.equal(planServiceDeploy(base, { name: 'api', image: base.image, environment: { databases: [{ name: 'main', access: 'own' }] } }).kind, 'redeploy');
+    assert.deepEqual(planServiceDeploy(base, { name: 'api', image: base.image, environment: { databases: [{ name: 'main', access: 'owner' }] } }), {
+        kind: 'update',
+        serviceId: base.id,
+        patch: { image: base.image, databases: [{ name: 'main', access: 'owner' }] },
+    });
+    const created = planServiceDeploy(undefined, { name: 'api', image: 'nginx', port: 80, environment: { databases: [{ name: 'main', access: 'own' }] } });
+    assert.deepEqual(created.kind === 'create' ? created.input.databases : undefined, [{ name: 'main', access: 'own' }]);
 });

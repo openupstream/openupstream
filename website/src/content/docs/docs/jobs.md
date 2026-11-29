@@ -58,8 +58,8 @@ replace the Job's arguments and are handed to its command, here
 - A finished Run and its output are kept for a day. A Cron job keeps its
   last 3 successful and 3 failed scheduled Runs.
 - Every Run starts the image digest pinned by the last deploy.
-- A Run gets the Secrets and Variables its Job names and the Database URLs,
-  like a Service, and
+- A Run gets the Secrets and Variables its Job names and the URLs of the
+  Databases it names, like a Service, and
   has the same [limits](/docs/services/#limits).
 
 ## Look at Runs
