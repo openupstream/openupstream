@@ -53,6 +53,9 @@ deletes it all.
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
 6. **Secrets**: encrypted key-value store injected as environment variables.
+   Designed, not built yet (decision 170): each Service and Job names the
+   Secrets it reads and carries its plain settings as Variables; today
+   every Service and Job of a Project gets every Secret.
 7. **Log stream**: a live tail of a Service's or job's output.
 8. **Functions**: code of the customer's that answers a Route's requests
    itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
