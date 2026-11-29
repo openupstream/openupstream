@@ -11,7 +11,7 @@
 #   web-image      another image (a cold pull)
 #   web-scale      2 replicas: one new pod next to the old one
 #   web-two        a new Variable on 2 replicas: a rollout of two pods
-#   worker-new     a worker (no port, so no readiness probe; 10 s before available)
+#   worker-new     a worker (no port, so no readiness probe; 5 s before available)
 #   worker-same    a new Variable on the worker
 #   pre-new        a Service with a pre-deploy Job (a 3 s run)
 #   pre-same       a new Variable on it: run, then rollout

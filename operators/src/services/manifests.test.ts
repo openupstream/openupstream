@@ -67,9 +67,16 @@ test('a worker without a port gets no Kubernetes Service, no container port and 
     const container = podOf(plan.find((o) => o.kind === 'Deployment')).spec.containers[0] as Record<string, unknown> | undefined;
     assert.equal(container?.['ports'], undefined);
     assert.equal(container?.['readinessProbe'], undefined);
+    assert.equal(container?.['startupProbe'], undefined);
     const spec = plan.find((o) => o.kind === 'Deployment')?.['spec'] as { minReadySeconds?: number };
-    assert.equal(spec.minReadySeconds, 10, 'a worker that crashes at start does not replace the old pods');
+    assert.equal(spec.minReadySeconds, 5, 'a worker that crashes at start does not replace the old pods');
     assert.equal((planServices([row()], NODE_BLOCKS).find((o) => o.kind === 'Deployment')?.['spec'] as { minReadySeconds?: number }).minReadySeconds, undefined);
+});
+
+test('a Service with a port is probed every second until it first listens, for up to 5 minutes, then every 5 s', () => {
+    const container = podOf(planServices([row()], NODE_BLOCKS).find((o) => o.kind === 'Deployment')).spec.containers[0] as Record<string, unknown> | undefined;
+    assert.deepEqual(container?.['startupProbe'], { tcpSocket: { port: 'http' }, periodSeconds: 1, failureThreshold: 300 });
+    assert.deepEqual(container?.['readinessProbe'], { tcpSocket: { port: 'http' }, periodSeconds: 5 });
 });
 
 test("the container gets a DATABASE_URL and a DATABASE_READ_URL per Database of the Project, the oldest's also without its name, and no password in the manifest", () => {
