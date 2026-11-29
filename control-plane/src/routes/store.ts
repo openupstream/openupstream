@@ -220,7 +220,7 @@ export async function listDomainRoutings(pool: pg.Pool): Promise<DomainRouting[]
         project_name: string;
         domain_id: string;
         hostname: string;
-        kind: 'default' | 'custom';
+        kind: DomainRouting['kind'];
         route_id: string;
         path_prefix: string;
         bucket_id: string | null;

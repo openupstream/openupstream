@@ -245,8 +245,12 @@ export interface DomainRouting {
     readonly projectName: string;
     readonly domainId: Id;
     readonly hostname: string;
-    /** A default Domain uses the customer domain's wildcard certificate; a custom one gets its own. */
-    readonly kind: Domain['kind'];
+    /**
+     * A default Domain and a public Service's hostname (`service`, decision
+     * 182) use the customer domain's wildcard certificate; a custom one gets
+     * its own.
+     */
+    readonly kind: Domain['kind'] | 'service';
     readonly routes: readonly RoutedPath[];
 }
 

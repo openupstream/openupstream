@@ -16,6 +16,12 @@ Every Project has a Domain from the start:
 `<project>-<random>.openupstream.app`, with a certificate. It goes only
 with its Project.
 
+A Service can also have a hostname of its own,
+`<service>-<random>.openupstream.app`: deploy it with `--public` (see
+[Services](/docs/services/#make-it-public)). That hostname is the
+Service's, not one of the Project's Domains: it serves only that Service,
+at every path, and takes no Routes.
+
 ## Add a custom domain
 
 1. Claim the hostname, with `oup domain add www.example.com` or:
@@ -82,7 +88,8 @@ await client.createRoute(projectId, domainId, { pathPrefix: '/api', serviceId })
 - Deleting a custom domain deletes its Routes.
 
 A frontend with its API on one hostname is two Routes, as above: no CORS
-and no second certificate.
+and no second certificate. Two frontends that each need `/` are two public
+Services instead, or two custom domains.
 
 ## TLS and HTTP
 

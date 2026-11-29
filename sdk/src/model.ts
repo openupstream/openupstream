@@ -606,6 +606,13 @@ export interface Service {
      * it ran before. Null when its latest deploy had no pre-deploy Job.
      */
     preDeploy: { state: PreDeployState; runId: string | null } | null;
+    /**
+     * Its own hostname under the customer domain, `<name>-<random>`, when it
+     * is public (decision 182): every path there goes to this Service. Null
+     * when it is not; it is then served only by Routes of the Project's
+     * Domains.
+     */
+    publicHostname: string | null;
     createdAt: Timestamp;
 }
 
@@ -645,12 +652,16 @@ export interface ServiceInput {
     databases?: NamedDatabaseInput[];
     /** A Job of the Project to run before each rollout; default none. */
     preDeployJobId?: Id;
+    /** Gives it a hostname of its own (`publicHostname`); needs a port. Default false. */
+    public?: boolean;
 }
 
 /**
  * Changes a Service. A new `image` or `registryAuth` resolves the tag again;
  * `registryAuth: null` removes the credentials, `homeSite: null` the choice,
- * `port: null` the port (refused while a Route serves the Service).
+ * `port: null` the port (refused while a Route serves the Service, or
+ * while it is public). `public: false` takes its hostname away; `true`
+ * again gives it a new one.
  */
 export interface ServicePatch {
     image?: string;
@@ -668,6 +679,7 @@ export interface ServicePatch {
     databases?: NamedDatabaseInput[];
     /** Another pre-deploy Job, or null for none. */
     preDeployJobId?: Id | null;
+    public?: boolean;
 }
 
 /**

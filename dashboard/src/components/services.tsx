@@ -71,6 +71,15 @@ export function ServiceCard(props: {
                     </>
                 )}
                 {service.registryAuth && ', pulled with registry credentials'}
+                {service.publicHostname !== null && (
+                    <>
+                        <br />
+                        Public at{' '}
+                        <a href={`https://${service.publicHostname}`} target="_blank" rel="noreferrer">
+                            {`https://${service.publicHostname}`}
+                        </a>
+                    </>
+                )}
                 {[namedSummary(service.databases), preDeploySummary(service, props.jobs), environmentSummary(service)].flatMap((line) =>
                     line === undefined
                         ? []
@@ -87,7 +96,7 @@ export function ServiceCard(props: {
                 <FieldsForm
                     initial={fieldsOf(service)}
                     submit="Save"
-                    note="A change starts new replicas and stops the old ones once the new are ready. A new image resolves its tag again. Its containers get the Secrets ticked here and no others, and reach the Databases chosen here and no others."
+                    note="A change starts new replicas and stops the old ones once the new are ready. A new image resolves its tag again. Its containers get the Secrets ticked here and no others, and reach the Databases chosen here and no others. Made private, its hostname goes; made public again, it gets a new one."
                     environment={environmentFieldsOf(service)}
                     secrets={props.secrets}
                     named={service.databases}
@@ -233,6 +242,12 @@ function FieldsForm(props: {
             <label>
                 Port (empty: a worker)
                 <input value={fields.port} inputMode="numeric" onChange={set('port')} />
+            </label>
+            <label>
+                <span>
+                    <input type="checkbox" checked={fields.public} onChange={(event) => setFields({ ...fields, public: event.target.checked })} /> Public: a
+                    hostname of its own, every path to this Service
+                </span>
             </label>
             <label>
                 Replicas

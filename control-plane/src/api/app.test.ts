@@ -2443,6 +2443,50 @@ describe('Services', () => {
         assert.equal((await call('DELETE', path(`/${worker.id}`), 'alice')).status, 202);
     });
 
+    test('a public Service has a hostname of its own with a Route / to it, none of the Project\'s Domains (decision 182)', async () => {
+        const { port: _port, ...withoutPort } = input;
+        assert.equal((await call('POST', path(), 'alice', { ...withoutPort, name: 'web', public: true })).status, 400, 'a worker cannot be public');
+        assert.equal(service.publicHostname, null, 'private unless asked');
+        const created = await call('POST', path(), 'alice', { ...input, name: 'web', public: true });
+        assert.equal(created.status, 201);
+        const web = (await created.json()) as ServiceDetails;
+        assert.match(web.publicHostname ?? '', /^web-[a-z0-9]{8}\.openupstream\.test$/);
+        assert.equal(((await (await call('GET', path(`/${web.id}`), 'alice')).json()) as ServiceDetails).publicHostname, web.publicHostname);
+        const routingOf = async (hostname: string | null) => (await listDomainRoutings(db.pool)).find((d) => d.hostname === hostname);
+        const routing = await routingOf(web.publicHostname);
+        assert.equal(routing?.kind, 'service');
+        assert.deepEqual(routing?.routes.map(({ id: _id, ...route }) => route), [{ pathPrefix: '/', kind: 'service', serviceId: web.id, port: 8080 }]);
+
+        const domains = (await (await call('GET', `/v1/projects/${projectId}/domains`, 'alice')).json()) as Domain[];
+        assert.ok(!domains.some((domain) => domain.hostname === web.publicHostname), "not listed among the Project's Domains");
+        const own = routing?.domainId ?? '';
+        assert.equal((await call('POST', `/v1/projects/${projectId}/domains/${own}/routes`, 'alice', { pathPrefix: '/x', serviceId: service.id })).status, 404);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/domains/${own}/routes`, 'alice')).status, 404);
+        assert.equal((await call('DELETE', `/v1/projects/${projectId}/domains/${own}`, 'alice')).status, 404);
+
+        assert.equal((await call('PATCH', path(`/${web.id}`), 'alice', { port: null })).status, 400, 'a public Service keeps its port');
+        const deploys = async () => Number((await db.pool.query<{ n: string }>('select count(*) as n from service_deploys where service_id = $1', [web.id])).rows[0]?.n);
+        const deploysBefore = await deploys();
+        const privateNow = (await (await call('PATCH', path(`/${web.id}`), 'alice', { public: false })).json()) as ServiceDetails;
+        assert.equal(privateNow.publicHostname, null);
+        assert.equal(await routingOf(web.publicHostname), undefined);
+        assert.equal(await deploys(), deploysBefore, 'not a deploy');
+        const again = (await (await call('PATCH', path(`/${web.id}`), 'alice', { public: true })).json()) as ServiceDetails;
+        assert.match(again.publicHostname ?? '', /^web-[a-z0-9]{8}\.openupstream\.test$/);
+        assert.notEqual(again.publicHostname, web.publicHostname, 'a new hostname');
+        assert.equal(((await (await call('PATCH', path(`/${web.id}`), 'alice', { public: true })).json()) as ServiceDetails).publicHostname, again.publicHostname, 'kept while public');
+
+        const worker = (await (await call('PATCH', path(`/${web.id}`), 'alice', { public: false, port: null })).json()) as ServiceDetails;
+        assert.deepEqual([worker.port, worker.publicHostname], [null, null], 'made private and a worker in one change');
+        assert.equal((await call('PATCH', path(`/${web.id}`), 'alice', { public: true })).status, 400);
+        const publicAgain = (await (await call('PATCH', path(`/${web.id}`), 'alice', { public: true, port: 8080 })).json()) as ServiceDetails;
+        assert.ok(publicAgain.publicHostname !== null);
+
+        assert.equal((await call('DELETE', path(`/${web.id}`), 'alice')).status, 202, 'its own Route does not keep it');
+        assert.equal(await routingOf(publicAgain.publicHostname), undefined);
+        assert.equal((await db.pool.query("select 1 from domains where kind = 'service' and hostname = $1", [publicAgain.publicHostname])).rowCount, 0);
+    });
+
     test("another Account's Project: 404; deleted: 202, then gone", async () => {
         assert.equal((await call('GET', path(`/${service.id}`), 'bob')).status, 404);
         assert.equal((await call('DELETE', path(`/${service.id}`), 'alice')).status, 202);

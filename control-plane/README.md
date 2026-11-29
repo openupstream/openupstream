@@ -298,7 +298,7 @@ valid token, 403 for anyone else, 503 when the token cannot be checked.
   pinned by digest, the Site its runs go to and the version of the
   Project's Secrets (`JobRow`). For `JOBS_CALLERS` (default: the Jobs
   operator).
-- Both answer with the rows' tag in `ETag`. With `?wait=<tag>` they are a
+- These two and `GET /internal/v1/databases` answer with the rows' tag in `ETag`. With `?wait=<tag>` they are a
   long-poll (decision 178, `src/db/changes.ts`): the answer comes once the
   rows differ from that tag, looked at again after each notification on
   the Postgres channel `operator_rows` (sent by a trigger on every table

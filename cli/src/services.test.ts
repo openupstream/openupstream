@@ -24,6 +24,7 @@ const existing: ServiceDetails = {
     overridden: [],
     preDeployJobId: null,
     preDeploy: null,
+    publicHostname: null,
 };
 
 test('a new Service is created with the defaults for what the flags leave out; it needs a port', () => {
@@ -72,6 +73,36 @@ test('the list shows state, replicas, image and the start of the digest', () => 
     assert.deepEqual(formatServices([existing]), [
         `api                      running     2×  ghcr.io/acme/api:v1 (sha256:aaaaaaaaaaaa)`,
     ]);
+    assert.deepEqual(formatServices([{ ...existing, publicHostname: 'api-a1b2c3d4.openupstream.app' }]), [
+        `api                      running     2×  ghcr.io/acme/api:v1 (sha256:aaaaaaaaaaaa)  https://api-a1b2c3d4.openupstream.app`,
+    ]);
+});
+
+test('--public gives a new Service its own hostname, a worker cannot have one; on an existing one it changes only what differs (decision 182)', () => {
+    const created = planServiceDeploy(undefined, { name: 'web', image: 'nginx', port: 80, public: true });
+    assert.equal(created.kind === 'create' && created.input.public, true);
+    const plain = planServiceDeploy(undefined, { name: 'web', image: 'nginx', port: 80 });
+    assert.ok(plain.kind === 'create' && !('public' in plain.input), 'private unless asked');
+    assert.equal(planServiceDeploy(undefined, { name: 'worker', image: 'nginx', port: null, public: true }).kind, 'invalid');
+
+    assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: existing.image, public: true }), {
+        kind: 'update',
+        serviceId: existing.id,
+        patch: { public: true },
+    }, 'public alone is no deploy');
+    assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: existing.image, replicas: 3, public: true }), {
+        kind: 'update',
+        serviceId: existing.id,
+        patch: { replicas: 3, image: existing.image, public: true },
+    });
+    const isPublic = { ...existing, publicHostname: 'api-a1b2c3d4.openupstream.app' };
+    assert.deepEqual(planServiceDeploy(isPublic, { name: 'api', image: existing.image, public: true }), { kind: 'redeploy', serviceId: existing.id });
+    assert.deepEqual(planServiceDeploy(isPublic, { name: 'api', image: existing.image }), { kind: 'redeploy', serviceId: existing.id }, 'left out: as it is');
+    assert.deepEqual(planServiceDeploy(isPublic, { name: 'api', image: existing.image, public: false }), {
+        kind: 'update',
+        serviceId: existing.id,
+        patch: { public: false },
+    });
 });
 
 test('waiting reports each state once and ends when running, or when the time is up', async () => {

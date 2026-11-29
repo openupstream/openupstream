@@ -105,6 +105,19 @@ test('two Domains of one Project share its objects', () => {
     assert.equal(kinds.filter((k) => k.startsWith('IngressRoute')).length, 2);
 });
 
+test("a public Service's own hostname is served on the default certificate, like the default Domain (decision 182)", () => {
+    const own: DomainRouting = {
+        ...routing,
+        hostname: 'web-e5f6g7h8.openupstream.app',
+        kind: 'service',
+        routes: [{ id: '88888888-8888-4888-8888-888888888888', pathPrefix: '/', kind: 'service', serviceId: '99999999-9999-4999-8999-999999999999', port: 8080 }],
+    };
+    const plan = planRoutes([own], settings);
+    assert.ok(!plan.some((o) => o.kind === 'Certificate'));
+    const ingresses = plan.filter((o) => o.kind === 'IngressRoute');
+    assert.deepEqual(ingresses.map((o) => (o['spec'] as { tls: unknown }).tls), [{}]);
+});
+
 test('a custom domain gets a Certificate of its own through the ClusterIssuer, before its IngressRoute uses it', () => {
     const custom: DomainRouting = { ...routing, hostname: 'www.shop.example', kind: 'custom' };
     const plan = planRoutes([custom], settings);

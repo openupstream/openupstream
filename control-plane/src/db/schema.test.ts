@@ -137,6 +137,30 @@ describe('Domains', () => {
         );
     });
 
+    test("a public Service's hostname is verified, belongs to one Service of the Project and goes with it (decision 182)", async () => {
+        const { projectId } = await newProject();
+        const { projectId: theirs } = await newProject();
+        const serviceId = await createService(projectId);
+        const own = (project: string, service: string | null, hostname = `${unique('s')}.example.app`) =>
+            insert(`insert into domains (project_id, hostname, kind, verified_at, service_id) values ($1, $2, 'service', now(), $3)`, [project, hostname, service]);
+        await rejectsWith(own(projectId, null), CHECK_VIOLATION);
+        await rejectsWith(own(projectId, await createService(theirs)), FOREIGN_KEY_VIOLATION);
+        await rejectsWith(
+            db.pool.query(`insert into domains (project_id, hostname, kind, verified_at, service_id) values ($1, $2, 'default', now(), $3)`, [
+                projectId,
+                `${unique('p')}.example.app`,
+                serviceId,
+            ]),
+            CHECK_VIOLATION,
+        );
+        const domainId = await own(projectId, serviceId);
+        await rejectsWith(own(projectId, serviceId), UNIQUE_VIOLATION);
+        await db.pool.query(`insert into routes (project_id, domain_id, path_prefix, service_id) values ($1, $2, '/', $3)`, [projectId, domainId, serviceId]);
+        await db.pool.query('delete from services where id = $1', [serviceId]);
+        assert.equal((await db.pool.query('select 1 from domains where id = $1', [domainId])).rowCount, 0);
+        assert.equal((await db.pool.query('select 1 from routes where domain_id = $1', [domainId])).rowCount, 0);
+    });
+
     test('hostnames are lowercase DNS names', async () => {
         const { projectId } = await newProject();
         for (const hostname of ['Shop.example.com', 'localhost', 'a..example.com', '-a.example.com']) {
