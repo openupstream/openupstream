@@ -61,7 +61,14 @@ printf %s "$STRIPE_KEY" | oup secret set STRIPE_KEY
 ```
 
 The value comes from stdin, so it does not end up in your shell's history.
-The Service restarts with the new variable.
+A Service gets a Secret when its deploy names it:
+
+```sh
+oup service deploy api --image ghcr.io/acme/api:v3 --add-secret STRIPE_KEY
+```
+
+The Service restarts with the new variable. Plain settings go in with
+`--env NAME=value`; see [Secrets](/docs/secrets/).
 
 ## Serve it
 

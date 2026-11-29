@@ -21,6 +21,7 @@ import {
     type Project,
     type RowDatabase,
     databaseAppSecret,
+    databaseEnvSuffix,
     databaseConnection,
     databaseReadConnection,
     keysUrl,
@@ -416,8 +417,7 @@ export const customerEgressPolicy = (
     },
 });
 
-/** `DATABASE_URL_<NAME>`'s suffix: the Database's name upper-cased, `-` as `_`. */
-const envSuffix = (database: Pick<RowDatabase, 'name'>): string => database.name.toUpperCase().replaceAll('-', '_');
+const envSuffix = databaseEnvSuffix;
 
 export type EnvVar = { readonly name: string; readonly value: string } | { readonly name: string; readonly valueFrom: unknown };
 

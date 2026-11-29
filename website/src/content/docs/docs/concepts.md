@@ -51,7 +51,7 @@ production are separate Projects.
 - Projects cannot reach each other on the network, also not two Projects
   of one Account. They talk through their public Routes.
 - A Project's Services and Jobs reach its Databases directly, and get
-  their URLs and the Project's Secrets as environment variables.
+  their URLs and the Secrets they name as environment variables.
 
 ## Sites
 

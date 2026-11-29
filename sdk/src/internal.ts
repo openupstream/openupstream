@@ -113,6 +113,17 @@ export const PROJECT_SECRETS = 'project-secrets';
 /** The Kubernetes Secret with the values of the Secrets a Service's or a Job's definition names (decision 170); it exists only while the definition names one. */
 export const serviceEnvSecret = (service: Pick<Service, 'id'>): string => `svc-${service.id}-env`;
 export const jobEnvSecret = (job: Pick<Job, 'id'>): string => `job-${job.id}-env`;
+/** `DATABASE_URL_<NAME>`'s suffix: the Database's name upper-cased, `-` as `_`. */
+export const databaseEnvSuffix = (database: { readonly name: string }): string => database.name.toUpperCase().replaceAll('-', '_');
+/**
+ * The names of the URLs the platform sets in every container of a Project
+ * with these live Databases (decision 97). A Secret or Variable of one of
+ * these names is overridden by the platform's value.
+ */
+export const databaseEnvNames = (databases: readonly { readonly name: string }[]): string[] =>
+    databases.length === 0
+        ? []
+        : ['DATABASE_URL', 'DATABASE_READ_URL', ...databases.flatMap((database) => [`DATABASE_URL_${databaseEnvSuffix(database)}`, `DATABASE_READ_URL_${databaseEnvSuffix(database)}`])];
 /** A map's entries by name, so two maps with the same entries give the same version. */
 const sortedEntries = (map: Readonly<Record<string, string>>): [string, string][] => Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 

@@ -21,7 +21,8 @@ Bring a container image from any registry and run it in one of three ways:
   runs the same image. Rollouts start the new container before stopping
   the old one, which gets time to finish its requests.
 - **Your Databases and Secrets in the environment.** `DATABASE_URL` and
-  your Secrets are there when the container starts.
+  the Secrets a Service names are there when the container starts; a
+  Secret it does not name is not.
 - **Routing and TLS.** A Service is served at a Domain below any path
   prefix, with a certificate.
 - **A live log stream** of every replica and every run.

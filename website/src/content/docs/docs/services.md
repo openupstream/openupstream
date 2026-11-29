@@ -73,14 +73,16 @@ registry drops them.
 
 A container gets, as environment variables:
 
-- the Project's [Secrets](/docs/secrets/)
+- the [Secrets](/docs/secrets/) its deploy names (`--secret NAME`) and its
+  Variables (`--env NAME=value`, `--env-file`); a Secret it does not name
+  is not there
 - `DATABASE_URL` and `DATABASE_URL_<NAME>` for the Project's
   [Databases](/docs/databases/)
 - `DATABASE_READ_URL` and `DATABASE_READ_URL_<NAME>` for their standbys,
   read-only
 
-Changing a Secret, or adding or deleting a Database, restarts the Service
-with the new values.
+Changing a Secret that it names, or adding or deleting a Database,
+restarts the Service with the new values.
 
 ## Workers
 

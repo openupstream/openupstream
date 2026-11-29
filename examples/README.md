@@ -64,22 +64,25 @@ A name has 1 to 100 letters, digits, dots, dashes or underscores and does
 not start with a dot, dash or underscore. Anyone who reaches the app may
 upload and delete: it is a demo, with nothing to sign in to.
 
-It reads the files Bucket's access from four Secrets, each copied from the
-`access` the API shows for the Bucket (`GET /v1/projects/{id}/buckets/{id}`):
+It reads the files Bucket's access from its environment, each value copied
+from the `access` the API shows for the Bucket
+(`GET /v1/projects/{id}/buckets/{id}`); only the key is a Secret:
 
-| Secret | from `access` |
-| --- | --- |
-| `BUCKET_ENDPOINT` | `endpoint`, `https://<bucket>.s3.<domain>` |
-| `BUCKET_REGION` | `region` |
-| `BUCKET_ACCESS_KEY_ID` | `accessKeyId` |
-| `BUCKET_SECRET_ACCESS_KEY` | `secretAccessKey` |
+| Name | from `access` | |
+| --- | --- | --- |
+| `BUCKET_ENDPOINT` | `endpoint`, `https://<bucket>.s3.<domain>` | Variable |
+| `BUCKET_REGION` | `region` | Variable |
+| `BUCKET_ACCESS_KEY_ID` | `accessKeyId` | Variable |
+| `BUCKET_SECRET_ACCESS_KEY` | `secretAccessKey` | Secret |
 
 On the platform, with two Buckets in the Project, one for the site and one
 for the files:
 
 ```bash
-printf %s "$SECRET_ACCESS_KEY" | oup secret set BUCKET_SECRET_ACCESS_KEY   # and the other three
-oup service deploy spa-api --image ghcr.io/openupstream/example-spa-api:main --port 8080
+printf %s "$SECRET_ACCESS_KEY" | oup secret set BUCKET_SECRET_ACCESS_KEY
+oup service deploy spa-api --image ghcr.io/openupstream/example-spa-api:main --port 8080 \
+  --secret BUCKET_SECRET_ACCESS_KEY \
+  --env BUCKET_ENDPOINT=https://<bucket>.s3.<domain> --env BUCKET_REGION=<region> --env BUCKET_ACCESS_KEY_ID=<id>
 oup site deploy examples/spa-api/site --bucket <site bucket>
 ```
 
@@ -195,6 +198,6 @@ oup route add / --service keys
 Store a password on the page, then `oup job run reveal`: its log says for
 each user that it could read the password (its length and first character,
 not the password), and `oup key log demo` lists the Service's `encrypt`,
-its refused `decrypt` and the Job's `decrypt`. A Secret
-`KEY_NAME` names another Key than `demo` (`printf %s other | oup secret
-set KEY_NAME`).
+its refused `decrypt` and the Job's `decrypt`. A Variable
+`KEY_NAME` names another Key than `demo` (`--env KEY_NAME=other` on both
+deploys).
