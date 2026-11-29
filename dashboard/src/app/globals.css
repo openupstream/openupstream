@@ -516,4 +516,71 @@ label.tick {
 
 .variable input {
     flex: 1 1 12rem;
+
+/* The header's two halves: brand, Account and pages; admin pages and the user. */
+.header-part {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+}
+
+/* The Account shown, set off from the brand before it and the pages after it. */
+.account {
+    padding: 0 1rem;
+    border: solid var(--line);
+    border-width: 0 1px;
+    color: var(--muted);
+}
+
+select.account {
+    padding: 0.125rem 0.5rem;
+    border-width: 1px;
+    color: var(--text);
+}
+
+nav [aria-current='page'] {
+    color: var(--text);
+    font-weight: 600;
+}
+
+/* Operator pages, labelled so they are not taken for the Account's. */
+nav.admin {
+    padding-right: 1rem;
+    border-right: 1px solid var(--line);
+}
+
+nav.admin span {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.user-menu {
+    position: relative;
+}
+
+.user-menu > button {
+    color: var(--muted);
+}
+
+.user-menu > div {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.5rem);
+    z-index: 1;
+    display: grid;
+    gap: 0.5rem;
+    min-width: 10rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
+    justify-items: start;
+}
+
+/* A choice inside a table row, e.g. a Member's role. */
+td select {
+    padding: 0.125rem 0.375rem;
 }
