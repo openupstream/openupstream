@@ -109,7 +109,10 @@ begin
            auto_grow = new.auto_grow, max_storage_gb = new.max_storage_gb, restore_finished_at = new.restore_finished_at,
            deleted_at = case when alone and new.deleted_at is distinct from old.deleted_at then new.deleted_at else deleted_at end,
            objects_removed_at = case when alone then new.objects_removed_at else objects_removed_at end
-    where id = new.server_id;
+    where id = new.server_id
+      and ((old.home_site, old.memory_mb, old.storage_gb, old.auto_grow, old.max_storage_gb, old.restore_finished_at, old.deleted_at, old.objects_removed_at)
+           is distinct from
+           (new.home_site, new.memory_mb, new.storage_gb, new.auto_grow, new.max_storage_gb, new.restore_finished_at, new.deleted_at, new.objects_removed_at));
     return null;
 end
 $$;
