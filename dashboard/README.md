@@ -11,10 +11,24 @@ What it does now:
 - the approval dialog of `oup login`, when opened with
   `?madauth_device=<code>` (decision 87)
 - an Account on the first visit (decision 62)
-- Projects: list, create, delete; a Member without a role in the Account
-  (decision 139) sees its Projects without create and delete, and a
-  Project's page with only the Databases their grants name, each with its
-  level and the `oup pg proxy` command to reach it
+- the header (decision 171): the brand and, after it, the Account shown,
+  as text for a Member of one Account and as a choice for a Member of
+  several (kept in the browser's storage; a Project's page shows its own
+  Account); "Projects", "Account" and "CLI", the current one marked; for
+  madAuth's admins the operator's pages under "Admin"; and the user's
+  e-mail address, which opens their API keys and the sign-out
+- Projects (`/`), of the Account shown: list, create, delete; a Member
+  without a role in the Account (decision 139) sees its Projects without
+  create and delete, and a Project's page with only the Databases their
+  grants name, each with its level and the `oup pg proxy` command to reach
+  it
+- the Account (`/account`): the caller's role, its Holds, its Members
+  with their role or grants, and its Account tokens with what they reach,
+  their expiry and last use. An owner changes a Member's role, removes a
+  Member and deletes a token; the last owner's role is fixed. Tokens are
+  created and rolled with `oup token`, which prints the secret once, and
+  grants given with `oup member grant` and `oup token grant`. A Member
+  without a role sees themselves and no tokens.
 - for madAuth's admins (role `admin`), "Sites & nodes" (`/nodes`, decisions
   153 and 155): every Site with its role and default label, whose name
   (description) they change in place; every node with its Site, role
@@ -106,7 +120,8 @@ prefix, to the control plane at `API_URL` (default
   writes the e-mails, with their codes, to its log)
 - the control plane with `AUTH_ISSUER=http://localhost:3000` and
   `MADAUTH_URL=http://localhost:8787`. Accounts and Projects need
-  only its Postgres. Point `KUBECONFIG` at a file that names no real
+  only its Postgres, once the platform's rows are in it: the first start
+  seeds them and needs a cluster for that (its default Site). Point `KUBECONFIG` at a file that names no real
   cluster: the control plane otherwise works on whichever cluster your
   kubeconfig selects.
 

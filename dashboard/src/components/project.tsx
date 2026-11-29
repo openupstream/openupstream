@@ -27,6 +27,7 @@ import { JobCard, JobForm } from './jobs';
 import { BucketCard, BucketForm, DomainCard, DomainForm } from './routing';
 import { Keys, LISTED_CALLS } from './keys';
 import { Secrets } from './secrets';
+import { useAccounts } from './accounts';
 import { ServiceCard, ServiceForm } from './services';
 import { SiteName, SiteOptions, SitesContext, useSites } from './sites';
 import { Usage } from './usage';
@@ -184,6 +185,16 @@ export function ProjectPage({ id }: { readonly id: string }) {
         }, REFRESH_MS);
         return () => window.clearInterval(timer);
     }, [refresh]);
+
+    // The header names the Account this Project belongs to, whichever was shown before.
+    // Once per Project, not whenever the choice changes: choosing another Account here leaves the page.
+    const { choose } = useAccounts();
+    const accountId = loaded?.project.accountId;
+    useEffect(() => {
+        if (accountId !== undefined) {
+            choose(accountId);
+        }
+    }, [accountId, choose]);
 
     /** Runs a change, then loads again; what the API refused otherwise. */
     const change = async (run: (client: OpenUpstreamClient) => Promise<ApiResult<unknown>>): Promise<string | undefined> => {

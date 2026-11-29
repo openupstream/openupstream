@@ -1,36 +1,139 @@
 'use client';
 
 import type { MadauthUser } from '@madauth/web';
-import type { ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { MEMBER_PAGES, isCurrentPage } from '../lib/accounts';
 import { isAdmin } from '../lib/nodes';
 import { type User, manageApiKeys, signIn, signOut, useUser } from '../lib/session';
+import { AccountsProvider, useAccounts } from './accounts';
 
+/** A menu item, marked while its page, or one below it, is shown. */
+function PageLink({ href, children }: { readonly href: string; readonly children: ReactNode }) {
+    const pathname = usePathname();
+    return (
+        <a href={href} aria-current={isCurrentPage(pathname, href) ? 'page' : undefined}>
+            {children}
+        </a>
+    );
+}
+
+/**
+ * Which Account the pages show: its name, and a choice only for a Member of
+ * several. A Project belongs to one Account, so choosing another on a
+ * Project's page goes to that Account's Projects.
+ */
+function AccountChoice() {
+    const { accounts, shown, choose } = useAccounts();
+    const pathname = usePathname();
+    if (accounts === undefined || shown === undefined) {
+        return null;
+    }
+    return accounts.length === 1 ? (
+        <span className="account">{shown.name}</span>
+    ) : (
+        <select
+            className="account"
+            aria-label="Account"
+            value={shown.id}
+            onChange={(event) => {
+                choose(event.target.value);
+                if (isCurrentPage(pathname, '/') && pathname !== '/') {
+                    window.location.assign('/');
+                }
+            }}
+        >
+            {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                    {account.name}
+                </option>
+            ))}
+        </select>
+    );
+}
+
+/** Who is signed in, and behind it what is theirs alone: their API keys and the sign-out. */
+function UserMenu({ user }: { readonly user: MadauthUser }) {
+    const [open, setOpen] = useState(false);
+    const menu = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!open) {
+            return undefined;
+        }
+        const closeOutside = (event: MouseEvent) => {
+            if (event.target instanceof Node && menu.current?.contains(event.target) !== true) {
+                setOpen(false);
+            }
+        };
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setOpen(false);
+            }
+        };
+        document.addEventListener('click', closeOutside);
+        document.addEventListener('keydown', closeOnEscape);
+        return () => {
+            document.removeEventListener('click', closeOutside);
+            document.removeEventListener('keydown', closeOnEscape);
+        };
+    }, [open]);
+    const pick = (run: () => Promise<unknown>) => () => {
+        setOpen(false);
+        void run();
+    };
+    return (
+        <div className="user-menu" ref={menu}>
+            <button type="button" className="link" aria-expanded={open} aria-controls="user-menu-items" onClick={() => setOpen(!open)}>
+                {user.email ?? user.name ?? user.id} <span aria-hidden="true">▾</span>
+            </button>
+            {open && (
+                <div id="user-menu-items">
+                    <button type="button" className="link" onClick={pick(manageApiKeys)}>
+                        API keys
+                    </button>
+                    <button type="button" className="link" onClick={pick(signOut)}>
+                        Sign out
+                    </button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/**
+ * The brand and the Account shown, the Member's pages, the operator's pages
+ * under a label of their own (madAuth's admins only), and the user's menu.
+ */
 function Header({ user }: { readonly user: User }) {
     return (
         <header>
-            <a className="brand" href="/">
-                openupstream
-            </a>
-            <nav>
-                <a href="/cli">CLI</a>
-                {user != null && isAdmin(user.claims) && (
-                    <>
-                        <a href="/nodes">Sites &amp; nodes</a>
-                        <a href="/platform">Platform</a>
-                    </>
-                )}
-                {user != null && (
-                    <>
-                        <span>{user.email ?? user.name ?? user.id}</span>
-                        <button type="button" className="link" onClick={() => void manageApiKeys()}>
-                            API keys
-                        </button>
-                        <button type="button" className="link" onClick={() => void signOut()}>
-                            Sign out
-                        </button>
-                    </>
-                )}
-            </nav>
+            <div className="header-part">
+                <a className="brand" href="/">
+                    openupstream
+                </a>
+                {user != null && <AccountChoice />}
+                <nav aria-label="Main">
+                    {user != null &&
+                        MEMBER_PAGES.map((page) => (
+                            <PageLink key={page.href} href={page.href}>
+                                {page.label}
+                            </PageLink>
+                        ))}
+                    <PageLink href="/cli">CLI</PageLink>
+                </nav>
+            </div>
+            {user != null && (
+                <div className="header-part">
+                    {isAdmin(user.claims) && (
+                        <nav aria-label="Admin" className="admin">
+                            <span>Admin</span>
+                            <PageLink href="/nodes">Sites &amp; nodes</PageLink>
+                            <PageLink href="/platform">Platform</PageLink>
+                        </nav>
+                    )}
+                    <UserMenu user={user} />
+                </div>
+            )}
         </header>
     );
 }
@@ -39,7 +142,8 @@ function Header({ user }: { readonly user: User }) {
 export function Shell({ children }: { readonly children: (user: MadauthUser) => ReactNode }) {
     const { user, problem } = useUser();
     return (
-        <>
+        // A key per user: another sign-in starts without the Accounts of the one before.
+        <AccountsProvider key={user?.id ?? ''} userId={user?.id}>
             <Header user={user} />
             <main>
                 {problem !== undefined ? (
@@ -58,7 +162,7 @@ export function Shell({ children }: { readonly children: (user: MadauthUser) => 
                     children(user)
                 )}
             </main>
-        </>
+        </AccountsProvider>
     );
 }
 
@@ -66,9 +170,9 @@ export function Shell({ children }: { readonly children: (user: MadauthUser) => 
 export function OpenShell({ children }: { readonly children: ReactNode }) {
     const { user } = useUser();
     return (
-        <>
+        <AccountsProvider key={user?.id ?? ''} userId={user?.id}>
             <Header user={user} />
             <main>{children}</main>
-        </>
+        </AccountsProvider>
     );
 }

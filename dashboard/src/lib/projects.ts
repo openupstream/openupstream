@@ -8,15 +8,9 @@ export const projectNameProblem = (name: string, existing: readonly Pick<Project
           ? `A Project named ${name} exists.`
           : undefined;
 
-/** Each Account with its Projects, by name; Accounts without Projects included. */
-export const projectsByAccount = (
-    accounts: readonly Account[],
-    projects: readonly Project[],
-): { readonly account: Account; readonly projects: readonly Project[] }[] =>
-    accounts.map((account) => ({
-        account,
-        projects: projects.filter((project) => project.accountId === account.id).toSorted((a, b) => a.name.localeCompare(b.name)),
-    }));
+/** The Projects of one Account, by name. */
+export const projectsOf = (account: Pick<Account, 'id'>, projects: readonly Project[]): readonly Project[] =>
+    projects.filter((project) => project.accountId === account.id).toSorted((a, b) => a.name.localeCompare(b.name));
 
 /**
  * For a Member without a role (decision 139): each Database of the Project
