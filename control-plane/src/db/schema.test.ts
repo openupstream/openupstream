@@ -7,6 +7,7 @@ import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { readdir } from 'node:fs/promises';
 import { MIGRATIONS_DIR, migrate } from './migrate.js';
 import { putSecret } from '../secrets/store.js';
+import { insertDatabase } from '../testing/databases.js';
 
 const UNIQUE_VIOLATION = '23505';
 const FOREIGN_KEY_VIOLATION = '23503';
@@ -257,11 +258,11 @@ describe('Resources', () => {
         await rejectsWith(db.pool.query("insert into buckets (project_id, name, garage_bucket_id, access_key_id) values ($1, $2, 'b', 'GK')", [b, name]), UNIQUE_VIOLATION);
     });
 
-    test('a Database has at least the memory floor and a Home site that is a label value, given explicitly', async () => {
+    test('a Postgres server has at least the memory floor and a Home site that is a label value, given explicitly', async () => {
         const { projectId } = await newProject();
         const create = (homeSite: string, memoryMb: number) =>
             db.pool.query(
-                'insert into databases (project_id, name, home_site, memory_mb, storage_gb) values ($1, $2, $3, $4, 10)',
+                'insert into postgres_servers (project_id, name, home_site, memory_mb, storage_gb) values ($1, $2, $3, $4, 10)',
                 [projectId, unique('db'), homeSite, memoryMb],
             );
         // Which Sites exist is the nodes' (ADR-0007); the API checks that, the schema only the form.
@@ -272,7 +273,7 @@ describe('Resources', () => {
         await rejectsWith(create('-bad', DATABASE_MIN_MEMORY_MB), CHECK_VIOLATION);
         await rejectsWith(create('a b', DATABASE_MIN_MEMORY_MB), CHECK_VIOLATION);
         await rejectsWith(
-            db.pool.query('insert into databases (project_id, name, memory_mb, storage_gb) values ($1, $2, $3, 10)', [projectId, unique('db'), DATABASE_MIN_MEMORY_MB]),
+            db.pool.query('insert into postgres_servers (project_id, name, memory_mb, storage_gb) values ($1, $2, $3, 10)', [projectId, unique('db'), DATABASE_MIN_MEMORY_MB]),
             NOT_NULL_VIOLATION,
         );
     });
@@ -285,10 +286,7 @@ describe('Projects', () => {
         const domainId = await createDefaultDomain(projectId);
         const bucketId = await createBucket(projectId);
         const serviceId = await createService(projectId);
-        await db.pool.query(
-            `insert into databases (project_id, name, home_site, memory_mb, storage_gb) values ($1, 'main', 'hetzner-fsn1', 256, 10)`,
-            [projectId],
-        );
+        await insertDatabase(db.pool, { projectId, name: 'main', storageGb: 10 });
         await db.pool.query(
             `insert into routes (project_id, domain_id, path_prefix, bucket_id, spa_fallback) values ($1, $2, '/', $3, true)`,
             [projectId, domainId, bucketId],
@@ -392,10 +390,7 @@ describe('Account tokens', () => {
 
     test("a Postgres role belongs to a madAuth user (and maybe their API key) or to a token, never both", async () => {
         const { accountId, projectId } = await newProject();
-        const databaseId = await insert(
-            "insert into databases (project_id, name, home_site, memory_mb, storage_gb) values ($1, $2, 'hetzner-fsn1', 256, 1)",
-            [projectId, unique('db')],
-        );
+        const databaseId = await insertDatabase(db.pool, { projectId, name: unique('db') });
         const tokenId = await insert("insert into account_tokens (account_id, name, expires_at) values ($1, 'bi', now() + interval '1 day')", [accountId]);
         const role = (subject: string | null, apiKeyId: string | null, token: string | null) =>
             db.pool.query(

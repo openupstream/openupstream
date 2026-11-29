@@ -6,6 +6,7 @@ import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { GiB } from './capacity.js';
 import { type PrometheusSample, prometheusClient } from '../prometheus.js';
 import { type GrowthRow, CAPACITY_QUERY, USED_QUERY, growthPass, planGrowth, usageOf } from './growth.js';
+import { insertDatabase } from '../testing/databases.js';
 
 const row = (overrides: Partial<GrowthRow> = {}): GrowthRow => ({
     id: 'a',
@@ -77,14 +78,8 @@ describe('growthPass', () => {
     });
     after(async () => db.close());
 
-    const insert = async (name: string, storageGb: number, extra = '', values: unknown[] = []) =>
-        (
-            await db.pool.query<{ id: string }>(
-                `insert into databases (project_id, name, home_site, memory_mb, storage_gb${extra ? `, ${extra}` : ''}) values ($1, $2, 'hetzner-fsn1', 256, $3${values.map((_, i) => `, $${i + 4}`).join('')}) returning id`,
-                [projectId, name, storageGb, ...values],
-            )
-        ).rows[0]?.id ?? '';
-    const sizeOf = async (dbId: string) => (await db.pool.query<{ storage_gb: number }>('select storage_gb from databases where id = $1', [dbId])).rows[0]?.storage_gb;
+    const insert = async (name: string, storageGb: number, autoGrow = true) => insertDatabase(db.pool, { projectId, name, storageGb, autoGrow });
+    const sizeOf = async (dbId: string) => (await db.pool.query<{ storage_gb: number }>('select storage_gb from postgres_servers where id = $1', [dbId])).rows[0]?.storage_gb;
     const kube = (freeGb: number) =>
         ({
             storageCapacity: async () => ok(new Map([['node-fsn', freeGb * GiB], ['node-lim', freeGb * GiB]])),
@@ -94,7 +89,7 @@ describe('growthPass', () => {
 
     test('grows full Databases with auto-grow by half, by what fits, and leaves the others', async () => {
         const fullOne = await insert('full', 10);
-        const manual = await insert('manual', 10, 'auto_grow', [false]);
+        const manual = await insert('manual', 10, false);
         const tight = await insert('tight', 10);
         const roomy = await insert('roomy', 10);
         const usage = new Map([
@@ -118,18 +113,18 @@ describe('growthPass', () => {
         assert.equal(await sizeOf(tight), 15);
         assert.equal(await sizeOf(roomy), 10, 'half used');
 
-        await db.pool.query('update databases set storage_gb = 10 where id = $1', [tight]);
+        await db.pool.query('update postgres_servers set storage_gb = 10 where id = $1', [tight]);
         await growthPass({ pool: db.pool, kube: kube(3), prometheus, log: (entry) => logs.push(entry) });
         assert.equal(await sizeOf(tight), 13, 'only 3 GB free: grown by that');
 
-        await db.pool.query('update databases set storage_gb = 10 where id = $1', [tight]);
+        await db.pool.query('update postgres_servers set storage_gb = 10 where id = $1', [tight]);
         await growthPass({ pool: db.pool, kube: kube(0.5), prometheus, log: (entry) => logs.push(entry) });
         assert.equal(await sizeOf(tight), 10);
         assert.ok(logs.some((entry) => entry['msg'] === 'growth: no room on its nodes' && entry['database'] === tight));
     });
 
     test("a Cluster CloudNativePG stopped for a full disk gets its PVCs grown to the row's size, once the Cluster has it", async () => {
-        const stuck = await insert('stuck', 2, 'auto_grow', [false]);
+        const stuck = await insert('stuck', 2, false);
         const grown: [string, number][] = [];
         let clusterGb = 1;
         const fakeKube = {

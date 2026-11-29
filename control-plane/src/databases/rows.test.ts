@@ -4,6 +4,7 @@ import { PLATFORM } from '@openupstream/sdk';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { platformRowsMissing, seedPlatform } from '../platform.js';
 import { listDatabaseRows } from './rows.js';
+import { insertDatabase } from '../testing/databases.js';
 
 let db: TestDatabase;
 
@@ -30,7 +31,7 @@ test('the platform rows are seeded once and listed like any Database', async () 
 });
 
 test('seeding never changes an existing platform row', async () => {
-    await db.pool.query('update databases set memory_mb = 1024 where id = $1', [PLATFORM.database.id]);
+    await db.pool.query('update postgres_servers set memory_mb = 1024 where id = $1', [PLATFORM.database.id]);
     await seedPlatform(db.pool, { billing: false, homeSite: 'home-a' });
     const rows = await listDatabaseRows(db.pool);
     assert.equal(rows.find((row) => row.database.id === PLATFORM.database.id)?.database.memoryMb, 1024);
@@ -55,12 +56,8 @@ test("each Database comes with its own Project, in creation order", async () => 
         [accountId],
     );
     const [prod, staging] = projects.map((row) => row.id);
-    await db.pool.query(
-        `insert into databases (project_id, name, home_site, memory_mb, storage_gb, created_at) values
-         ($1, 'orders', 'ovh-lim', 512, 10, '2026-10-18T00:00:00Z'),
-         ($2, 'orders', 'hetzner-fsn1', 256, 1, '2026-10-19T00:00:00Z')`,
-        [prod, staging],
-    );
+    await insertDatabase(db.pool, { projectId: prod ?? '', name: 'orders', homeSite: 'ovh-lim', memoryMb: 512, storageGb: 10, createdAt: '2026-10-18T00:00:00Z' });
+    await insertDatabase(db.pool, { projectId: staging ?? '', name: 'orders', createdAt: '2026-10-19T00:00:00Z' });
     const rows = (await listDatabaseRows(db.pool)).filter((row) => row.project.accountId === accountId);
     assert.deepEqual(
         rows.map(({ project, database }) => ({

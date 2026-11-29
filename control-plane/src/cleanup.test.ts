@@ -5,6 +5,7 @@ import { type CleanupDeps, cleanupPass, retentionInterval } from './cleanup.js';
 import { listDatabaseRows } from './databases/rows.js';
 import type { ClusterStatus, ControlPlaneKube, ObjectRef } from './kube.js';
 import { err, ok } from './result.js';
+import { insertDatabase } from './testing/databases.js';
 import { type TestDatabase, createTestDatabase } from './testing/postgres.js';
 import { type FakeStorage, fakeStorage } from './testing/storage.js';
 
@@ -97,17 +98,19 @@ beforeEach(async () => {
         [accountId],
     );
     projectId = project.rows[0]?.id ?? '';
-    const database = await db.pool.query<{ id: string }>(
-        `insert into databases (project_id, name, home_site, memory_mb, storage_gb) values ($1, 'orders', 'hetzner-fsn1', 256, 1) returning id`,
-        [projectId],
-    );
-    databaseId = database.rows[0]?.id ?? '';
+    databaseId = await insertDatabase(db.pool, { projectId, name: 'orders' });
 });
 
+/** The Database's server (decision 189): what the cleanup removes the objects and backups of. */
 const row = async (id: string) =>
-    (await db.pool.query<{ objects_removed_at: Date | null }>('select objects_removed_at from databases where id = $1', [id])).rows[0];
-const ageDeletion = (id: string, interval: string) =>
-    db.pool.query(`update databases set deleted_at = now() - $2::interval where id = $1`, [id, interval]);
+    (await db.pool.query<{ objects_removed_at: Date | null }>('select objects_removed_at from postgres_servers where id = $1', [id])).rows[0];
+/** Deletes the Database and its server, `interval` ago; with `objectsRemoved`, their objects are gone already. */
+const ageDeletion = (id: string, interval: string, objectsRemoved = false) =>
+    db.pool.query(
+        `with d as (update databases set deleted_at = now() - $2::interval where server_id = $1)
+         update postgres_servers set deleted_at = now() - $2::interval, objects_removed_at = case when $3 then now() else objects_removed_at end where id = $1`,
+        [id, interval, objectsRemoved],
+    );
 
 test('a Key pending deletion is erased once its 7 days are over, not before', async () => {
     const { deps } = fakes();
@@ -134,7 +137,7 @@ test('a live Database is left alone', async () => {
 
 test('a deleted Database loses its running objects at once, keeps its backups until the retention passes', async () => {
     const { removed, prefixes, deps } = fakes();
-    await db.pool.query('update databases set deleted_at = now() where id = $1', [databaseId]);
+    await ageDeletion(databaseId, '0 seconds');
     await cleanupPass(deps());
     const namespace = `project-${projectId}`;
     const running = [
@@ -177,14 +180,10 @@ test('a deleted Database loses its running objects at once, keeps its backups un
 
 test('an unfinished restore keeps its source from being purged; a ready instance finishes it', async () => {
     const { prefixes, deps } = fakes();
-    await db.pool.query(`update databases set deleted_at = now() - interval '8 days', objects_removed_at = now() where id = $1`, [databaseId]);
-    const inserted = await db.pool.query<{ id: string }>(
-        `insert into databases (project_id, name, home_site, memory_mb, storage_gb, restore_source_id) values ($1, 'copy', 'hetzner-fsn1', 256, 1, $2) returning id`,
-        [projectId, databaseId],
-    );
-    const restoredId = inserted.rows[0]?.id ?? '';
+    await ageDeletion(databaseId, '8 days', true);
+    const restoredId = await insertDatabase(db.pool, { projectId, name: 'copy', restoreSourceId: databaseId });
     const finishedAt = async () =>
-        (await db.pool.query<{ restore_finished_at: Date | null }>('select restore_finished_at from databases where id = $1', [restoredId])).rows[0]
+        (await db.pool.query<{ restore_finished_at: Date | null }>('select restore_finished_at from postgres_servers where id = $1', [restoredId])).rows[0]
             ?.restore_finished_at;
     const restoring = async () => (await listDatabaseRows(db.pool)).find((r) => r.database.id === restoredId)?.restoring;
 
@@ -206,11 +205,8 @@ test('an unfinished restore keeps its source from being purged; a ready instance
 
 test('a restore that never finished stops holding its source back after a day', async () => {
     const { prefixes, deps } = fakes();
-    await db.pool.query(`update databases set deleted_at = now() - interval '8 days', objects_removed_at = now() where id = $1`, [databaseId]);
-    await db.pool.query(
-        `insert into databases (project_id, name, home_site, memory_mb, storage_gb, restore_source_id, created_at) values ($1, 'stuck', 'hetzner-fsn1', 256, 1, $2, now() - interval '25 hours')`,
-        [projectId, databaseId],
-    );
+    await ageDeletion(databaseId, '8 days', true);
+    await insertDatabase(db.pool, { projectId, name: 'stuck', restoreSourceId: databaseId, createdAt: new Date(Date.now() - 25 * 3600_000) });
     await cleanupPass(deps());
     assert.deepEqual(prefixes, [`project-${projectId}/db-${databaseId}/`]);
 });
@@ -242,7 +238,8 @@ test('a failed step is not recorded and is retried by the next pass', async () =
 
 const deleteProject = (age: string) =>
     db.pool.query(
-        `with p as (update projects set deleted_at = now() - $2::interval where id = $1 returning id, deleted_at)
+        `with p as (update projects set deleted_at = now() - $2::interval where id = $1 returning id, deleted_at),
+         s as (update postgres_servers s set deleted_at = p.deleted_at from p where s.project_id = p.id)
          update databases d set deleted_at = p.deleted_at from p where d.project_id = p.id`,
         [projectId, age],
     );
@@ -355,7 +352,8 @@ test("a deleted Project's row waits for its Buckets too", async () => {
     const bucket = await createBucket(storage, `p-${projectId.slice(0, 8)}`);
     await db.pool.query(
         `with p as (update projects set deleted_at = now() where id = $1 returning id, deleted_at),
-         d as (update databases d set deleted_at = p.deleted_at - interval '8 days' from p where d.project_id = p.id)
+         d as (update databases d set deleted_at = p.deleted_at - interval '8 days' from p where d.project_id = p.id),
+         s as (update postgres_servers s set deleted_at = p.deleted_at - interval '8 days' from p where s.project_id = p.id)
          update buckets b set deleted_at = p.deleted_at from p where b.project_id = p.id`,
         [projectId],
     );

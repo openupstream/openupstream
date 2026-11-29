@@ -12,6 +12,7 @@ import { createJob } from '../jobs/store.js';
 import { registryAuthName } from '../services/store.js';
 import { sealNewAppPassword } from '../databases/credentials.js';
 import { roleFor } from '../databases/roles.js';
+import { insertDatabase } from '../testing/databases.js';
 
 let db: TestDatabase;
 const kek: KeyEncryptionKey = { id: 'kek-1', key: randomBytes(32) };
@@ -149,11 +150,8 @@ test('before the Project has a namespace nothing is written, and a failed write 
 
 test("a pass writes each role's Secret of the Project's live Databases, as CloudNativePG reads it (decision 126)", async () => {
     const projectId = await createProject();
-    const databases = await db.pool.query<{ id: string }>(
-        `insert into databases (project_id, name, home_site, memory_mb, storage_gb) values ($1, 'main', 'hetzner-fsn1', 256, 1), ($1, 'gone', 'hetzner-fsn1', 256, 1) returning id`,
-        [projectId],
-    );
-    const [live, gone] = databases.rows.map((row) => ({ id: row.id, projectId })) as [{ id: string; projectId: string }, { id: string; projectId: string }];
+    const live = { id: await insertDatabase(db.pool, { projectId, name: 'main' }), projectId };
+    const gone = { id: await insertDatabase(db.pool, { projectId, name: 'gone' }), projectId };
     const role = await roleFor(db.pool, kek, live, { subject: 'usr_a' }, 'write');
     assert.ok(role.ok);
     const goneRole = await roleFor(db.pool, kek, gone, { subject: 'usr_a' }, 'read');
@@ -172,12 +170,9 @@ test("a pass writes each role's Secret of the Project's live Databases, as Cloud
 
 test("a pass writes the app user's password and verifier of each live Database that has one of ours (decision 156)", async () => {
     const projectId = await createProject();
-    const databases = await db.pool.query<{ id: string }>(
-        `insert into databases (project_id, name, home_site, memory_mb, storage_gb)
-         values ($1, 'main', 'hetzner-fsn1', 256, 1), ($1, 'before', 'hetzner-fsn1', 256, 1), ($1, 'gone', 'hetzner-fsn1', 256, 1) returning id`,
-        [projectId],
-    );
-    const [main, before, gone] = databases.rows.map((row) => ({ id: row.id, projectId })) as [{ id: string; projectId: string }, { id: string; projectId: string }, { id: string; projectId: string }];
+    const main = { id: await insertDatabase(db.pool, { projectId, name: 'main' }), projectId };
+    const before = { id: await insertDatabase(db.pool, { projectId, name: 'before' }), projectId };
+    const gone = { id: await insertDatabase(db.pool, { projectId, name: 'gone' }), projectId };
     const givePassword = async (database: { id: string; projectId: string }) => {
         const sealed = await sealNewAppPassword(db.pool, kek, database);
         assert.ok(sealed.ok);
