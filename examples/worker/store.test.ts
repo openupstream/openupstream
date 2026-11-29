@@ -71,6 +71,9 @@ test('each role may do what its part of the demo does, and nothing else', async 
     // One that appears while it is waited for, as a role does a few seconds after its deploy.
     const late = `svc_late_${suffix}`;
     assert.deepEqual(await awaitRoles(pool, [roles.worker, late], { tries: 3, wait: () => pool.query(`create role ${late} nologin`).then(() => undefined) }), []);
+    // A right the role got some other way, or from an earlier version of RIGHTS, does not stay.
+    await pool.query(`grant truncate on tasks to ${roles.cleanup}`);
+    await migrate(pool, roles);
     await migrate(pool, roles);
     await reset();
     // Each as its role, on one connection, in a transaction that is rolled back.
@@ -113,6 +116,7 @@ test('the arguments say which role does what', () => {
     assert.equal(parseRoles(['worker=svc-worker']).ok, false, 'no role name');
     assert.equal(parseRoles(['worker=a=b']).ok, false);
     assert.equal(parseRoles(['worker']).ok, false);
+    assert.deepEqual(parseRoles(['worker=svc_a', 'worker=svc_b']), { ok: false, error: 'worker is named twice: one role per part' });
 });
 
 test('a task another worker holds is skipped, not waited for', async () => {

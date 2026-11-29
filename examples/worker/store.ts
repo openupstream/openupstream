@@ -62,6 +62,10 @@ export type Roles = Readonly<Partial<Record<Part, string>>>;
 export function parseRoles(args: readonly string[]): { readonly ok: true; readonly value: Roles } | { readonly ok: false; readonly error: string } {
     const pairs = args.map((arg) => arg.split('='));
     const wrong = pairs.find(([part, role, ...rest]) => !Object.hasOwn(RIGHTS, part ?? '') || !ROLE_NAME.test(role ?? '') || rest.length > 0);
+    const twice = pairs.map(([part]) => part).find((part, at, parts) => parts.indexOf(part) !== at);
+    if (wrong === undefined && twice !== undefined) {
+        return { ok: false, error: `${twice} is named twice: one role per part` };
+    }
     return wrong === undefined
         ? { ok: true, value: Object.fromEntries(pairs) as Roles }
         : { ok: false, error: `${wrong.join('=')}: expected <part>=<role> with a part of ${Object.keys(RIGHTS).join(', ')} and a Postgres role name` };
@@ -79,8 +83,9 @@ export async function awaitRoles(pool: pg.Pool, roles: readonly string[], option
 }
 
 /**
- * Creates the table and gives each role in `roles` its rights on it. Run
- * by the Database's owner; may run any number of times. A
+ * Creates the table and gives each role in `roles` its part's rights on
+ * it, and no others it had. Run by the Database's owner; may run any
+ * number of times. A
  * transaction-level lock, since PgBouncer in transaction mode gives no
  * session to hold one across statements.
  */
@@ -91,9 +96,14 @@ export const migrate = (pool: pg.Pool, roles: Roles = {}): Promise<void> =>
             await client.query(statement);
         }
         for (const [part, role] of Object.entries(roles) as [Part, string][]) {
-            // A grant takes no parameter: Postgres quotes the name into the statement.
-            const { rows } = await client.query<{ statement: string }>(`select format('grant ${RIGHTS[part]} on tasks to %I', $1::text) as statement`, [role]);
-            await client.query(rows[0]?.statement ?? '');
+            // A grant takes no parameter: Postgres quotes the name into the statements. What the role had on the
+            // table goes first, so a right taken out of RIGHTS is taken from the role too.
+            const { rows } = await client.query<{ revoke: string; grant: string }>(
+                `select format('revoke all on tasks from %I', $1::text) as revoke, format('grant ${RIGHTS[part]} on tasks to %I', $1::text) as grant`,
+                [role],
+            );
+            await client.query(rows[0]?.revoke ?? '');
+            await client.query(rows[0]?.grant ?? '');
         }
     });
 
