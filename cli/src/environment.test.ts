@@ -4,7 +4,7 @@ import type { Secret } from '@openupstream/sdk';
 import { desiredEnvironment, environmentChange, parseEnvFile, removedNames } from './environment.js';
 import { planJobDeploy } from './jobs.js';
 import { formatSecrets, secretSetMessage } from './secrets.js';
-import { planServiceDeploy } from './services.js';
+import { planServiceDeploy, waitUntilRunning } from './services.js';
 
 const has = { secrets: ['API_KEY', 'DB_PASSWORD'], variables: { LOG_LEVEL: 'info', BASE_URL: 'https://x' } };
 
@@ -94,6 +94,8 @@ const service = {
     createdAt: '2026-11-01T00:00:00Z',
     state: 'running' as const,
     overridden: [],
+    preDeployJobId: null,
+    preDeploy: null,
     ...has,
 };
 
@@ -134,4 +136,36 @@ test('the Secrets list says who names each; setting one says what restarts', () 
     assert.equal(secretSetMessage(secret('API_KEY', [api, nightly]), 'shop'), 'Set API_KEY in shop; api restarts with it.');
     assert.match(secretSetMessage(secret('JOB_ONLY', [nightly]), 'shop'), /read it at their next run/);
     assert.match(secretSetMessage(secret('NEW', []), 'shop'), /No Service or Job names it yet: deploy one with --secret NEW/);
+});
+
+test('a pre-deploy Job is part of a new Service, and of a change only when it differs', () => {
+    const base = { ...service, preDeployJobId: null, preDeploy: null };
+    const created = planServiceDeploy(undefined, { name: 'api', image: 'nginx', port: 80, preDeployJobId: 'job-1' });
+    assert.equal(created.kind === 'create' ? created.input.preDeployJobId : undefined, 'job-1');
+    const none = planServiceDeploy(undefined, { name: 'api', image: 'nginx', port: 80, preDeployJobId: null });
+    assert.ok(none.kind === 'create' && !('preDeployJobId' in none.input));
+
+    assert.deepEqual(planServiceDeploy(base, { name: 'api', image: base.image, preDeployJobId: 'job-1' }), { kind: 'update', serviceId: base.id, patch: { image: base.image, preDeployJobId: 'job-1' } });
+    assert.equal(planServiceDeploy({ ...base, preDeployJobId: 'job-1' }, { name: 'api', image: base.image, preDeployJobId: 'job-1' }).kind, 'redeploy');
+    assert.equal(planServiceDeploy({ ...base, preDeployJobId: 'job-1' }, { name: 'api', image: base.image }).kind, 'redeploy', 'left out: as it is');
+    assert.deepEqual(planServiceDeploy({ ...base, preDeployJobId: 'job-1' }, { name: 'api', image: base.image, preDeployJobId: null }), {
+        kind: 'update',
+        serviceId: base.id,
+        patch: { image: base.image, preDeployJobId: null },
+    });
+});
+
+test('waiting for a deploy ends at once when its pre-deploy Job failed, and says which run', async () => {
+    const states = ['pre-deploy', 'pre-deploy', 'pre-deploy-failed', 'running'] as const;
+    const seen: string[] = [];
+    let reads = 0;
+    const ended = await waitUntilRunning(
+        async () => {
+            const state = states[Math.min(reads++, states.length - 1)] ?? 'running';
+            return { ok: true, value: { ...service, state, preDeployJobId: 'job-1', preDeploy: { state: state === 'pre-deploy-failed' ? ('failed' as const) : ('running' as const), runId: 'job-x-pd4' } } };
+        },
+        { timeoutMs: 60_000, intervalMs: 1, report: (state) => seen.push(state) },
+    );
+    assert.deepEqual(seen, ['pre-deploy', 'pre-deploy-failed']);
+    assert.deepEqual(ended, { ok: false, error: 'its pre-deploy Job failed, so nothing was rolled out and it runs what it ran before', preDeployRun: 'job-x-pd4' });
 });

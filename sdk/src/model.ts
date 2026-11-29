@@ -551,6 +551,18 @@ export interface Service {
     secrets: string[];
     /** Its plain settings, environment variables anyone who may read the Project can see; not for credentials. */
     variables: Record<string, string>;
+    /**
+     * Its pre-deploy Job (decision 173): a Job of its Project that is run,
+     * and waited for, before each of its rollouts; null when it has none.
+     */
+    preDeployJobId: Id | null;
+    /**
+     * The pre-deploy run of its latest deploy: `pending` until it is
+     * started (it waits for the Job to be ready), `running`, then
+     * `succeeded` or `failed`. Unless it succeeded, the Service runs what
+     * it ran before. Null when its latest deploy had no pre-deploy Job.
+     */
+    preDeploy: { state: PreDeployState; runId: string | null } | null;
     createdAt: Timestamp;
 }
 
@@ -586,6 +598,8 @@ export interface ServiceInput {
     secrets?: string[];
     /** Default none. */
     variables?: Record<string, string>;
+    /** A Job of the Project to run before each rollout; default none. */
+    preDeployJobId?: Id;
 }
 
 /**
@@ -605,14 +619,22 @@ export interface ServicePatch {
     secrets?: string[];
     /** Replaces the whole map. */
     variables?: Record<string, string>;
+    /** Another pre-deploy Job, or null for none. */
+    preDeployJobId?: Id | null;
 }
 
 /**
  * Read live from its Deployment: `deploying` until the first replica is
  * up and while a new version rolls out, `running` with every replica
  * available, `degraded` with some, `unknown` when Kubernetes cannot be asked.
+ * Before a rollout of a Service with a pre-deploy Job: `pre-deploy` while
+ * that Job's run is waited for, `pre-deploy-failed` when it failed, and
+ * the Service then keeps running what it ran before.
  */
-export type ServiceState = 'deploying' | 'running' | 'degraded' | 'unknown';
+export type ServiceState = 'pre-deploy' | 'pre-deploy-failed' | 'deploying' | 'running' | 'degraded' | 'unknown';
+
+/** How the pre-deploy run of a Service's deploy stands. */
+export type PreDeployState = 'pending' | 'running' | 'succeeded' | 'failed';
 
 /** A Service as the API returns it. */
 export interface ServiceDetails extends Service {

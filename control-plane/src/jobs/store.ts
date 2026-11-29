@@ -219,15 +219,25 @@ export async function updateJob(pool: pg.Pool, projectId: string, id: string, ch
 }
 
 /** Whether there was such a Job. */
-export async function deleteJob(pool: pg.Pool, projectId: string, id: string): Promise<boolean> {
+export type DeleteJobOutcome = { readonly kind: 'deleted' } | { readonly kind: 'not-found' } | { readonly kind: 'pre-deploy'; readonly services: readonly string[] };
+
+/** Deletes the Job, unless a Service names it as its pre-deploy Job (decision 173): `pre-deploy`, with their names. */
+export async function deleteJob(pool: pg.Pool, projectId: string, id: string): Promise<DeleteJobOutcome> {
     // With the row goes its Kubernetes Secret, queued in the same statement, as for a Service.
-    const deleted = await pool.query<{ deleted: string }>(
-        `with gone as (delete from jobs where id = $1 and project_id = $2 returning id, project_id),
-              queued as (insert into env_secret_removals (project_id, name) select project_id, $3 from gone on conflict do nothing)
-         select count(*) as deleted from gone`,
-        [id, projectId, jobEnvSecret({ id })],
+    const deleted = await unlessCodes(
+        pool.query<{ deleted: string }>(
+            `with gone as (delete from jobs where id = $1 and project_id = $2 returning id, project_id),
+                  queued as (insert into env_secret_removals (project_id, name) select project_id, $3 from gone on conflict do nothing)
+             select count(*) as deleted from gone`,
+            [id, projectId, jobEnvSecret({ id })],
+        ),
+        { [FOREIGN_KEY_VIOLATION]: 'named' as const },
     );
-    return deleted.rows[0]?.deleted === '1';
+    if (deleted.ok) {
+        return deleted.value.rows[0]?.deleted === '1' ? { kind: 'deleted' } : { kind: 'not-found' };
+    }
+    const naming = await pool.query<{ name: string }>('select name from services where pre_deploy_job_id = $1 order by name', [id]);
+    return { kind: 'pre-deploy', services: naming.rows.map((row) => row.name) };
 }
 
 interface OperatorRow extends Row {

@@ -9,7 +9,7 @@
  * Services operator removes its Deployment within one pass, as it does for
  * every object of its own no row asks for.
  */
-import { type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
+import { type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
@@ -31,6 +31,9 @@ interface Row {
     has_registry_auth: boolean;
     secret_names: string[];
     variables: Record<string, string>;
+    pre_deploy_job_id: string | null;
+    pre_deploy_state: PreDeployState | null;
+    pre_deploy_run: string | null;
     created_at: Date;
 }
 
@@ -38,7 +41,7 @@ interface Row {
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}replicas, ${t}memory_mb,
      ${t}cpu_millicores, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
-     ${t}variables, ${t}created_at`;
+     ${t}variables, ${t}pre_deploy_job_id, ${t}pre_deploy_state, ${t}pre_deploy_run, ${t}created_at`;
 const COLUMNS = columns();
 
 const toService = (row: Row): Service => ({
@@ -56,6 +59,8 @@ const toService = (row: Row): Service => ({
     registryAuth: row.has_registry_auth,
     secrets: row.secret_names,
     variables: row.variables,
+    preDeployJobId: row.pre_deploy_job_id,
+    preDeploy: row.pre_deploy_state === null ? null : { state: row.pre_deploy_state, runId: row.pre_deploy_run },
     createdAt: row.created_at.toISOString(),
 });
 
@@ -97,6 +102,8 @@ export interface ServiceRecord {
     /** What its definition names for its containers (decision 170); none when left out. */
     readonly secrets?: readonly string[] | undefined;
     readonly variables?: Readonly<Record<string, string>> | undefined;
+    /** Its pre-deploy Job (decision 173): its first rollout then waits for that Job's run. */
+    readonly preDeployJobId?: string | undefined;
 }
 
 export type CreateServiceError =
@@ -112,8 +119,10 @@ export async function createService(
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateServiceError>(
         pool.query<Row>(
             `insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
-                                   secret_names, variables, env_version)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')}) returning ${COLUMNS}`,
+                                   secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')},
+                     $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end)
+             returning ${COLUMNS}`,
             [
                 record.id,
                 projectId,
@@ -128,6 +137,7 @@ export async function createService(
                 record.registryAuth,
                 [...(record.secrets ?? [])],
                 JSON.stringify(record.variables ?? {}),
+                record.preDeployJobId ?? null,
             ],
         ),
         {
@@ -156,6 +166,8 @@ export interface ServiceChanges {
     /** Each replaces the whole list or map. */
     readonly secrets?: readonly string[] | undefined;
     readonly variables?: Readonly<Record<string, string>> | undefined;
+    /** null: no pre-deploy Job any more. */
+    readonly preDeployJobId?: string | null | undefined;
 }
 
 const COLUMN_OF: Record<keyof ServiceChanges, string> = {
@@ -169,7 +181,12 @@ const COLUMN_OF: Record<keyof ServiceChanges, string> = {
     registryAuth: 'registry_auth',
     secrets: 'secret_names',
     variables: 'variables',
+    preDeployJobId: 'pre_deploy_job_id',
 };
+
+/** The pre-deploy Job a Service has after `changes`, as SQL over the statement's parameters and the row before it. */
+const preDeployJobSql = (changes: ServiceChanges, entries: readonly (keyof ServiceChanges)[]): string =>
+    changes.preDeployJobId === undefined ? 'pre_deploy_job_id' : `$${entries.indexOf('preDeployJobId') + 3}::uuid`;
 
 /** A change's value as its column takes it: the Variables as JSON, the rest as they are. */
 const columnValue = (changes: ServiceChanges, key: keyof ServiceChanges): unknown =>
@@ -194,6 +211,16 @@ export async function updateService(
         ...(changes.secrets === undefined
             ? []
             : [`env_version = case when cardinality(secret_names) = 0 then ${envVersionSql('services.project_id', `$${entries.indexOf('secrets') + 3}::text[]`)} else env_version end`]),
+        // Every change is a deploy, and one of a Service with a pre-deploy Job waits for that Job's run
+        // (decision 173, ./pre-deploy.ts): set in the statement that stores the change, so the operator never
+        // sees the new definition without the hold. The Job is the one this change gives, else the one it has.
+        ...(entries.length === 0
+            ? []
+            : [
+                  `pre_deploy_state = case when ${preDeployJobSql(changes, entries)} is null then null else 'pending' end`,
+                  'pre_deploy_run = null',
+                  `pre_deploy_seq = pre_deploy_seq + case when ${preDeployJobSql(changes, entries)} is null then 0 else 1 end`,
+              ]),
     ];
     const updated =
         assignments.length === 0
@@ -331,6 +358,8 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 secrets: row.secret_names,
                 variables: row.variables,
                 envVersion: row.env_version,
+                // Only when set, so a Service without a pre-deploy Job has the row it had.
+                ...(row.pre_deploy_state === 'pending' || row.pre_deploy_state === 'running' || row.pre_deploy_state === 'failed' ? { held: true } : {}),
                 databases: row.databases,
                 keyAccess: row.key_access,
             },

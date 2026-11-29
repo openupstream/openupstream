@@ -51,6 +51,7 @@ import { registryDeps } from './registry.js';
 import { err, ok } from './result.js';
 import { listDomainRoutings } from './routes/store.js';
 import { secretsPass } from './secrets/render.js';
+import { preDeployPass } from './services/pre-deploy.js';
 import { listServiceRows } from './services/store.js';
 import { listJobRows } from './jobs/store.js';
 import { createWaitlistSite } from './waitlist/site.js';
@@ -62,6 +63,9 @@ const log = (entry: Record<string, unknown>): void =>
 const CLEANUP_LOCK = 7_310_001;
 const SECRETS_LOCK = 7_310_002;
 const GROWTH_LOCK = 7_310_003;
+const PRE_DEPLOY_LOCK = 7_310_005;
+/** How often a waiting pre-deploy run is looked at: a deploy waits for it, so far more often than the other passes. */
+const PRE_DEPLOY_INTERVAL_MS = 3_000;
 const METERING_LOCK = 7_310_004;
 
 /**
@@ -287,6 +291,24 @@ async function main(): Promise<void> {
     await Promise.all([
         runExclusively('cleanup', pool, CLEANUP_LOCK, () => cleanupPass(cleanupDeps), interval, stop.signal, log),
         runExclusively('secrets', pool, SECRETS_LOCK, () => secretsPass(secretsDeps), interval, stop.signal, log),
+        runExclusively(
+            'pre-deploy',
+            pool,
+            PRE_DEPLOY_LOCK,
+            () =>
+                preDeployPass({
+                    pool,
+                    kube,
+                    defaultSite: async () => {
+                        const site = await sites();
+                        return site.ok ? site.value.default : undefined;
+                    },
+                    log,
+                }),
+            PRE_DEPLOY_INTERVAL_MS,
+            stop.signal,
+            log,
+        ),
         // Shared volumes report their node's disk, not the Database's, and cannot grow (decision 124).
         ...(prometheusUrl === undefined || config.value.databaseVolumes === 'shared'
             ? []

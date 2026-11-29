@@ -279,6 +279,12 @@ export interface ServiceRow {
     readonly variables: Readonly<Record<string, string>>;
     readonly envVersion: string;
     /**
+     * Its rollout waits for its pre-deploy Job (decision 173): the Services
+     * operator leaves the Service's objects as they are, and creates none
+     * for a new one. Not part of the spec version.
+     */
+    readonly held?: boolean;
+    /**
      * Whether the Service has a grant on a Key (decision 168): its pods then
      * run as a ServiceAccount of their own with a token for the key API.
      * Absent from a control plane older than Keys.

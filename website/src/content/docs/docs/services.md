@@ -84,6 +84,29 @@ A container gets, as environment variables:
 Changing a Secret that it names, or adding or deleting a Database,
 restarts the Service with the new values.
 
+## Run a Job before each deploy
+
+A Service can name one [Job](/docs/jobs/) as its pre-deploy Job. The
+platform runs it and waits for it before each rollout of the Service, so a
+schema migration has finished before the new version starts.
+
+```sh
+oup job deploy migrate --image ghcr.io/acme/api:v3 -- node dist/migrate.js
+oup service deploy api --image ghcr.io/acme/api:v3 --pre-deploy migrate
+```
+
+- Deploy the Job first, so its run uses the new image.
+- `oup service deploy` waits for the run, then for the rollout.
+- When the run fails or hits the Job's timeout, nothing is rolled out. The
+  Service keeps running what it ran before, its state is
+  `pre-deploy-failed`, and `oup` exits 1 and names the run, whose output
+  `oup job logs migrate <run>` shows. The next deploy runs the Job again.
+- Every change of the Service runs it, a new number of replicas too.
+- While a run is waited for, or after one failed, nothing else restarts
+  the Service either, such as a changed Secret.
+- A Job that a Service names this way cannot be deleted. Take it off with
+  `--no-pre-deploy`.
+
 ## Workers
 
 A Service without a port is a worker, such as a consumer of a queue in

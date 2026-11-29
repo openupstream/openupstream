@@ -135,6 +135,7 @@ const USAGE = `usage:
                      [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
+                     [--pre-deploy <job> | --no-pre-deploy]
   oup service logs <name> [--tail <n>] [-f | --follow] [--timestamps]
   oup service delete <name>
   oup job list
@@ -209,6 +210,12 @@ empty one. To change one entry and keep the rest: --add-secret,
 --remove-secret, --set-env, --unset-env. Without any of them a deploy
 leaves both lists as they are. A Variable is shown to everyone who may read
 the Project: credentials belong in a Secret.
+
+--pre-deploy <job> names a Job of the Project that is run, and waited for,
+before each rollout of the Service: a migration, for example. Deploy the
+Job first, so it runs the new image. When its run fails, nothing is rolled
+out, the Service runs what it ran before, and oup service deploy exits 1
+and says where the run's output is. --no-pre-deploy takes it off.
 
 member acts on your only Account, or on --account. An owner may do
 everything, the Account's Members included; a developer every Project and
@@ -608,6 +615,8 @@ async function service(args: string[]): Promise<void> {
             port: { type: 'string' },
             'no-port': { type: 'boolean' },
             ...ENVIRONMENT_OPTIONS,
+            'pre-deploy': { type: 'string' },
+            'no-pre-deploy': { type: 'boolean' },
             replicas: { type: 'string' },
             memory: { type: 'string' },
             cpu: { type: 'string' },
@@ -628,7 +637,7 @@ async function service(args: string[]): Promise<void> {
     if (verb !== 'logs' && logFlag !== undefined) {
         return fail(`oup service ${verb} does not take --${logFlag}`);
     }
-    const environmentFlag = ENVIRONMENT_FLAGS.find((flag) => values[flag] !== undefined);
+    const environmentFlag = [...ENVIRONMENT_FLAGS, 'pre-deploy' as const, 'no-pre-deploy' as const].find((flag) => values[flag] !== undefined);
     if (verb !== 'deploy' && environmentFlag !== undefined) {
         return fail(`oup service ${verb} does not take --${environmentFlag}`);
     }
@@ -675,7 +684,7 @@ async function serviceDeploy(
     client: OpenUpstreamClient,
     project: Project,
     existing: Parameters<typeof planServiceDeploy>[0],
-    flags: EnvironmentFlags & { name: string; image?: string; port?: string; 'no-port'?: boolean; replicas?: string; memory?: string; cpu?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
+    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; replicas?: string; memory?: string; cpu?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
 ): Promise<void> {
     if (flags.image === undefined) {
         return fail('oup service deploy needs --image');
@@ -686,6 +695,20 @@ async function serviceDeploy(
     if (flags.port !== undefined && flags['no-port'] === true) {
         return fail('--port and --no-port exclude each other');
     }
+    if (flags['pre-deploy'] !== undefined && flags['no-pre-deploy'] === true) {
+        return fail('--pre-deploy and --no-pre-deploy exclude each other');
+    }
+    // The Job that is run, and waited for, before each rollout (decision 173): named by the flag, else as it is.
+    const jobs = flags['pre-deploy'] !== undefined || existing?.preDeployJobId != null ? await client.listJobs(project.id) : undefined;
+    if (jobs !== undefined && !jobs.ok) {
+        return fail(jobs.error.message);
+    }
+    const namedJob = flags['pre-deploy'] === undefined ? undefined : jobs?.value.find((job) => job.name === flags['pre-deploy']);
+    if (flags['pre-deploy'] !== undefined && namedJob === undefined) {
+        return fail(`no Job ${flags['pre-deploy']} in ${project.name}; deploy it first (oup job deploy)`);
+    }
+    const preDeployJobId = flags['no-pre-deploy'] === true ? null : namedJob?.id;
+    const preDeployJob = preDeployJobId === null ? undefined : (namedJob ?? jobs?.value.find((job) => job.id === existing?.preDeployJobId));
     const registryAuth = await registryAuthFrom(flags);
     const environment = await environmentFrom(existing, flags);
     const port = flags['no-port'] === true ? null : count('port', flags.port);
@@ -702,6 +725,7 @@ async function serviceDeploy(
         ...(flags.site === undefined || !isSite(flags.site) ? {} : { homeSite: flags.site }),
         ...(registryAuth === undefined ? {} : { registryAuth }),
         environment,
+        ...(preDeployJobId === undefined ? {} : { preDeployJobId }),
     };
     const plan = planServiceDeploy(existing, desired);
     const deployed =
@@ -723,12 +747,20 @@ async function serviceDeploy(
     if (flags['no-wait'] === true) {
         return;
     }
+    if (preDeployJob !== undefined) {
+        console.log(`  runs the Job ${preDeployJob.name} first and rolls out once it has succeeded`);
+    }
     const running = await waitUntilRunning(() => client.getService(project.id, deployed.value.id), {
-        timeoutMs: 5 * 60_000,
+        // The pre-deploy run may take as long as its Job's timeout, before the rollout's own five minutes.
+        timeoutMs: 5 * 60_000 + (preDeployJob?.timeoutSeconds ?? 0) * 1000,
         intervalMs: 3_000,
         report: (state) => console.log(`  ${state}`),
     });
-    return running.ok ? undefined : fail(`${flags.name} is not running: ${running.error}`);
+    if (running.ok) {
+        return;
+    }
+    const log = 'preDeployRun' in running && running.preDeployRun != null && preDeployJob !== undefined ? `; its output: oup job logs ${preDeployJob.name} ${running.preDeployRun}` : '';
+    return fail(`${flags.name} is not running: ${running.error}${log}`);
 }
 
 const logQuery = (tail: number | undefined, follow: boolean | undefined) => ({

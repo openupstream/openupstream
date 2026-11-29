@@ -113,6 +113,7 @@ import { type Result, err, ok } from '../result.js';
 import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { syncProjectSecrets } from '../secrets/render.js';
+import { preDeployPass } from '../services/pre-deploy.js';
 import { type EnvironmentInput, environmentProblem } from '../environment/rules.js';
 import { whileNaming } from '../environment/lock.js';
 import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
@@ -332,6 +333,7 @@ const serviceInput = z.strictObject({
     homeSite: siteId.optional(),
     registryAuth: registryAuthInput.optional(),
     ...environmentFields,
+    preDeployJobId: z.string().regex(UUID, 'the id of a Job').optional(),
 });
 
 const servicePatch = z.strictObject({
@@ -343,6 +345,7 @@ const servicePatch = z.strictObject({
     homeSite: siteId.nullable().optional(),
     registryAuth: registryAuthInput.nullable().optional(),
     ...environmentFields,
+    preDeployJobId: z.string().regex(UUID, 'the id of a Job').nullable().optional(),
 });
 
 /** An entrypoint or its arguments: at least one entry; null in a PATCH removes it. */
@@ -1882,6 +1885,21 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return [...definition.secrets, ...Object.keys(definition.variables)].filter((name) => platform.has(name));
     };
 
+    /** The state of a Service whose rollout waits for its pre-deploy Job (decision 173), or undefined. */
+    const preDeployStateOf = (service: Service): ServiceState | undefined =>
+        service.preDeploy?.state === 'pending' || service.preDeploy?.state === 'running' ? 'pre-deploy' : service.preDeploy?.state === 'failed' ? 'pre-deploy-failed' : undefined;
+    /** Starts the pre-deploy run of a Service right after its deploy, without waiting for the pass. */
+    const startPreDeploy = (service: Service): void => {
+        if (service.preDeploy?.state === 'pending') {
+            void preDeployPass({ pool, kube, defaultSite, log: (entry) => deps.log?.(entry) }, service.id).catch((error: unknown) =>
+                deps.log?.({ msg: 'pre-deploy: cannot start', service: service.id, error: error instanceof Error ? error.message : String(error) }),
+            );
+        }
+    };
+    /** Why a pre-deploy Job cannot be this one, as the response, or undefined: it is a Job of the Service's Project. */
+    const preDeployRefusal = async (c: Context<Env>, projectId: string, jobId: string | null | undefined) =>
+        typeof jobId === 'string' && (await getJob(pool, projectId, jobId)) === undefined ? c.json({ error: `the Project has no Job ${jobId}` }, 409) : undefined;
+
     const servicesDetails = async (services: readonly Service[]): Promise<ServiceDetails[]> => {
         const projectIds = [...new Set(services.map((service) => service.projectId))];
         const site = await defaultSite();
@@ -1892,7 +1910,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return Promise.all(
             services.map(async (service) => {
                 const row = rows.find((candidate) => candidate.service.id === service.id);
-                return { ...service, state: await serviceStateFor(service, row), overridden: overriddenOf(service, row?.databases ?? []) };
+                return { ...service, state: preDeployStateOf(service) ?? (await serviceStateFor(service, row)), overridden: overriddenOf(service, row?.databases ?? []) };
             }),
         );
     };
@@ -2011,7 +2029,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return held(c, holds);
         }
         const { registryAuth, homeSite, replicas, ...rest } = input.data;
-        const refused = await environmentRefusal(c, project.id, rest);
+        const refused = (await environmentRefusal(c, project.id, rest)) ?? (await preDeployRefusal(c, project.id, rest.preDeployJobId));
         if (refused !== undefined) {
             return refused;
         }
@@ -2057,9 +2075,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (registryAuth !== undefined || created.value.secrets.length > 0) {
             syncSecrets(project.id);
         }
+        startPreDeploy(created.value);
         c.header('location', `/v1/projects/${project.id}/services/${created.value.id}`);
         // The Services operator creates the Deployment within one pass.
-        return c.json({ ...(await serviceDetails(created.value)), state: 'deploying' } satisfies ServiceDetails, 201);
+        return c.json({ ...(await serviceDetails(created.value)), state: preDeployStateOf(created.value) ?? 'deploying' } satisfies ServiceDetails, 201);
     });
 
     const serviceOf = async (accountIds: string[], projectId: string, id: string) => {
@@ -2086,7 +2105,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return site.error;
         }
         const { image, registryAuth, ...rest } = input.data;
-        const refused = await environmentRefusal(c, service.projectId, rest, service);
+        const refused = (await environmentRefusal(c, service.projectId, rest, service)) ?? (await preDeployRefusal(c, service.projectId, rest.preDeployJobId));
         if (refused !== undefined) {
             return refused;
         }
@@ -2108,6 +2127,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (change.value.registryAuth !== undefined || rest.secrets !== undefined) {
             syncSecrets(service.projectId);
         }
+        startPreDeploy(updated.value);
         return c.json(await serviceDetails(updated.value));
     });
 
@@ -2121,7 +2141,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return unresolved(c, service.image, digest.error);
         }
         const updated = await updateService(pool, service.projectId, service.id, { imageDigest: digest.value });
-        return updated.ok ? c.json(await serviceDetails(updated.value)) : c.json(notFound, 404);
+        if (!updated.ok) {
+            return c.json(notFound, 404);
+        }
+        startPreDeploy(updated.value);
+        return c.json(await serviceDetails(updated.value));
     });
 
     /**
@@ -2438,8 +2462,13 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     app.delete('/v1/projects/:projectId/jobs/:jobId', async (c) => {
         const job = await jobOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('jobId'));
-        if (job === undefined || !(await deleteJob(pool, job.projectId, job.id))) {
+        const deleted = job === undefined ? ({ kind: 'not-found' } as const) : await deleteJob(pool, job.projectId, job.id);
+        if (job === undefined || deleted.kind === 'not-found') {
             return c.json(notFound, 404);
+        }
+        if (deleted.kind === 'pre-deploy') {
+            const names = deleted.services.join(', ');
+            return c.json({ error: `the ${deleted.services.length === 1 ? 'Service' : 'Services'} ${names} ${deleted.services.length === 1 ? 'runs' : 'run'} this Job before each deploy; take it off first (oup service deploy … --no-pre-deploy)`, services: deleted.services }, 409);
         }
         if (job.registryAuth || job.secrets.length > 0) {
             syncSecrets(job.projectId);
