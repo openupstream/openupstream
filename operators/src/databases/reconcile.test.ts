@@ -4,7 +4,7 @@ import type { Database, Project } from '@openupstream/sdk';
 import type { Kube, KubeError, KubeObject } from '../kube.js';
 import { LABELS, MANAGED_BY } from '../kubernetes.js';
 import { type Result, err, ok } from '../result.js';
-import { type DatabaseConfig, databaseManifests } from './manifests.js';
+import { type DatabaseConfig, POST_INIT_SQL, databaseManifests } from './manifests.js';
 import { type DatabaseRow, planDatabases, reconcileDatabases } from './reconcile.js';
 
 const project: Project = {
@@ -81,14 +81,14 @@ test('a restoring row gets the recovery bootstrap; once finished, the Cluster no
     assert.deepEqual(
         restoring.databases.map((chain) => clusterSpec(chain)?.bootstrap),
         [
-            { initdb: { postInitApplicationSQL: ['CREATE EXTENSION IF NOT EXISTS vector', 'GRANT CONNECT ON DATABASE app TO pg_read_all_data, pg_write_all_data'] } },
+            { initdb: { postInitApplicationSQL: [...POST_INIT_SQL] } },
             { recovery: { source: 'origin', recoveryTarget: { targetTime: '2026-10-17T10:30:00.000Z' } } },
         ],
     );
     assert.deepEqual(restoring.invalid, []);
     const finished = planDatabases([{ project, database: restored }], config, credentials);
     const [chain] = finished.databases;
-    assert.deepEqual(clusterSpec(chain ?? [])?.bootstrap, { initdb: { postInitApplicationSQL: ['CREATE EXTENSION IF NOT EXISTS vector', 'GRANT CONNECT ON DATABASE app TO pg_read_all_data, pg_write_all_data'] } });
+    assert.deepEqual(clusterSpec(chain ?? [])?.bootstrap, { initdb: { postInitApplicationSQL: [...POST_INIT_SQL] } });
     assert.equal(clusterSpec(chain ?? [])?.externalClusters, undefined);
 });
 
