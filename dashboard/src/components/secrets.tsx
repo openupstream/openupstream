@@ -16,13 +16,14 @@ export function Secrets(props: { readonly secrets: readonly Secret[]; readonly o
     return (
         <>
             {secrets.length === 0 ? (
-                <p>No Secrets yet. A Secret is an environment variable of every Service and Job of the Project, such as an API key.</p>
+                <p>No Secrets yet. A Secret is a value such as an API key, stored encrypted, that the Services and Jobs naming it get as an environment variable.</p>
             ) : (
                 <table>
                     <thead>
                         <tr>
                             <th>Name</th>
                             <th>Value set</th>
+                            <th>Named by</th>
                             <th />
                         </tr>
                     </thead>
@@ -33,13 +34,15 @@ export function Secrets(props: { readonly secrets: readonly Secret[]; readonly o
                                     <code>{secret.name}</code>
                                 </td>
                                 <td>{new Date(secret.updatedAt).toLocaleString()}</td>
+                                <td>{secret.usedBy.length === 0 ? <small>unused: no container gets it</small> : secret.usedBy.map((user) => `${user.kind === 'service' ? 'Service' : 'Job'} ${user.name}`).join(', ')}</td>
                                 <td>
                                     <button
                                         type="button"
                                         className="link danger"
-                                        disabled={busy}
+                                        disabled={busy || secret.usedBy.length > 0}
+                                        title={secret.usedBy.length > 0 ? 'Untick it on the Services and Jobs that name it first' : undefined}
                                         onClick={() => {
-                                            if (window.confirm(`Delete the Secret ${secret.name}? The Project's Services restart without it.`)) {
+                                            if (window.confirm(`Delete the Secret ${secret.name}?`)) {
                                                 setBusy(true);
                                                 void props.onDelete(secret.name).then((refusal) => {
                                                     setProblem(refusal === undefined ? undefined : { text: refusal, about });
@@ -59,7 +62,7 @@ export function Secrets(props: { readonly secrets: readonly Secret[]; readonly o
             {problem !== undefined && problem.about === about && <p role="alert">{problem.text}</p>}
             <p>
                 <small>
-                    A value is set, and replaced, with <a href="/cli">oup secret set NAME</a>, which reads it from its input; it is never typed into this page and never shown anywhere.
+                    A value is set, and replaced, with <a href="/cli">oup secret set NAME</a>, which reads it from its input; it is never typed into this page and never shown anywhere. A Service or Job gets a Secret once it is ticked in its form (Change), or named with <a href="/cli">oup service deploy --secret NAME</a>; changing a value restarts the Services that name it.
                 </small>
             </p>
         </>

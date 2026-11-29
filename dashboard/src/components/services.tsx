@@ -5,12 +5,16 @@ import { type FormEvent, type ReactNode, useState } from 'react';
 import { NEW_SERVICE, type ServiceFields, type ServiceWanted, fieldsOf, serviceInput, serviceNameProblem, servicePatch, serviceWanted, shortDigest } from '../lib/services';
 import { Logs } from './logs';
 import { SiteName, SiteOptions } from './sites';
+import { type Environment, type EnvironmentFields as EnvironmentState, NO_ENVIRONMENT, environmentFieldsOf, environmentInput, environmentPatch, environmentSummary, environmentWanted, withEnvironment } from '../lib/environment';
+import { EnvironmentFields } from './environment';
 import { Usage } from './usage';
 
 /** A Service: what runs, its state and usage, and the ways to change it. */
 export function ServiceCard(props: {
     readonly service: ServiceDetails;
     readonly usage: ResourceUsage | undefined;
+    /** The names of the Project's Secrets, for the Service to name. */
+    readonly secrets: readonly string[];
     readonly onChange: (patch: ServicePatch) => Promise<string | undefined>;
     readonly onRedeploy: () => Promise<string | undefined>;
     readonly onDelete: () => Promise<string | undefined>;
@@ -62,15 +66,23 @@ export function ServiceCard(props: {
                     </>
                 )}
                 {service.registryAuth && ', pulled with registry credentials'}
+                {environmentSummary(service) !== undefined && (
+                    <>
+                        <br />
+                        {environmentSummary(service)}
+                    </>
+                )}
             </small>
             {problem !== undefined && <p role="alert">{problem}</p>}
             {changing && (
                 <FieldsForm
                     initial={fieldsOf(service)}
                     submit="Save"
-                    note="A change starts new replicas and stops the old ones once the new are ready. A new image resolves its tag again."
-                    onSubmit={async (wanted) => {
-                        const patch = servicePatch(service, wanted);
+                    note="A change starts new replicas and stops the old ones once the new are ready. A new image resolves its tag again. Its containers get the Secrets ticked here and no others."
+                    environment={environmentFieldsOf(service)}
+                    secrets={props.secrets}
+                    onSubmit={async (wanted, environment) => {
+                        const patch = withEnvironment(servicePatch(service, wanted), environmentPatch(service, environment));
                         if (typeof patch === 'string') {
                             return patch;
                         }
@@ -88,7 +100,7 @@ export function ServiceCard(props: {
     );
 }
 
-export function ServiceForm(props: { readonly existing: readonly ServiceDetails[]; readonly onCreate: (input: ServiceInput) => Promise<string | undefined> }) {
+export function ServiceForm(props: { readonly existing: readonly ServiceDetails[]; readonly secrets: readonly string[]; readonly onCreate: (input: ServiceInput) => Promise<string | undefined> }) {
     const [name, setName] = useState('');
     // A new form after each Service, so its fields start over.
     const [created, setCreated] = useState(0);
@@ -100,18 +112,20 @@ export function ServiceForm(props: { readonly existing: readonly ServiceDetails[
                 initial={NEW_SERVICE}
                 submit="Deploy Service"
                 resetOn={name}
+                environment={NO_ENVIRONMENT}
+                secrets={props.secrets}
                 note={
                     <>
                         The image must be public; one from a private registry is deployed with <a href="/cli">oup service deploy</a>, which takes the registry&apos;s password.
                     </>
                 }
-                onSubmit={async (wanted) => {
+                onSubmit={async (wanted, environment) => {
                     const trimmed = name.trim();
                     const found = serviceNameProblem(trimmed, props.existing);
                     if (found !== undefined) {
                         return found;
                     }
-                    const refusal = await props.onCreate(serviceInput(trimmed, wanted));
+                    const refusal = await props.onCreate({ ...serviceInput(trimmed, wanted), ...environmentInput(environment) });
                     if (refusal === undefined) {
                         setName('');
                         setCreated(created + 1);
@@ -131,18 +145,22 @@ export function ServiceForm(props: { readonly existing: readonly ServiceDetails[
 /** A Service's fields with a button; `children` are further fields in front. Shows what `onSubmit` returns. */
 function FieldsForm(props: {
     readonly initial: ServiceFields;
+    /** The Secrets it names and its Variables to start from, and the Project's Secrets to choose from. */
+    readonly environment: EnvironmentState;
+    readonly secrets: readonly string[];
     readonly submit: string;
     readonly note: ReactNode;
     /** The further fields' values: a change of them takes the message away, as a change of these fields does. */
     readonly resetOn?: string;
     readonly children?: ReactNode;
-    readonly onSubmit: (wanted: ServiceWanted) => Promise<string | undefined>;
+    readonly onSubmit: (wanted: ServiceWanted, environment: Environment) => Promise<string | undefined>;
 }) {
     const [fields, setFields] = useState(props.initial);
+    const [environment, setEnvironment] = useState(props.environment);
     const [busy, setBusy] = useState(false);
     // What was wrong is about what was typed then: kept with it, and gone once anything differs.
     const [problem, setProblem] = useState<{ readonly text: string; readonly about: string } | undefined>(undefined);
-    const typed = JSON.stringify([fields, props.resetOn]);
+    const typed = JSON.stringify([fields, environment, props.resetOn]);
     const set = (field: keyof ServiceFields) => (event: { readonly target: { readonly value: string } }) => setFields({ ...fields, [field]: event.target.value });
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -151,8 +169,13 @@ function FieldsForm(props: {
             setProblem({ text: wanted, about: typed });
             return;
         }
+        const named = environmentWanted(environment);
+        if (typeof named === 'string') {
+            setProblem({ text: named, about: typed });
+            return;
+        }
         setBusy(true);
-        const refusal = await props.onSubmit(wanted);
+        const refusal = await props.onSubmit(wanted, named);
         setProblem(refusal === undefined ? undefined : { text: refusal, about: typed });
         setBusy(false);
     };
@@ -186,6 +209,7 @@ function FieldsForm(props: {
                     <SiteOptions current={fields.homeSite} />
                 </select>
             </label>
+            <EnvironmentFields value={environment} available={props.secrets} onChange={setEnvironment} />
             <button type="submit" disabled={busy}>
                 {busy ? 'Working…' : props.submit}
             </button>
