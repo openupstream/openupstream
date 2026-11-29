@@ -49,7 +49,7 @@ type Loaded = {
      */
     readonly granted?: readonly { readonly database: DatabaseDetails; readonly access: DatabaseAccess }[];
     readonly databases: readonly DatabaseDetails[];
-    /** The Postgres servers' names by id (decision 189); empty when the API could not say (then a server is named after a Database on it). */
+    /** The Postgres servers' names by id (decision 189); empty from a control plane without the route (then a server is named after a Database on it). */
     readonly serverNames: ReadonlyMap<string, string>;
     readonly services: readonly ServiceDetails[];
     readonly jobs: readonly JobDetails[];
@@ -129,6 +129,10 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     }
     if (!secrets.ok) {
         return secrets;
+    }
+    // A 404 is a control plane from before Postgres servers: their Databases name them then.
+    if (!servers.ok && servers.error.status !== 404) {
+        return servers;
     }
     // A 404 is a control plane from before Keys (or its old replica during an update): the Project has none there.
     if (!keys.ok && keys.error.status !== 404) {
@@ -501,7 +505,7 @@ function Overview({
     readonly defaultHostname: string | undefined;
     readonly onDelete: () => Promise<string | undefined>;
 }) {
-    const { project, databases, services, jobs, secrets, keys, buckets, domains } = loaded;
+    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains } = loaded;
     const [refusal, setRefusal] = useState<string | undefined>(undefined);
     const [deleting, setDeleting] = useState(false);
     const empty = [databases, services, jobs, secrets, keys, buckets].every((list) => list.length === 0);
@@ -520,7 +524,19 @@ function Overview({
                     This Project is empty. Start with a <a href="#databases">Database</a>, a <a href="#services">Service</a> or a <a href="#buckets">Bucket</a>.
                 </p>
             )}
-            <Kind section="databases" title="Databases" rows={databases.map((database) => ({ id: database.id, name: database.name, state: database.state, detail: `${database.memoryMb} MB memory, ${database.storageGb} GB storage` }))} />
+            <Kind
+                section="databases"
+                title="Databases"
+                rows={groupByServer(databases, serverNames).flatMap((server) =>
+                    server.databases.map((database) => ({
+                        id: database.id,
+                        name: database.name,
+                        state: database.state,
+                        // The sizes are the server's: a shared server says so instead of showing them once per Database.
+                        detail: server.databases.length === 1 ? `${database.memoryMb} MB memory, ${database.storageGb} GB storage` : `on the Postgres server ${server.name} with ${server.databases.length - 1} more`,
+                    })),
+                )}
+            />
             <Kind
                 section="services"
                 title="Services"

@@ -606,7 +606,7 @@ td select {
     flex: 0 0 auto;
 }
 
-/* The Databases inside a Postgres server's card (decision 189). */
+/* The Databases inside a Postgres server's card (decision 196). */
 .server-databases {
     list-style: none;
     margin: 0.75rem 0 0;
