@@ -108,12 +108,14 @@ const databaseObjects = (database: { id: string; projectId: string; founding?: b
         { apiVersion: CNPG, kind: 'Pooler', namespace, name: poolerName(database) },
         { apiVersion: CNPG, kind: 'Pooler', namespace, name: readPoolerName(database) },
         { apiVersion: CNPG, kind: 'Database', namespace, name: clusterName(database) },
-        // The founding Database's owner is the Cluster's bootstrap owner, whose Secret CloudNativePG reads while the server lives.
+        // The founding Database's owner is the Cluster's bootstrap owner, whose Secret CloudNativePG reads while the server
+        // lives; and its primary is the Cluster's own Service. One added later has an alias of its own (decision 189).
         ...(database.founding === true
             ? []
             : [
                   { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppSecret(database) },
                   { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppVerifierSecret(database) },
+                  { apiVersion: 'v1', kind: 'Service', namespace, name: `${clusterName(database)}-rw` },
               ]),
     ];
 };
