@@ -115,6 +115,14 @@ export const POOLER_LOGIN_RETRY = { server_login_retry: '1' } as const;
  *   switchover and with no end in sight. A connection opened anew goes
  *   through the `ro` Service, to an instance that is a standby then.
  */
+/**
+ * The CPU each PgBouncer of a Pooler requests (decision 193): no memory,
+ * no limit. Without a request it had the lowest CPU weight on its node,
+ * below every Service once those burst into idle cores (decision 191), so
+ * one busy Service could slow every Database's connections there.
+ */
+export const POOLER_CPU_MILLICORES = 25;
+
 export const READ_POOLER = { query_wait_timeout: '30', server_lifetime: '30' } as const;
 
 /**
@@ -706,8 +714,8 @@ const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, ty
         template: {
             metadata: { labels: inheritedLabels(meta) },
             spec: {
-                // Required by the PodSpec schema; CloudNativePG fills it in.
-                containers: [],
+                // CloudNativePG fills in the rest of its `pgbouncer` container.
+                containers: [{ name: 'pgbouncer', resources: { requests: { cpu: `${POOLER_CPU_MILLICORES}m` } } }],
                 affinity: {
                     nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: requireComputeSite() },
                     // One PgBouncer per Site, so either Site can fail.

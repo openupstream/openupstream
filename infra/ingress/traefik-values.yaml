@@ -16,6 +16,13 @@ versionOverride: v3.7.14
 deployment:
   kind: DaemonSet
 
+# A little CPU, so a busy customer Service, which uses idle cores without a
+# limit (decision 191), does not leave the ingress the lowest CPU weight on
+# its node (decision 193). No memory request and no limits.
+resources:
+  requests:
+    cpu: 100m
+
 # A hostPort can be held by one pod per node: replace, never surge.
 updateStrategy:
   type: RollingUpdate

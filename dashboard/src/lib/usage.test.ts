@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseNameProblem, databaseSizes, databaseUrlVariable, formatBytes, formatCpu, formatMeasured, resizeOf, serversOf, usedShare } from './usage';
+import { databaseNameProblem, databaseSizes, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, resizeOf, serversOf, usedShare } from './usage';
 
 test('bytes in the largest unit, CPU in CPUs', () => {
     assert.deepEqual([0, 512, 1024, 138_092_544, 2 ** 30, 1.5 * 2 ** 30, 250 * 2 ** 30, 2 ** 50].map(formatBytes), ['0 B', '512 B', '1.0 KB', '132 MB', '1.0 GB', '1.5 GB', '250 GB', '1024 TB']);
@@ -55,4 +55,11 @@ test('the Postgres servers of a Project, by the Databases on them (decision 189)
             { id: 's3', name: 'left' },
         ],
     );
+});
+
+test('CPU beyond what was given reads as a guaranteed share, not a cap (decision 191)', () => {
+    assert.equal(formatGuaranteed({ used: 1400, allocated: 250 }, formatCpu), '1.40 CPU, 0.25 CPU guaranteed');
+    assert.equal(formatGuaranteed({ used: null, allocated: 250 }, formatCpu), '0.25 CPU guaranteed');
+    assert.equal(formatGuaranteed({ used: 129, allocated: null }, formatCpu), '0.13 CPU');
+    assert.equal(formatGuaranteed({ used: null, allocated: null }, formatCpu), undefined);
 });

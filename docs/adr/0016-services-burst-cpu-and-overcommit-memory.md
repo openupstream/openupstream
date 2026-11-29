@@ -3,8 +3,9 @@
 Date: 2026-11-29
 Status: accepted
 
-Designed on 2026-11-29 with the maintainer. Decisions 191 (CPU, built) and
-192 (memory, designed, not built) in `ARCHITECTURE.md` index it. It settles
+Designed on 2026-11-29 with the maintainer. Decisions 191 (CPU, built),
+192 (memory, designed, not built) and 193 (CPU requests for Traefik and
+the PgBouncers, built) in `ARCHITECTURE.md` index it. It settles
 Open question 23 and changes decision 93 ("requests = limits") for CPU, and
 for memory once step 4 is built.
 
@@ -126,8 +127,12 @@ billed for. Its request, what the scheduler counts, follows measured use:
   every boot) and the kubelet runs with `failSwapOn: false` and
   `swapBehavior: LimitedSwap`. Databases have memory request equal to
   limit and get no swap. Since Kubernetes' swap limit does not hold under
-  gVisor, the CPU agent sets each gVisor pod's `memory.swap.max` the way
-  the kubelet would (request / node memory × swap size).
+  gVisor, the CPU agent sets each gVisor pod's `memory.swap.max` itself:
+  to its limit less its request, so a Service may swap out what it holds
+  beyond what it was measured to need, never more than its configured
+  memory in all. Not the kubelet's formula (request / node memory × swap
+  size): with measured requests it would give the most idle Services, the
+  ones swap is for, the least.
 - Metering reads Services' and Jobs' memory from the pods' limits instead
   of their requests.
 
@@ -139,11 +144,23 @@ billed for. Its request, what the scheduler counts, follows measured use:
 - Without a CFS quota gVisor gives the sandbox all the node's cores, so a
   container sees 16 CPUs where it saw its configured share. Runtimes that
   size thread pools by the core count (Go, the JVM, libuv's pool) start
-  more threads.
+  more threads, and so may gVisor's own Sentry: the RuntimeClass overhead
+  (64 MiB, `infra/gvisor/runtimeclass.yaml`) was measured with CPU-limited pods and is to be
+  measured again without a limit before this reaches production.
 - Dropping the CPU limit moves Services and Jobs from the Guaranteed to the
   Burstable QoS class, where Databases already are (decision 151). With
   memory request equal to limit they are not evicted before others under
-  memory pressure (the kubelet ranks by use above request).
+  memory pressure (the kubelet ranks by use above request). The kernel's
+  OOM killer sees them differently: a Guaranteed pod had `oom_score_adj`
+  -997, a Burstable one gets about 1000 − 1000 × memory request / node
+  memory (about 996 for 256 MiB on 64 GB), so when a whole node runs out
+  of memory before the kubelet acts, small Services are killed first,
+  before Databases and platform pods with larger requests.
+- Pods that request no CPU (the BestEffort class: Traefik, the Databases'
+  PgBouncer Poolers, decision 157) had only Databases to compete with for
+  idle cores; now every busy Service competes with them, and they get the
+  lowest weight on the node. Decision 193 gives them small CPU requests
+  (Traefik 100m, each PgBouncer 25m) in the same change.
 - A busy Service can take every idle core of its node, including cores a
   Database would have burst into. Each keeps its request.
 - Rolling decision 191 out restarts every Service once (start before stop)
