@@ -44,7 +44,13 @@ What it does now:
   10 seconds while it is in front. No buttons: admins are not Members of
   the platform Account.
 - a Project's page (`/project?id=<id>`), asked again every 10 seconds
-  while it is in front:
+  while it is in front. It shows one section at a time (decision 172),
+  chosen in a menu at its left that counts each kind (a row above it on a
+  narrow screen) and named in the address, e.g. `#services`: an Overview
+  with every Resource in one line and its state, then one section per
+  kind. A form for a new Resource opens behind its button, by itself
+  while there is none yet; a Resource's instances are behind a line that
+  counts them per state.
   - Databases: list with state, create (name, memory, storage, Site),
     connection details, resize, delete
   - Services: list with state, image and digest; deploy (name, image,

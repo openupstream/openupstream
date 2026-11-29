@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Status: proposed
 
-Designed on 2026-11-29 with the maintainer, not built. Decision 172 in
+Designed on 2026-11-29 with the maintainer, not built. Decision 173 in
 `ARCHITECTURE.md` indexes it. It settles Open question 36 and replaces
 decision 97's "every Service and Job gets every Database's URL".
 
@@ -72,7 +72,7 @@ Shapes weighed with the maintainer:
 
 ## Decision
 
-### 1. A definition names its Databases (decision 172)
+### 1. A definition names its Databases (decision 173)
 
 A Service and a Job get a third list beside `secrets` and `variables`:
 
