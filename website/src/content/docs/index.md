@@ -27,7 +27,7 @@ version 1 as it is being built.
 
 | Product | What it is | Billed by |
 | --- | --- | --- |
-| [Postgres](/postgres/) | One Postgres instance per Database, with a standby in a second site, automatic failover, backups with point-in-time recovery and pgvector | memory, CPU, storage |
+| [Postgres](/postgres/) | One Postgres instance per Database, with a standby in a second site, automatic failover, backups with point-in-time recovery and pgvector | memory (CPU included), storage |
 | [Object storage](/object-storage/) | S3-compatible Buckets, every object stored in three sites | storage, egress |
 | [Static sites](/static-sites/) | A Bucket served at your domain, with TLS and SPA fallback | through object storage |
 | [Containers](/containers/) | Your image from any registry as a Service, a Cron job or a One-off job, sandboxed with gVisor | memory, CPU, egress |

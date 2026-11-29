@@ -15,10 +15,10 @@ The whole platform lives in this repository; the hosted service at
 
 | Product | What you get | Billed by |
 | --- | --- | --- |
-| **Postgres** | One Postgres instance per database, primary in Falkenstein and a streaming standby in the Frankfurt region, automatic failover, PITR, pgvector | memory GB-h, CPU-seconds, storage GB-h |
+| **Postgres** | One Postgres instance per database, primary in Falkenstein and a streaming standby in the Frankfurt region, automatic failover, PITR, pgvector | memory GB-h (CPU included), storage GB-h |
 | **Object storage** | S3-compatible buckets, every object stored in three sites | storage GB-h, egress GB |
 | **Static sites** | A public bucket served at your domain, SPA fallback, TLS | through object storage |
-| **Containers** | Your image from any registry as an HTTP service, cron job or one-off job, sandboxed with gVisor | CPU-seconds, memory GB-h, egress GB |
+| **Containers** | Your image from any registry as an HTTP service, cron job or one-off job, sandboxed with gVisor | CPU-hours, memory GB-h, egress GB |
 | **Functions** (being built) | Your WebAssembly component answering a route's requests: rewrite, redirect, answer, call your buckets, services and the internet | not decided yet |
 
 Resources live in projects (e.g. staging and production) under one account.

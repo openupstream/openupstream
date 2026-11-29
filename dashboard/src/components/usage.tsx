@@ -2,7 +2,7 @@
 
 import type { Instance, Measured, ResourceUsage } from '@openupstream/sdk';
 import { instancesSummary } from '../lib/sections';
-import { formatBytes, formatCpu, formatMeasured, usedShare } from '../lib/usage';
+import { formatBytes, formatCpu, formatGuaranteed, formatMeasured, usedShare } from '../lib/usage';
 import { SiteName } from './sites';
 
 /** A Resource's CPU, memory and storage against what it was given, then its instances, closed until asked for. */
@@ -10,7 +10,7 @@ export function Usage({ usage }: { readonly usage: ResourceUsage }) {
     return (
         <>
             <div className="meters">
-                <Meter label="CPU" measured={usage.cpuMillicores} format={formatCpu} />
+                <Meter label="CPU" measured={usage.cpuMillicores} format={formatCpu} guaranteed />
                 <Meter label="Memory" measured={usage.memoryBytes} format={formatBytes} />
                 <Meter label="Storage" measured={usage.storageBytes} format={formatBytes} />
             </div>
@@ -70,8 +70,8 @@ function InstanceRow({ instance }: { readonly instance: Instance }) {
 }
 
 /** One figure with a bar when both what is used and what was given are known; nothing when neither is. */
-function Meter(props: { readonly label: string; readonly measured: Measured; readonly format: (value: number) => string }) {
-    const text = formatMeasured(props.measured, props.format);
+function Meter(props: { readonly label: string; readonly measured: Measured; readonly format: (value: number) => string; readonly guaranteed?: boolean }) {
+    const text = (props.guaranteed === true ? formatGuaranteed : formatMeasured)(props.measured, props.format);
     const share = usedShare(props.measured);
     return text === undefined ? null : (
         <div className="meter">
@@ -79,7 +79,7 @@ function Meter(props: { readonly label: string; readonly measured: Measured; rea
             <span>{text}</span>
             {share !== undefined && (
                 <div className="bar" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
-                    <div className={share >= 0.9 ? 'full' : undefined} style={{ width: `${Math.max(1, share * 100)}%` }} />
+                    <div className={share >= 0.9 && props.guaranteed !== true ? 'full' : undefined} style={{ width: `${Math.max(1, share * 100)}%` }} />
                 </div>
             )}
         </div>

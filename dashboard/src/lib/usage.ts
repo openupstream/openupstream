@@ -23,6 +23,18 @@ export const formatMeasured = (measured: Measured, format: (value: number) => st
             : undefined;
 
 /** The used share of what was allocated, 0 to 1; undefined when it cannot be said. */
+/**
+ * CPU, where what was given is a guaranteed share, not a cap: Services, Jobs
+ * and Databases use idle cores beyond it (decisions 151 and 192).
+ * `1.40 CPU, 0.25 CPU guaranteed`.
+ */
+export const formatGuaranteed = (measured: Measured, format: (value: number) => string): string | undefined =>
+    measured.used !== null && measured.allocated !== null
+        ? `${format(measured.used)}, ${format(measured.allocated)} guaranteed`
+        : measured.used === null && measured.allocated !== null
+          ? `${format(measured.allocated)} guaranteed`
+          : formatMeasured(measured, format);
+
 export const usedShare = (measured: Measured): number | undefined =>
     measured.used === null || measured.allocated === null || measured.allocated <= 0 ? undefined : Math.min(1, Math.max(0, measured.used / measured.allocated));
 

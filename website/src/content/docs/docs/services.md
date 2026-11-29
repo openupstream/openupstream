@@ -25,7 +25,7 @@ leave out keep what the Service has.
 | `--public` | | A hostname of its own; see [Make it public](#make-it-public). `--no-public` takes it away. |
 | `--replicas <n>` | 1 | How many containers run. |
 | `--memory <MB>` | 256 | Memory of each replica. |
-| `--cpu <millicores>` | 250 | CPU of each replica. |
+| `--cpu <millicores>` | 250 | CPU guaranteed to and billed for each replica; it may use idle cores up to twice that. |
 | `--site <site>` | | Where a single replica runs, one of `oup sites`. |
 | `--no-wait` | | Return before the Service is running. |
 
@@ -127,7 +127,8 @@ A worker cannot be the target of a Route.
 
 | What | Limit |
 | --- | --- |
-| Memory and CPU | What you configured. A container that needs more memory is restarted. |
+| Memory | What you configured. A container that needs more memory is restarted. |
+| CPU | What you configured is guaranteed and billed; a container also uses idle cores of its server up to twice that, at no charge. |
 | Disk | 2 GiB of scratch space per container, gone with the container. |
 | Network | 300 Mbit/s per container in each direction, less while its server's uplink is nearly full. |
 | Outgoing connections | The internet, the Project's Databases and its Buckets at their public hostnames. No private addresses. |

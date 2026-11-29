@@ -169,7 +169,7 @@ const deployment = (row: ServiceRow): KubeObject => {
                             ...(service.port === null ? {} : { ports: [{ name: 'http', containerPort: service.port, protocol: 'TCP' }] }),
                             ...environment,
                             ...identity?.container,
-                            // CPU and memory are what is reserved and billed (memory_gb_hours); no Service takes another's CPU or the node's disk.
+                            // CPU and memory are reserved and billed as configured; CPU may burst to twice that into idle cores (decision 192).
                             resources: customerResources(service),
                             ...(service.port === null
                                 ? {}

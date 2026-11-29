@@ -1404,7 +1404,8 @@ export interface ProjectUsage {
     resources: ResourceUsage[];
 }
 
-export const USAGE_UNITS = ['cpu_seconds', 'memory_gb_hours', 'storage_gb_hours', 'egress_gb'] as const;
+/** `cpu_seconds`: measured CPU, billed until decision 195; `cpu_hours`: configured CPU × hours since. */
+export const USAGE_UNITS = ['cpu_seconds', 'cpu_hours', 'memory_gb_hours', 'storage_gb_hours', 'egress_gb'] as const;
 export type UsageUnit = (typeof USAGE_UNITS)[number];
 
 /** A Resource consumed `quantity` of `unit` between `intervalStart` and `intervalEnd`. */

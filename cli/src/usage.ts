@@ -27,6 +27,18 @@ export const formatMeasured = (measured: Measured, format: (value: number) => st
             ? `${format(measured.allocated)} allocated`
             : '-';
 
+/**
+ * CPU, where what was given is a guaranteed share, not a cap: Services,
+ * Jobs and Databases use idle cores beyond it (decisions 151 and 192).
+ * `0.51 CPU, 0.25 CPU guaranteed`.
+ */
+export const formatGuaranteed = (measured: Measured, format: (value: number) => string): string =>
+    measured.used !== null && measured.allocated !== null
+        ? `${format(measured.used)}, ${format(measured.allocated)} guaranteed`
+        : measured.used === null && measured.allocated !== null
+          ? `${format(measured.allocated)} guaranteed`
+          : formatMeasured(measured, format);
+
 /** Rows as lines, every column as wide as its widest cell. */
 const table = (rows: readonly (readonly string[])[], indent = ''): string[] => {
     const widths = (rows[0] ?? []).map((_, column) => Math.max(...rows.map((row) => (row[column] ?? '').length)));
@@ -39,7 +51,7 @@ const resourceRow = (resource: ResourceUsage): string[] => [
     // A kind a newer API sends shows as it is named, not as an empty column.
     (KIND as Readonly<Record<string, string>>)[resource.kind] ?? resource.kind,
     resource.name,
-    formatMeasured(resource.cpuMillicores, formatCpu),
+    formatGuaranteed(resource.cpuMillicores, formatCpu),
     formatMeasured(resource.memoryBytes, formatBytes),
     formatMeasured(resource.storageBytes, formatBytes),
 ];

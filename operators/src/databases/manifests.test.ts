@@ -190,7 +190,8 @@ test('PgBouncer follows the primary, one per Site', () => {
     assert.deepEqual(pooler.spec.cluster, { name: cluster.metadata.name });
     assert.equal(pooler.spec.instances, 2);
     assert.deepEqual(pooler.spec.pgbouncer.poolMode, 'transaction');
-    assert.deepEqual(pooler.spec.template?.spec?.containers, []);
+    // A small CPU request, so busy Services do not starve it (decision 194).
+    assert.deepEqual(pooler.spec.template?.spec?.containers, [{ name: 'pgbouncer', resources: { requests: { cpu: '25m' } } }]);
     assert.deepEqual(pooler.spec.template?.spec?.affinity?.podAntiAffinity?.requiredDuringSchedulingIgnoredDuringExecution, [
         { labelSelector: { matchLabels: { 'cnpg.io/poolerName': pooler.metadata.name } }, topologyKey: ZONE_LABEL },
     ]);
