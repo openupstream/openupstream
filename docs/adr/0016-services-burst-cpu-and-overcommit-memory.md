@@ -4,7 +4,7 @@ Date: 2026-11-29
 Status: accepted
 
 Designed on 2026-11-29 with the maintainer. Decisions 192 (CPU bursting,
-built), 193 (memory, designed; step 2, metering from limits, built), 194 (CPU requests for Traefik
+built), 193 (memory, designed; steps 2 and 3, metering from limits and swap, built), 194 (CPU requests for Traefik
 and the PgBouncers, built) and 195 (CPU billed as configured, built) in
 `ARCHITECTURE.md` index it. It settles Open question 23, changes decision
 93 ("requests = limits") for CPU, and for memory once step 4 is built,
@@ -152,7 +152,7 @@ and 256 MiB: 0.1 against 0.05; a Job run of 250m and 256 MiB for 339 s:
 0.0235 for both, although it used twice its CPU), no `cpu_seconds` event
 and no CPU event for a Database.
 
-### Memory (decision 193, designed; metering from limits built)
+### Memory (decision 193, designed; metering from limits and swap built)
 
 A Service's memory limit stays its configured memory, and is what it is
 billed for. Its request, what the scheduler counts, follows measured use:
@@ -177,22 +177,39 @@ billed for. Its request, what the scheduler counts, follows measured use:
 - Jobs keep memory request equal to limit: a run is too short to measure
   before it ends.
 - Room checks keep counting requests.
-- An alert fires when a compute node's used memory (total less available)
-  stays above 80% for 10 minutes; the operator adds capacity or moves
+- An alert, `NodeMemoryAbove80Percent` (`infra/monitoring/rules.yaml`),
+  fires when a node's used memory (total less available) stays above 80%
+  for 10 minutes, before kube-prometheus-stack's own at 90%; the operator adds capacity or moves
   Services by hand. Nothing moves pods by itself: each Site has one compute
   node, so a move goes to the other Site, away from the Service's Database.
   The Kubernetes Descheduler (LowNodeUtilization from measured use) is for
   later, once a Site has several nodes.
-- Compute nodes get encrypted swap on NVMe (dm-crypt with a new random key
-  every boot) and the kubelet runs with `failSwapOn: false` and
-  `swapBehavior: LimitedSwap`. Databases have memory request equal to
-  limit and get no swap. Since Kubernetes' swap limit does not hold under
-  gVisor, the CPU agent sets each gVisor pod's `memory.swap.max` itself:
-  to its limit less its request, so a Service may swap out what it holds
-  beyond what it was measured to need, never more than its configured
-  memory in all. Not the kubelet's formula (request / node memory × swap
-  size): with measured requests it would give the most idle Services, the
-  ones swap is for, the least.
+- Compute nodes get encrypted swap of a quarter of their memory, set up
+  by `infra/swap/setup.sh`: on a server one partition per NVMe disk,
+  outside the RAID, at the same priority (8 GB each on 64 GB); on a dev
+  cluster's VM, which has one disk, a swap file. dm-crypt encrypts each
+  under a new random key at every boot. The kubelet runs with
+  `failSwapOn: false` and `swapBehavior: LimitedSwap`. Databases have
+  memory request equal to limit and get no swap.
+  - A quarter of the memory takes idle Services' cold pages and short
+    peaks without letting a node sink so deep that it thrashes for long
+    before anything fails; the earlier test used swap the size of memory,
+    to see how far it goes.
+  - Unmirrored partitions are the fastest and take nothing from the
+    mirrored system part or the Databases' volume group. The cost: a dead
+    disk takes the pages swapped to it, and the processes they belong to
+    crash.
+- Since Kubernetes' swap limit does not hold under gVisor, the swap agent
+  sets each gVisor pod's `memory.swap.max` on its pod cgroup: to its limit
+  less its request, so a Service may swap out what it holds beyond what it
+  was measured to need, never more than its configured memory in all. Not
+  the kubelet's formula (request / node memory × swap size): with
+  measured requests it would give the most idle Services, the ones swap is
+  for, the least. The swap agent is a second container of the CPU agent's
+  pod, running as root (the cgroup files are root's) with no capabilities
+  and a read-only root filesystem; the CPU agent stays an unprivileged
+  reader. Every 10 s it lists its node's running pods and writes where the
+  value differs.
 - Metering reads Services' and Jobs' memory from the pods' limits instead
   of their requests (built first, as step 2: the same amounts while
   request equals limit).
