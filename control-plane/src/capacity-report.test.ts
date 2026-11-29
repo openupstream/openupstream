@@ -18,6 +18,8 @@ const PLATFORM = '00000000-0000-4000-8000-000000000002';
 const SHOP = '11111111-1111-4111-8111-111111111111';
 const BLOG = '22222222-2222-4222-8222-222222222222';
 const GONE = '33333333-3333-4333-8333-333333333333';
+const OLD = '44444444-4444-4444-8444-444444444444';
+const EMPTY = '55555555-5555-4555-8555-555555555555';
 
 const labels = (name: string, site: string | undefined, compute: boolean): NodeLabels => ({
     name,
@@ -44,13 +46,17 @@ const input = (overrides: Partial<CapacityInput> = {}): CapacityInput => ({
             { namespace: 'monitoring', name: 'prometheus-0', nodeName: 'node-b', cpuMillicores: 200, memoryBytes: 3 * GiB },
             { namespace: `project-${GONE}`, name: 'svc-old', nodeName: 'node-q', cpuMillicores: 10, memoryBytes: GiB / 4 },
             { namespace: `project-${SHOP}`, name: 'svc-3', nodeName: undefined, cpuMillicores: 500, memoryBytes: 1 * GiB },
+            { namespace: `project-${OLD}`, name: 'database-tunnel-1', nodeName: 'node-q', cpuMillicores: 20, memoryBytes: GiB / 8 },
         ],
     },
     labels: [labels('node-a', 'site-1', true), labels('node-b', 'site-2', true), labels('node-q', 'site-3', false)],
     projects: [
-        { id: SHOP, name: 'shop', accountId: 'acc-z', accountName: 'Zeta' },
-        { id: BLOG, name: 'blog', accountId: 'acc-a', accountName: 'Alpha' },
-        { id: PLATFORM, name: 'platform', accountId: 'acc-p', accountName: 'platform' },
+        { id: SHOP, name: 'shop', accountId: 'acc-z', accountName: 'Zeta', deletedAt: null },
+        { id: BLOG, name: 'blog', accountId: 'acc-a', accountName: 'Alpha', deletedAt: null },
+        { id: PLATFORM, name: 'platform', accountId: 'acc-p', accountName: 'platform', deletedAt: null },
+        // Deleted: one whose tunnel still runs, one with nothing left running.
+        { id: OLD, name: 'old-shop', accountId: 'acc-a', accountName: 'Alpha', deletedAt: new Date('2026-11-29T09:24:02Z') },
+        { id: EMPTY, name: 'empty', accountId: 'acc-a', accountName: 'Alpha', deletedAt: new Date('2026-11-29T08:00:00Z') },
     ],
     platformProjectId: PLATFORM,
     sites: [{ id: 'site-1', description: null, default: true }],
@@ -99,25 +105,28 @@ test("each node: allocatable, its pods' requests, the machine's use", () => {
             site: 'site-3',
             compute: false,
             ready: true,
-            cpuMillicores: { allocatable: 2000, requested: 10, used: null },
-            memoryBytes: { allocatable: 4 * GiB, requested: GiB / 4, used: null },
+            cpuMillicores: { allocatable: 2000, requested: 30, used: null },
+            memoryBytes: { allocatable: 4 * GiB, requested: GiB / 4 + GiB / 8, used: null },
         },
     ]);
 });
 
-test('customer Projects by Account and name, those without pods too, then the platform; pending pods count as requested', () => {
+test('live customer Projects by Account and name, those without pods too, then deleted ones that still run something, then the platform', () => {
     const report = capacityReport(input());
     assert.deepEqual(
         report.namespaces.map((row) => [row.namespace, row.project?.name ?? null, row.platform, row.pods, row.cpuMillicores, row.memoryBytes]),
         [
             [`project-${BLOG}`, 'blog', false, 0, { requested: 0, used: 0 }, { requested: 0, used: 0 }],
             [`project-${SHOP}`, 'shop', false, 3, { requested: 1500, used: 75 }, { requested: 3 * GiB, used: 300 }],
+            [`project-${OLD}`, 'old-shop', false, 1, { requested: 20, used: 0 }, { requested: GiB / 8, used: 0 }],
             [`project-${GONE}`, null, false, 1, { requested: 10, used: 0 }, { requested: GiB / 4, used: 0 }],
             [`project-${PLATFORM}`, 'platform', true, 1, { requested: 100, used: 0 }, { requested: 2 * GiB, used: 0 }],
             ['monitoring', null, true, 1, { requested: 200, used: 100 }, { requested: 3 * GiB, used: 5000 }],
         ],
     );
-    assert.deepEqual(report.namespaces[1]?.project, { id: SHOP, name: 'shop', accountId: 'acc-z', accountName: 'Zeta' });
+    assert.deepEqual(report.namespaces[1]?.project, { id: SHOP, name: 'shop', accountId: 'acc-z', accountName: 'Zeta', deletedAt: null });
+    assert.equal(report.namespaces[2]?.project?.deletedAt, '2026-11-29T09:24:02.000Z');
+    assert.ok(!report.namespaces.some((row) => row.namespace === `project-${EMPTY}`), 'a deleted Project with nothing running is left out');
 });
 
 test('without Prometheus every use is null and the requests are still there', () => {

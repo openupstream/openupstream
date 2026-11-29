@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Status: proposed
 
-Designed on 2026-11-29 with the maintainer; not built. Decision 188 in
+Designed on 2026-11-29 with the maintainer; not built. Decision 189 in
 `ARCHITECTURE.md` indexes it. It changes what a Database is (decision 51's
 restore, 108, 154, 173 and the glossary), see "What it changes".
 

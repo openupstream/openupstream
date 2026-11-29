@@ -240,21 +240,59 @@ test('a failed step is not recorded and is retried by the next pass', async () =
     assert.equal(prefixes.length, 1);
 });
 
-test("a deleted Project's namespace goes only after its last Database row", async () => {
-    const { removed, deps } = fakes();
-    await db.pool.query(
-        `with p as (update projects set deleted_at = now() where id = $1 returning id, deleted_at)
+const deleteProject = (age: string) =>
+    db.pool.query(
+        `with p as (update projects set deleted_at = now() - $2::interval where id = $1 returning id, deleted_at)
          update databases d set deleted_at = p.deleted_at from p where d.project_id = p.id`,
-        [projectId],
+        [projectId, age],
     );
+const namespaceRemovedAt = async () =>
+    (await db.pool.query<{ namespace_removed_at: Date | null }>('select namespace_removed_at from projects where id = $1', [projectId])).rows[0]
+        ?.namespace_removed_at;
+const removals = (removed: readonly string[]) => removed.filter((entry) => entry === `Namespace project-${projectId}`).length;
+
+test("a deleted Project's namespace goes once the operators are past it, its rows when its last Database's retention is over", async () => {
+    const { removed, deps } = fakes();
+    await deleteProject('0 minutes');
     await cleanupPass(deps());
-    assert.ok(!removed.includes(`Namespace project-${projectId}`), 'its Database is still within the retention window');
-    assert.equal((await db.pool.query('select 1 from projects where id = $1', [projectId])).rowCount, 1);
+    assert.equal(removals(removed), 0, 'an operator pass that still saw its rows may apply to it');
+    assert.equal(await namespaceRemovedAt(), null);
+
+    // After the grace, with its Database's objects removed in the same pass:
+    // the namespace goes, with its Services, Jobs and database tunnel.
+    await db.pool.query(`update projects set deleted_at = now() - interval '6 minutes' where id = $1`, [projectId]);
+    await ageDeletion(databaseId, '6 minutes');
+    await cleanupPass(deps());
+    assert.equal(removals(removed), 1);
+    assert.notEqual(await namespaceRemovedAt(), null);
+    assert.equal((await db.pool.query('select 1 from projects where id = $1', [projectId])).rowCount, 1, 'its Database is still within the retention window');
+
+    await cleanupPass(deps());
+    assert.equal(removals(removed), 1, 'recorded, not repeated');
 
     await ageDeletion(databaseId, '8 days');
     await cleanupPass(deps());
-    assert.ok(removed.includes(`Namespace project-${projectId}`));
     assert.equal((await db.pool.query('select 1 from projects where id = $1', [projectId])).rowCount, 0);
+});
+
+test("a deleted Project's namespace waits for its Databases' objects; a failed removal is retried", async () => {
+    const { removed, failKinds, deps } = fakes();
+    const logs: Record<string, unknown>[] = [];
+    await deleteProject('6 minutes');
+    failKinds.add('Cluster');
+    await cleanupPass(deps(logs));
+    assert.equal(removals(removed), 0, "its Database's Cluster is not removed yet");
+
+    failKinds.clear();
+    failKinds.add('Namespace');
+    await cleanupPass(deps(logs));
+    assert.equal(await namespaceRemovedAt(), null);
+    assert.ok(logs.some((entry) => entry['msg'] === 'cleanup: cannot remove namespace'));
+
+    failKinds.clear();
+    await cleanupPass(deps(logs));
+    assert.equal(removals(removed), 1);
+    assert.notEqual(await namespaceRemovedAt(), null);
 });
 
 /** A Bucket of the current Project, created in the fake Garage first, as the API does. */
@@ -312,7 +350,7 @@ test('the key of a Bucket from before decision 165 becomes an owner once; a fail
     assert.ok(!storage.owners.includes(goneGarageId), 'a deleted Bucket is only purged');
 });
 
-test("a deleted Project's namespace waits for its Buckets too", async () => {
+test("a deleted Project's row waits for its Buckets too", async () => {
     const { storage, removed, deps } = fakes();
     const bucket = await createBucket(storage, `p-${projectId.slice(0, 8)}`);
     await db.pool.query(
@@ -325,11 +363,13 @@ test("a deleted Project's namespace waits for its Buckets too", async () => {
     await cleanupPass(deps());
     await cleanupPass(deps());
     assert.ok(!removed.includes(`Namespace project-${projectId}`), 'its Bucket is still in Garage');
+    assert.equal((await db.pool.query('select 1 from projects where id = $1', [projectId])).rowCount, 1);
 
     storage.down = false;
     await cleanupPass(deps());
     assert.equal(await bucketRow(bucket), false);
     assert.ok(removed.includes(`Namespace project-${projectId}`));
+    assert.equal((await db.pool.query('select 1 from projects where id = $1', [projectId])).rowCount, 0);
 });
 
 test('retention in days, as the DatabaseConfig writes it', () => {
