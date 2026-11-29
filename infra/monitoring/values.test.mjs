@@ -1,5 +1,6 @@
 // Every monitoring container keeps a memory request and limit (ARCHITECTURE.md,
-// decision 185), at the path its chart reads. CI has no Helm, so this reads
+// decision 185), at the path its chart reads, and the scrapes drop only the
+// series decision 187 names. CI has no Helm, so this reads
 // the values files; `helm template` showed these paths reach the pods
 // (kube-prometheus-stack 93.1.1, loki 7.5.0, alloy 1.15.0). Run by `npm test`
 // at the repository root.
@@ -46,3 +47,43 @@ for (const [file, path, peak] of CONTAINERS) {
         assert.ok(limit > request, `limit ${limit} MiB not above the request`);
     });
 }
+
+// The series dropped at scrape (decision 187): what Prometheus would keep
+// of a sample, with its relabel rules applied as Prometheus does, the
+// regular expression anchored and the source labels joined with ';'.
+const kept = (rules, labels) =>
+    rules.every((rule) => rule.action !== 'drop' || !new RegExp(`^(?:${rule.regex})$`).test(rule.sourceLabels.map((name) => labels[name] ?? '').join(';')));
+
+const stack = values('kube-prometheus-stack-values.yaml');
+const kubelet = stack.kubelet.serviceMonitor.metricRelabelings;
+const apiserver = stack.kubeApiServer.serviceMonitor.metricRelabelings;
+
+test("the kubelet job drops the API server's, etcd's and the scheduler's copies and keeps its own", () => {
+    for (const name of ['apiserver_request_total', 'etcd_request_duration_seconds_bucket', 'scheduler_pending_pods', 'workqueue_depth', 'aggregator_unavailable_apiservice', 'authentication_attempts']) {
+        assert.equal(kept(kubelet, { __name__: name }), false, name);
+    }
+    // What the kubelet's alerts, dashboard and the control plane read from it.
+    for (const name of ['kubelet_volume_stats_used_bytes', 'kubelet_running_pods', 'rest_client_requests_total', 'storage_operation_duration_seconds_count', 'process_cpu_seconds_total']) {
+        assert.equal(kept(kubelet, { __name__: name }), true, name);
+    }
+    assert.equal(kept(kubelet, { __name__: 'storage_operation_duration_seconds_bucket', le: '2.5' }), false, "the chart's bucket rule stays");
+});
+
+test('the apiserver job drops only histograms nothing reads; the SLO, error and work queue series stay', () => {
+    for (const name of ['apiserver_request_body_size_bytes_bucket', 'etcd_request_duration_seconds_bucket', 'apiserver_watch_list_duration_seconds_bucket']) {
+        assert.equal(kept(apiserver, { __name__: name, le: '1' }), false, name);
+    }
+    // Read by kube-prometheus-stack's rules and its API server dashboard.
+    for (const name of [
+        'apiserver_request_sli_duration_seconds_bucket',
+        'apiserver_request_total',
+        'apiserver_request_duration_seconds_count',
+        'apiserver_client_certificate_expiration_seconds_bucket',
+        'aggregator_unavailable_apiservice',
+        'workqueue_queue_duration_seconds_bucket',
+        'etcd_request_duration_seconds_sum',
+    ]) {
+        assert.equal(kept(apiserver, { __name__: name, le: '1' }), true, name);
+    }
+    assert.equal(kept(apiserver, { __name__: 'apiserver_request_sli_duration_seconds_bucket', le: '0.15' }), false, "the chart's bucket rule stays");
+});

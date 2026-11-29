@@ -33,6 +33,6 @@ peak, and most a limit of twice that (decision 185), so the scheduler counts
 what monitoring really holds. Check them again when the platform grows:
 the dashboard's "Sites & nodes" page marks a namespace that uses more than
 it requests, and Prometheus's need grows with its series
-(`prometheus_tsdb_head_series`). `values.test.mjs` holds the measured
+(`prometheus_tsdb_head_series`; `topk(20, count by (__name__) ({__name__=~".+"}))` shows which metrics hold them). The scrapes drop the API server's metrics that come again through the kubelet on k3s and histograms nothing reads (decision 187). `values.test.mjs` holds the measured
 peaks and checks that each request is at least its peak, at the path its
 chart reads; change both together.

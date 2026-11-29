@@ -35,6 +35,18 @@ kubeEtcd: {enabled: false}
 # Compare with the chart's default when its version changes.
 kubelet:
   serviceMonitor:
+    # On k3s the kubelet's /metrics is the whole process's registry: the
+    # embedded API server's, etcd client's and scheduler's metrics come again
+    # from every server node's kubelet, about 120,000 series that the
+    # apiserver job below already has (decision 187). No rule or dashboard
+    # reads them from the kubelet job. The first rule is the chart's (93.1.1).
+    metricRelabelings:
+      - sourceLabels: [__name__, le]
+        action: drop
+        regex: '(csi_operations|storage_operation_duration)_seconds_bucket;(0.25|2.5|15|25|120|600)(\.0)?'
+      - sourceLabels: [__name__]
+        action: drop
+        regex: '(apiserver|etcd|scheduler|workqueue|aggregator|authentication|authorization)_.*'
     cAdvisorMetricRelabelings:
       - sourceLabels: [__name__]
         action: drop
@@ -61,6 +73,20 @@ kubelet:
       - sourceLabels: [id, pod]
         action: drop
         regex: '.+;'
+
+# The API server's latency and size histograms that no alert rule or
+# dashboard reads, about 51,000 series (decision 187); their _sum and
+# _count stay, so rates and averages can still be had. The first rule is
+# the chart's (93.1.1): compare with its default when its version changes.
+kubeApiServer:
+  serviceMonitor:
+    metricRelabelings:
+      - sourceLabels: [__name__, le]
+        action: drop
+        regex: '(etcd_request|apiserver_request_slo|apiserver_request_sli|apiserver_request)_duration_seconds_bucket;(0\.15|0\.2|0\.3|0\.35|0\.4|0\.45|0\.6|0\.7|0\.8|0\.9|1\.25|1\.5|1\.75|2|3|3\.5|4|4\.5|6|7|8|9|15|20|40|45|50)(\.0)?'
+      - sourceLabels: [__name__]
+        action: drop
+        regex: '(etcd_request_duration_seconds|apiserver_request_duration_seconds|apiserver_request_body_size_bytes|apiserver_response_sizes|apiserver_watch_list_duration_seconds|apiserver_watch_cache_read_wait_seconds|apiserver_watch_events_sizes|apiserver_admission_controller_admission_duration_seconds|apiserver_flowcontrol_request_execution_seconds|apiserver_flowcontrol_request_wait_duration_seconds|apiserver_flowcontrol_priority_level_request_utilization|scheduler_plugin_execution_duration_seconds|scheduler_event_handling_duration_seconds)_bucket'
 
 defaultRules:
   rules:
