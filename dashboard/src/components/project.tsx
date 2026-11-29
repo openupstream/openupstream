@@ -24,6 +24,7 @@ import { databaseNameProblem, databaseSizes, databaseUrlVariable, resizeOf } fro
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
 import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
+import { scheduleLabel } from '../lib/jobs';
 import { JobCard, JobForm } from './jobs';
 import { BucketCard, BucketForm, DomainCard, DomainForm } from './routing';
 import { Keys, LISTED_CALLS } from './keys';
@@ -249,11 +250,11 @@ export function ProjectPage({ id }: { readonly id: string }) {
                     ))}
                 </nav>
 
-                {section === 'overview' ? (
-                    <Overview loaded={loaded} defaultHostname={defaultHostname} />
-                ) : section === 'databases' ? (
+                {/* Every section stays in the page, the others hidden: what is typed or open in one is kept while another is looked at. */}
+                <div>
+                    <Overview hidden={section !== 'overview'} loaded={loaded} defaultHostname={defaultHostname} />
                     <Section
-                        key={section}
+                        hidden={section !== 'databases'}
                         title="Databases"
                         none={databases.length === 0 ? 'No Databases yet. A Database is Postgres with a standby in a second data centre, PgBouncer in front and continuous backups.' : undefined}
                         create={{
@@ -273,9 +274,8 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             ))}
                         </ul>
                     </Section>
-                ) : section === 'services' ? (
                     <Section
-                        key={section}
+                        hidden={section !== 'services'}
                         title="Services"
                         none={services.length === 0 ? 'No Services yet. A Service is a container that is always on: an HTTP server, or a worker without a port.' : undefined}
                         create={{
@@ -299,9 +299,8 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             ))}
                         </ul>
                     </Section>
-                ) : section === 'jobs' ? (
                     <Section
-                        key={section}
+                        hidden={section !== 'jobs'}
                         title="Jobs"
                         none={jobs.length === 0 ? 'No Jobs yet. A Job is a container that runs to its end: on a schedule, or when started.' : undefined}
                         create={{
@@ -324,12 +323,10 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             ))}
                         </ul>
                     </Section>
-                ) : section === 'secrets' ? (
-                    <Section key={section} title="Secrets">
+                    <Section hidden={section !== 'secrets'} title="Secrets">
                         <Secrets secrets={secrets} onDelete={(name) => change((client) => client.deleteSecret(project.id, name))} />
                     </Section>
-                ) : section === 'keys' ? (
-                    <Section key={section} title="Keys">
+                    <Section hidden={section !== 'keys'} title="Keys">
                         <Keys
                             keys={keys}
                             loadCalls={(keyId) =>
@@ -339,9 +336,8 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             }
                         />
                     </Section>
-                ) : section === 'buckets' ? (
                     <Section
-                        key={section}
+                        hidden={section !== 'buckets'}
                         title="Buckets"
                         none={buckets.length === 0 ? 'No Buckets yet. A Bucket is S3 object storage with a key of its own; a Route serves it as a static site.' : undefined}
                         create={{
@@ -362,9 +358,8 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             ))}
                         </ul>
                     </Section>
-                ) : (
                     <Section
-                        key={section}
+                        hidden={section !== 'domains'}
                         title="Domains"
                         create={{
                             label: 'New custom domain',
@@ -388,7 +383,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             ))}
                         </ul>
                     </Section>
-                )}
+                </div>
             </div>
         </SitesContext.Provider>
     );
@@ -411,11 +406,12 @@ function useSection(): SectionId {
 }
 
 /**
- * One section of the page: its heading, the button that opens the form for
+ * One section of the page, hidden while another is chosen: its heading, the button that opens the form for
  * a new Resource, and the Resources. The form is open by itself while there
  * is none yet, and closes once it has created one.
  */
 function Section(props: {
+    readonly hidden: boolean;
     readonly title: string;
     /** What to say while the Project has none of these; undefined when it has some. */
     readonly none?: string | undefined;
@@ -438,7 +434,7 @@ function Section(props: {
         return refusal;
     };
     return (
-        <section>
+        <section hidden={props.hidden}>
             <div className="section-head">
                 <h2>{props.title}</h2>
                 {create !== undefined && (
@@ -455,11 +451,11 @@ function Section(props: {
 }
 
 /** Everything the Project has, one line each with its state; a kind's heading leads to its section. */
-function Overview({ loaded, defaultHostname }: { readonly loaded: Loaded; readonly defaultHostname: string | undefined }) {
+function Overview({ hidden, loaded, defaultHostname }: { readonly hidden: boolean; readonly loaded: Loaded; readonly defaultHostname: string | undefined }) {
     const { databases, services, jobs, secrets, keys, buckets, domains } = loaded;
     const empty = [databases, services, jobs, secrets, keys, buckets].every((list) => list.length === 0);
     return (
-        <section className="overview">
+        <section className="overview" hidden={hidden}>
             {defaultHostname !== undefined && (
                 <p>
                     <small>Served at</small>{' '}
@@ -484,7 +480,7 @@ function Overview({ loaded, defaultHostname }: { readonly loaded: Loaded; readon
                     detail: `${service.image}, ${service.replicas} ${service.replicas === 1 ? 'replica' : 'replicas'}${service.port === null ? ', a worker' : ''}`,
                 }))}
             />
-            <Kind section="jobs" title="Jobs" rows={jobs.map((job) => ({ id: job.id, name: job.name, state: job.state, detail: job.schedule === null ? 'runs when started' : `runs at ${job.schedule}` }))} />
+            <Kind section="jobs" title="Jobs" rows={jobs.map((job) => ({ id: job.id, name: job.name, state: job.state, detail: scheduleLabel(job) }))} />
             <Kind section="secrets" title="Secrets" rows={secrets.map((secret) => ({ id: secret.id, name: secret.name, detail: `set ${new Date(secret.updatedAt).toLocaleDateString()}` }))} />
             <Kind section="keys" title="Keys" rows={keys.map((key) => ({ id: key.id, name: key.name, state: key.state, detail: `version ${key.version}` }))} />
             <Kind section="buckets" title="Buckets" rows={buckets.map((bucket) => ({ id: bucket.id, name: bucket.name, detail: `created ${new Date(bucket.createdAt).toLocaleDateString()}` }))} />
