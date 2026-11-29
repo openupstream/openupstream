@@ -14,3 +14,8 @@ test('/metrics serves the Site checks as Prometheus text, without series when th
     assert.doesNotMatch(await blind.text(), /^openupstream_site_nodes /m);
     assert.equal((await createMetricsApp(async () => err('forbidden')).request('/v1/sites')).status, 404);
 });
+
+test('/metrics appends the further metrics after the Site checks', async () => {
+    const seen = await createMetricsApp(async () => err('forbidden'), () => 'openupstream_more 1\n').request('/metrics');
+    assert.match(await seen.text(), /\nopenupstream_more 1\n$/);
+});

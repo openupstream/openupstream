@@ -51,6 +51,7 @@ import { registryDeps } from './registry.js';
 import { err, ok } from './result.js';
 import { listDomainRoutings } from './routes/store.js';
 import { secretsPass } from './secrets/render.js';
+import { deployMetrics, deployTimesPass } from './services/deploy-times.js';
 import { preDeployPass } from './services/pre-deploy.js';
 import { listServiceRows } from './services/store.js';
 import { listJobRows } from './jobs/store.js';
@@ -67,6 +68,9 @@ const PRE_DEPLOY_LOCK = 7_310_005;
 /** How often a waiting pre-deploy run is looked at: a deploy waits for it, so far more often than the other passes. */
 const PRE_DEPLOY_INTERVAL_MS = 3_000;
 const METERING_LOCK = 7_310_004;
+const DEPLOY_TIMES_LOCK = 7_310_006;
+/** How often the open deploys are looked at: a deploy's end is the one step timed by the pass itself (decision 177). */
+const DEPLOY_TIMES_INTERVAL_MS = 3_000;
 
 /**
  * Runs `pass` every interval until stopped. Both replicas run the loop; a
@@ -237,7 +241,8 @@ async function main(): Promise<void> {
         log,
     });
     const server = serve({ fetch: api.fetch, port: config.value.port });
-    const metrics = serve({ fetch: createMetricsApp(sites).fetch, port: config.value.metricsPort });
+    const deploys = deployMetrics();
+    const metrics = serve({ fetch: createMetricsApp(sites, deploys.render).fetch, port: config.value.metricsPort });
 
     const { waitlist } = config.value;
     const waitlistServer =
@@ -284,6 +289,10 @@ async function main(): Promise<void> {
         metrics.close();
         waitlistServer?.close();
     });
+    const defaultSite = async () => {
+        const site = await sites();
+        return site.ok ? site.value.default : undefined;
+    };
     const cleanupDeps = { pool, kube, backups: s3BackupStore(backup), storage, retention: backup.retention, log };
     const secretsDeps = { pool, kube, kek: config.value.kek, log };
     const interval = config.value.cleanupIntervalMs;
@@ -295,17 +304,17 @@ async function main(): Promise<void> {
             'pre-deploy',
             pool,
             PRE_DEPLOY_LOCK,
-            () =>
-                preDeployPass({
-                    pool,
-                    kube,
-                    defaultSite: async () => {
-                        const site = await sites();
-                        return site.ok ? site.value.default : undefined;
-                    },
-                    log,
-                }),
+            () => preDeployPass({ pool, kube, defaultSite, log }),
             PRE_DEPLOY_INTERVAL_MS,
+            stop.signal,
+            log,
+        ),
+        runExclusively(
+            'deploy-times',
+            pool,
+            DEPLOY_TIMES_LOCK,
+            () => deployTimesPass({ pool, kube, defaultSite, metrics: deploys, log }),
+            DEPLOY_TIMES_INTERVAL_MS,
             stop.signal,
             log,
         ),

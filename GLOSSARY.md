@@ -89,6 +89,12 @@ _Avoid_: task, function
 **Cron job**:
 A Job with a schedule: it is started at the times the schedule names.
 
+**Deploy**:
+Every stored change of a Service or Job: a new image, new settings, the
+same tag resolved again. A Service's deploy ends once it runs on the
+change; how long that took, step by step, is its deploy time.
+_Avoid_: release, rollout (the Kubernetes step within a deploy)
+
 **Pre-deploy Job**:
 The Job a Service names to be run, and waited for, before each of its
 rollouts: where a schema change and the grants to the Service's role run.

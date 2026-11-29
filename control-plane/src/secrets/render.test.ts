@@ -56,6 +56,8 @@ const fakeKube = (failing: readonly string[] = [], missing: readonly string[] = 
         listJobs: async () => ok([]),
         deleteJob: async () => ok('not-found'),
         listPods: async () => ok([]),
+        listPodTimes: async () => ok([]),
+        listPodEvents: async () => ok([]),
         nodeSite: async () => ok(undefined),
         listNodes: async () => ok([]),
         podLog: async () => err('not in this test'),

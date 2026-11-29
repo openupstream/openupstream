@@ -897,7 +897,8 @@ digest (#55).
   resources, port, Site, Secrets version; `serviceSpecVersion` in the sdk),
   and until it carries the version the row asks for now, the Service is
   `deploying`: a change is never reported `running` on the old version
-  before the operator's next pass (#94). The control plane resolves the tag to
+  before the operator's next pass (#94), nor while an old pod is left
+  (its new pod is not available yet, decision 177). The control plane resolves the tag to
   a digest while the request waits, with the registry's token flow: an image
   the registry does not have, or will not serve with the given credentials,
   is a 400, a registry that cannot be reached a 503, and nothing is written.
@@ -1030,6 +1031,25 @@ digest (#55).
   run's id; `oup service deploy` waits for both steps and exits 1 with
   where the run's output is. A Job that a Service names this way cannot
   be deleted (409).
+- Every deploy of a Service is timed, step by step, for us (decision
+  177): the statement that stores a change adds a row to
+  `service_deploys`, from the request's arrival, and a pass of the
+  control plane, every 3 s on one replica, closes it once the Service is
+  `running` on the change, from the timestamps Kubernetes keeps anyway:
+  the pre-deploy run's start and end, the first new pod's creation,
+  scheduling, container start and Ready, the kubelet's image pull from
+  the pod's `Pulled` event, and the last new pod's Ready. Only the end is
+  the pass's own observation. The steps (registry, pre-deploy wait and
+  run, the operator, scheduling, image pull, container start, readiness,
+  the further replicas, completion) add up to the whole time and are
+  exported as histograms on the metrics port, with a Grafana dashboard
+  "Service deploys" (`infra/monitoring/dashboards`). A deploy replaced by
+  a newer one is `superseded`, one whose pre-deploy run failed
+  `pre-deploy-failed`, one of a deleted Service `deleted`, one not running
+  after an hour `timed-out`; those are counted without steps. The rows
+  outlive their Service and go with their Project. Not timed: a rollout
+  from a changed Secret value (the secrets pass, not a change of the
+  Service), and Jobs.
 - The Jobs operator applies one CronJob `job-<id>` per Job, suspended when
   the Job has no schedule, with the pod rules of a Service (gVisor, image
   by digest, requests = limits, no ServiceAccount token, `envFrom` its
@@ -1541,7 +1561,9 @@ grants and their newest calls), the demo app `keys` and the guide
 - Scraped beyond the stack's defaults (nodes on all three Sites, kubelet,
   the Kubernetes API, kube-state-metrics): every Database's instances and
   Poolers in any Project's namespace, Garage, Traefik, cert-manager and
-  the control plane's Site checks (`scrape.yaml`). k3s keeps the scheduler, controller manager, proxy and
+  the control plane's Site checks and Service deploy times (`scrape.yaml`,
+  decision 177; dashboard in `dashboards/`, loaded by Grafana's sidecar
+  from a ConfigMap each). k3s keeps the scheduler, controller manager, proxy and
   etcd inside its own process without their metrics, so those scrapes and
   alerts are off.
 - Alerts: the stack's defaults for nodes, disks, the Kubernetes API and
@@ -1808,6 +1830,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 174 | CI builds, typechecks and tests in three parallel jobs (`build`, `typecheck`, `test`, one matrix in `ci.yml`); each restores `node_modules` from a cache keyed by the lockfile, which only `main` saves, and runs `npm ci` only on a miss. A pull request that changes nothing but `docs/` and the Markdown files at the root skips the steps, and the jobs still report success | one job running the three in sequence (2m20 per pull request); a path filter on the workflow (a required check would then never report) | a pull request waits about half as long, a docs-only one seconds; `npm ci` runs three times on a lockfile change; a file a build or test reads must never join the skipped paths (`cli/README.md` feeds the website's CLI reference) |
 | 175 | `GET /v1/projects` says per Project how many Databases, Services, Jobs and Buckets it holds (`resources`, counted in the same query, deleted ones left out), not for a Project the caller reaches through a grant alone (decision 139). The dashboard's Projects list shows them in each row; no health there yet. A Project is deleted on its own page, at the end of the Overview, no longer from the list | the dashboard asking each Project's four lists, with states too; counts from the API and states from the browser; a summary endpoint of its own | what a Project holds is the control plane's to say, once, for the dashboard, `oup` and the SDK, in one query however many Projects there are. States are read live from Kubernetes per Resource, so a list with health costs a read per Project until states are kept; it waits for that. Delete on every row was the list's most prominent control and the easiest to hit by mistake |
 | 176 | The Incus dev cluster is installed and updated from `main` only. `up.sh` marks it with the ConfigMap `deploy-source` in `openupstream-system` (`branch: main`), and on a marked cluster every install step of `infra/dev-cluster` refuses a checkout that is not a commit of `origin/main` or has uncommitted changes, and `platform.sh` images of any other commit; a cluster without the mark takes any commit, as the throwaway ones do. Its k3s token and kubeconfig are kept in the main checkout's `infra/dev-cluster-incus/.state`, which the Incus scripts find from any git worktree | the rule in the docs alone; a check for every cluster; the state in each checkout that ran `up.sh`, or in the home folder | on 2026-11-29 the cluster ran an unmerged branch with a migration `main` did not have, so nothing could be deployed from `main` without breaking it, and four worktrees each held a copy of the kubeconfig while the main checkout held none that worked. A long-lived cluster with apps on it should run what is merged; branches are what the throwaway clusters are for, so the check follows a mark and not the script. One state folder beside the scripts, as the other dev clusters have, but one per machine and not per worktree |
+| 177 | Every deploy of a Service is timed step by step for us: a row in `service_deploys` per stored change (written in the same statement, from the request's arrival), closed by a control-plane pass every 3 s once the Service is `running` on it, with the steps read from Kubernetes' own timestamps (the pre-deploy run, the new pods' creation, `PodScheduled`, container start, `Ready`, the kubelet's `Pulled` event; `list events` added to the control plane's ClusterRole) and exported as Prometheus histograms on the metrics port, observed by the replica that ran the pass; a Grafana dashboard "Service deploys". A Service is `deploying` while its Deployment still has an old pod (`status.replicas` above `updatedReplicas`): with `maxUnavailable: 0` the old pod was counted as available and the Service read `running` as soon as its new pod existed | the Services operator reporting each step (it polls every 30 s, so it would have to watch pods too); kube-state-metrics' pod timestamps alone; only `oup` printing its wait per state; the histogram computed from the table on every scrape | the steps before the pods (the registry, the pre-deploy Job, the operator's 30 s pass, decision 54) are what kube-state-metrics cannot see and likely the biggest, and a customer's machine reports nothing to us. Kubernetes' timestamps make the steps exact to its second without watching anything, and the row keeps each deploy past Prometheus' 15 days for later analysis. Histograms per replica are the Prometheus convention and cost no database query per scrape. Without the state fix every deploy's end, and `oup service deploy`, came before the new version served |
 
 ## Open questions
 

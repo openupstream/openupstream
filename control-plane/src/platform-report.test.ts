@@ -11,6 +11,7 @@ const deployment = (overrides: Partial<DeploymentStatus> = {}): DeploymentStatus
     observedGeneration: 3,
     updatedReplicas: 2,
     availableReplicas: 2,
+    allReplicas: 2,
     specVersion: undefined,
     ...overrides,
 });

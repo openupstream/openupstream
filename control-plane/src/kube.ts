@@ -69,6 +69,8 @@ export interface DeploymentStatus {
     readonly observedGeneration: number;
     readonly updatedReplicas: number;
     readonly availableReplicas: number;
+    /** The pods of all its ReplicaSets, old ones included, not counting those being deleted (`status.replicas`). */
+    readonly allReplicas: number;
     /** What the Services operator applied it from (serviceSpecVersion); undefined before it set one. */
     readonly specVersion: string | undefined;
 }
@@ -76,13 +78,16 @@ export interface DeploymentStatus {
 /**
  * No Deployment yet, none from the row's current spec (`wantedVersion`),
  * none available, or a rollout under way: deploying; every replica
- * available on the current version: running; else degraded.
+ * available on the current version: running; else degraded. A rollout is
+ * under way while an old pod is left: a Service starts its new pod before
+ * it stops the old one (decision 146), and until the new one is available
+ * the old one is what `availableReplicas` counts (decision 177).
  */
 export const serviceStateOf = (status: DeploymentStatus | undefined, wantedVersion: string): ServiceState => {
     if (status === undefined || status.specVersion !== wantedVersion || status.availableReplicas === 0) {
         return 'deploying';
     }
-    if (status.observedGeneration < status.generation || status.updatedReplicas < status.replicas) {
+    if (status.observedGeneration < status.generation || status.updatedReplicas < status.replicas || status.allReplicas > status.updatedReplicas) {
         return 'deploying';
     }
     return status.availableReplicas >= status.replicas ? 'running' : 'degraded';
@@ -144,6 +149,25 @@ export interface PodLogOptions {
     readonly sinceTime?: string;
 }
 
+/** A pod's steps as Kubernetes recorded them, to the second (decision 177). */
+export interface PodTimes {
+    readonly name: string;
+    readonly createdAt: Date;
+    /** undefined before it is scheduled. */
+    readonly scheduledAt: Date | undefined;
+    /** When the last of its containers started running; undefined while one has not. */
+    readonly startedAt: Date | undefined;
+    /** When it became Ready; undefined while it is not. */
+    readonly readyAt: Date | undefined;
+    readonly terminating: boolean;
+}
+
+/** An event about an object: the kubelet's `Pulled`, say, with its message. */
+export interface KubeEvent {
+    readonly reason: string;
+    readonly message: string;
+}
+
 /** What a new pod could still request on a node. */
 export interface NodeFree {
     readonly memoryBytes: number;
@@ -174,6 +198,10 @@ export interface ControlPlaneKube {
     deleteJob(namespace: string, name: string): Promise<Result<'deleted' | 'not-found', string>>;
     /** The pods in the namespace that carry the labels in `selector`. */
     listPods(namespace: string, selector: string): Promise<Result<PodInfo[], string>>;
+    /** The same pods with their steps' times: what a deploy's times are read from. */
+    listPodTimes(namespace: string, selector: string): Promise<Result<PodTimes[], string>>;
+    /** The events Kubernetes still keeps about the pod (an hour by default). */
+    listPodEvents(namespace: string, pod: string): Promise<Result<KubeEvent[], string>>;
     /**
      * Free bytes per node from TopoLVM's CSIStorageCapacity objects;
      * undefined when there are none (storage other than TopoLVM).
@@ -327,7 +355,7 @@ interface DeploymentObject {
     kind: string;
     metadata: { name: string; namespace: string; generation?: number; annotations?: Record<string, string> };
     spec?: { replicas?: number };
-    status?: { observedGeneration?: number; updatedReplicas?: number; availableReplicas?: number };
+    status?: { observedGeneration?: number; replicas?: number; updatedReplicas?: number; availableReplicas?: number };
 }
 
 interface CronJobObject {
@@ -338,7 +366,7 @@ interface CronJobObject {
 }
 
 interface PodObject {
-    metadata: { name: string; deletionTimestamp?: Date };
+    metadata: { name: string; creationTimestamp?: Date; deletionTimestamp?: Date };
     spec?: {
         nodeName?: string;
         containers?: { name: string; resources?: { requests?: Record<string, string> } }[];
@@ -353,13 +381,32 @@ interface PodObject {
         containerStatuses?: {
             name: string;
             restartCount?: number;
-            state?: { running?: unknown; terminated?: unknown; waiting?: unknown };
+            state?: { running?: { startedAt?: Date | string }; terminated?: unknown; waiting?: unknown };
             /** What the container runs with now, which lags its spec during an in-place resize. */
             resources?: { limits?: Record<string, string> };
         }[];
-        conditions?: { type: string; status: string }[];
+        conditions?: { type: string; status: string; lastTransitionTime?: Date | string }[];
     };
 }
+
+/** The time a condition of the pod last turned true; undefined while it is not true. */
+const conditionTrueAt = (pod: PodObject, type: string): Date | undefined => {
+    const condition = pod.status?.conditions?.find((candidate) => candidate.type === type);
+    return condition?.status === 'True' && condition.lastTransitionTime !== undefined ? new Date(condition.lastTransitionTime) : undefined;
+};
+
+export const podTimesOf = (pod: PodObject): PodTimes => {
+    const started = (pod.status?.containerStatuses ?? []).map((container) => container.state?.running?.startedAt);
+    const allStarted = started.length > 0 && started.every((at) => at !== undefined);
+    return {
+        name: pod.metadata.name,
+        createdAt: new Date(pod.metadata.creationTimestamp ?? 0),
+        scheduledAt: conditionTrueAt(pod, 'PodScheduled'),
+        startedAt: allStarted ? new Date(Math.max(...started.map((at) => new Date(at as Date | string).getTime()))) : undefined,
+        readyAt: conditionTrueAt(pod, 'Ready'),
+        terminating: pod.metadata.deletionTimestamp !== undefined,
+    };
+};
 
 /** The kubelet's conditions on a pod whose in-place resize is not done: waiting for room, or being applied. */
 const RESIZE_CONDITIONS: readonly string[] = ['PodResizePending', 'PodResizeInProgress'];
@@ -508,6 +555,7 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
                 observedGeneration: deployment.status?.observedGeneration ?? 0,
                 updatedReplicas: deployment.status?.updatedReplicas ?? 0,
                 availableReplicas: deployment.status?.availableReplicas ?? 0,
+                allReplicas: deployment.status?.replicas ?? 0,
                 specVersion: deployment.metadata.annotations?.[SPEC_VERSION_ANNOTATION],
             });
         },
@@ -550,6 +598,25 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
         listPods: async (namespace, selector) => {
             const result = await within(api.list<PodObject>('v1', 'Pod', namespace, undefined, undefined, undefined, undefined, selector), timeoutMs);
             return result.ok ? ok(result.value.items.map(podInfoOf)) : err(result.error.message);
+        },
+        listPodTimes: async (namespace, selector) => {
+            const result = await within(api.list<PodObject>('v1', 'Pod', namespace, undefined, undefined, undefined, undefined, selector), timeoutMs);
+            return result.ok ? ok(result.value.items.map(podTimesOf)) : err(result.error.message);
+        },
+        listPodEvents: async (namespace, pod) => {
+            const result = await within(
+                api.list<{ apiVersion: string; kind: string; metadata: { name: string }; reason?: string; message?: string }>(
+                    'v1',
+                    'Event',
+                    namespace,
+                    undefined,
+                    undefined,
+                    undefined,
+                    `involvedObject.kind=Pod,involvedObject.name=${pod}`,
+                ),
+                timeoutMs,
+            );
+            return result.ok ? ok(result.value.items.map((event) => ({ reason: event.reason ?? '', message: event.message ?? '' }))) : err(result.error.message);
         },
         storageCapacity: async () => {
             const result = await within(

@@ -205,6 +205,8 @@ const kube: ControlPlaneKube = {
     },
     deleteJob: async (_namespace, name) => ok(runs.delete(name) ? 'deleted' : 'not-found'),
     listPods: async (namespace, selector) => (kubeDown ? err('connection refused') : ok(pods.get(`${namespace} ${selector}`) ?? [])),
+    listPodTimes: async () => ok([]),
+    listPodEvents: async () => ok([]),
     nodeSite: async (node) => ok(nodeSites.get(node) ?? 'hetzner-fsn1'),
     listNodes: async () => (nodesDown ? err('connection refused') : ok([...nodeLabels])),
     podLog: async (_namespace, pod, container, options) => {
@@ -2213,11 +2215,22 @@ describe('Services', () => {
         const stateNow = async () => ((await (await call('GET', path(`/${service.id}`), 'alice')).json()) as ServiceDetails).state;
         const row = (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === service.id);
         assert.ok(row);
-        const status = { replicas: 1, generation: 1, observedGeneration: 1, updatedReplicas: 1, availableReplicas: 1, specVersion: serviceSpecVersion(row) };
+        const status = {
+            replicas: 1,
+            generation: 1,
+            observedGeneration: 1,
+            updatedReplicas: 1,
+            availableReplicas: 1,
+            allReplicas: 1,
+            specVersion: serviceSpecVersion(row),
+        };
         deployments.set(`svc-${service.id}`, status);
         assert.equal(await stateNow(), 'running');
-        deployments.set(`svc-${service.id}`, { ...status, replicas: 2, updatedReplicas: 2 });
+        deployments.set(`svc-${service.id}`, { ...status, replicas: 2, updatedReplicas: 2, allReplicas: 2 });
         assert.equal(await stateNow(), 'degraded');
+        // The new pod exists but is not available yet: the one available is the old pod, which is still there.
+        deployments.set(`svc-${service.id}`, { ...status, allReplicas: 2 });
+        assert.equal(await stateNow(), 'deploying');
         // A change the operator has not applied yet: the old Deployment is fully available, but not what was asked for.
         deployments.set(`svc-${service.id}`, { ...status, specVersion: 'an older spec' });
         assert.equal(await stateNow(), 'deploying');
@@ -2900,7 +2913,7 @@ describe("The platform's own Project, read-only for madAuth's admins", () => {
             instance(`db-${authDatabase.id}-1`, 'node-fsn'),
             { ...instance(`db-${authDatabase.id}-2`, 'node-lim'), phase: 'Pending' },
         ]);
-        const deployment = { replicas: 2, generation: 1, observedGeneration: 1, updatedReplicas: 2, specVersion: undefined };
+        const deployment = { replicas: 2, generation: 1, observedGeneration: 1, updatedReplicas: 2, allReplicas: 2, specVersion: undefined };
         deployments.set('control-plane', { ...deployment, availableReplicas: 2 });
         deployments.set('madauth', { ...deployment, availableReplicas: 1 });
         pods.set(`${namespace} app.kubernetes.io/name=control-plane`, [instance('control-plane-b', 'node-lim'), instance('control-plane-a', 'node-fsn')]);

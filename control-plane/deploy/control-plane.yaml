@@ -99,6 +99,12 @@ rules:
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]
+  # A deploy's times (decision 177): the kubelet's `Pulled` event of a new
+  # pod says how long its image took. The pods' own times come from the
+  # list above, the pre-deploy run's from the Jobs.
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [list]
   # The nodes: the Site (zone label) of the node a pod runs on, and the
   # Sites themselves, read from the nodes' labels and annotations: the
   # compute Sites, the default Site and their descriptions (ADR-0007).

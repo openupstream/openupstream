@@ -2101,6 +2101,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     });
 
     app.post('/v1/projects/:projectId/services', async (c) => {
+        // A deploy's time starts here, before the registry is asked (decision 177).
+        const requestedAt = new Date();
         const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
         if (project === undefined) {
             return c.json(notFound, 404);
@@ -2147,7 +2149,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 replicas: replicas ?? 1,
                 homeSite: homeSite ?? null,
                 registryAuth: sealed?.value ?? null,
-            }),
+            }, requestedAt),
         );
         if (!named.ok) {
             return unknownRefusal(c, named.error.unknown);
@@ -2184,6 +2186,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     });
 
     app.patch('/v1/projects/:projectId/services/:serviceId', async (c) => {
+        const requestedAt = new Date();
         const service = await serviceOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('serviceId'));
         if (service === undefined) {
             return c.json(notFound, 404);
@@ -2210,7 +2213,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return unresolved(c, change.error.image, change.error.error);
         }
         const changes: ServiceChanges = { ...rest, ...change.value, ...(databases.value === undefined ? {} : { databases: databases.value }) };
-        const named = await whileNaming(pool, service.projectId, rest.secrets, () => updateService(pool, service.projectId, service.id, changes));
+        const named = await whileNaming(pool, service.projectId, rest.secrets, () => updateService(pool, service.projectId, service.id, changes, requestedAt));
         if (!named.ok) {
             return unknownRefusal(c, named.error.unknown);
         }
@@ -2229,6 +2232,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     });
 
     app.post('/v1/projects/:projectId/services/:serviceId/deploy', async (c) => {
+        const requestedAt = new Date();
         const service = await serviceOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('serviceId'));
         if (service === undefined) {
             return c.json(notFound, 404);
@@ -2237,7 +2241,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!digest.ok) {
             return unresolved(c, service.image, digest.error);
         }
-        const updated = await updateService(pool, service.projectId, service.id, { imageDigest: digest.value });
+        const updated = await updateService(pool, service.projectId, service.id, { imageDigest: digest.value }, requestedAt);
         if (!updated.ok) {
             return c.json(notFound, 404);
         }

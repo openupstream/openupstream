@@ -7,7 +7,8 @@
 # 1. kube-prometheus-stack: Prometheus and Alertmanager twice, in two
 #    compute Sites (SITE_REPLICAS), Grafana, node-exporter, kube-state-metrics, with alerts by e-mail
 #    through SES and the Watchdog pinged to healthchecks.io;
-# 2. the platform's scrape targets and alert rules (infra/monitoring);
+# 2. the platform's scrape targets, alert rules and Grafana dashboards
+#    (infra/monitoring);
 # 3. Loki with its chunks in a Garage bucket of its own, and Alloy shipping
 #    the platform's namespaces' logs to it.
 #
@@ -77,6 +78,13 @@ helm upgrade --install kube-prometheus-stack oci://ghcr.io/prometheus-community/
 kubectl apply -f "$ROOT/infra/monitoring/scrape.yaml" >/dev/null
 # A Database has a primary and a standby: as many instances as SITE_REPLICAS.
 sed "s#DATABASE_INSTANCES#$SITE_REPLICAS#" "$ROOT/infra/monitoring/rules.yaml" | kubectl apply -f - >/dev/null
+# The platform's Grafana dashboards: one ConfigMap each, which Grafana's
+# sidecar loads by its label (Grafana keeps nothing of its own, persistence off).
+for dashboard in "$ROOT"/infra/monitoring/dashboards/*.json; do
+  name=grafana-dashboard-$(basename "$dashboard" .json)
+  kubectl create configmap "$name" -n "$NS" --from-file="$(basename "$dashboard")=$dashboard" --dry-run=client -o yaml \
+    | kubectl label --local -f - grafana_dashboard=1 -o yaml | kubectl apply -f - >/dev/null
+done
 
 # Loki's bucket and its own key, created once through the garage CLI. The
 # name has a dot, which customers' Bucket names cannot.
