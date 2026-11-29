@@ -130,12 +130,40 @@ export const RESIZE_IN_PLACE = { resourcesUpdateStrategy: 'inPlace' } as const;
 const APP_DATABASE = 'app';
 
 /**
+ * The group roles of a Database (decision 173, ADR-0014), made by a
+ * superuser when the Cluster is created, since nothing of the platform's
+ * is one afterwards:
+ * - `oup_connect` may connect, and nothing else. A Service's or Job's own
+ *   role is a member of it; a membership does not keep a role from being
+ *   dropped, as a grant of its own would.
+ * - `oup_read` reads every table, `oup_write` also changes rows; neither
+ *   changes the schema. They cover tables created later.
+ * - The owner may grant the two to a Service's or Job's role, and take
+ *   them away, without holding them itself: ADMIN only. A membership the
+ *   owner granted is one CloudNativePG leaves alone; one a superuser
+ *   granted it revokes (tried on the dev cluster, 2026-11-29).
+ * Needs Postgres 16 or later, for the options of a membership. A restored
+ * Database runs none of this and has the roles its source had.
+ */
+export const GROUP_ROLES_SQL = [
+    'CREATE ROLE oup_connect NOLOGIN',
+    `GRANT CONNECT ON DATABASE ${APP_DATABASE} TO oup_connect`,
+    'CREATE ROLE oup_read NOLOGIN IN ROLE pg_read_all_data',
+    'CREATE ROLE oup_write NOLOGIN IN ROLE pg_read_all_data, pg_write_all_data',
+    `GRANT oup_read, oup_write TO ${APP_DATABASE} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`,
+] as const;
+
+/**
  * Run once in the application database when a Cluster is created.
  * CloudNativePG 1.31 no longer lets every role connect to it, and a `read`
  * or `write` role (ROLE_GRANTS) neither owns it nor inherits from its
  * owner, so the predefined roles they are members of get CONNECT.
  */
-export const POST_INIT_SQL = ['CREATE EXTENSION IF NOT EXISTS vector', `GRANT CONNECT ON DATABASE ${APP_DATABASE} TO pg_read_all_data, pg_write_all_data`] as const;
+export const POST_INIT_SQL = [
+    'CREATE EXTENSION IF NOT EXISTS vector',
+    `GRANT CONNECT ON DATABASE ${APP_DATABASE} TO pg_read_all_data, pg_write_all_data`,
+    ...GROUP_ROLES_SQL,
+] as const;
 
 /** What a Database's Cluster asks for now, read from Kubernetes; a field it does not state, or states in another form, is absent. */
 export interface LiveCluster {
@@ -438,6 +466,18 @@ const clusterFor = (
 });
 
 /**
+ * How many connections one Pooler pod opens to Postgres at most, whatever
+ * the number of roles: PgBouncer keeps a pool of up to 20 per role, and
+ * with a role per Service and Job (decision 173) a few busy ones would use
+ * up Postgres's 100 `max_connections`, where the one shared `app` could
+ * not. Past the limit a client waits for a free connection instead of
+ * being refused. Two Pooler pods reach the primary, so 80 of the 100 are
+ * theirs at most; the rest is for replication's and CloudNativePG's own,
+ * `owner` roles past the Pooler (5 each) and the reserved ones.
+ */
+export const POOLER_SERVER_LIMIT = { max_db_connections: '40' } as const;
+
+/**
  * A Pooler of the Database: `rw` follows the primary; `ro` reaches only
  * replicas, so nothing answers through it while no standby is ready
  * (decision 157).
@@ -456,6 +496,7 @@ const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, ty
                 // Lets clients use protocol-level prepared statements in
                 // transaction mode.
                 max_prepared_statements: '200',
+                ...POOLER_SERVER_LIMIT,
                 ...POOLER_DEAD_SERVER_DETECTION,
                 ...POOLER_LOGIN_RETRY,
                 ...(type === 'ro' ? READ_POOLER : {}),

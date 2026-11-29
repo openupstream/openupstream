@@ -161,6 +161,12 @@ test('pgvector is created in the application database, and the read and write ro
         'CREATE EXTENSION IF NOT EXISTS vector',
         // CloudNativePG 1.31 revokes CONNECT from PUBLIC; `read` and `write` roles are members of these.
         'GRANT CONNECT ON DATABASE app TO pg_read_all_data, pg_write_all_data',
+        // The group roles (decision 173): one that may connect, two for all tables, which the owner may grant.
+        'CREATE ROLE oup_connect NOLOGIN',
+        'GRANT CONNECT ON DATABASE app TO oup_connect',
+        'CREATE ROLE oup_read NOLOGIN IN ROLE pg_read_all_data',
+        'CREATE ROLE oup_write NOLOGIN IN ROLE pg_read_all_data, pg_write_all_data',
+        'GRANT oup_read, oup_write TO app WITH ADMIN TRUE, INHERIT FALSE, SET FALSE',
     ]);
 });
 
@@ -207,6 +213,8 @@ test('a restored Database on a single-node cluster runs one instance too', () =>
 test('PgBouncer drops connections to a primary in a dark Site within seconds', () => {
     const parameters = manifestsFor().pooler.spec.pgbouncer.parameters ?? {};
     assert.equal(parameters.max_prepared_statements, '200');
+    // A role per Service and Job has a pool each; together they stay below Postgres's own limit.
+    assert.equal(parameters.max_db_connections, '40');
     assert.equal(parameters.tcp_keepalive, '1');
     // Idle: probes after 10 s, every 5 s, 3 misses: dropped after 25 s.
     assert.equal(Number(parameters.tcp_keepidle) + Number(parameters.tcp_keepintvl) * Number(parameters.tcp_keepcnt), 25);
