@@ -49,7 +49,7 @@ test('a Project with two Databases gets one namespace, its two NetworkPolicies, 
         { project, database: invoices },
     ];
     const plan = planDatabases(rows, config, credentials);
-    assert.deepEqual(plan.projects.map(kinds), [['Namespace', 'NetworkPolicy', 'NetworkPolicy', 'Secret']]);
+    assert.deepEqual(plan.projects.map(kinds), [['Namespace', 'NetworkPolicy', 'NetworkPolicy', 'NetworkPolicy', 'Secret']]);
     assert.deepEqual(plan.databases.map(kinds), [
         ['ObjectStore', 'Cluster', 'Pooler', 'Pooler', 'ScheduledBackup'],
         ['ObjectStore', 'Cluster', 'Pooler', 'Pooler', 'ScheduledBackup'],
@@ -151,10 +151,12 @@ test('reconcile applies the plan in order and reports each object', async () => 
     const order = applied.map(({ object }) => `${object.kind}/${object.metadata.name}`);
     const position = (kind: string, id = '') => order.findIndex((entry) => entry.startsWith(kind) && entry.includes(id));
     // The Project's objects before any Database's; each Database in order.
-    assert.deepEqual(order.slice(0, 4), [
+    assert.deepEqual(order.slice(0, 5), [
         `Namespace/${namespace}`,
         'NetworkPolicy/project-isolation',
         'NetworkPolicy/database-metrics',
+        // Admits the control plane to the Databases' pods, to delete a deleted definition's role (decision 173).
+        'NetworkPolicy/database-admin',
         'Secret/backup-s3',
     ]);
     for (const { id } of [orders, invoices]) {
@@ -164,7 +166,7 @@ test('reconcile applies the plan in order and reports each object', async () => 
             [...steps].sort((a, b) => a - b),
         );
     }
-    assert.equal(result.value.applied.length, 14);
+    assert.equal(result.value.applied.length, 15);
     assert.deepEqual(result.value.failed, []);
     assert.equal(
         applied.every(({ dryRun }) => !dryRun),
@@ -185,7 +187,7 @@ test('a failed apply is reported and the pass goes on', async () => {
     const { kube, applied } = fakeKube(credentials, ['Cluster']);
     const result = await reconcileDatabases(kube, [{ project, database: orders }], config, options);
     assert.ok(result.ok);
-    assert.equal(applied.length, 9);
+    assert.equal(applied.length, 10);
     assert.deepEqual(result.value.failed, [
         {
             ref: { apiVersion: 'postgresql.cnpg.io/v1', kind: 'Cluster', namespace, name: `db-${orders.id}` },

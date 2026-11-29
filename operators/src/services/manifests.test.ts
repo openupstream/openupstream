@@ -429,3 +429,39 @@ test("a Service that names a Database with a role of its own logs in as it, with
         planServices([{ ...row(), databases }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')?.metadata.annotations?.['openupstream.io/spec-version'];
     assert.notEqual(version([{ ...main, access: 'own', role }]), version([{ ...main, access: 'owner' }]));
 });
+
+test("only the Services that name a Database can connect to its pods: the kind's egress leaves them out, a policy per Database lets its own in (decision 173)", async () => {
+    const main = { id: '44444444-4444-4444-8444-444444444444', name: 'main' };
+    const events = { id: '66666666-6666-4666-8666-666666666666', name: 'events' };
+    const api = { ...row(), databases: [main, events] };
+    const worker = { ...row({ id: '33333333-3333-4333-8333-333333333333', name: 'worker', port: null }), databases: [main] };
+    const bare = row({ id: '99999999-9999-4999-8999-999999999999', name: 'bare' });
+    const plan = planServices([api, worker, bare], NODE_BLOCKS);
+    const policies = plan.filter((o) => o.kind === 'NetworkPolicy');
+    // The Databases' own before the one that leaves their pods out, so no pod is cut off in between.
+    assert.deepEqual(
+        policies.map((o) => o.metadata.name),
+        ['project-isolation', `service-database-${main.id}`, `service-database-${events.id}`, 'service-egress'],
+    );
+    type Spec = { podSelector: unknown; policyTypes: string[]; egress: { to: unknown[]; ports?: unknown[] }[] };
+    const spec = (name: string) => policies.find((o) => o.metadata.name === name)?.['spec'] as Spec;
+    assert.deepEqual(spec(`service-database-${main.id}`), {
+        podSelector: {
+            matchLabels: { 'openupstream.io/component': 'services' },
+            // By the id a Service's pods carry anyway: no rollout to let one in or keep one out.
+            matchExpressions: [{ key: 'openupstream.io/service-id', operator: 'In', values: [api.service.id, worker.service.id].sort() }],
+        },
+        policyTypes: ['Egress'],
+        egress: [{ to: [{ podSelector: { matchLabels: { 'cnpg.io/cluster': `db-${main.id}` } } }], ports: [{ port: 5432, protocol: 'TCP' }] }],
+    });
+    assert.deepEqual((spec(`service-database-${events.id}`).podSelector as { matchExpressions: { values: string[] }[] }).matchExpressions[0]?.values, [api.service.id]);
+    // The Service that names none is in neither, and its kind's policy reaches the namespace's pods but a Database's.
+    assert.ok(spec('service-egress').egress.some((rule) => JSON.stringify(rule.to) === JSON.stringify([{ podSelector: { matchExpressions: [{ key: 'cnpg.io/cluster', operator: 'DoesNotExist' }] } }])));
+    assert.ok(!spec('service-egress').egress.some((rule) => JSON.stringify(rule.to) === JSON.stringify([{ podSelector: {} }])), 'not the whole namespace any more');
+
+    // A Database nobody names any more: its policy goes.
+    const gone = `service-database-${events.id}`;
+    const { kube, removed } = fakeKube([{ apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy', namespace, name: gone }]);
+    await reconcileServices(kube, [{ ...api, databases: [main] }, worker, bare], NODE_BLOCKS);
+    assert.deepEqual(removed, [`NetworkPolicy ${gone}`]);
+});

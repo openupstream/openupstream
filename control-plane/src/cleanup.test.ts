@@ -34,6 +34,8 @@ const fakes = () => {
         listJobs: async () => ok([]),
         deleteJob: async () => ok('not-found'),
         listPods: async () => ok([]),
+        listPodTimes: async () => ok([]),
+        listPodEvents: async () => ok([]),
         nodeSite: async () => ok(undefined),
         listNodes: async () => ok([]),
         podLog: async () => err('not in this test'),
@@ -141,6 +143,7 @@ test('a deleted Database loses its running objects at once, keeps its backups un
         `Cluster ${namespace}/db-${databaseId}`,
         `Secret ${namespace}/db-${databaseId}-app`,
         `Secret ${namespace}/db-${databaseId}-app-scram`,
+        `Secret ${namespace}/db-${databaseId}-admin`,
     ];
     assert.deepEqual(removed, running);
     assert.deepEqual(prefixes, []);

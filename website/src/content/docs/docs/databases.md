@@ -40,7 +40,8 @@ It then has a URL per named Database in its environment:
 - `DATABASE_URL`, for the first Database it names
 
 These variables win over a Secret or Variable of the same name. One that
-names no Database gets no URL and holds no database password. A Database
+names no Database gets no URL, holds no database password and cannot open
+a connection to a Database at all. A Database
 that a Service or Job names cannot be deleted.
 
 ### A role of its own
@@ -77,6 +78,9 @@ A role exists once a deploy has named the Database, so a grant to
 `svc_api` fails before `api` was deployed for the first time. The role
 stays while the Service exists: take the Database off its list and the
 role can no longer log in, name it again and it has its grants back.
+Delete the Service and its role is deleted, with its grants and with
+anything the role itself owns, such as a table it created; a new Service
+of that name starts with a role that can connect and nothing else.
 
 ### As the owner
 

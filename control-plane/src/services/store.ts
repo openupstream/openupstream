@@ -128,6 +128,18 @@ export interface ServiceRecord {
     readonly databases?: readonly StoredDatabase[] | undefined;
 }
 
+/**
+ * Every stored change of a Service is a deploy, and each one gets its row in
+ * `service_deploys` in the statement that stores it (decision 177,
+ * ./deploy-times.ts): an insert over the CTE `cte`, which returns the
+ * Service's columns and its `pre_deploy_seq`. `requestedAt` is the
+ * parameter with the request's arrival; null stands for now.
+ */
+const recordDeploySql = (cte: string, requestedAt: string): string =>
+    `insert into service_deploys (service_id, project_id, requested_at, pre_deploy_seq)
+     select id, project_id, coalesce(${requestedAt}::timestamptz, now()), case when pre_deploy_job_id is null then null else pre_deploy_seq end
+     from ${cte}`;
+
 export type CreateServiceError =
     | { readonly kind: 'name-taken'; readonly name: string }
     | { readonly kind: 'held' }
@@ -137,14 +149,18 @@ export async function createService(
     pool: pg.Pool,
     projectId: string,
     record: ServiceRecord,
+    requestedAt?: Date,
 ): Promise<Result<Service, CreateServiceError>> {
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateServiceError>(
         pool.query<Row>(
-            `insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
-                                   secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')},
-                     $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end, $15)
-             returning ${COLUMNS}`,
+            `with created as (
+                 insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
+                                       secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases)
+                 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')},
+                         $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end, $15)
+                 returning ${COLUMNS}, pre_deploy_seq
+             ), deploy as (${recordDeploySql('created', '$16')})
+             select * from created`,
             [
                 record.id,
                 projectId,
@@ -161,6 +177,7 @@ export async function createService(
                 JSON.stringify(record.variables ?? {}),
                 record.preDeployJobId ?? null,
                 JSON.stringify(record.databases ?? []),
+                requestedAt ?? null,
             ],
         ),
         {
@@ -226,6 +243,7 @@ export async function updateService(
     projectId: string,
     id: string,
     changes: ServiceChanges,
+    requestedAt?: Date,
 ): Promise<Result<Service, UpdateServiceError>> {
     const entries = (Object.keys(COLUMN_OF) as (keyof ServiceChanges)[]).filter((key) => changes[key] !== undefined);
     const assignments = [
@@ -253,11 +271,12 @@ export async function updateService(
             ? ok(await getService(pool, projectId, id))
             : await unlessCodes(
                   pool
-                      .query<Row>(`update services set ${assignments.join(', ')} where id = $1 and project_id = $2 returning ${COLUMNS}`, [
-                          id,
-                          projectId,
-                          ...entries.map((key) => columnValue(changes, key)),
-                      ])
+                      .query<Row>(
+                          `with updated as (update services set ${assignments.join(', ')} where id = $1 and project_id = $2 returning ${COLUMNS}, pre_deploy_seq),
+                                deploy as (${recordDeploySql('updated', `$${entries.length + 3}`)})
+                           select * from updated`,
+                          [id, projectId, ...entries.map((key) => columnValue(changes, key)), requestedAt ?? null],
+                      )
                       .then(({ rows }) => rows.map(toService)[0]),
                   { [SERVICE_ROUTED]: 'routed' as const },
               );

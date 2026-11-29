@@ -1,0 +1,75 @@
+{
+  "uid": "openupstream-service-deploys",
+  "title": "Service deploys",
+  "description": "How long customers' Service deploys take, step by step (ARCHITECTURE.md, decision 177). From the control plane's metrics port; the figures cover the dashboard's time range.",
+  "tags": ["openupstream"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {"from": "now-7d", "to": "now"},
+  "refresh": "1m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Deploys by outcome",
+      "gridPos": {"x": 0, "y": 0, "w": 8, "h": 6},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name", "colorMode": "none"},
+      "fieldConfig": {"defaults": {"decimals": 0}},
+      "targets": [
+        {"refId": "A", "expr": "sum by (outcome) (increase(openupstream_service_deploys_total[$__range]))", "legendFormat": "{{outcome}}", "instant": true}
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Whole deploy time, new pods (p50 / p95)",
+      "description": "From the API request until the Service runs on the change, for deploys that started new pods.",
+      "gridPos": {"x": 8, "y": 0, "w": 16, "h": 6},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name", "colorMode": "none"},
+      "fieldConfig": {"defaults": {"unit": "s", "decimals": 1}},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.5, sum by (le, pre_deploy) (increase(openupstream_service_deploy_seconds_bucket{new_pods=\"true\"}[$__range])))", "legendFormat": "p50, pre-deploy Job: {{pre_deploy}}", "instant": true},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le, pre_deploy) (increase(openupstream_service_deploy_seconds_bucket{new_pods=\"true\"}[$__range])))", "legendFormat": "p95, pre-deploy Job: {{pre_deploy}}", "instant": true}
+      ]
+    },
+    {
+      "id": 3,
+      "type": "bargauge",
+      "title": "Mean time per step",
+      "description": "Where a deploy's time goes. Steps a deploy did not have (no pre-deploy Job, no new pods) are not averaged in.",
+      "gridPos": {"x": 0, "y": 6, "w": 12, "h": 10},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"orientation": "horizontal", "displayMode": "basic", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "fieldConfig": {"defaults": {"unit": "s", "decimals": 1, "min": 0}},
+      "targets": [
+        {"refId": "A", "expr": "sum by (step) (increase(openupstream_service_deploy_step_seconds_sum[$__range])) / sum by (step) (increase(openupstream_service_deploy_step_seconds_count[$__range]))", "legendFormat": "{{step}}", "instant": true}
+      ]
+    },
+    {
+      "id": 4,
+      "type": "bargauge",
+      "title": "p95 per step",
+      "gridPos": {"x": 12, "y": 6, "w": 12, "h": 10},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "options": {"orientation": "horizontal", "displayMode": "basic", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "fieldConfig": {"defaults": {"unit": "s", "decimals": 1, "min": 0}},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, step) (increase(openupstream_service_deploy_step_seconds_bucket[$__range])))", "legendFormat": "{{step}}", "instant": true}
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Whole deploy time over time, new pods (p95 per hour)",
+      "gridPos": {"x": 0, "y": 16, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, pre_deploy) (increase(openupstream_service_deploy_seconds_bucket{new_pods=\"true\"}[1h])))", "legendFormat": "pre-deploy Job: {{pre_deploy}}"}
+      ]
+    }
+  ]
+}

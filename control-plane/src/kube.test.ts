@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isResizing, millicoresOf, podCpuRequest, podMemoryRequest, quantityIn, stateOf } from './kube.js';
+import { isResizing, millicoresOf, podCpuRequest, podMemoryRequest, podTimesOf, quantityIn, stateOf } from './kube.js';
 
 const healthy = { instances: 2, readyInstances: 2, ready: true, memoryMb: 512, storageGb: 5 };
 const wanted = { memoryMb: 512, storageGb: 5 };
@@ -79,4 +79,37 @@ test('an instance pod is resizing until its Postgres container runs with the wan
     assert.equal(isResizing(pod('1.5Gi'), 2048), false, 'a limit in a form that is not read: by its conditions too');
     assert.equal(isResizing(pod(undefined, { type: 'PodResizePending', status: 'True' }), 2048), true);
     assert.equal(isResizing({}, 2048), false);
+});
+
+test("a pod's times: scheduled and Ready from its conditions, started once every container runs, nothing for a condition not true", () => {
+    const pod = {
+        metadata: { name: 'svc-1-abc', creationTimestamp: new Date('2026-11-29T12:00:00Z') },
+        status: {
+            conditions: [
+                { type: 'PodScheduled', status: 'True', lastTransitionTime: '2026-11-29T12:00:01Z' },
+                { type: 'Ready', status: 'True', lastTransitionTime: '2026-11-29T12:00:15Z' },
+            ],
+            containerStatuses: [
+                { name: 'app', state: { running: { startedAt: '2026-11-29T12:00:10Z' } } },
+                { name: 'sidecar', state: { running: { startedAt: '2026-11-29T12:00:12Z' } } },
+            ],
+        },
+    };
+    assert.deepEqual(podTimesOf(pod), {
+        name: 'svc-1-abc',
+        createdAt: new Date('2026-11-29T12:00:00Z'),
+        scheduledAt: new Date('2026-11-29T12:00:01Z'),
+        startedAt: new Date('2026-11-29T12:00:12Z'),
+        readyAt: new Date('2026-11-29T12:00:15Z'),
+        terminating: false,
+    });
+    const waiting = {
+        ...pod,
+        status: {
+            conditions: [{ type: 'Ready', status: 'False', lastTransitionTime: '2026-11-29T12:00:01Z' }],
+            containerStatuses: [pod.status.containerStatuses[0] as (typeof pod.status.containerStatuses)[0], { name: 'sidecar', state: { waiting: {} } }],
+        },
+    };
+    const seen = podTimesOf(waiting);
+    assert.deepEqual([seen.scheduledAt, seen.startedAt, seen.readyAt], [undefined, undefined, undefined]);
 });

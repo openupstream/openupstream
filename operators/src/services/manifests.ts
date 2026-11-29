@@ -39,6 +39,8 @@ import {
     POD_BANDWIDTH_ANNOTATIONS,
     ZONE_LABEL,
     customerEgressPolicy,
+    databaseEgressPolicy,
+    namedBy,
     customerResources,
     containerEnvironment,
     databaseEnv,
@@ -206,7 +208,8 @@ const disruptionBudget = (row: ServiceRow): KubeObject => ({
 });
 
 /**
- * Applied in this order, per Project: its namespace, NetworkPolicies, then
+ * Applied in this order, per Project: its namespace, NetworkPolicies (one
+ * per Database its Services name, then `service-egress`), then
  * each Service's ServiceAccount when it has a grant on a Key, its
  * Deployment, its PodDisruptionBudget when it has two or more replicas and,
  * when it has a port, its Kubernetes Service.
@@ -216,6 +219,10 @@ export function planServices(rows: readonly ServiceRow[], nodes: NodeBlocks): Ku
     return [
         ...projects.flatMap((project) => [
             ...projectObjectsFor(project),
+            // Before the policy that leaves the Databases' pods out, so no pod is ever without the Database it names.
+            ...namedBy(rows.filter((row) => row.project.id === project.id).map((row) => ({ id: row.service.id, databases: row.databases }))).map((database) =>
+                databaseEgressPolicy(project.id, `service-database-${database.id}`, SERVICES_COMPONENT, labels(project.id), database, SERVICE_ID_LABEL, database.ids),
+            ),
             customerEgressPolicy(project.id, 'service-egress', SERVICES_COMPONENT, labels(project.id), nodes),
         ]),
         ...rows.flatMap((row) => [

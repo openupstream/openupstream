@@ -59,7 +59,8 @@ waitlist, see below). At startup it applies pending migrations, seeds the
 platform's own Account, Project and Database rows (`src/platform.ts`) and
 gives every Project without one its default Domain, then listens on `PORT`
 (8080, public API), `INTERNAL_PORT` (8081), `METRICS_PORT` (8083, the
-Site checks for Prometheus, decision 153) and `KEYS_PORT` (8084, the key
+Site checks for Prometheus, decision 153, and the Services' deploy times,
+decision 177, `src/services/deploy-times.ts`) and `KEYS_PORT` (8084, the key
 API, see below), and with `WAITLIST_URL` on `WAITLIST_PORT` (8082).
 
 In the cluster it runs from the image built by `Dockerfile` (GitHub Actions
@@ -368,6 +369,13 @@ name and value with its length in front.
 `src/secrets/store.ts` stores and reads Secrets with it. The key-encryption
 key is 32 random bytes, base64 encoded, with an id
 (`parseKeyEncryptionKey`); the wrapped data keys record that id.
+
+`src/databases/definition-roles.ts` keeps the Postgres role of each
+Service and Job in each Database it names with a role of its own
+(decision 173), and `src/databases/cleanup.ts` deletes the role of a
+deleted one: it holds `oup_admin`'s password per Database and its pass
+calls the cleanup function in the Database, the one place where the
+control plane connects to a customer's Database.
 
 `src/secrets/render.ts` writes, for each Service and Job that names
 Secrets (decision 170; the rules are in `src/environment/rules.ts`), the

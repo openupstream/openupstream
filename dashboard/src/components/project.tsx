@@ -224,6 +224,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     }
     const { project, databases, services, jobs, secrets, keys, buckets, domains, routes, usage, sites } = loaded;
     const secretNames = secrets.map((secret) => secret.name);
+    const databaseNames = databases.map((database) => database.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
     const targets = { buckets, services };
     const allRoutes = Object.values(routes).flat();
@@ -305,7 +306,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                         create={{
                             label: 'New Service',
                             form: (done) => (
-                                <ServiceForm existing={services} secrets={secretNames} onCreate={(input) => done(change((client) => client.createService(project.id, input)))} />
+                                <ServiceForm existing={services} secrets={secretNames} databases={databaseNames} jobs={jobs} onCreate={(input) => done(change((client) => client.createService(project.id, input)))} />
                             ),
                         }}
                     >
@@ -316,6 +317,8 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                     service={service}
                                     usage={usageOf('service', service.id)}
                                     secrets={secretNames}
+                                    databases={databaseNames}
+                                    jobs={jobs}
                                     onChange={(patch) => change((client) => client.updateService(project.id, service.id, patch))}
                                     onRedeploy={() => change((client) => client.deployService(project.id, service.id))}
                                     onDelete={() => change((client) => client.deleteService(project.id, service.id))}
@@ -329,7 +332,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                         none={jobs.length === 0 ? 'No Jobs yet. A Job is a container that runs to its end: on a schedule, or when started.' : undefined}
                         create={{
                             label: 'New Job',
-                            form: (done) => <JobForm existing={jobs} secrets={secretNames} onCreate={(input) => done(change((client) => client.createJob(project.id, input)))} />,
+                            form: (done) => <JobForm existing={jobs} secrets={secretNames} databases={databaseNames} onCreate={(input) => done(change((client) => client.createJob(project.id, input)))} />,
                         }}
                     >
                         <ul className="resources">
@@ -339,6 +342,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                     job={job}
                                     usage={usageOf('job', job.id)}
                                     secrets={secretNames}
+                                    databases={databaseNames}
                                     onChange={(patch) => change((client) => client.updateJob(project.id, job.id, patch))}
                                     onRedeploy={() => change((client) => client.deployJob(project.id, job.id))}
                                     onRun={() => change((client) => client.startJobRun(project.id, job.id))}

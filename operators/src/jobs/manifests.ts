@@ -24,6 +24,8 @@ import {
     POD_BANDWIDTH_ANNOTATIONS,
     ZONE_LABEL,
     customerEgressPolicy,
+    databaseEgressPolicy,
+    namedBy,
     customerResources,
     containerEnvironment,
     databaseEnv,
@@ -143,6 +145,10 @@ export function planJobs(rows: readonly JobRow[], nodes: NodeBlocks): KubeObject
     return [
         ...projects.flatMap((project) => [
             ...projectObjectsFor(project),
+            // Before the policy that leaves the Databases' pods out, as for Services.
+            ...namedBy(rows.filter((row) => row.project.id === project.id).map((row) => ({ id: row.job.id, databases: row.databases }))).map((database) =>
+                databaseEgressPolicy(project.id, `job-database-${database.id}`, JOBS_COMPONENT, labels(project.id), database, JOB_ID_LABEL, database.ids),
+            ),
             customerEgressPolicy(project.id, 'job-egress', JOBS_COMPONENT, labels(project.id), nodes),
         ]),
         ...rows.flatMap((row) => [

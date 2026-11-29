@@ -897,7 +897,8 @@ digest (#55).
   resources, port, Site, Secrets version; `serviceSpecVersion` in the sdk),
   and until it carries the version the row asks for now, the Service is
   `deploying`: a change is never reported `running` on the old version
-  before the operator's next pass (#94). The control plane resolves the tag to
+  before the operator's next pass (#94), nor while an old pod is left
+  (its new pod is not available yet, decision 177). The control plane resolves the tag to
   a digest while the request waits, with the registry's token flow: an image
   the registry does not have, or will not serve with the given credentials,
   is a 400, a registry that cannot be reached a 503, and nothing is written.
@@ -967,9 +968,26 @@ digest (#55).
   pointing at the Database's Pooler, and next to it
   `DATABASE_READ_URL_<NAME>`, pointing at the Pooler to its standby
   (decision 157); the first one's also as `DATABASE_URL` and
-  `DATABASE_READ_URL`. One that names none gets no URL and holds no
-  database password. Not built yet: the NetworkPolicy that keeps its pods
-  from connecting at all, and deleting a deleted definition's roles.
+  `DATABASE_READ_URL`. One that names none gets no URL, holds no
+  database password and cannot connect to a Database's pods.
+- The network follows the list. The egress policy of the customer's
+  containers (`service-egress`, `job-egress`, decision 93) reaches the
+  pods of their own namespace but those of a Database (CloudNativePG's
+  `cnpg.io/cluster` label, on instances and Poolers). For each Database
+  that Services name, the Services operator applies
+  `service-database-<id>`, and the Jobs operator `job-database-<id>` for
+  Jobs: egress to that Database's pods on 5432, for the pods whose
+  Service or Job id is one of those that name it. The pods are chosen by
+  the id they carry anyway, so a changed list takes effect without a
+  rollout, and the policies are applied before the one that leaves the
+  Databases' pods out. This is the customers' containers' side, not the
+  Databases' as ADR-0014 first had it: `project-isolation` is one object
+  all four operators apply, and narrowing it would leave a Database's
+  pods without any rule, or with the old one, until each operator has had
+  its pass. What it does not cover: a pod in the namespace that is not a
+  Service's or a Job's, of which there is the database tunnel alone, with
+  an egress policy of its own. While a Service waits for its pre-deploy
+  Job, its old pods lose a Database the new definition no longer names.
 - With `own` the URL's user is a Postgres role of the definition's own in
   that Database: `svc_<name>` or `job_<name>`, the name's `-` as `_`. The
   control plane makes its row when the definition is stored
@@ -980,12 +998,42 @@ digest (#55).
   Cluster as a member of `oup_connect` and of nothing else, so what it
   may do is what the Database's owner granted it in SQL. While the
   definition exists but does not name the Database, the role stays
-  without a login and keeps its grants; a deleted definition's role stays
-  that way until the cleanup is built. Until a definition's role has its
+  without a login and keeps its grants; a deleted definition's role is
+  deleted (next). Until a definition's role has its
   row, the operators leave the definition as it is. A Service or Job with
   a name longer than 59 characters cannot have a role of its own, nor can
   one in a Database from before the group roles (`databases.group_roles`):
   both are refused, and can name the Database with `owner`.
+- A deleted Service's or Job's role is deleted with its grants, so a name
+  is never taken over with what an earlier definition was granted.
+  Postgres drops no role that holds grants, and nothing of the platform's
+  is a superuser in a customer's Database, so a Database gets at its
+  creation: `oup_cleaner`, a role without a login that is a member of the
+  owner and (kept so by its Cluster) of every Service's and Job's role;
+  `oup.drop_owned(role_name)`, a function that runs as it, takes only a
+  name of the form `svc_…` or `job_…` and runs `DROP OWNED BY`, in a
+  schema the Database's owner has no right on (its body quoted with
+  `$fn$`: the SQL at a Database's creation reaches Postgres as container
+  arguments, where Kubernetes turns `$$` into `$`); and `oup_admin`, a role
+  that may execute that function and nothing else, with a password the
+  control plane generates, seals and writes into `db-<id>-admin`. A pass
+  of the control plane, every 30 s on one replica, connects to the
+  primary of each Database that has a role left by a deleted definition,
+  as `oup_admin` over TLS, calls the function for that role and marks it
+  dropped; the Databases operator then names it `absent` in the Cluster,
+  its Secret is removed, and its row goes a day later. A Database that
+  cannot be reached is tried again; the role has no login meanwhile. The
+  Databases operator applies `database-admin`, which admits the control
+  plane's pods to the Databases' pods on 5432. This is the one place
+  where the control plane connects to a customer's Database. A Database
+  from before the function (`databases.cleanup`) keeps such a role,
+  without a login. The role's row is held while the function is called,
+  so a new definition of the name takes the role over either before, and
+  it is left alone, or after, without grants. What this does not cover: a
+  grant the owner makes to the role in the seconds between the function's
+  call and the Cluster's `DROP ROLE` (a migration that still names it)
+  keeps the role from being dropped, and it stays, without a login, with
+  that grant.
 - With `owner` the URL is the one every container got before: the user
   `app`, its password from the Database's `db-<id>-app` Secret (the
   control plane's, decision 156; CloudNativePG's for a Database from
@@ -1030,6 +1078,30 @@ digest (#55).
   run's id; `oup service deploy` waits for both steps and exits 1 with
   where the run's output is. A Job that a Service names this way cannot
   be deleted (409).
+- Every deploy of a Service is timed, step by step, for us (decision
+  177): the statement that stores a change adds a row to
+  `service_deploys`, from the request's arrival, and a pass of the
+  control plane, every 3 s on one replica, closes it once the Service is
+  `running` on the change, from the timestamps Kubernetes keeps anyway:
+  the pre-deploy run's start and end, the first new pod's creation,
+  scheduling, container start and Ready, the kubelet's image pull from
+  the pod's `Pulled` event, and the last new pod's Ready. Only the end is
+  the pass's own observation. The steps (registry, pre-deploy wait and
+  run, the operator, scheduling, image pull, container start, readiness,
+  the further replicas, completion) add up to the whole time and are
+  exported as histograms on the metrics port, with a Grafana dashboard
+  "Service deploys" (`infra/monitoring/dashboards`). A deploy replaced by
+  a newer one is `superseded`, one whose pre-deploy run failed
+  `pre-deploy-failed`, one of a deleted Service `deleted`, one not running
+  after an hour `timed-out`; those are counted without steps. The rows
+  outlive their Service and go with their Project. Not timed: a rollout
+  from a changed Secret value (the secrets pass, not a change of the
+  Service), and Jobs. Run on the Hetzner dev cluster (2026-11-29) with
+  `infra/dev-cluster/deploy-times-benchmark.sh`: all 17 deploys closed
+  `running`, each within 2 s of how long `oup service deploy` waited, the
+  histograms reached Prometheus (summed over both replicas, as the pass's
+  lock moved between them), and the dashboard's queries answered. What
+  the numbers say is Open question 38.
 - The Jobs operator applies one CronJob `job-<id>` per Job, suspended when
   the Job has no schedule, with the pod rules of a Service (gVisor, image
   by digest, requests = limits, no ServiceAccount token, `envFrom` its
@@ -1548,7 +1620,9 @@ grants and their newest calls), the demo app `keys` and the guide
 - Scraped beyond the stack's defaults (nodes on all three Sites, kubelet,
   the Kubernetes API, kube-state-metrics): every Database's instances and
   Poolers in any Project's namespace, Garage, Traefik, cert-manager and
-  the control plane's Site checks (`scrape.yaml`). k3s keeps the scheduler, controller manager, proxy and
+  the control plane's Site checks and Service deploy times (`scrape.yaml`,
+  decision 177; dashboard in `dashboards/`, loaded by Grafana's sidecar
+  from a ConfigMap each). k3s keeps the scheduler, controller manager, proxy and
   etcd inside its own process without their metrics, so those scrapes and
   alerts are off.
 - Alerts: the stack's defaults for nodes, disks, the Kubernetes API and
@@ -1811,10 +1885,11 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 170 | Built in the control plane, the operators, the sdk and `oup` and the dashboard (Build order 11; narrowing ProjectMatch's install is under way in its repository) ([ADR-0013](docs/adr/0013-a-container-gets-what-its-definition-names.md)): a container gets the Secrets and Variables its definition names. A Service and a Job each have `secrets` (names of the Project's Secrets, each an environment variable) and `variables` (plain settings, shown by the API); the environment is those and what the platform sets, with no project-wide option. The control plane writes one Kubernetes Secret per Service and Job (`svc-<id>-env`, `job-<id>-env`) in place of `project-secrets`, with a version of its own, so a changed Secret restarts only the Services that name it. A definition cannot name an unknown Secret, a named Secret cannot be deleted, names starting with `OUP_` are refused, and a definition without Secrets gets no Kubernetes Secret; the control plane deletes one with its Service or Job. `--secret`, `--env` and `--env-file` on `oup service deploy` and `oup job deploy` state the whole environment, `--add-secret`, `--remove-secret`, `--set-env` and `--unset-env` change one entry. The migration names all of a Project's Secrets on its existing Services and Jobs. Replaces decision 91's "every Service of the Project gets all of them" | project-wide Secrets with an optional limit to named Services; scoped by default with a flag for project-wide; the binding on the Secret (`oup secret set NAME --service api`) | porting ProjectMatch put its scraper's site logins into the public API's environment and the sign-in signing key into the container of a browser that reads third-party pages; one rule, so a definition says everything its container can see; Keys already grant per Service (decision 168); the same fields carry plain settings, which had to be Secrets, and end the restart of every Service on every change. Costs: a breaking change while only the dev cluster's `projectmatch-test` uses Secrets, more flags per deploy (Open question 35), and Databases still reach every container (Open question 36) |
 | 171 | The dashboard shows one Account at a time. The header names it after the brand: plain text for a Member of one Account, a choice for a Member of several, remembered in the browser's storage (`openupstream.account`); a Project's page shows its own Account. The menu has "Projects" (`/`, also behind the brand) and "Account" (`/account`: the caller's role, Holds, Members and Account tokens; an owner changes roles, removes Members and deletes tokens there, while what prints a secret or names a Database stays with `oup member` and `oup token`), marks the current page, sets the operator's pages apart under "Admin", and puts API keys and sign-out behind the user's e-mail address | every Account stacked on the home page under its name, as before; the chosen Account in the address (`?account=<id>`) or kept per Member by the API; a separate dashboard page behind the brand; creating and rolling tokens on the page | most Members have one Account, so its name is context, not a heading, and the Projects list is the home page: a separate dashboard would have nothing more to show until usage and cost exist. The choice is a preference of one browser, like a remembered tab; the address would have to be carried by every link of a static site. A token's secret is shown once and piped into where it is kept, which a page cannot do (as decisions 128 and 129) |
 | 172 | A Project's page shows one section at a time: Overview, Databases, Services, Jobs, Secrets, Keys, Buckets, Domains, chosen in a menu left of it (a row above it on a narrow screen) that counts each kind, and named in the address (`#services`), so a link, a reload and the back button keep it. The Overview lists every Resource in one line with its state. The form for a new Resource opens behind a button, by itself while the Project has none of that kind, and closes once it has created one; a Resource's instances are behind a line that counts them per state, marked when one failed, is restarting or has restarted | one long page with every kind, form and instance table open, as before; the same page with a sticky menu and the forms closed; a page of its own per Resource | the long page hid what exists behind forms and instance tables. A page per Resource is the cleanest with many Resources but a larger change and more clicks for a small Project, which most are for now; it can follow from the Overview's rows. The menu is at the side because eight sections wrap as a row and would sit right under the header's own menu |
-| 173 | Built but for the NetworkPolicy per Database, the deletion of a deleted definition's roles and the dashboard's forms (Build order 12) ([ADR-0014](docs/adr/0014-a-container-reaches-the-databases-its-definition-names.md); settles Open question 36): a container reaches the Databases its definition names, with a role of its own. A Service and a Job each have `databases` (`[{name, access}]`, `--database main` or `main:owner`); one that names none gets no `DATABASE_URL`, holds no database password and cannot connect to a Database, since one NetworkPolicy per Database admits only the pods of definitions that name it. For `own`, the default, the platform creates one Postgres role per definition and Database (`svc_<name>`, `job_<name>`) that can connect and nothing else; what it may do is the customer's SQL alone, with group roles the platform keeps: one that lets a role connect, and two for the common case (`GRANT oup_write TO svc_api`). `owner` is the account that gives the rights. A Service may name a pre-deploy Job, which the platform runs and waits for before every rollout, so the SQL has run before the new pods ask their first query; when it fails, nothing rolls out. The migration names all of a Project's Databases with `owner` on its existing Services and Jobs. Replaces decision 97's "every Service and Job gets every Database's URL" | levels the platform grants on the deploy (`read`, `write`, `owner`) with a fourth for the customer's own grants; named credentials created ahead of a deploy (Heroku); the customer's own role and connection string in a Secret; roles shared per level; credentials without the network policy; leaving the order of role, SQL and rollout to the customer's script | porting ProjectMatch left the owner's connection string in the container of a browser that reads third-party pages, where AWS gives that host no database access at all; one place where rights are given, so nobody takes three levels for all there is; a role per definition lets Postgres say which Service ran a query and lets one be cut off alone; the platform never manages grants on tables; the pre-deploy Job is what Heroku's release phase, Render's pre-deploy command and Fly's `release_command` are, and also keeps new code off an old schema. Costs: the smallest app names its Database and writes a `GRANT` or says `owner`; the platform cannot check grants; a grant to a role of a Service not deployed yet fails (Open question 35); a deploy can fail halfway by design; a role, a Secret and a pool of server connections per definition and Database; a role lives as long as its Service or Job and is deleted with it, for which every Database has a function that takes away one such role's grants, callable by the one role the control plane connects as, which can do nothing else; the control plane connects into Projects' Databases |
+| 173 | Built; step 3 (ProjectMatch, the docs' examples) is open (Build order 12) ([ADR-0014](docs/adr/0014-a-container-reaches-the-databases-its-definition-names.md); settles Open question 36): a container reaches the Databases its definition names, with a role of its own. A Service and a Job each have `databases` (`[{name, access}]`, `--database main` or `main:owner`); one that names none gets no `DATABASE_URL`, holds no database password and cannot connect to a Database, since the customers' containers' egress policies let only the pods of definitions that name a Database reach its pods. For `own`, the default, the platform creates one Postgres role per definition and Database (`svc_<name>`, `job_<name>`) that can connect and nothing else; what it may do is the customer's SQL alone, with group roles the platform keeps: one that lets a role connect, and two for the common case (`GRANT oup_write TO svc_api`). `owner` is the account that gives the rights. A Service may name a pre-deploy Job, which the platform runs and waits for before every rollout, so the SQL has run before the new pods ask their first query; when it fails, nothing rolls out. The migration names all of a Project's Databases with `owner` on its existing Services and Jobs. Replaces decision 97's "every Service and Job gets every Database's URL" | levels the platform grants on the deploy (`read`, `write`, `owner`) with a fourth for the customer's own grants; named credentials created ahead of a deploy (Heroku); the customer's own role and connection string in a Secret; roles shared per level; credentials without the network policy; leaving the order of role, SQL and rollout to the customer's script | porting ProjectMatch left the owner's connection string in the container of a browser that reads third-party pages, where AWS gives that host no database access at all; one place where rights are given, so nobody takes three levels for all there is; a role per definition lets Postgres say which Service ran a query and lets one be cut off alone; the platform never manages grants on tables; the pre-deploy Job is what Heroku's release phase, Render's pre-deploy command and Fly's `release_command` are, and also keeps new code off an old schema. Costs: the smallest app names its Database and writes a `GRANT` or says `owner`; the platform cannot check grants; a grant to a role of a Service not deployed yet fails (Open question 35); a deploy can fail halfway by design; a role, a Secret and a pool of server connections per definition and Database; a role lives as long as its Service or Job and is deleted with it, for which every Database has a function that takes away one such role's grants, callable by the one role the control plane connects as, which can do nothing else; the control plane connects into Projects' Databases |
 | 174 | CI builds, typechecks and tests in three parallel jobs (`build`, `typecheck`, `test`, one matrix in `ci.yml`); each restores `node_modules` from a cache keyed by the lockfile, which only `main` saves, and runs `npm ci` only on a miss. A pull request that changes nothing but `docs/` and the Markdown files at the root skips the steps, and the jobs still report success | one job running the three in sequence (2m20 per pull request); a path filter on the workflow (a required check would then never report) | a pull request waits about half as long, a docs-only one seconds; `npm ci` runs three times on a lockfile change; a file a build or test reads must never join the skipped paths (`cli/README.md` feeds the website's CLI reference) |
 | 175 | `GET /v1/projects` says per Project how many Databases, Services, Jobs and Buckets it holds (`resources`, counted in the same query, deleted ones left out), not for a Project the caller reaches through a grant alone (decision 139). The dashboard's Projects list shows them in each row; no health there yet. A Project is deleted on its own page, at the end of the Overview, no longer from the list | the dashboard asking each Project's four lists, with states too; counts from the API and states from the browser; a summary endpoint of its own | what a Project holds is the control plane's to say, once, for the dashboard, `oup` and the SDK, in one query however many Projects there are. States are read live from Kubernetes per Resource, so a list with health costs a read per Project until states are kept; it waits for that. Delete on every row was the list's most prominent control and the easiest to hit by mistake |
 | 176 | The Incus dev cluster is installed and updated from `main` only. `up.sh` marks it with the ConfigMap `deploy-source` in `openupstream-system` (`branch: main`), and on a marked cluster every install step of `infra/dev-cluster` refuses a checkout that is not a commit of `origin/main` or has uncommitted changes, and `platform.sh` images of any other commit; a cluster without the mark takes any commit, as the throwaway ones do. Its k3s token and kubeconfig are kept in the main checkout's `infra/dev-cluster-incus/.state`, which the Incus scripts find from any git worktree | the rule in the docs alone; a check for every cluster; the state in each checkout that ran `up.sh`, or in the home folder | on 2026-11-29 the cluster ran an unmerged branch with a migration `main` did not have, so nothing could be deployed from `main` without breaking it, and four worktrees each held a copy of the kubeconfig while the main checkout held none that worked. A long-lived cluster with apps on it should run what is merged; branches are what the throwaway clusters are for, so the check follows a mark and not the script. One state folder beside the scripts, as the other dev clusters have, but one per machine and not per worktree |
+| 177 | Every deploy of a Service is timed step by step for us: a row in `service_deploys` per stored change (written in the same statement, from the request's arrival), closed by a control-plane pass every 3 s once the Service is `running` on it, with the steps read from Kubernetes' own timestamps (the pre-deploy run, the new pods' creation, `PodScheduled`, container start, `Ready`, the kubelet's `Pulled` event; `list events` added to the control plane's ClusterRole) and exported as Prometheus histograms on the metrics port, observed by the replica that ran the pass; a Grafana dashboard "Service deploys". A Service is `deploying` while its Deployment still has an old pod (`status.replicas` above `updatedReplicas`): with `maxUnavailable: 0` the old pod was counted as available and the Service read `running` as soon as its new pod existed; the Platform page's components (decision 164) follow the same rule | the Services operator reporting each step (it polls every 30 s, so it would have to watch pods too); kube-state-metrics' pod timestamps alone; only `oup` printing its wait per state; the histogram computed from the table on every scrape | the steps before the pods (the registry, the pre-deploy Job, the operator's 30 s pass, decision 54) are what kube-state-metrics cannot see and likely the biggest, and a customer's machine reports nothing to us. Kubernetes' timestamps make the steps exact to its second without watching anything, and the row keeps each deploy past Prometheus' 15 days for later analysis. Histograms per replica are the Prometheus convention and cost no database query per scrape. Without the state fix every deploy's end, and `oup service deploy`, came before the new version served |
 
 ## Open questions
 
@@ -2154,6 +2229,22 @@ Decisions table once it is settled.
     away that role's grants and nothing else. It runs as a role that
     cannot log in; the role the control plane connects as (`oup_admin`)
     can call it and do nothing more. Tried on the dev cluster.
+38. **Shorter Service deploys** (decision 177). Measured on the Hetzner
+    dev cluster (2026-11-29, `infra/dev-cluster/deploy-times-benchmark.sh`,
+    17 deploys of `nginx-unprivileged`): a deploy took 27 to 43 s, and
+    the wait for the Services operator's next pass was 12 to 25 s of it,
+    18 s on average, more than everything else together (decision 54's
+    30 s pass). Next: the readiness probe, 5 to 6 s when the first probe
+    comes before the server listens (`periodSeconds: 5`); a worker's 10 s
+    before it counts as available (`minReadySeconds`); a second replica
+    6 to 7 s more (one new pod at a time, `maxSurge: 1`); the registry
+    lookup 1.3 s; a 3 s pre-deploy run 6 to 9 s. Scheduling, the image pull
+    of a small image (2.5 s cold) and the container start under gVisor
+    (about 1 s) cost little. Candidates: wake the Services operator when a
+    row changes (LISTEN/NOTIFY or a call from the control plane, the
+    alternative decision 54 left out) or a shorter interval; probe every
+    second until first ready (a `startupProbe`); a shorter
+    `minReadySeconds`; `maxSurge` of the replica count.
 
 38. **Writes the control plane's Database loses in a failover or a
     restore.** Replication and archiving are asynchronous (decision 4), so
@@ -2548,9 +2639,11 @@ Decisions table once it is settled.
     Postgres each, so that a role per Service and Job queues instead of
     using up Postgres's 100; and `databases` on Services and Jobs with a
     role of its own per definition and Database, the URLs from the list,
-    the API's checks, the sdk and `oup`'s flags. Still to build of step 2:
-    the NetworkPolicy per Database, the cleanup function with the
-    deletion of a deleted definition's roles, and the dashboard's forms.
+    the API's checks, the sdk and `oup`'s flags; and the egress policies
+    per Database and kind that keep every other container of the
+    customer's from a Database's pods; and the cleanup function with the
+    deletion of a deleted definition's roles; and the dashboard's forms
+    (a Service's and a Job's Databases, a Service's pre-deploy Job).
     Step 2 as planned: `databases` on Services and Jobs (rows, the
     migration that names all of a Project's Databases with `owner`, the
     API's checks, the sdk, `oup`, the dashboard), a role and its Secret
