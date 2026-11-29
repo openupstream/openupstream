@@ -87,11 +87,14 @@ Rules:
 
 - A name is an environment variable name. One name is in `secrets` or in
   `variables` of a definition, not in both (400).
-- Names the platform sets are refused in both (400): `DATABASE_URL`,
-  `DATABASE_READ_URL`, anything starting with `DATABASE_URL_`,
-  `DATABASE_READ_URL_` or `OUP_`. Today a Secret of such a name is
-  accepted and silently loses to the platform's value.
-- At most 64 `secrets` and 256 `variables` per definition; a variable's
+- Names starting with `OUP_` are the platform's and are refused in both
+  (400). `DATABASE_URL`, `DATABASE_READ_URL` and their `_<NAME>` forms
+  stay allowed, since a Project without a Database of ours may keep its
+  own database's URL under that name; where the platform sets the same
+  name, the platform's value wins as today (decision 97), and `oup service
+  show` and the API mark the entry as overridden instead of leaving it to
+  be found out.
+- At most 256 `secrets` and 256 `variables` per definition; a variable's
   value at most 32 KiB, a definition's variables together at most 256 KiB.
   A Secret's value stays at most 64 KiB, and the values a definition names
   together at most 512 KiB, since they share one Kubernetes Secret. The
@@ -116,7 +119,11 @@ Rules:
   NAME=value`, each any number of times, and `--env-file <path>` for
   variables as `NAME=value` lines. For an existing Service or Job the
   flags given replace that list; none given leaves it. `--no-secrets` and
-  `--no-env` empty one. `oup service show` and `oup job show` list both,
+  `--no-env` empty one. Replacing a list is how a deploy script states the
+  whole environment, and by hand it is an easy way to drop the other 20
+  names: so `oup` prints every name a deploy removes, and single entries
+  are changed with `--add-secret NAME`, `--remove-secret NAME`,
+  `--set-env NAME=value` and `--unset-env NAME`, which leave the rest. `oup service show` and `oup job show` list both,
   variables with their values.
 - `GET …/secrets` and `oup secret list` say for each Secret which
   Services and Jobs name it, and so which ones restart when it changes. A
@@ -135,8 +142,14 @@ Rules:
   Kubernetes Secret per Service and per Job, `svc-<id>-env` and
   `job-<id>-env`, with the values of the Secrets that definition names:
   after a change of a named Secret or of the list, and in its 30 s pass.
-  The pod reads it with `envFrom`. `project-secrets` is no longer written
-  and is deleted once no pod reads it.
+  The pod reads it with `envFrom` and waits for it to exist, as it waits
+  for `project-secrets` today. A definition that names no Secret gets no
+  Kubernetes Secret and no `envFrom`, so its pods wait for nothing. The
+  control plane deletes a definition's Kubernetes Secret when the Service
+  or Job is deleted and when its list becomes empty, in the request and
+  again in its pass, so no value stays in the namespace for something
+  that no longer reads it. `project-secrets` is no longer written and is
+  deleted once no pod reads it.
 - The operators render `variables` into the pod's `env`, before the
   platform's own entries, which so keep winning.
 - Each row carries a version of its own named Secrets in place of the
@@ -158,6 +171,10 @@ anything, so there is no compatibility mode.
 - The schema migration gives every existing Service and Job the names of
   all Secrets its Project has then, as its `secrets`. Each container's
   environment is the same after the update as before, and nothing stops.
+  The migration applies no limit and no name rule: a list longer than 256
+  or with an `OUP_` name is kept as it is, keeps working, and can only be
+  changed to one that follows the rules. `projectmatch-test` has about 50
+  Secrets and no such name.
 - The update is safe in the order the install runs it (control plane, then
   operators): the new control plane writes the per-definition Secrets and
   keeps writing `project-secrets` while a Deployment or CronJob of the

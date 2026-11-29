@@ -111,13 +111,12 @@ _Avoid_: backend, upstream
 
 **Secret**:
 A named value of a Project, stored encrypted and handed to its Services,
-jobs and Functions as an environment variable: to all of them today, to
-those that name it once decision 170 is built.
+jobs and Functions as an environment variable.
 
 **Variable**:
-A plain setting of one Service or Job, a name with a value that anyone who
+A plain setting of one Service or Job: a name with a value that anyone who
 may read the Project can see, handed to its containers as an environment
-variable. Not for credentials, which are Secrets. Designed, not built.
+variable. Not for credentials, which are Secrets.
 _Avoid_: env var (the mechanism both use), config, setting as a term of
 its own
 
