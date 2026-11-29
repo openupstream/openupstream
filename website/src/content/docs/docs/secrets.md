@@ -97,7 +97,7 @@ out of their lists first.
 - A name is an environment variable name, and does not start with `OUP_`,
   which is the platform's.
 - A Secret's value is at most 64 KiB, and the values one Service or Job
-  names together at most 512 KiB.
+  names together at most 512 KiB. A Project has at most 1000 Secrets.
 - A Service or Job names at most 256 Secrets and has at most 256
   Variables; a Variable's value is at most 32 KiB, and its Variables
   together 256 KiB.

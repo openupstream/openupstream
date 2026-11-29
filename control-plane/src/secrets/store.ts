@@ -8,7 +8,7 @@
  */
 import type pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
-import { ENVIRONMENT_LIMITS, SECRET_NAME, type Secret, type SecretInput } from '@openupstream/sdk';
+import { ENVIRONMENT_LIMITS, SECRET_NAME, SECRETS_MAX_PER_PROJECT, type Secret, type SecretInput } from '@openupstream/sdk';
 import { type Result, err, ok } from '../result.js';
 import {
     CIPHERTEXT_OVERHEAD_BYTES,
@@ -28,6 +28,7 @@ export type SecretStoreError =
     | { readonly kind: 'project-not-found'; readonly projectId: string }
     | { readonly kind: 'invalid-name'; readonly name: string }
     | { readonly kind: 'too-large'; readonly projectId: string; readonly bytes: number }
+    | { readonly kind: 'too-many'; readonly projectId: string }
     | { readonly kind: 'envelope'; readonly projectId: string; readonly error: EnvelopeError };
 
 interface SecretRow {
@@ -123,6 +124,11 @@ export async function putSecret(
     const dataKey = await dataKeyFor(db, kek, projectId);
     if (!dataKey.ok) {
         return dataKey;
+    }
+    // What bounds a Project's Secrets, most of which no definition may name. A soft limit, as the next one.
+    const count = await db.query<{ others: string }>('select count(*) as others from secrets where project_id = $1 and name <> $2', [projectId, input.name]);
+    if (Number(count.rows[0]?.others ?? 0) >= SECRETS_MAX_PER_PROJECT) {
+        return err({ kind: 'too-many', projectId });
     }
     // The values a definition names share one Kubernetes Secret (decision 170): for every Service and Job that
     // names this one, its other named values plus this one, by their plaintext sizes, which the store does not

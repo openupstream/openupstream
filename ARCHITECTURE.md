@@ -1305,7 +1305,8 @@ grants and their newest calls), the demo app `keys` and the guide
   which did until decision 170, was still written for one release, for
   pods of an operator from before; a migration then queued each Project's
   for removal, and the limit of 512 KiB for a Project's values together
-  went with it. An installation is therefore updated through the release
+  went with it; a Project has at most 1000 Secrets instead (409), which
+  bounds what it stores in the control plane's Database. An installation is therefore updated through the release
   with decision 170's step 1 first: from an older one, a pod that restarts
   before the new operators have rolled it waits for a Secret that is gone.
 - The migration gave every Service and Job that existed the names of all
