@@ -50,9 +50,10 @@ deletes it all.
    separate product.
 4. **Containers**: the customer's image from any registry, in three modes:
    Service (HTTP), Cron job, One-off job. gVisor sandbox. Scales 1..N, no
-   scale-to-zero. A deploy starts the new version before it stops the old
-   one, unless the Service is set to stop first (for apps that must never
-   run twice). Each pod has 2 GiB of scratch disk and 300 Mbit/s each
+   scale-to-zero. The configured CPU is guaranteed and idle cores are
+   used beyond it; memory is the configured size. A deploy starts the new
+   version before it stops the old one, unless the Service is set to stop
+   first (for apps that must never run twice). Each pod has 2 GiB of scratch disk and 300 Mbit/s each
    way, less while its node's uplink is nearly full.
 5. **Routing**: `Domain → [(path prefix → Bucket | Service | Function)]` per Project,
    automatic TLS. Every Project gets a default hostname, and a Service may

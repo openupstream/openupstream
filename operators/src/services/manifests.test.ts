@@ -112,11 +112,11 @@ test('the pod runs the pinned image under gVisor, with the registry credentials,
     assert.equal(pod.metadata.annotations['openupstream.io/secrets-version'], 'v1');
 });
 
-test("the pod's CPU and memory are reserved in full; its disk is limited to 2 GiB, of which the scheduler counts 100 MiB", () => {
+test("the pod's CPU and memory are reserved in full, CPU without a limit so it uses idle cores; its disk is limited to 2 GiB, of which the scheduler counts 100 MiB", () => {
     const [container] = podOf(planServices([row()], NODE_BLOCKS).find((o) => o.kind === 'Deployment')).spec.containers;
     assert.deepEqual(container?.resources, {
         requests: { cpu: '250m', memory: '256Mi', 'ephemeral-storage': '100Mi' },
-        limits: { cpu: '250m', memory: '256Mi', 'ephemeral-storage': '2Gi' },
+        limits: { memory: '256Mi', 'ephemeral-storage': '2Gi' },
     });
 });
 

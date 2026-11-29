@@ -25,7 +25,7 @@ changes what differs.
 | `--time-zone <IANA name>` | UTC | The zone the schedule is read in. |
 | `--timeout <seconds>` | 3600 | A Run is stopped after this long. 24 hours at most. |
 | `--memory <MB>` | 256 | Memory of a Run. |
-| `--cpu <millicores>` | 250 | CPU of a Run. |
+| `--cpu <millicores>` | 250 | CPU guaranteed to a Run; it may use idle cores beyond it. |
 | `--no-command` | | Go back to the image's own entrypoint. |
 
 Private registries work as for a [Service](/docs/services/#private-registries).

@@ -1,0 +1,172 @@
+# ADR-0016: Services burst into idle CPU and overcommit memory
+
+Date: 2026-11-29
+Status: accepted
+
+Designed on 2026-11-29 with the maintainer. Decisions 191 (CPU, built) and
+192 (memory, designed, not built) in `ARCHITECTURE.md` index it. It settles
+Open question 23 and changes decision 93 ("requests = limits") for CPU, and
+for memory once step 4 is built.
+
+## Context
+
+Every Service's and Job's pod had requests equal to limits for CPU and
+memory (decision 93). Two things followed:
+
+- A Service never used an idle core. Its configured CPU was also its CFS
+  quota, so a request that could have been answered in half the time on an
+  idle node was throttled to the configured share. Databases have had no
+  CPU limit since decision 151 and were the only customer pods that used
+  idle cores.
+- Memory is reserved in full, while the Services the maintainer looked at
+  use half or less of what they configured. A node is full by requests
+  long before it is full by use.
+
+The customer asked whether a customer's Services could share one pool of
+CPU and memory, and mentioned credit-based bursting as Azure's B-series
+has it. Linux shares CPU and memory only between processes on one machine;
+a customer's Services run as pods spread over two nodes, so a "pool per
+customer" across nodes can only be a cap on the sum of what the Services
+reserve (a ResourceQuota), with each pod bursting into what is free on its
+own node, whoever's it is. Kubernetes' pod-level resources share a budget
+between containers of one pod, not between pods.
+
+How others do it:
+
+- [Azure B-series](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/b-series-cpu-credit-model)
+  and AWS's T instances: a baseline, credits earned below it and spent
+  above it, throttled to the baseline when none are left.
+  [Fly.io's shared CPUs](https://fly.io/docs/machines/cpu-performance)
+  work the same way (6.25% baseline, up to 500 s of banked burst); its
+  users report a balance reset by every deploy, so start-up is slow
+  ([forum](https://community.fly.io/t/throttling-on-deploy/25407)). These
+  providers bill a flat price per instance; credits keep a cheap instance
+  from taking a whole core. We bill CPU as measured (decision 115), so a
+  customer gains little from credits; they would mostly protect neighbours.
+- Neon, Supabase and RDS size Postgres by a fixed CPU-to-memory ratio; our
+  Databases do (decision 151), with no CPU limit.
+- Kubernetes' [Vertical Pod Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler)
+  sets requests from measured use, with a wide margin at first that
+  narrows as history grows (about 8 days to full confidence).
+- Kubernetes' [LimitedSwap](https://kubernetes.io/docs/concepts/cluster-administration/swap-memory-management/)
+  gives swap only to containers whose memory request is below their limit,
+  in proportion to the request.
+
+What was measured for Open question 23 on the dev cluster (2026-11-15,
+k3s 1.36):
+
+- CPU request of 500m and limit 1 CPU, three busy gVisor pods per compute
+  Site: after one Site was powered off, its pods ran on the other within
+  80 s, each at about two thirds of its throughput (six pods on four
+  cores). With requests equal to limits they stayed Pending.
+- Swap on one 8 GB node with an 8 GB swap file, `failSwapOn: false`,
+  `swapBehavior: LimitedSwap`, pods with a request of 256 MiB and a limit
+  of 1 GiB holding 600 MB:
+  - The host swaps a gVisor sandbox's memory: `memory.reclaim` on the
+    pod's cgroup moved 600 MB to swap in 1.4 s; reading it back took
+    7.4 s, 50 ms once it was in memory again.
+  - Kubernetes' swap limit does not hold under gVisor: a runc container
+    got `memory.swap.max` in proportion to its request, a gVisor pod's
+    memory is counted in the sandbox's cgroup, where the limit is `max`.
+  - 14 such gVisor pods (8.4 GB on 7.7 GB, 2.9 GB in swap) all ran, with
+    no OOM kill, eviction or `MemoryPressure`. Reading all their memory at
+    once took 50–230 ms for those in memory and up to 14 s for those in
+    swap.
+  Not measured: the servers' NVMe, encrypted swap, Databases on the same
+  node.
+
+## Decision
+
+### CPU (decision 191, built)
+
+A Service's or Job's pod requests its configured CPU and has no CPU limit.
+It is guaranteed that share when the node is busy (the request is its
+cgroup's `cpu.weight`) and uses idle cores beyond it, as a Database does.
+Memory keeps request equal to limit, and the API, `oup`, the dashboard,
+the room checks and billing stay as they are: CPU is billed as measured.
+
+The request stays the configured CPU, not a share of memory as for
+Databases (which would remove the `cpu` field and guarantee a 2-CPU,
+512 MB Service only 125m) and not half of it (which would change what the
+`cpu` field promises). No credits: a burst lasts as long as the node has
+idle cores.
+
+### Memory (decision 192, designed, not built)
+
+A Service's memory limit stays its configured memory, and is what it is
+billed for. Its request, what the scheduler counts, follows measured use:
+
+- A control-plane pass every 5 minutes reads each Service's peak memory
+  use over all its pods (the pod cgroup's working set, gVisor's sandbox
+  included) and sets its request to that peak × a margin, at least 64 MiB
+  and at most the limit:
+  - a new Service starts at its limit;
+  - after 1 hour of history: peak × 2;
+  - after 1 day: peak × 1.5;
+  - after 7 days: peak of the last 7 days × 1.25.
+  When use goes above the request, the next pass raises it. A change
+  smaller than 10% is not made. The history belongs to the Service, not to
+  a deploy; a new configured memory starts it again.
+- The pass resizes running pods in place (`pods/resize`; a request is
+  bookkeeping for the scheduler and the kubelet, so no restart). The
+  Services operator writes the request into the pod template only when it
+  changes the template anyway (a deploy), so a sizing change never rolls a
+  Service. A pod that starts for another reason (a Site outage, a drain)
+  starts at the request of the last deploy.
+- Jobs keep memory request equal to limit: a run is too short to measure
+  before it ends.
+- Room checks keep counting requests.
+- An alert fires when a compute node's used memory (total less available)
+  stays above 80% for 10 minutes; the operator adds capacity or moves
+  Services by hand. Nothing moves pods by itself: each Site has one compute
+  node, so a move goes to the other Site, away from the Service's Database.
+  The Kubernetes Descheduler (LowNodeUtilization from measured use) is for
+  later, once a Site has several nodes.
+- Compute nodes get encrypted swap on NVMe (dm-crypt with a new random key
+  every boot) and the kubelet runs with `failSwapOn: false` and
+  `swapBehavior: LimitedSwap`. Databases have memory request equal to
+  limit and get no swap. Since Kubernetes' swap limit does not hold under
+  gVisor, the CPU agent sets each gVisor pod's `memory.swap.max` the way
+  the kubelet would (request / node memory × swap size).
+- Metering reads Services' and Jobs' memory from the pods' limits instead
+  of their requests.
+
+## Consequences
+
+- A Service or Job answers faster on an idle node and is billed only for
+  the CPU it used. How fast depends on its neighbours; only the configured
+  CPU is promised.
+- Without a CFS quota gVisor gives the sandbox all the node's cores, so a
+  container sees 16 CPUs where it saw its configured share. Runtimes that
+  size thread pools by the core count (Go, the JVM, libuv's pool) start
+  more threads.
+- Dropping the CPU limit moves Services and Jobs from the Guaranteed to the
+  Burstable QoS class, where Databases already are (decision 151). With
+  memory request equal to limit they are not evicted before others under
+  memory pressure (the kubelet ranks by use above request).
+- A busy Service can take every idle core of its node, including cores a
+  Database would have burst into. Each keeps its request.
+- Rolling decision 191 out restarts every Service once (start before stop)
+  and changes the next run of every Job.
+- An idle Service still holds its configured CPU in the scheduler's count:
+  a node fits only as many Services as their configured CPU adds up to.
+  CPU is not overcommitted.
+- Once memory is built: more Services fit on a node; a node can run out of
+  memory in fact while it has room by requests, and then gets slow
+  (swap) before the kernel kills anything. During a Site outage all pods
+  must fit on one node, which overcommit makes tighter: that is when swap
+  thrashes. Pods reach the other Site with their last deploy's request,
+  not their full limit.
+- Swap holds customer data and Secrets, hence encryption; the CPU agent
+  needs a writable cgroup mount for the swap limits, a privilege it does
+  not have today. Platform pods with a request below their limit get swap
+  too.
+- A Service's request can be too low for up to a week, until a weekly peak
+  has been seen; that only overcommits the node more than counted.
+- Customers keep paying for configured memory, so the gain from
+  overcommit is ours and can lower the unit price.
+- Not chosen: a pool per Project (a ResourceQuota, close to a plan, against
+  "utility pricing, not per plan"); burst credits (our own code changing
+  cgroup quotas behind the kubelet, uneven performance); a fixed memory
+  request of half the limit; customers setting request and limit; billing
+  measured memory; the Descheduler now.
