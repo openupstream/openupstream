@@ -12,8 +12,8 @@ docker build -f examples/Dockerfile --build-arg APP=notes -t example-notes .
 ## notes
 
 A Service with a Postgres Database: `ghcr.io/openupstream/example-notes`.
-It reads `DATABASE_URL`, which every Service of a Project with a Database
-gets (decision 97), creates its table on start and serves:
+It reads `DATABASE_URL`, which a Service gets for the Database its deploy
+names (decision 173), creates its table on start and serves:
 
 | Route | |
 | --- | --- |
@@ -29,7 +29,7 @@ acceptance test's writes during a Site failure show the gap and nothing
 else. On the platform:
 
 ```bash
-oup service deploy notes --image ghcr.io/openupstream/example-notes:main --port 8080
+oup service deploy notes --image ghcr.io/openupstream/example-notes:main --port 8080 --database main:owner
 ```
 
 with a Database in the Project and a Route from `/` to the Service.
@@ -111,7 +111,7 @@ fed and cleaned up by Jobs (`ghcr.io/openupstream/example-worker`, decision
 A task is taken and done in one transaction, so a worker stopped or
 crashing midway leaves it open for the next. The Pooler runs in transaction
 mode, which has no `LISTEN`, so the worker polls. It reads `DATABASE_URL`
-(decision 97) and creates its table on start, as do the Jobs. `WORK_MS`
+(decision 173) and creates its table on start, as do the Jobs. `WORK_MS`
 (default 100) is how long a task takes, so the share of each replica
 shows. On SIGTERM it finishes the task at hand and ends; while the
 database is away, at start too, it logs and retries every 2 s. `enqueue`
@@ -121,9 +121,9 @@ not keep it waiting.
 On the platform, with a Database in the Project:
 
 ```bash
-oup service deploy worker --image ghcr.io/openupstream/example-worker:main --no-port --replicas 2
-oup job deploy enqueue --image ghcr.io/openupstream/example-worker:main --timeout 600 -- node examples/dist/worker/enqueue.js
-oup job deploy cleanup --image ghcr.io/openupstream/example-worker:main --schedule '0 3 * * *' -- node examples/dist/worker/cleanup.js
+oup service deploy worker --image ghcr.io/openupstream/example-worker:main --no-port --replicas 2 --database main:owner
+oup job deploy enqueue --image ghcr.io/openupstream/example-worker:main --timeout 600 --database main:owner -- node examples/dist/worker/enqueue.js
+oup job deploy cleanup --image ghcr.io/openupstream/example-worker:main --schedule '0 3 * * *' --database main:owner -- node examples/dist/worker/cleanup.js
 oup job run enqueue -- 100
 ```
 
@@ -188,8 +188,8 @@ On the platform, in a Project with a Database:
 
 ```bash
 oup key create demo
-oup service deploy keys --image ghcr.io/openupstream/example-keys:main --port 8080
-oup job deploy reveal --image ghcr.io/openupstream/example-keys:main -- node examples/dist/keys/reveal.js
+oup service deploy keys --image ghcr.io/openupstream/example-keys:main --port 8080 --database main:owner
+oup job deploy reveal --image ghcr.io/openupstream/example-keys:main --database main:owner -- node examples/dist/keys/reveal.js
 oup key grant demo --service keys --access encrypt
 oup key grant demo --job reveal --access decrypt
 oup route add / --service keys

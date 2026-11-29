@@ -570,8 +570,8 @@ describe('Members and their roles', () => {
         assert.deepEqual(removedObjects.filter((object) => object.kind === 'Pod'), [], 'read and write sessions end with their role: the tunnels stay');
         assert.equal((await call('GET', `/v1/projects/${projectId}`, 'nobody')).status, 404);
         const roles = (await listDatabaseRows(db.pool)).find((row) => row.database.id === database.id)?.roles ?? [];
-        assert.equal(roles.filter((role) => role.dropped === true).length, 2);
-        assert.equal(roles.filter((role) => role.dropped !== true).length, 1, "olga's role stays");
+        assert.equal(roles.filter((role) => 'dropped' in role && role.dropped === true).length, 2);
+        assert.equal(roles.filter((role) => !('dropped' in role && role.dropped === true)).length, 1, "olga's role stays");
         assert.equal(removedObjects.filter((object) => object.kind === 'Secret' && object.namespace === `project-${projectId}`).length, 2);
         assert.equal((await withKey('madauth_nobody_write_k9', 'POST', proxyPath, { access: 'read' })).status, 404);
         // A request that passed its Account check before the removal creates no role afterwards.
@@ -1013,7 +1013,7 @@ describe("madAuth's events: deleted users and revoked API keys", () => {
 
         const dropped = await revokeApiKey(db.pool, 'kara', 'k7');
         assert.deepEqual(dropped.map((role) => [role.projectId, role.access]), [[projectId, 'owner']]);
-        assert.equal((await rolesOf(database.id)).filter((role) => role.dropped === true).length, 1, "the other key's and kara's own roles stay");
+        assert.equal((await rolesOf(database.id)).filter((role) => 'dropped' in role && role.dropped === true).length, 1, "the other key's and kara's own roles stay");
         const tunnelPods = `project-${projectId} openupstream.io/component=database-tunnel`;
         pods.set(tunnelPods, [{ name: 'database-tunnel-k7', nodeName: 'n1', containers: [] }]);
         removedObjects.length = 0;
@@ -1048,7 +1048,7 @@ describe("madAuth's events: deleted users and revoked API keys", () => {
         assert.deepEqual(removed.ownerless, [own]);
         assert.deepEqual(removed.dropped.map((role) => role.access).sort(), ['owner', 'write']);
         assert.deepEqual(await (await call('GET', '/v1/accounts', 'una')).json(), []);
-        assert.equal((await rolesOf(theirs.database.id)).filter((role) => role.dropped !== true).length, 1, "vera's role stays");
+        assert.equal((await rolesOf(theirs.database.id)).filter((role) => !('dropped' in role && role.dropped === true)).length, 1, "vera's role stays");
         assert.deepEqual(await removeUser(db.pool, 'una'), { accounts: 0, dropped: [], ownerless: [] });
 
         // Only that removal may leave an Account without an owner.
@@ -1549,7 +1549,7 @@ describe('Database proxy: a caller\'s own role and the tunnel check', () => {
         const orders = rows.find((row) => row.database.id === database.id);
         const quiet = rows.find((row) => row.database.id === other.id);
         assert.equal(orders?.roles?.length, 6);
-        assert.deepEqual(new Set(orders?.roles?.map((role) => role.access)), new Set(['read', 'write', 'owner']));
+        assert.deepEqual(new Set(orders?.roles?.map((role) => ('access' in role ? role.access : role.name))), new Set(['read', 'write', 'owner']));
         assert.equal(quiet?.roles, undefined);
         assert.equal(orders?.tunnelHostname, `pg-${projectId}.openupstream.test`);
         assert.equal(quiet?.tunnelHostname, `pg-${projectId}.openupstream.test`);
@@ -2371,11 +2371,22 @@ describe('Services', () => {
         assert.equal(await site(), 'hetzner-fsn1');
     });
 
-    test("the Service's row names the Project's live Databases, oldest first", async () => {
+    test("the Service's row has the Databases it names, in its order, and no other (decision 173)", async () => {
         const created = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'events-db', memoryMb: 256, storageGb: 1 });
         const second = (await created.json()) as { id: string };
         const databases = async () => (await listServiceRows(db.pool, 'hetzner-fsn1')).find((row) => row.service.id === service.id)?.databases.map((d) => d.name);
-        assert.deepEqual(await databases(), ['main', 'events-db']);
+        assert.deepEqual(await databases(), [], 'a Database of the Project that it does not name');
+        const named = await call('PATCH', path(`/${service.id}`), 'alice', { databases: [{ name: 'events-db', access: 'owner' }, { name: 'main', access: 'owner' }] });
+        assert.deepEqual(((await named.json()) as ServiceDetails).databases, [
+            { name: 'events-db', access: 'owner' },
+            { name: 'main', access: 'owner' },
+        ]);
+        assert.deepEqual(await databases(), ['events-db', 'main']);
+        // A Database that a definition names cannot be deleted.
+        const refused = await call('DELETE', `/v1/projects/${projectId}/databases/${second.id}`, 'alice');
+        assert.equal(refused.status, 409);
+        assert.deepEqual(((await refused.json()) as { usedBy: unknown }).usedBy, [{ kind: 'Service', name: 'api' }]);
+        assert.equal((await call('PATCH', path(`/${service.id}`), 'alice', { databases: [{ name: 'main', access: 'owner' }] })).status, 200);
         assert.equal((await call('DELETE', `/v1/projects/${projectId}/databases/${second.id}`, 'alice')).status, 202);
         assert.deepEqual(await databases(), ['main']);
     });
@@ -2468,15 +2479,19 @@ describe('Jobs', () => {
         cronJobs.delete(`job-${job.id}`);
     });
 
-    test("a new Database changes the Job's spec, so its runs get its DATABASE_URL only once applied", async () => {
+    test("naming a Database changes the Job's spec, so its runs get its DATABASE_URL only once applied", async () => {
         const rowNow = async () => (await listJobRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.job.id === job.id);
         const before = await rowNow();
         assert.deepEqual(before?.databases, []);
         const created = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'jobs-db', memoryMb: 256, storageGb: 1 });
         const database = (await created.json()) as { id: string };
+        assert.deepEqual((await rowNow())?.databases, [], 'not named: not reached');
+        assert.equal((await call('PATCH', path(`/${job.id}`), 'alice', { databases: [{ name: 'jobs-db' }] })).status, 200);
         const after = await rowNow();
-        assert.deepEqual(after?.databases, [{ id: database.id, name: 'jobs-db' }]);
+        assert.equal(after?.databases[0]?.name, 'jobs-db');
+        assert.equal(after?.databases[0]?.role?.name, 'job_nightly', 'as a role of its own');
         assert.ok(before !== undefined && after !== undefined && jobSpecVersion(before) !== jobSpecVersion(after));
+        assert.equal((await call('PATCH', path(`/${job.id}`), 'alice', { databases: [] })).status, 200);
         assert.equal((await call('DELETE', `/v1/projects/${projectId}/databases/${database.id}`, 'alice')).status, 202);
     });
 
@@ -3068,12 +3083,19 @@ describe('The environment a definition names (decision 170)', () => {
     test("a Variable or Secret of a name the platform sets for the Project's Databases is marked as overridden", async () => {
         assert.equal((await call('PUT', secrets('/DATABASE_READ_URL_MAIN'), 'alice', { value: 'postgres://old' })).status, 201);
         assert.equal((await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'main', memoryMb: 256, storageGb: 1 })).status, 201);
-        const patched = await call('PATCH', jobs(`/${scraper.id}`), 'alice', { secrets: ['SITE_LOGINS', 'DATABASE_READ_URL_MAIN'], variables: { SITES: 'a,b', DATABASE_URL_OTHER: 'x' } });
-        assert.deepEqual(((await patched.json()) as JobDetails).overridden, ['DATABASE_READ_URL_MAIN']);
+        const patched = await call('PATCH', jobs(`/${scraper.id}`), 'alice', {
+            secrets: ['SITE_LOGINS', 'DATABASE_READ_URL_MAIN'],
+            variables: { SITES: 'a,b', DATABASE_URL_OTHER: 'x' },
+            databases: [{ name: 'main', access: 'owner' }],
+        });
+        assert.deepEqual(((await patched.clone().json()) as JobDetails).overridden, ['DATABASE_READ_URL_MAIN']);
+        // Only for a definition that names the Database: another gets no such variable from the platform.
+        assert.deepEqual(((await (await call('GET', services(`/${api.id}`), 'alice')).json()) as ServiceDetails).overridden, []);
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { databases: [{ name: 'main', access: 'owner' }] })).status, 200);
         const listed = (await (await call('GET', services(), 'alice')).json()) as ServiceDetails[];
         assert.deepEqual(listed.find((candidate) => candidate.id === api.id)?.overridden, ['DATABASE_URL']);
         assert.deepEqual(listed.find((candidate) => candidate.name === 'bare')?.overridden, []);
-        assert.equal((await call('PATCH', jobs(`/${scraper.id}`), 'alice', { secrets: ['SITE_LOGINS'], variables: { SITES: 'a,b' } })).status, 200);
+        assert.equal((await call('PATCH', jobs(`/${scraper.id}`), 'alice', { secrets: ['SITE_LOGINS'], variables: { SITES: 'a,b' }, databases: [] })).status, 200);
         assert.equal((await call('DELETE', secrets('/DATABASE_READ_URL_MAIN'), 'alice')).status, 204);
     });
 
@@ -3148,5 +3170,132 @@ describe('The environment a definition names (decision 170)', () => {
         assert.equal((await call('DELETE', jobs(`/${scraper.id}`), 'alice')).status, 202);
         await eventually(() => removedNow().includes(`Secret job-${scraper.id}-env`));
         assert.equal((await call('DELETE', secrets('/API_KEY'), 'alice')).status, 204);
+    });
+});
+
+describe('The Databases a definition names (decision 173)', () => {
+    let projectId: string;
+    let main: { id: string };
+    const services = (rest = '') => `/v1/projects/${projectId}/services${rest}`;
+    const jobs = (rest = '') => `/v1/projects/${projectId}/jobs${rest}`;
+    const service = { name: 'api', image: 'ghcr.io/acme/dbs:v1', port: 8080, memoryMb: 256, cpuMillicores: 250 };
+    const job = { name: 'nightly-report', image: 'ghcr.io/acme/dbs:v1', memoryMb: 256, cpuMillicores: 250 };
+    const rolesIn = async (databaseId: string) =>
+        ((await listDatabaseRows(db.pool)).find((row) => row.database.id === databaseId)?.roles ?? []).flatMap((role) => ('name' in role ? [role] : []));
+    const serviceRow = async (id: string) => (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((row) => row.service.id === id);
+    const secretOf = (roleId: string) => appliedSecrets.filter((secret) => secret.metadata.name === `pg-role-${roleId}`).at(-1);
+    const eventually = async (check: () => boolean) => {
+        for (let attempt = 0; attempt < 50 && !check(); attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.ok(check());
+    };
+    let api: ServiceDetails;
+
+    before(async () => {
+        const response = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'database-naming' });
+        projectId = ((await response.json()) as Project).id;
+        images.set('acme/dbs:v1', `sha256:${'9'.repeat(64)}`);
+        main = (await (await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'main', memoryMb: 256, storageGb: 1 })).json()) as { id: string };
+        assert.equal((await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'events', memoryMb: 256, storageGb: 1 })).status, 201);
+    });
+
+    test('a Service that names no Database reaches none, though the Project has two', async () => {
+        const created = await call('POST', services(), 'alice', { ...service, name: 'bare' });
+        assert.equal(created.status, 201);
+        const bare = (await created.json()) as ServiceDetails;
+        assert.deepEqual(bare.databases, []);
+        assert.deepEqual((await serviceRow(bare.id))?.databases, []);
+        assert.deepEqual(await rolesIn(main.id), []);
+    });
+
+    test('a Database the Project has not: 409, naming it; a name twice or an access that is none: 400', async () => {
+        const unknown = await call('POST', services(), 'alice', { ...service, databases: [{ name: 'main' }, { name: 'nope' }] });
+        assert.equal(unknown.status, 409);
+        assert.deepEqual(((await unknown.json()) as { unknown: string[] }).unknown, ['nope']);
+        assert.equal((await call('POST', services(), 'alice', { ...service, databases: [{ name: 'main' }, { name: 'main', access: 'owner' }] })).status, 400);
+        assert.equal((await call('POST', services(), 'alice', { ...service, databases: [{ name: 'main', access: 'write' }] })).status, 400);
+        assert.equal((await call('POST', jobs(), 'alice', { ...job, databases: [{ name: 'nope' }] })).status, 409);
+        assert.equal((await db.pool.query(`select 1 from services where project_id = $1 and name = 'api'`, [projectId])).rowCount, 0);
+    });
+
+    test('named without an access, it gets a role of its own there: svc_<name>, its password in a Secret, in the Cluster with a login', async () => {
+        const created = await call('POST', services(), 'alice', { ...service, databases: [{ name: 'main' }, { name: 'events', access: 'owner' }] });
+        assert.equal(created.status, 201);
+        api = (await created.json()) as ServiceDetails;
+        assert.deepEqual(api.databases, [
+            { name: 'main', access: 'own' },
+            { name: 'events', access: 'owner' },
+        ]);
+        const [role] = await rolesIn(main.id);
+        assert.deepEqual([role?.name, role?.login], ['svc_api', true]);
+        const row = await serviceRow(api.id);
+        assert.deepEqual(row?.databases.map((database) => [database.name, database.access, database.role?.name]), [
+            ['main', 'own', 'svc_api'],
+            ['events', 'owner', undefined],
+        ]);
+        assert.equal(row?.databases[0]?.role?.id, role?.id);
+        assert.equal(row?.held, undefined, 'its role is there: nothing to wait for');
+        // The password is in the Secret CloudNativePG and the pods read, as the role's user.
+        await eventually(() => secretOf(role?.id ?? '') !== undefined);
+        const secret = secretOf(role?.id ?? '');
+        assert.equal(secret?.type, 'kubernetes.io/basic-auth');
+        assert.equal(Buffer.from(secret?.data['username'] ?? '', 'base64').toString(), 'svc_api');
+        assert.ok(Buffer.from(secret?.data['password'] ?? '', 'base64').toString().length >= 32);
+        // A Job's is job_<name>, its name's - as _.
+        const madeJob = await call('POST', jobs(), 'alice', { ...job, databases: [{ name: 'main' }] });
+        assert.equal(madeJob.status, 201);
+        assert.deepEqual((await rolesIn(main.id)).map((r) => r.name), ['svc_api', 'job_nightly_report']);
+    });
+
+    test('a role lives as long as its Service: no login while the Database is not named, the same role again when it is', async () => {
+        const [before] = await rolesIn(main.id);
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { databases: [{ name: 'events', access: 'owner' }] })).status, 200);
+        const [off] = await rolesIn(main.id);
+        assert.deepEqual([off?.id, off?.login], [before?.id, false]);
+        assert.deepEqual((await serviceRow(api.id))?.databases.map((database) => database.name), ['events']);
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { databases: [{ name: 'main' }] })).status, 200);
+        const [again] = await rolesIn(main.id);
+        assert.deepEqual([again?.id, again?.login], [before?.id, true], 'with its password and its grants');
+        // A change that says nothing of Databases leaves the list.
+        const scaled = (await (await call('PATCH', services(`/${api.id}`), 'alice', { replicas: 2 })).json()) as ServiceDetails;
+        assert.deepEqual(scaled.databases, [{ name: 'main', access: 'own' }]);
+    });
+
+    test("a definition stored without its role (a failure in between) is held, and gets the role from the next write of the Project's Secrets", async () => {
+        const created = await call('POST', services(), 'alice', { ...service, name: 'late', databases: [{ name: 'main' }] });
+        const late = (await created.json()) as ServiceDetails;
+        await db.pool.query('delete from definition_roles where service_id = $1', [late.id]);
+        assert.equal((await serviceRow(late.id))?.held, true, 'its pods would start without the URL');
+        assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek: domainDeps.kek }, projectId)).ok);
+        const row = await serviceRow(late.id);
+        assert.deepEqual([row?.held, row?.databases[0]?.role?.name], [undefined, 'svc_late']);
+        assert.equal((await call('DELETE', services(`/${late.id}`), 'alice')).status, 202);
+    });
+
+    test('where there can be no role of its own: a name too long for one, and a Database from before the group roles', async () => {
+        const long = 'x'.repeat(60);
+        assert.equal((await call('POST', services(), 'alice', { ...service, name: long, databases: [{ name: 'main' }] })).status, 400);
+        assert.equal((await call('POST', services(), 'alice', { ...service, name: long, databases: [{ name: 'main', access: 'owner' }] })).status, 201);
+        await db.pool.query(`update databases set group_roles = false where project_id = $1 and name = 'events'`, [projectId]);
+        const refused = await call('PATCH', services(`/${api.id}`), 'alice', { databases: [{ name: 'events' }] });
+        assert.equal(refused.status, 409);
+        assert.match(((await refused.json()) as { error: string }).error, /created before/);
+        assert.equal((await call('PATCH', services(`/${api.id}`), 'alice', { databases: [{ name: 'main' }, { name: 'events', access: 'owner' }] })).status, 200);
+    });
+
+    test('a named Database cannot be deleted; a deleted Service leaves its role without a login', async () => {
+        const refused = await call('DELETE', `/v1/projects/${projectId}/databases/${main.id}`, 'alice');
+        assert.equal(refused.status, 409);
+        // The Service with the long name names it too, as its owner.
+        assert.match(((await refused.json()) as { error: string }).error, /^Service api, Service x+, Job nightly-report name this Database/);
+        assert.equal((await call('DELETE', services(`/${api.id}`), 'alice')).status, 202);
+        const roles = await rolesIn(main.id);
+        assert.deepEqual(roles.map((role) => [role.name, role.login]), [
+            ['svc_api', false],
+            ['job_nightly_report', true],
+            // Of the Service deleted in the test before.
+            ['svc_late', false],
+        ]);
     });
 });

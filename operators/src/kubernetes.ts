@@ -22,6 +22,7 @@ import {
     type RowDatabase,
     databaseAppSecret,
     databaseEnvSuffix,
+    databaseRoleSecret,
     databaseConnection,
     databaseReadConnection,
     keysUrl,
@@ -430,15 +431,18 @@ export type EnvVar = { readonly name: string; readonly value: string } | { reado
  * exists. Set with `env`, these win over a Project Secret of the same name.
  */
 export function databaseEnv(projectId: Id, databases: readonly RowDatabase[]): EnvVar[] {
-    const urlOf = (connection: DatabaseConnection, password: string) =>
-        `postgres://${connection.user}:$(${password})@${connection.host}:${connection.port}/${connection.database}`;
     const sets = databases.map((database) => {
         const password = `OUP_DATABASE_PASSWORD_${envSuffix(database)}`;
         const ref = { id: database.id, projectId };
+        // As the definition's own role where it has one (decision 173), else as the Database's owner.
+        const user = database.role?.name;
+        const urlOf = (connection: DatabaseConnection) =>
+            `postgres://${user ?? connection.user}:$(${password})@${connection.host}:${connection.port}/${connection.database}`;
+        const secret = database.role === undefined ? databaseAppSecret(database) : databaseRoleSecret(database.role);
         return {
-            password: { name: password, valueFrom: { secretKeyRef: { name: databaseAppSecret(database), key: 'password' } } },
-            url: { name: `DATABASE_URL_${envSuffix(database)}`, value: urlOf(databaseConnection(ref), password) },
-            readUrl: { name: `DATABASE_READ_URL_${envSuffix(database)}`, value: urlOf(databaseReadConnection(ref), password) },
+            password: { name: password, valueFrom: { secretKeyRef: { name: secret, key: 'password' } } },
+            url: { name: `DATABASE_URL_${envSuffix(database)}`, value: urlOf(databaseConnection(ref)) },
+            readUrl: { name: `DATABASE_READ_URL_${envSuffix(database)}`, value: urlOf(databaseReadConnection(ref)) },
         };
     });
     const oldest = sets[0];

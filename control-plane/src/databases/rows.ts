@@ -5,6 +5,7 @@
  */
 import { type DatabaseRow, type Site, tunnelHostname } from '@openupstream/sdk';
 import type pg from 'pg';
+import { definitionRolesByDatabase } from './definition-roles.js';
 import { rolesByDatabase } from './roles.js';
 import { restoreOf } from './store.js';
 
@@ -33,6 +34,7 @@ interface Row {
  */
 export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): Promise<DatabaseRow[]> {
     const roles = await rolesByDatabase(pool);
+    const definitionRoles = await definitionRolesByDatabase(pool);
     const { rows } = await pool.query<Row>(`
         select p.id as project_id, p.account_id, p.name as project_name, p.created_at as project_created_at,
                d.id as database_id, d.name as database_name, d.home_site, d.memory_mb, d.storage_gb, d.auto_grow, d.max_storage_gb,
@@ -44,7 +46,9 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
         order by d.created_at, d.id`);
     const withRoles = new Set(rows.filter((row) => roles.has(row.database_id)).map((row) => row.project_id));
     return rows.map((row) => {
-        const databaseRoles = roles.get(row.database_id);
+        const callerRoles = roles.get(row.database_id);
+        const ofDefinitions = definitionRoles.get(row.database_id);
+        const databaseRoles = callerRoles === undefined && ofDefinitions === undefined ? undefined : [...(callerRoles ?? []), ...(ofDefinitions ?? [])];
         return {
             project: {
                 id: row.project_id,

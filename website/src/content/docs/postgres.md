@@ -58,6 +58,6 @@ By memory (GB-hours of the configured size), CPU-seconds and storage
 oup pg create main --memory 512 --storage 10
 ```
 
-Every Service and Job of the Project then finds the Database in
-`DATABASE_URL`. The [Databases guide](/docs/databases/) covers connecting,
+A Service or Job that names the Database on its deploy (`--database
+main`) then finds it in `DATABASE_URL`, as a Postgres role of its own. The [Databases guide](/docs/databases/) covers connecting,
 resizing, failover and restoring.

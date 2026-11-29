@@ -16,6 +16,7 @@ import { envVersionSql } from '../environment/version.js';
 import type { ControlPlaneKube, SecretManifest } from '../kube.js';
 import { type Result, err, ok } from '../result.js';
 import { appSecretManifests, projectAppCredentials } from '../databases/credentials.js';
+import { projectDefinitionRoles, repairDefinitionRoles } from '../databases/definition-roles.js';
 import { endDroppedOwnerSessions, projectRoles, recentlyDroppedRoles, roleSecretManifest } from '../databases/roles.js';
 import { jobRegistryAuthName } from '../jobs/store.js';
 import { credentialKey, parseImageReference } from '../registry.js';
@@ -225,7 +226,17 @@ export async function syncProjectSecrets(
     if (!roles.ok) {
         return err(`cannot read the Database roles: ${roles.error.kind}`);
     }
-    for (const role of roles.value) {
+    // And the roles of the Services and Jobs that name a Database (decision 173): CloudNativePG reads a role's
+    // password from its Secret, and so do the definition's pods.
+    const repaired = await repairDefinitionRoles(deps.pool, deps.kek, projectId);
+    if (!repaired.ok) {
+        return err(`cannot make the Services' and Jobs' Database roles: ${repaired.error.kind}`);
+    }
+    const ofDefinitions = await projectDefinitionRoles(deps.pool, deps.kek, projectId);
+    if (!ofDefinitions.ok) {
+        return err(`cannot read the Services' and Jobs' Database roles: ${ofDefinitions.error.kind}`);
+    }
+    for (const role of [...roles.value, ...ofDefinitions.value]) {
         const written = await deps.kube.applySecret(roleSecretManifest(projectId, role));
         if (!written.ok) {
             return written;

@@ -13,7 +13,7 @@ import { postgresStore } from './store.js';
 
 const pool = poolFromEnv(5);
 if (pool === undefined) {
-    log({ msg: 'DATABASE_URL is not set: give the Project a Database' });
+    log({ msg: 'DATABASE_URL is not set: name a Database on the deploy (--database main:owner)' });
     process.exit(1);
 }
 const store = await postgresStore(pool);

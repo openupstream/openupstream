@@ -3,8 +3,11 @@
 Date: 2026-11-29
 Status: proposed
 
-Designed on 2026-11-29 with the maintainer. The pre-deploy Job (section
-4) is built; the rest is not. Decision 173 in
+Designed on 2026-11-29 with the maintainer. Built: the pre-deploy Job
+(section 4), the group roles, and the Databases a definition names with
+a role of its own (sections 1 and 2). Not built: the NetworkPolicy
+(section 3), the deletion of a deleted definition's roles and the
+dashboard's forms. Decision 173 in
 `ARCHITECTURE.md` indexes it. It settles Open question 36 and replaces
 decision 97's "every Service and Job gets every Database's URL".
 

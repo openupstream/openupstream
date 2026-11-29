@@ -480,3 +480,23 @@ test('a second PgBouncer reaches only the standby, one per Site, set up like the
         { labelSelector: { matchLabels: { 'cnpg.io/poolerName': readPooler.metadata.name } }, topologyKey: ZONE_LABEL },
     ]);
 });
+
+test("a Service's or Job's own role is in the Cluster as a member of oup_connect alone; without a login it stays", () => {
+    const roles = [
+        { id: '77777777-7777-4777-8777-777777777777', name: 'svc_api', login: true },
+        { id: '88888888-8888-4888-8888-888888888888', name: 'job_nightly_report', login: false },
+    ];
+    const made = databaseManifests(project, database, config, roles);
+    assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
+    const managed = made.value.cluster.spec.managed?.roles ?? [];
+    assert.deepEqual(
+        managed.map((role) => [role.name, role.ensure, role.login, role.inRoles, role.passwordSecret?.name]),
+        [
+            ['svc_api', 'present', true, ['oup_connect'], 'pg-role-77777777-7777-4777-8777-777777777777'],
+            ['job_nightly_report', 'present', false, ['oup_connect'], 'pg-role-88888888-8888-4888-8888-888888888888'],
+        ],
+    );
+    // A name the control plane would not make is not put into a Cluster.
+    const invalid = databaseManifests(project, database, config, [{ id: roles[0]?.id ?? '', name: 'app', login: true }]);
+    assert.equal(invalid.ok, false);
+});

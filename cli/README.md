@@ -97,8 +97,8 @@ oup site deploy dist --bucket my-site
   storage grows by half once 90% full (decision 111), without a limit
   unless `--max-storage` sets one; `--no-auto-grow` leaves growing to
   `oup pg resize`. It waits
-  until both instances are ready, unless `--no-wait`. The Project's
-  Services and Jobs get its URL as `DATABASE_URL_<NAME>` (decision 97).
+  until both instances are ready, unless `--no-wait`. A Service or Job
+  that names it (`--database <name>`) gets its URL as `DATABASE_URL_<NAME>`.
 - `oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--no-wait]`:
   a new Database `<name>` that starts as a copy of `<source>` at `--time`
   (with its zone, e.g. `2026-11-10T09:30:00Z`), or at the latest point its
@@ -162,6 +162,18 @@ oup site deploy dist --bucket my-site
   `--remove-secret`, `--set-env` and `--unset-env` change one entry and
   keep the rest; the two kinds do not go together for one list. Without
   any of them a deploy leaves both lists as they are.
+- The Databases a Service or Job reaches (ARCHITECTURE.md, decision 173):
+  the ones its deploy names, and no others. `--database main` gives it
+  `DATABASE_URL` as a Postgres role of its own, `svc_<name>` or
+  `job_<name>`, which can connect and nothing else until the Database's
+  owner grants it rights in SQL: `GRANT oup_write TO svc_api;` for every
+  table, or a grant on single tables. `--database main:owner` gives it the
+  owner's connection, for the Job that changes the schema and runs those
+  grants. Without `--database` it gets no `DATABASE_URL`. The flags work
+  like those for Secrets: `--database` states the whole list and `oup`
+  prints what goes, `--no-databases` empties it, `--add-database` and
+  `--remove-database` change one entry. The first one named is
+  `DATABASE_URL`.
 - `oup service deploy <name> … --pre-deploy <job>` names a Job of the
   Project that is run, and waited for, before each rollout of the Service
   (ARCHITECTURE.md, decision 173): a migration, for example. Deploy the

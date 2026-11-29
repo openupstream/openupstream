@@ -135,6 +135,7 @@ const USAGE = `usage:
                      [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
+                     [--database <name>[:owner]]… [--no-databases] [--add-database <name>[:owner]]… [--remove-database <name>]…
                      [--pre-deploy <job> | --no-pre-deploy]
   oup service logs <name> [--tail <n>] [-f | --follow] [--timestamps]
   oup service delete <name>
@@ -145,6 +146,7 @@ const USAGE = `usage:
                  [--registry-user <user> --registry-password-stdin] [--no-wait] [--no-command | -- <command> <arg>…]
                  [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                  [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
+                 [--database <name>[:owner]]… [--no-databases] [--add-database <name>[:owner]]… [--remove-database <name>]…
   oup job run <name> [--env NAME=value]… [--no-wait] [-- <arg>…]
   oup job runs <name>
   oup job stop <name> <run>
@@ -210,6 +212,16 @@ empty one. To change one entry and keep the rest: --add-secret,
 --remove-secret, --set-env, --unset-env. Without any of them a deploy
 leaves both lists as they are. A Variable is shown to everyone who may read
 the Project: credentials belong in a Secret.
+
+A Service or Job reaches the Databases its deploy names and no others:
+--database main gives it DATABASE_URL as a Postgres role of its own
+(svc_<name> or job_<name>), which can connect and nothing else until the
+Database's owner grants it rights in SQL, e.g. GRANT oup_write TO svc_api.
+--database main:owner gives it the owner's connection, for the Job that
+changes the schema and runs those grants. Without --database it gets no
+DATABASE_URL. The flags work like --secret: --database states the whole
+list, --no-databases empties it, --add-database and --remove-database
+change one entry.
 
 --pre-deploy <job> names a Job of the Project that is run, and waited for,
 before each rollout of the Service: a migration, for example. Deploy the
@@ -799,13 +811,16 @@ async function environmentFrom(existing: Environment | undefined, flags: Environ
 }
 
 /** Says which names a change takes away: stating a whole list drops what is not repeated. */
-function reportRemoved(name: string, existing: Environment | undefined, change: DesiredEnvironment): void {
+function reportRemoved(name: string, existing: Environment | undefined, change: Parameters<typeof removedNames>[1]): void {
     const removed = removedNames(existing, change);
     if (removed.secrets.length > 0) {
         console.log(`${name} no longer names the ${removed.secrets.length === 1 ? 'Secret' : 'Secrets'} ${removed.secrets.join(', ')}`);
     }
     if (removed.variables.length > 0) {
         console.log(`${name} loses the ${removed.variables.length === 1 ? 'Variable' : 'Variables'} ${removed.variables.join(', ')}`);
+    }
+    if (removed.databases.length > 0) {
+        console.log(`${name} no longer reaches the ${removed.databases.length === 1 ? 'Database' : 'Databases'} ${removed.databases.join(', ')}`);
     }
 }
 

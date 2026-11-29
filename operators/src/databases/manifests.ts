@@ -22,7 +22,9 @@ import {
     DATABASE_MIN_MEMORY_MB,
     type Database,
     type DatabaseAccess,
+    CONNECT_GROUP_ROLE,
     type DatabaseRoleRow,
+    type DefinitionRoleRow,
     type Project,
     type Site,
     clusterName,
@@ -220,15 +222,39 @@ export const ROLE_GRANTS: Readonly<Record<DatabaseAccess, readonly string[]>> = 
 /** An `owner` role's connections go to the primary past the Pooler, each a Postgres backend: at most this many at once. */
 export const OWNER_CONNECTION_LIMIT = 5;
 
+/** A Service's or Job's role is named by the control plane; anything else is not put into a Cluster. */
+const DEFINITION_ROLE_NAME = /^(svc|job)_[a-z0-9_]{1,59}$/;
+
 /**
  * A caller's role as CloudNativePG manages it: logs in with its Secret's
  * password, inherits its grants. A dropped one (decision 143) is only
  * named, `ensure: absent`, with no Secret, which the control plane deleted.
  */
-export const managedRoleFor = (role: DatabaseRoleRow) =>
-    role.dropped === true
+export const managedRoleFor = (role: DatabaseRoleRow | DefinitionRoleRow) =>
+    'name' in role
+        ? definitionRole(role)
+        : role.dropped === true
         ? { name: databaseRoleName(role), comment: `openupstream ${role.access} role ${role.id}, dropped`, ensure: 'absent' as const }
         : presentRole(role);
+
+/**
+ * A Service's or Job's own role (decision 173): a member of the group role
+ * that may connect and of nothing else, so what it may do is what the
+ * Database's owner granted it in SQL, which CloudNativePG leaves alone (it
+ * revokes only memberships a superuser granted). Without `login` the role
+ * stays, with its grants, and cannot sign in: Postgres drops no role that
+ * holds grants.
+ */
+const definitionRole = (role: DefinitionRoleRow) => ({
+    name: role.name,
+    comment: `openupstream role ${role.id} of a Service or Job`,
+    ensure: 'present' as const,
+    login: role.login,
+    inherit: true,
+    inRoles: [CONNECT_GROUP_ROLE],
+    passwordSecret: { name: databaseRoleSecret(role) },
+    connectionLimit: -1,
+});
 
 const presentRole = (role: DatabaseRoleRow) => ({
     name: databaseRoleName(role),
@@ -319,7 +345,7 @@ export { clusterName, poolerName, readPoolerName } from '@openupstream/sdk';
  */
 const isSite = (value: string): value is Site => SITE_ID.test(value);
 
-const validate = (project: Project, database: Database, roles: readonly DatabaseRoleRow[]): DatabaseManifestError[] => {
+const validate = (project: Project, database: Database, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[]): DatabaseManifestError[] => {
     const checks: [boolean, DatabaseManifestError][] = [
         [UUID.test(project.id), { kind: 'invalid-id', field: 'project.id', value: project.id }],
         [UUID.test(database.id), { kind: 'invalid-id', field: 'database.id', value: database.id }],
@@ -340,10 +366,11 @@ const validate = (project: Project, database: Database, roles: readonly Database
             { kind: 'invalid-storage', storageGb: database.storageGb },
         ],
         // A role's name and Secret are made of its id and level, so both must be what the control plane writes.
-        ...roles.map((role): [boolean, DatabaseManifestError] => [
-            UUID.test(role.id) && Object.hasOwn(ROLE_GRANTS, role.access),
-            { kind: 'invalid-role', id: role.id, access: role.access },
-        ]),
+        ...roles.map((role): [boolean, DatabaseManifestError] =>
+            'name' in role
+                ? [UUID.test(role.id) && DEFINITION_ROLE_NAME.test(role.name), { kind: 'invalid-role', id: role.id, access: role.name }]
+                : [UUID.test(role.id) && Object.hasOwn(ROLE_GRANTS, role.access), { kind: 'invalid-role', id: role.id, access: role.access }],
+        ),
     ];
     return checks.filter(([valid]) => !valid).map(([, error]) => error);
 };
@@ -394,7 +421,7 @@ const clusterFor = (
     meta: ObjectMeta,
     database: Database,
     config: DatabaseConfig,
-    roles: readonly DatabaseRoleRow[],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[],
     live: LiveCluster | undefined,
     appCredentials: boolean,
 ): ClusterManifest => ({
@@ -609,7 +636,7 @@ export function restoredDatabaseManifests(
     database: Database,
     config: DatabaseConfig,
     source: RestoreSource,
-    roles: readonly DatabaseRoleRow[] = [],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
     live?: LiveCluster,
     appCredentials = false,
 ): Result<DatabaseManifests, RestoreError[]> {
@@ -670,7 +697,7 @@ export function databaseManifests(
     project: Project,
     database: Database,
     config: DatabaseConfig,
-    roles: readonly DatabaseRoleRow[] = [],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
     live?: LiveCluster,
     appCredentials = false,
 ): Result<DatabaseManifests, DatabaseManifestError[]> {

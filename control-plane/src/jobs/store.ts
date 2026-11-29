@@ -8,13 +8,13 @@
  * within one pass, and Kubernetes its runs with it, since they are the
  * CronJob's (decision 95).
  */
-import { type Job, type JobRow, type RowDatabase, type Site, jobEnvSecret } from '@openupstream/sdk';
+import { type Job, type JobRow, type NamedDatabase, type Site, jobEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { parseImageReference, pinnedImage } from '../registry.js';
 import { type Result, ok } from '../result.js';
-import { databasesOf, queueEnvSecretRemoval, siteOf } from '../services/store.js';
+import { type NamedRow, type StoredDatabase, databasesOf, namedDatabasesSql, queueEnvSecretRemoval, rowDatabases, siteOf } from '../services/store.js';
 
 interface Row {
     id: string;
@@ -34,6 +34,7 @@ interface Row {
     has_registry_auth: boolean;
     secret_names: string[];
     variables: Record<string, string>;
+    named_databases: NamedDatabase[];
     created_at: Date;
 }
 
@@ -41,7 +42,8 @@ interface Row {
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}command, ${t}args, ${t}memory_mb,
      ${t}cpu_millicores, ${t}timeout_seconds, ${t}schedule, ${t}time_zone, ${t}home_site,
-     ${t}registry_auth is not null as has_registry_auth, ${t}secret_names, ${t}variables, ${t}created_at`;
+     ${t}registry_auth is not null as has_registry_auth, ${t}secret_names, ${t}variables,
+     ${namedDatabasesSql(t === '' ? 'jobs' : t.slice(0, -1))} as named_databases, ${t}created_at`;
 const COLUMNS = columns();
 
 const toJob = (row: Row): Job => ({
@@ -62,6 +64,7 @@ const toJob = (row: Row): Job => ({
     registryAuth: row.has_registry_auth,
     secrets: row.secret_names,
     variables: row.variables,
+    databases: row.named_databases,
     createdAt: row.created_at.toISOString(),
 });
 
@@ -108,6 +111,8 @@ export interface JobRecord {
     /** What its definition names for its runs (decision 170); none when left out. */
     readonly secrets?: readonly string[] | undefined;
     readonly variables?: Readonly<Record<string, string>> | undefined;
+    /** The Databases it names (decision 173), by id; none when left out. */
+    readonly databases?: readonly StoredDatabase[] | undefined;
 }
 
 export type CreateJobError =
@@ -119,8 +124,8 @@ export async function createJob(pool: pg.Pool, projectId: string, record: JobRec
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateJobError>(
         pool.query<Row>(
             `insert into jobs (id, project_id, name, image, image_digest, command, args, memory_mb, cpu_millicores,
-                               timeout_seconds, schedule, time_zone, home_site, registry_auth, secret_names, variables, env_version)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ${envVersionSql('$2::uuid', '$15::text[]')}) returning ${COLUMNS}`,
+                               timeout_seconds, schedule, time_zone, home_site, registry_auth, secret_names, variables, env_version, databases)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ${envVersionSql('$2::uuid', '$15::text[]')}, $17) returning ${COLUMNS}`,
             [
                 record.id,
                 projectId,
@@ -138,6 +143,7 @@ export async function createJob(pool: pg.Pool, projectId: string, record: JobRec
                 record.registryAuth,
                 [...(record.secrets ?? [])],
                 JSON.stringify(record.variables ?? {}),
+                JSON.stringify(record.databases ?? []),
             ],
         ),
         {
@@ -168,6 +174,7 @@ export interface JobChanges {
     /** Each replaces the whole list or map. */
     readonly secrets?: readonly string[] | undefined;
     readonly variables?: Readonly<Record<string, string>> | undefined;
+    readonly databases?: readonly StoredDatabase[] | undefined;
 }
 
 const COLUMN_OF: Record<keyof JobChanges, string> = {
@@ -184,11 +191,12 @@ const COLUMN_OF: Record<keyof JobChanges, string> = {
     registryAuth: 'registry_auth',
     secrets: 'secret_names',
     variables: 'variables',
+    databases: 'databases',
 };
 
 const valueOf = (changes: JobChanges, key: keyof JobChanges): unknown => {
     const value = changes[key];
-    if (key === 'variables') {
+    if (key === 'variables' || key === 'databases') {
         return JSON.stringify(value);
     }
     if (key === 'secrets') {
@@ -245,7 +253,7 @@ interface OperatorRow extends Row {
     account_id: string;
     project_created_at: Date;
     site: Site;
-    databases: RowDatabase[];
+    databases: NamedRow[];
     key_access: boolean;
 }
 
@@ -259,7 +267,7 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
         `select ${columns('j.')},
                 p.name as project_name, p.account_id, p.created_at as project_created_at,
                 ${siteOf('j', '$2')} as site,
-                ${databasesOf('j')} as databases,
+                ${databasesOf('j', 'job_id')} as databases,
                 exists (select 1 from key_grants kg where kg.job_id = j.id) as key_access
          from jobs j join projects p on p.id = j.project_id
          where p.deleted_at is null and ($1::uuid is null or j.project_id = $1)
@@ -291,7 +299,7 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
                 },
                 pinnedImage: pinnedImage(image.value, job.imageDigest),
                 site: row.site,
-                databases: row.databases,
+                databases: rowDatabases(row.databases),
                 secrets: row.secret_names,
                 variables: row.variables,
                 keyAccess: row.key_access,

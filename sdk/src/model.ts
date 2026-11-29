@@ -566,6 +566,14 @@ export interface Service {
     /** Its plain settings, environment variables anyone who may read the Project can see; not for credentials. */
     variables: Record<string, string>;
     /**
+     * The Databases of its Project that its containers reach, in its order
+     * (decision 173): each as a Postgres role of its own, or as the
+     * Database's owner. One that names none gets no `DATABASE_URL` and
+     * holds no database password. The first one's URL is also
+     * `DATABASE_URL`.
+     */
+    databases: NamedDatabase[];
+    /**
      * Its pre-deploy Job (decision 173): a Job of its Project that is run,
      * and waited for, before each of its rollouts; null when it has none.
      */
@@ -612,6 +620,8 @@ export interface ServiceInput {
     secrets?: string[];
     /** Default none. */
     variables?: Record<string, string>;
+    /** The Databases it reaches; default none. An unknown name is refused. */
+    databases?: NamedDatabaseInput[];
     /** A Job of the Project to run before each rollout; default none. */
     preDeployJobId?: Id;
 }
@@ -633,6 +643,8 @@ export interface ServicePatch {
     secrets?: string[];
     /** Replaces the whole map. */
     variables?: Record<string, string>;
+    /** Replaces the whole list. */
+    databases?: NamedDatabaseInput[];
     /** Another pre-deploy Job, or null for none. */
     preDeployJobId?: Id | null;
 }
@@ -645,6 +657,34 @@ export interface ServicePatch {
  * that Job's run is waited for, `pre-deploy-failed` when it failed, and
  * the Service then keeps running what it ran before.
  */
+/**
+ * How a Service or Job reaches a Database it names (decision 173): `own`,
+ * as a Postgres role of its own (`svc_<name>`, `job_<name>`) that can
+ * connect and nothing else until the Database's owner grants it rights in
+ * SQL; `owner`, as the role that owns the Database, for what changes the
+ * schema and gives those rights.
+ */
+export const DEFINITION_DATABASE_ACCESS = ['own', 'owner'] as const;
+export type DefinitionDatabaseAccess = (typeof DEFINITION_DATABASE_ACCESS)[number];
+
+/** A Database a Service or Job names, by its name. */
+export interface NamedDatabase {
+    name: string;
+    access: DefinitionDatabaseAccess;
+}
+
+/** A Database to name: `access` is `own` when left out. */
+export interface NamedDatabaseInput {
+    name: string;
+    access?: DefinitionDatabaseAccess;
+}
+
+/** A Service or Job names at most this many Databases. */
+export const MAX_NAMED_DATABASES = 16;
+
+/** The longest name of a Service or Job that can have a role of its own: Postgres's names end at 63, and the role's has a prefix of 4. */
+export const MAX_NAME_WITH_OWN_ROLE = 59;
+
 export type ServiceState = 'pre-deploy' | 'pre-deploy-failed' | 'deploying' | 'running' | 'degraded' | 'unknown';
 
 /** How the pre-deploy run of a Service's deploy stands. */
@@ -715,6 +755,8 @@ export interface Job {
     secrets: string[];
     /** Its plain settings, as a Service's. A run's own `env` wins over both. */
     variables: Record<string, string>;
+    /** The Databases its runs reach, as a Service's. */
+    databases: NamedDatabase[];
     createdAt: Timestamp;
 }
 
@@ -736,6 +778,8 @@ export interface JobInput {
     secrets?: string[];
     /** Default none. */
     variables?: Record<string, string>;
+    /** The Databases its runs reach; default none. */
+    databases?: NamedDatabaseInput[];
 }
 
 /**
@@ -758,6 +802,8 @@ export interface JobPatch {
     secrets?: string[];
     /** Replaces the whole map. */
     variables?: Record<string, string>;
+    /** Replaces the whole list. */
+    databases?: NamedDatabaseInput[];
 }
 
 /**
