@@ -119,6 +119,12 @@ test('a deploy without a pre-deploy Job or new pods has only the steps it had; n
         completion: 1.7,
     });
     assert.deepEqual(stepsOf({ requestedAt: at(0), storedAt: at(1), finishedAt: at(4) }), { registry: 1, completion: 3 });
+    // A pre-deploy run deleted before it was read: the wait for the operator would take in the run, so it is left out.
+    assert.deepEqual(stepsOf({ requestedAt: at(0), storedAt: at(1), preDeploy: true, podsCreatedAt: at(60), readyAt: at(62), startedAt: at(61), finishedAt: at(63) }), {
+        registry: 1,
+        readiness: 1,
+        completion: 62,
+    });
 });
 
 test('the histograms in Prometheus text: cumulative buckets per step, the whole time, the outcomes', () => {

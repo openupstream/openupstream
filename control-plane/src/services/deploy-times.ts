@@ -56,6 +56,8 @@ export type DeployStep = (typeof DEPLOY_STEPS)[number];
 export interface DeployTimes {
     readonly requestedAt: Date;
     readonly storedAt: Date;
+    /** Whether it waited for a pre-deploy run, whose times may be unknown when the run was deleted. */
+    readonly preDeploy?: boolean | undefined;
     readonly preDeployStartedAt?: Date | undefined;
     readonly preDeployFinishedAt?: Date | undefined;
     /** When the first new pod was created; the next three are that pod's. */
@@ -85,7 +87,8 @@ export const stepsOf = (times: DeployTimes): Partial<Record<DeployStep, number>>
         registry: between(times.requestedAt, times.storedAt),
         pre_deploy_wait: between(times.storedAt, times.preDeployStartedAt),
         pre_deploy_run: between(times.preDeployStartedAt, times.preDeployFinishedAt),
-        operator: between(ready, times.podsCreatedAt),
+        // With a pre-deploy run whose end is unknown (it was deleted), the wait for the operator is too.
+        operator: times.preDeploy === true && times.preDeployFinishedAt === undefined ? undefined : between(ready, times.podsCreatedAt),
         scheduling: between(times.podsCreatedAt, times.scheduledAt),
         image_pull: times.imagePullSeconds,
         container_start: containerStart === undefined ? undefined : Math.max(0, containerStart - (times.imagePullSeconds ?? 0)),
@@ -323,6 +326,7 @@ async function step(deps: DeployTimesDeps, wanted: ReadonlyMap<string, ServiceRo
     const times: DeployTimes = {
         requestedAt: open.requested_at,
         storedAt: open.stored_at,
+        preDeploy: preDeploy !== undefined,
         ...preDeployTimes,
         podsCreatedAt: first?.createdAt,
         scheduledAt: first?.scheduledAt,

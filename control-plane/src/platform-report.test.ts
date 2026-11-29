@@ -37,6 +37,7 @@ test("a component's state is from its Deployment alone: no operator sets a spec 
     assert.equal(componentStateOf(deployment({ availableReplicas: 1 })), 'degraded');
     assert.equal(componentStateOf(deployment({ generation: 4 })), 'deploying', 'a new spec not seen yet');
     assert.equal(componentStateOf(deployment({ updatedReplicas: 1 })), 'deploying', 'a rollout under way');
+    assert.equal(componentStateOf(deployment({ allReplicas: 3 })), 'deploying', 'an old pod still there while the new one is not available');
 });
 
 test('a pod runs once every container has started, and stops counting while it is deleted', () => {
