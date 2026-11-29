@@ -4,7 +4,7 @@ Date: 2026-11-29
 Status: accepted
 
 Designed on 2026-11-29 with the maintainer. Decisions 192 (CPU bursting,
-built), 193 (memory, designed, not built), 194 (CPU requests for Traefik
+built), 193 (memory, designed; step 2, metering from limits, built), 194 (CPU requests for Traefik
 and the PgBouncers, built) and 195 (CPU billed as configured, built) in
 `ARCHITECTURE.md` index it. It settles Open question 23, changes decision
 93 ("requests = limits") for CPU, and for memory once step 4 is built,
@@ -152,7 +152,7 @@ and 256 MiB: 0.1 against 0.05; a Job run of 250m and 256 MiB for 339 s:
 0.0235 for both, although it used twice its CPU), no `cpu_seconds` event
 and no CPU event for a Database.
 
-### Memory (decision 193, designed, not built)
+### Memory (decision 193, designed; metering from limits built)
 
 A Service's memory limit stays its configured memory, and is what it is
 billed for. Its request, what the scheduler counts, follows measured use:
@@ -194,7 +194,8 @@ billed for. Its request, what the scheduler counts, follows measured use:
   size): with measured requests it would give the most idle Services, the
   ones swap is for, the least.
 - Metering reads Services' and Jobs' memory from the pods' limits instead
-  of their requests.
+  of their requests (built first, as step 2: the same amounts while
+  request equals limit).
 
 ## Consequences
 
