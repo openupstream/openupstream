@@ -1067,7 +1067,12 @@ digest (#55).
   after an hour `timed-out`; those are counted without steps. The rows
   outlive their Service and go with their Project. Not timed: a rollout
   from a changed Secret value (the secrets pass, not a change of the
-  Service), and Jobs.
+  Service), and Jobs. Run on the Hetzner dev cluster (2026-11-29) with
+  `infra/dev-cluster/deploy-times-benchmark.sh`: all 17 deploys closed
+  `running`, each within 2 s of how long `oup service deploy` waited, the
+  histograms reached Prometheus (summed over both replicas, as the pass's
+  lock moved between them), and the dashboard's queries answered. What
+  the numbers say is Open question 38.
 - The Jobs operator applies one CronJob `job-<id>` per Job, suspended when
   the Job has no schedule, with the pod rules of a Service (gVisor, image
   by digest, requests = limits, no ServiceAccount token, `envFrom` its
@@ -2188,6 +2193,22 @@ Decisions table once it is settled.
     away that role's grants and nothing else. It runs as a role that
     cannot log in; the role the control plane connects as (`oup_admin`)
     can call it and do nothing more. Tried on the dev cluster.
+38. **Shorter Service deploys** (decision 177). Measured on the Hetzner
+    dev cluster (2026-11-29, `infra/dev-cluster/deploy-times-benchmark.sh`,
+    17 deploys of `nginx-unprivileged`): a deploy took 27 to 43 s, and
+    the wait for the Services operator's next pass was 12 to 25 s of it,
+    18 s on average, more than everything else together (decision 54's
+    30 s pass). Next: the readiness probe, 5 to 6 s when the first probe
+    comes before the server listens (`periodSeconds: 5`); a worker's 10 s
+    before it counts as available (`minReadySeconds`); a second replica
+    6 to 7 s more (one new pod at a time, `maxSurge: 1`); the registry
+    lookup 1.3 s; a 3 s pre-deploy run 6 to 9 s. Scheduling, the image pull
+    of a small image (2.5 s cold) and the container start under gVisor
+    (about 1 s) cost little. Candidates: wake the Services operator when a
+    row changes (LISTEN/NOTIFY or a call from the control plane, the
+    alternative decision 54 left out) or a shorter interval; probe every
+    second until first ready (a `startupProbe`); a shorter
+    `minReadySeconds`; `maxSurge` of the replica count.
 
 ## Build order
 
