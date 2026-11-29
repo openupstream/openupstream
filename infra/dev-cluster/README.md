@@ -245,7 +245,12 @@ dashboard (once each on a single node), the public
 routes with their certificate (with Let's Encrypt staging clients need `-k`)
 and the Databases, Routes and Services operators, with the GHCR images of the current commit
 pinned by digest (`IMAGE_TAG` to choose others; the commit must be pushed
-and its Images workflow done). The DatabaseConfig is `database-config.json`,
+and its Images workflow done). On a cluster marked as installed from one
+branch (the ConfigMap `deploy-source` in `openupstream-system`, which the
+Incus dev cluster's `up.sh` writes with `branch: main`), every step first
+checks that the checkout is a commit of that branch on `origin` without
+uncommitted changes, and `platform.sh` that the images' commit is one too
+(decision 176; [updating the Incus dev cluster](../dev-cluster-incus/README.md#update)). The DatabaseConfig is `database-config.json`,
 with the cluster's layout added.
 madAuth sends real e-mails through SES; `MAIL=log ./platform.sh` writes
 them to the sidecar's log instead. It also installs the CPU agent and the

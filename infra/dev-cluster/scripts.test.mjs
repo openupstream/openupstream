@@ -14,6 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const stubs = mkdtempSync(join(tmpdir(), 'dev-cluster-stubs-'));
 
 // kubectl: the layout from LAYOUT_STUB (KUBECTL_FAIL=1 fails every call),
+// the branch the cluster is installed from, if any, from DEPLOY_SOURCE_STUB,
 // whether a node has the gVisor label from LABELED_STUB, the nodes as JSON
 // from NODES_JSON_STUB. Writes, node labels and annotations included (which
 // check_sites must never make), go to
@@ -26,6 +27,7 @@ args="$*"
 case $args in
   *"get configmap cluster-layout"*clusterId*) [[ \${CLUSTER_ID_FAIL:-} == 1 ]] && exit 1; printf '%s' "\${CLUSTER_ID_STUB:-}" ;;
   *"get configmap cluster-layout"*) printf '%s' "\${LAYOUT_STUB:-}" ;;
+  *"get configmap deploy-source"*) [[ \${DEPLOY_SOURCE_FAIL:-} == 1 ]] && exit 1; printf '%s' "\${DEPLOY_SOURCE_STUB:-}" ;;
   *"create configmap"*) echo "configmap $args" >>"$STUB_LOG"; echo '{}' ;;
   *"create namespace"*) echo '{}' ;;
   "apply -f -") cat >/dev/null ;;
@@ -251,8 +253,7 @@ test("platform.sh refuses a WEBSITE_PROJECT_ID that is not a Project's id, befor
  * with the SDK and tsx, at `installedAt` seconds after package-lock.json,
  * `built` the SDK's build, at `builtAt` seconds after its source.
  */
-function repository({ installed = true, installedAt = 60, built = true, builtAt = 60 } = {}) {
-    const root = mkdtempSync(join(tmpdir(), 'dev-cluster-root-'));
+function repository({ installed = true, installedAt = 60, built = true, builtAt = 60, root = mkdtempSync(join(tmpdir(), 'dev-cluster-root-')) } = {}) {
     mkdirSync(join(root, 'sdk/src'), { recursive: true });
     for (const [name, at] of [['index.ts', 1000], ['index.test.ts', 9000]]) {
         writeFileSync(join(root, 'sdk/src', name), '');
@@ -294,6 +295,104 @@ test('check_build refuses a repository that is not installed, installed before i
         assert.notEqual(status, 0);
         assert.match(stderr, message);
     }
+});
+
+/**
+ * A checkout whose origin has `main` with one commit: at that commit, or at
+ * a commit of a branch that is not merged, or with an uncommitted change.
+ */
+function checkout({ onBranch = false, changed = false } = {}) {
+    const base = mkdtempSync(join(tmpdir(), 'dev-cluster-origin-'));
+    const git = (cwd, ...args) => {
+        const result = spawnSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'init.defaultBranch=main', ...args], { cwd, encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout.trim();
+    };
+    const root = join(base, 'checkout');
+    git(base, 'init', '--bare', '--quiet', 'origin.git');
+    git(base, 'clone', '--quiet', 'origin.git', 'checkout');
+    writeFileSync(join(root, 'manifest.yaml'), 'replicas: 2\n');
+    git(root, 'add', '.');
+    git(root, 'commit', '--quiet', '-m', 'on main');
+    git(root, 'push', '--quiet', 'origin', 'HEAD:main');
+    const merged = git(root, 'rev-parse', 'HEAD');
+    if (onBranch) {
+        writeFileSync(join(root, 'manifest.yaml'), 'replicas: 3\n');
+        git(root, 'commit', '--quiet', '-am', 'not merged');
+    }
+    if (changed) {
+        writeFileSync(join(root, 'manifest.yaml'), 'replicas: 9\n');
+    }
+    return { root, merged, head: git(root, 'rev-parse', 'HEAD') };
+}
+const checkSource = (root, commit = '', env = {}) => run(`set -euo pipefail; source ./lib.sh; check_deploy_source '${root}' ${commit}`, env);
+
+test('a cluster without a branch to install from takes any commit, and git is not asked', () => {
+    const { status, stderr } = checkSource('/no/checkout/here');
+    assert.equal(status, 0, stderr);
+});
+
+test('a cluster installed from main takes a checkout of main, and images of a commit of main', () => {
+    const { root, merged } = checkout();
+    const env = { DEPLOY_SOURCE_STUB: 'main' };
+    assert.equal(checkSource(root, '', env).status, 0);
+    assert.equal(checkSource(root, merged, env).status, 0);
+});
+
+test('a cluster installed from main refuses a branch that is not merged, uncommitted changes and images of another commit', () => {
+    const env = { DEPLOY_SOURCE_STUB: 'main' };
+    const branch = checkout({ onBranch: true });
+    const cases = [
+        [checkSource(branch.root, '', env), /installed from main only: .* is not on origin\/main\. Merge the pull request first/],
+        [checkSource(checkout({ changed: true }).root, '', env), /installed from main only: .* has changes that are not committed/],
+        [checkSource(checkout().root, branch.head, env), /installed from main only: the images' commit .* is not on origin\/main/],
+        [checkSource(checkout().root, '', { DEPLOY_SOURCE_STUB: 'release' }), /origin\/release cannot be fetched/],
+        [checkSource(checkout().root, '', { DEPLOY_SOURCE_FAIL: '1' }), /cannot read openupstream-system\/deploy-source/],
+    ];
+    for (const [{ status, stderr }, message] of cases) {
+        assert.notEqual(status, 0);
+        assert.match(stderr, message);
+    }
+});
+
+test('every install step refuses a branch on a cluster installed from main, before it changes anything', () => {
+    const { root } = checkout({ onBranch: true });
+    for (const step of ['./operators.sh', './ingress.sh', './garage.sh', './monitoring.sh']) {
+        const { status, stderr, log } = run(step, { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: '20261127-a1b2c3', DEPLOY_SOURCE_STUB: 'main', ROOT_STUB: root });
+        assert.notEqual(status, 0, step);
+        assert.match(stderr, /installed from main only/, step);
+        assert.equal(log, '', step);
+    }
+});
+
+test('the install scripts refuse a branch on a cluster installed from main before they record a layout', () => {
+    const { root } = checkout({ onBranch: true });
+    const env = { ROOT_STUB: repository({ root }), DEPLOY_SOURCE_STUB: 'main', PLATFORM_DOMAIN: 'a.example.com', CUSTOMER_DOMAIN: 'b.example.app' };
+    const results = [
+        run('./install-multi-node.sh', { NODES_JSON_STUB: valid, ...env }),
+        run('./install-single-node.sh', { NODES_JSON_STUB: nodes(['a', 's', { compute: true, default: true }]), ...env }),
+    ];
+    for (const { status, stderr, log } of results) {
+        assert.notEqual(status, 0);
+        assert.match(stderr, /installed from main only/);
+        assert.equal(log, '', 'records no layout');
+    }
+});
+
+test("platform.sh refuses images of a commit that is not merged on a cluster installed from main, before it changes anything", () => {
+    const branch = checkout({ onBranch: true });
+    const { root } = checkout();
+    // The other checkout's commit: one this checkout does not have, as a branch nobody fetched here.
+    const { status, stderr, log } = run('./platform.sh', {
+        LAYOUT_STUB: 'multi-node',
+        CLUSTER_ID_STUB: '20261127-a1b2c3',
+        DEPLOY_SOURCE_STUB: 'main',
+        ROOT_STUB: repository({ root }),
+        IMAGE_TAG: branch.head,
+    });
+    assert.notEqual(status, 0);
+    assert.match(stderr, /the images' commit .* is not on origin\/main/);
+    assert.equal(log, '');
 });
 
 test('platform.sh refuses a repository that is not installed before it records a cluster id', () => {

@@ -26,6 +26,9 @@ check_sites multi-node
 # platform.sh, the last step, runs the repository's code on this machine.
 ROOT=$(git rev-parse --show-toplevel)
 check_build "$ROOT"
+# Before the layout is recorded: a cluster marked for one branch takes
+# nothing from another checkout (decision 176).
+check_deploy_source "$ROOT"
 record_layout multi-node
 ./operators.sh
 ./ingress.sh

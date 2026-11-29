@@ -12,7 +12,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 source ./lib.sh
-STATE=${STATE:-.state}
+STATE=$(state_dir)
 
 if [[ ${SKIP_DNS:-} != 1 && ( -z ${PLATFORM_DOMAIN:-} || -z ${CUSTOMER_DOMAIN:-} ) ]]; then
   echo "set PLATFORM_DOMAIN and CUSTOMER_DOMAIN as installed (or SKIP_DNS=1)" >&2
@@ -24,7 +24,7 @@ if [[ ${YES:-} != 1 ]]; then
   [[ $answer == [yY] ]] || exit 1
 fi
 
-[[ ${SKIP_DNS:-} == 1 ]] || KUBECONFIG=$PWD/$STATE/kubeconfig ../dev-cluster/dns-delete-all.sh || true
+[[ ${SKIP_DNS:-} == 1 ]] || KUBECONFIG=$STATE/kubeconfig ../dev-cluster/dns-delete-all.sh || true
 for site in "${SITES[@]}"; do
   vm=$(instance "$site")
   incus info "$vm" >/dev/null 2>&1 || continue

@@ -53,6 +53,8 @@ check_build "$ROOT"
 load_layout
 load_domains
 IMAGE_TAG=${IMAGE_TAG:-$(git rev-parse HEAD)}
+# On a cluster marked for one branch, the images are that branch's too.
+check_deploy_source "$ROOT" "$IMAGE_TAG"
 # The DatabaseConfig for the cluster's layout (database_config in lib.sh).
 CONFIG=$(mktemp)
 trap 'rm -f "$CONFIG"' EXIT

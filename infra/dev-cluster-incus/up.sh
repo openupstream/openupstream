@@ -33,12 +33,15 @@
 # incus CLI, kubectl, openssl and jq; the host needs Incus with a storage
 # pool (POOL) and a bridge on the home network (BRIDGE),
 # docs/self-hosting.md section 3 says how.
-# Writes: .state/ (k3s token, kubeconfig), gitignored.
+# Writes the k3s token and the kubeconfig to the state folder (state_dir in
+# lib.sh: the main checkout's .state/, gitignored), and marks the cluster as
+# deployed from DEPLOY_BRANCH only (default main; empty: from any commit).
 set -euo pipefail
 
 cd "$(dirname "$0")"
 source ./lib.sh
-STATE=.state
+STATE=$(state_dir)
+DEPLOY_BRANCH=${DEPLOY_BRANCH-main}
 IMAGE=${IMAGE:-images:ubuntu/24.04/cloud}
 K3S_VERSION=${K3S_VERSION:-v1.36.5+k3s1}
 BRIDGE=${BRIDGE:-br0}
@@ -54,6 +57,14 @@ VOLUME_SIZE=${VOLUME_SIZE:-40GiB}
 [[ ${#SITES[@]} -eq 3 ]] ||
   { echo "SITES needs three Site ids: two compute Sites, then the third" >&2; exit 1; }
 
+# A cluster made before the state folder moved to the main checkout
+# (decision 176) has its token in the .state of the checkout that made it.
+# A new token here would lock out a VM that still has to join.
+if [[ ! -f $STATE/token && -f .state/token && ! .state -ef $STATE ]]; then
+  echo "this checkout's .state holds a k3s token, and $STATE has none:" \
+    "if it is this cluster's, move it there first (mv $PWD/.state $STATE), otherwise remove it" >&2
+  exit 1
+fi
 mkdir -p "$STATE"
 chmod 700 "$STATE"
 [[ -f $STATE/token ]] || openssl rand -hex 32 >"$STATE/token"
@@ -179,7 +190,16 @@ three_nodes() {
 until_ok "all three nodes to register" three_nodes
 KUBECONFIG=$STATE/kubeconfig kubectl wait --for=condition=Ready node --all --timeout=5m
 KUBECONFIG=$STATE/kubeconfig kubectl apply -f ../gvisor/runtimeclass.yaml >/dev/null
-echo "export KUBECONFIG=$PWD/$STATE/kubeconfig"
+# A cluster that lives long and runs apps takes only what is merged: the
+# install steps refuse any other commit (check_deploy_source in
+# ../dev-cluster/lib.sh, decision 176). Written once; a mark changed or
+# removed since is kept.
+if [[ -n $DEPLOY_BRANCH ]] && ! KUBECONFIG=$STATE/kubeconfig kubectl -n openupstream-system get configmap deploy-source >/dev/null 2>&1; then
+  KUBECONFIG=$STATE/kubeconfig kubectl create namespace openupstream-system --dry-run=client -o yaml |
+    KUBECONFIG=$STATE/kubeconfig kubectl apply -f - >/dev/null
+  KUBECONFIG=$STATE/kubeconfig kubectl -n openupstream-system create configmap deploy-source --from-literal=branch="$DEPLOY_BRANCH" >/dev/null
+fi
+echo "export KUBECONFIG=$STATE/kubeconfig"
 echo "then: PLATFORM_DOMAIN=… CUSTOMER_DOMAIN=… ../dev-cluster/install-multi-node.sh"
 echo "The API server is on $FIRST (${SITES[0]}); switch the kubeconfig to"
 echo "another node's IP before switching that Site off."

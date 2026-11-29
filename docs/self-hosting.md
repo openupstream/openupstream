@@ -145,7 +145,9 @@ shows in `hcloud volume list --selector openupstream=dev`.
 ### Incus: three Sites on one machine at home
 
 Three Incus VMs on one x86_64 machine in your home network (#137); see
-[infra/dev-cluster-incus](../infra/dev-cluster-incus/README.md). The
+[infra/dev-cluster-incus](../infra/dev-cluster-incus/README.md), which
+also says where its one kubeconfig is kept and how the cluster is updated,
+from `main` only (decision 176). The
 defaults need 28 GB of RAM visible to Linux (`free -g`; a 32 GB mini PC
 with an integrated GPU shows about 28) and about 260 GB of disk, allocated
 as used. Nothing needs to be reachable from the internet. Set up first on

@@ -149,6 +149,14 @@ destroy it without asking per command.
   the agent. A step that waits on them in the middle of your work (a
   sign-in or two-factor prompt in a terminal or browser) is theirs; the
   rest of the task stays yours.
+- **The Incus dev cluster (`incus.dev.openupstream.com`) is deployed from
+  `main` only** (decision 176): it is long-lived and runs apps
+  (`projectmatch-test`). Never deploy a branch, an unmerged commit or a
+  checkout with uncommitted changes to it, with the scripts or with
+  `kubectl`: merge the pull request first, then follow "Update" in
+  `infra/dev-cluster-incus/README.md`, which also names the one kubeconfig
+  to use. The install scripts refuse anything else there. A branch is
+  tried on a throwaway cluster.
 - Afterwards, check the result yourself with a read-only call (`dig`, a
   `get` or `list` command) and record setup that others will repeat in
   `docs/self-hosting.md`.
