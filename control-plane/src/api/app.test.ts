@@ -17,6 +17,7 @@ import {
     type JobRun,
     type LogEntry,
     type Member,
+    type CapacityReport,
     type NodesReport,
     type KeyEncryptionKeyTask,
     type PlatformReport,
@@ -42,7 +43,7 @@ import { forgetDroppedRoles, revokeApiKey, roleFor } from '../databases/roles.js
 import { syncProjectSecrets } from '../secrets/render.js';
 import { ensureDefaultDomains } from '../domains/store.js';
 import { listDomainRoutings } from '../routes/store.js';
-import { type ClusterStatus, type ControlPlaneKube, type CronJobStatus, type DeploymentStatus, type KubeJob, type NodeFree, type PodInfo, type RecoveryWindow, type SecretManifest } from '../kube.js';
+import { type Allocation, type ClusterStatus, type ControlPlaneKube, type CronJobStatus, type DeploymentStatus, type KubeJob, type NodeFree, type PodInfo, type RecoveryWindow, type SecretManifest } from '../kube.js';
 import type { RegistryDeps } from '../registry.js';
 import { listServiceRows } from '../services/store.js';
 import { seedPlatform } from '../platform.js';
@@ -157,6 +158,8 @@ let nodesDown = false;
 const volumeNodes = new Map<string, string[]>();
 /** What a new pod could still request per node, in bytes. */
 const nodeFree = new Map<string, NodeFree>();
+/** Every node's allocatable and every pod's requests, for the admins' capacity; a string is an error. */
+let allocation: Allocation | string = { nodes: [], pods: [] };
 
 /** The recovery windows of the fake Kubernetes' ObjectStores, by name; a string is an error. */
 const recoveryWindows = new Map<string, RecoveryWindow | string>();
@@ -177,6 +180,7 @@ const kube: ControlPlaneKube = {
     storageCapacity: async () => ok(storageCapacity),
     volumeNodes: async (_namespace, name) => ok(volumeNodes.get(name) ?? []),
     nodeFree: async (node) => ok(nodeFree.get(node)),
+    readAllocation: async () => (typeof allocation === 'string' ? err(allocation) : ok(allocation)),
     podsResizing: async (_namespace, name) => {
         const resizing = podsResizing.get(name) ?? 0;
         return typeof resizing === 'string' ? err(resizing) : ok(resizing);
@@ -1224,6 +1228,63 @@ describe('Databases', () => {
             assert.equal((await asAdmin(['admin'])).status, 503);
         } finally {
             nodesDown = false;
+        }
+    });
+
+    test("the capacity is for madAuth's admins only: nodes, every Project with its Account, the platform's namespaces", async () => {
+        const asAdmin = async (roles: string[]) =>
+            api.request('/v1/admin/capacity', { headers: { authorization: `Bearer ${await token('alice', { roles })}` } });
+        assert.equal((await call('GET', '/v1/admin/capacity', 'alice')).status, 403);
+        assert.equal((await asAdmin(['support'])).status, 403);
+        const GiB = 2 ** 30;
+        allocation = {
+            nodes: [
+                { name: 'node-fsn', cpuMillicores: 4000, memoryBytes: 8 * GiB },
+                { name: 'node-lim', cpuMillicores: 4000, memoryBytes: 8 * GiB },
+            ],
+            pods: [
+                { namespace: `project-${projectId}`, name: 'db-x-1', nodeName: 'node-fsn', cpuMillicores: 250, memoryBytes: GiB },
+                { namespace: 'monitoring', name: 'prometheus-0', nodeName: 'node-lim', cpuMillicores: 100, memoryBytes: 2 * GiB },
+            ],
+        };
+        prometheusAnswers = async (query) =>
+            ok(query.includes('node_memory') ? [{ labels: { nodename: 'node-fsn' }, value: 3 * GiB }] : query.includes('working_set') ? [{ labels: { namespace: 'monitoring', pod: 'prometheus-0' }, value: 4 * GiB }] : []);
+        try {
+            const response = await asAdmin(['admin']);
+            assert.equal(response.status, 200);
+            const report = (await response.json()) as CapacityReport;
+            assert.equal(report.measured, true);
+            assert.deepEqual(
+                report.nodes.map((node) => [node.name, node.site, node.memoryBytes]),
+                [
+                    ['node-fsn', 'hetzner-fsn1', { allocatable: 8 * GiB, requested: GiB, used: 3 * GiB }],
+                    ['node-lim', 'ovh-lim', { allocatable: 8 * GiB, requested: 2 * GiB, used: null }],
+                ],
+            );
+            const mine = report.namespaces.find((row) => row.namespace === `project-${projectId}`);
+            assert.deepEqual(mine?.project, { id: projectId, name: 'db-tests', accountId: accountA, accountName: 'A' });
+            assert.deepEqual(mine?.memoryBytes, { requested: GiB, used: 0 });
+            assert.deepEqual(report.namespaces.at(-1), {
+                namespace: 'monitoring',
+                project: null,
+                platform: true,
+                pods: 1,
+                cpuMillicores: { requested: 100, used: 0 },
+                memoryBytes: { requested: 2 * GiB, used: 4 * GiB },
+            });
+            assert.deepEqual(report.largestDatabase, [
+                { site: 'hetzner-fsn1', memoryBytes: 6 * GiB },
+                { site: 'ovh-lim', memoryBytes: 6 * GiB },
+            ]);
+            prometheusAnswers = async () => err('connect ECONNREFUSED');
+            const unmeasured = (await (await asAdmin(['admin'])).json()) as CapacityReport;
+            assert.equal(unmeasured.measured, false);
+            assert.equal(unmeasured.nodes[0]?.memoryBytes.used, null);
+            allocation = 'connect ETIMEDOUT';
+            assert.equal((await asAdmin(['admin'])).status, 503);
+        } finally {
+            allocation = { nodes: [], pods: [] };
+            prometheusAnswers = async () => ok([]);
         }
     });
 

@@ -128,3 +128,22 @@ export async function deleteProject(pool: pg.Pool, accountIds: readonly string[]
     );
     return rowCount === 1;
 }
+
+/** A live Project with its Account's name (decision 183). */
+export interface ProjectWithAccount {
+    readonly id: string;
+    readonly name: string;
+    readonly accountId: string;
+    readonly accountName: string;
+}
+
+/** Every live Project of every Account, for the installation's admins only (decision 183). */
+export async function listAllProjects(pool: pg.Pool): Promise<ProjectWithAccount[]> {
+    const { rows } = await pool.query<{ id: string; name: string; account_id: string; account_name: string }>(
+        `select p.id, p.name, p.account_id, a.name as account_name
+           from projects p join accounts a on a.id = p.account_id
+          where p.deleted_at is null
+          order by a.name, p.name, p.id`,
+    );
+    return rows.map((row) => ({ id: row.id, name: row.name, accountId: row.account_id, accountName: row.account_name }));
+}

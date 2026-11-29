@@ -174,6 +174,29 @@ export interface NodeFree {
     readonly cpuMillicores: number;
 }
 
+/** A node's allocatable CPU and memory: what Kubernetes may place on it. */
+export interface NodeAllocatable {
+    readonly name: string;
+    readonly cpuMillicores: number;
+    readonly memoryBytes: number;
+}
+
+/** A pod that is scheduled or waits to be, with what it requests as the scheduler counts it. */
+export interface PodRequest {
+    readonly namespace: string;
+    readonly name: string;
+    /** undefined before it is scheduled. */
+    readonly nodeName: string | undefined;
+    readonly cpuMillicores: number;
+    readonly memoryBytes: number;
+}
+
+/** Every node with its allocatable and every pod with its requests (decision 183). */
+export interface Allocation {
+    readonly nodes: readonly NodeAllocatable[];
+    readonly pods: readonly PodRequest[];
+}
+
 export interface ControlPlaneKube {
     /** undefined when the Cluster does not exist (yet). */
     readCluster(namespace: string, name: string): Promise<Result<ClusterStatus | undefined, string>>;
@@ -213,6 +236,12 @@ export interface ControlPlaneKube {
      * when the node is gone.
      */
     nodeFree(nodeName: string): Promise<Result<NodeFree | undefined, string>>;
+    /**
+     * Every node's allocatable and every pod in the cluster that has not
+     * ended, with its requests (decision 183); nodes that state no
+     * allocatable are left out.
+     */
+    readAllocation(): Promise<Result<Allocation, string>>;
     /** Raises every PVC of the Cluster `name` asking for less than `storageGb` to it; the names it raised. */
     growVolumes(namespace: string, name: string, storageGb: number): Promise<Result<string[], string>>;
     /** The nodes holding the volumes of the Cluster `name` (its PVCs' selected node). */
@@ -366,7 +395,7 @@ interface CronJobObject {
 }
 
 interface PodObject {
-    metadata: { name: string; creationTimestamp?: Date; deletionTimestamp?: Date };
+    metadata: { name: string; namespace?: string; creationTimestamp?: Date; deletionTimestamp?: Date };
     spec?: {
         nodeName?: string;
         containers?: { name: string; resources?: { requests?: Record<string, string> } }[];
@@ -665,6 +694,38 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
             }
             const requested = (podRequest: (pod: PodObject) => number) => pods.value.items.reduce((sum, pod) => sum + podRequest(pod), 0);
             return ok({ memoryBytes: memory - requested(podMemoryRequest), cpuMillicores: cpu - requested(podCpuRequest) });
+        },
+        readAllocation: async () => {
+            const [nodes, pods] = await Promise.all([
+                within(
+                    api.list<{ apiVersion: string; kind: string; metadata: { name: string }; status?: { allocatable?: Record<string, string> } }>('v1', 'Node'),
+                    timeoutMs,
+                ),
+                within(
+                    api.list<PodObject>('v1', 'Pod', undefined, undefined, undefined, undefined, 'status.phase!=Succeeded,status.phase!=Failed'),
+                    timeoutMs,
+                ),
+            ]);
+            if (!nodes.ok) {
+                return err(nodes.error.message);
+            }
+            if (!pods.ok) {
+                return err(pods.error.message);
+            }
+            return ok({
+                nodes: nodes.value.items.flatMap((node) => {
+                    const memoryBytes = bytesOf(node.status?.allocatable?.['memory'] ?? '');
+                    const cpuMillicores = millicoresOf(node.status?.allocatable?.['cpu'] ?? '');
+                    return memoryBytes === undefined || cpuMillicores === undefined ? [] : [{ name: node.metadata.name, cpuMillicores, memoryBytes }];
+                }),
+                pods: pods.value.items.map((pod) => ({
+                    namespace: pod.metadata.namespace ?? '',
+                    name: pod.metadata.name,
+                    nodeName: pod.spec?.nodeName,
+                    cpuMillicores: podCpuRequest(pod),
+                    memoryBytes: podMemoryRequest(pod),
+                })),
+            });
         },
         growVolumes: async (namespace, name, storageGb) => {
             const pvcs = await within(
