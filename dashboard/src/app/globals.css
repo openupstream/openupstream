@@ -588,10 +588,6 @@ td select {
 }
 
 /* A Database a Service or Job may reach (components/named-databases.tsx). */
-fieldset.environment > span {
-    flex-basis: 100%;
-}
-
 .named-database {
     display: flex;
     flex-wrap: wrap;
