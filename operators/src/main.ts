@@ -20,7 +20,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { KubeConfig } from '@kubernetes/client-node';
-import { INTERNAL_JOBS_PATH, INTERNAL_SERVICES_PATH } from '@openupstream/sdk';
+import { INTERNAL_DATABASES_PATH, INTERNAL_JOBS_PATH, INTERNAL_SERVICES_PATH } from '@openupstream/sdk';
 import { controlPlaneJobs, controlPlaneRoutings, controlPlaneRows, controlPlaneServices, controlPlaneWatch } from './control-plane.js';
 import { type PassLog, databasesPass, runPasses, wakeup } from './databases/loop.js';
 import { databaseConfigProblem, type DatabaseConfig } from './databases/manifests.js';
@@ -117,10 +117,11 @@ const pass = await passes[operator]();
 log({ msg: `${operator} operator started`, controlPlaneUrl, intervalMs });
 // Next to the Databases pass: Poolers are paused while a primary restarts (decision 152).
 const guard = operator === 'databases' ? runGuard(kube, log, stop.signal) : Promise.resolve();
-// A deploy waits for the Services operator, and a pre-deploy run for the Jobs operator: both are woken by a change (decision 178).
-const followed = { services: INTERNAL_SERVICES_PATH, jobs: INTERNAL_JOBS_PATH } as const;
+// A deploy waits for the Services operator, a pre-deploy run for the Jobs operator, and a Service's or Job's role in a
+// Database for the Databases operator: all three are woken by a change (decision 178).
+const followed = { databases: INTERNAL_DATABASES_PATH, services: INTERNAL_SERVICES_PATH, jobs: INTERNAL_JOBS_PATH } as const;
 const follower =
-    operator === 'services' || operator === 'jobs'
+    operator !== 'routes'
         ? followRows(controlPlaneWatch(controlPlaneUrl, followed[operator], token), wait.wake, log, stop.signal)
         : Promise.resolve();
 await Promise.all([runPasses(pass, intervalMs, log, stop.signal, wait), guard, follower]);
