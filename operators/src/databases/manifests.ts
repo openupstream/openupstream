@@ -704,6 +704,10 @@ const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, ty
         cluster: { name: cluster },
         instances: instancesFor(config.layout).pooler,
         type,
+        // One PgBouncer per Site (the anti-affinity below), so a rollout that starts the new pod first never places
+        // it: each Site still has its old one, and the rollout hangs (seen on the Incus dev cluster, 2026-11-29, when
+        // decision 194 changed the template). Replaced one at a time instead; clients keep the other Site's meanwhile.
+        deploymentStrategy: { type: 'RollingUpdate', rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } },
         pgbouncer: {
             poolMode: 'transaction',
             parameters: {
