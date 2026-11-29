@@ -99,7 +99,7 @@ import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/ro
 import { sealNewAppPassword } from '../databases/credentials.js';
 import { createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateDatabase } from '../databases/store.js';
 import type { TxtLookup } from '../domains/dns.js';
-import { createCustomDomain, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
+import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
 import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
 import { type JobChanges, createJob, deleteJob, getJob, jobRegistryAuthName, listJobRows, listJobs, sealedJobRegistryAuth, updateJob } from '../jobs/store.js';
 import { byNewest, isRunOf, runManifest, runOf } from '../jobs/runs.js';
@@ -345,6 +345,7 @@ const serviceInput = z.strictObject({
     registryAuth: registryAuthInput.optional(),
     ...environmentFields,
     preDeployJobId: z.string().regex(UUID, 'the id of a Job').optional(),
+    public: z.boolean().optional(),
 });
 
 const servicePatch = z.strictObject({
@@ -357,7 +358,11 @@ const servicePatch = z.strictObject({
     registryAuth: registryAuthInput.nullable().optional(),
     ...environmentFields,
     preDeployJobId: z.string().regex(UUID, 'the id of a Job').nullable().optional(),
+    public: z.boolean().optional(),
 });
+
+/** Why a Service cannot have a hostname of its own (decision 182): it serves no HTTP. */
+const PUBLIC_NEEDS_PORT = { error: 'a public Service needs a port: give it one, or make it private' } as const;
 
 /** An entrypoint or its arguments: at least one entry; null in a PATCH removes it. */
 const argList = z.array(z.string().max(JOB_LIMITS.maxArgsTotalBytes)).min(1).max(JOB_LIMITS.maxArgs);
@@ -2116,7 +2121,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (holds.length > 0) {
             return held(c, holds);
         }
-        const { registryAuth, homeSite, replicas, databases: namedDatabases, ...rest } = input.data;
+        const { registryAuth, homeSite, replicas, databases: namedDatabases, public: isPublic, ...rest } = input.data;
+        if (isPublic === true && rest.port === undefined) {
+            return c.json(PUBLIC_NEEDS_PORT, 400);
+        }
         const refused = (await environmentRefusal(c, project.id, rest)) ?? (await preDeployRefusal(c, project.id, rest.preDeployJobId));
         if (refused !== undefined) {
             return refused;
@@ -2149,6 +2157,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 replicas: replicas ?? 1,
                 homeSite: homeSite ?? null,
                 registryAuth: sealed?.value ?? null,
+                publicHostname: isPublic === true ? defaultHostname(rest.name, deps.customerDomain) : undefined,
             }, requestedAt),
         );
         if (!named.ok) {
@@ -2199,7 +2208,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!site.ok) {
             return site.error;
         }
-        const { image, registryAuth, databases: namedDatabases, ...rest } = input.data;
+        const { image, registryAuth, databases: namedDatabases, public: isPublic, ...rest } = input.data;
+        const portAfter = rest.port === undefined ? service.port : rest.port;
+        if ((isPublic ?? service.publicHostname !== null) && portAfter === null) {
+            return c.json(PUBLIC_NEEDS_PORT, 400);
+        }
         const refused = (await environmentRefusal(c, service.projectId, rest, service)) ?? (await preDeployRefusal(c, service.projectId, rest.preDeployJobId));
         if (refused !== undefined) {
             return refused;
@@ -2212,16 +2225,26 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!change.ok) {
             return unresolved(c, change.error.image, change.error.error);
         }
-        const changes: ServiceChanges = { ...rest, ...change.value, ...(databases.value === undefined ? {} : { databases: databases.value }) };
+        const changes: ServiceChanges = {
+            ...rest,
+            ...change.value,
+            ...(databases.value === undefined ? {} : { databases: databases.value }),
+            ...(isPublic === undefined ? {} : { publicHostname: isPublic ? defaultHostname(service.name, deps.customerDomain) : null }),
+        };
         const named = await whileNaming(pool, service.projectId, rest.secrets, () => updateService(pool, service.projectId, service.id, changes, requestedAt));
         if (!named.ok) {
             return unknownRefusal(c, named.error.unknown);
         }
         const updated = named.value;
         if (!updated.ok) {
-            return updated.error === 'routed'
-                ? c.json({ error: 'a Route serves this Service, so it keeps a port; delete the Route first' }, 409)
-                : c.json(notFound, 404);
+            switch (updated.error) {
+                case 'routed':
+                    return c.json({ error: 'a Route serves this Service, so it keeps a port; delete the Route first' }, 409);
+                case 'no-port':
+                    return c.json(PUBLIC_NEEDS_PORT, 400);
+                case 'not-found':
+                    return c.json(notFound, 404);
+            }
         }
         if (change.value.registryAuth !== undefined || rest.secrets !== undefined) {
             syncSecrets(service.projectId);

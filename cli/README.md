@@ -133,7 +133,7 @@ oup site deploy dist --bucket my-site
   WebSocket on port 443; nothing else needs installing or opening. With
   `OUP_API_KEY` (an API key needs `openupstream:write`), the key or the
   Account token gets roles of its own.
-- `oup service deploy <name> --image <ref> [--port <n> | --no-port] [--replicas <n>]
+- `oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>]
   [--memory <MB>] [--cpu <millicores>] [--site <site>]
   [--registry-user <user> --registry-password-stdin] [--no-wait]
   [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]…
@@ -142,7 +142,10 @@ oup site deploy dist --bucket my-site
   the Service to what the flags say (ARCHITECTURE.md, decision 94). A new
   one needs `--port`, or `--no-port` for a worker that serves no HTTP
   (decision 98), which also removes an existing Service's port; memory, CPU and replicas default to 256 MB, 250
-  millicores and 1. An existing one gets what differs, and flags left out
+  millicores and 1. `--public` gives it a hostname of its own,
+  `<name>-<random>` under the customer domain, with every path going to it
+  (decision 182), and `oup` prints it; `--no-public` takes it away, and a
+  Service made public again gets a new one. A worker cannot be public. An existing one gets what differs, and flags left out
   keep what it has. Either way the tag is resolved again, so every deploy
   runs what the tag points at now, pinned by digest. Then it waits until the
   Service is running (up to 5 minutes), unless `--no-wait`. The registry
@@ -182,10 +185,11 @@ oup site deploy dist --bucket my-site
   runs what it ran before, and `oup` exits 1 and says where the run's
   output is; the next deploy runs it again. `--no-pre-deploy` takes it
   off. A deploy without either leaves it as it is.
-- `oup service list`, `oup service show <name>` (JSON, with the Secrets it
+- `oup service list` (with the URL of a public Service), `oup service show <name>` (JSON, with the Secrets it
   names, its Variables with their values, and under `overridden` those the
   platform's own variable of that name replaces),
-  `oup service delete <name>` (refused while a Route serves it).
+  `oup service delete <name>` (refused while a Route serves it; a public
+  Service's own hostname goes with it).
 - `oup service logs <name> [--tail <n>] [-f | --follow] [--timestamps]`:
   the last lines (100 by default) of every replica, sorted by time, each
   with the end of its pod's name in brackets, and `previous` for what a

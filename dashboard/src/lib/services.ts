@@ -1,7 +1,11 @@
 import { DNS_LABEL, SITE_ID, SERVICE_LIMITS, type Service, type ServiceInput, type ServicePatch, type Site } from '@openupstream/sdk';
 import { whole, within } from './usage';
 
-/** What a Service form holds, as typed. `port` empty: a worker; `homeSite` empty: wherever the Project's data is. */
+/**
+ * What a Service form holds, as typed. `port` empty: a worker; `homeSite`
+ * empty: wherever the Project's data is; `public`: a hostname of its own
+ * (decision 182).
+ */
 export interface ServiceFields {
     readonly image: string;
     readonly port: string;
@@ -9,6 +13,7 @@ export interface ServiceFields {
     readonly memoryMb: string;
     readonly cpuMillicores: string;
     readonly homeSite: string;
+    readonly public: boolean;
 }
 
 /** What the form means, with every field said: null where the Service has none. */
@@ -19,17 +24,22 @@ export interface ServiceWanted {
     readonly memoryMb: number;
     readonly cpuMillicores: number;
     readonly homeSite: Site | null;
+    readonly public: boolean;
 }
 
-export const NEW_SERVICE: ServiceFields = { image: '', port: '8080', replicas: '1', memoryMb: '256', cpuMillicores: '250', homeSite: '' };
+export const NEW_SERVICE: ServiceFields = { image: '', port: '8080', replicas: '1', memoryMb: '256', cpuMillicores: '250', homeSite: '', public: false };
 
-export const fieldsOf = (service: Pick<Service, 'image' | 'port' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'homeSite'>): ServiceFields => ({
+/** What a form compares with: the Service as it is. */
+export type ServiceAsIs = Pick<Service, 'image' | 'port' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'homeSite' | 'publicHostname'>;
+
+export const fieldsOf = (service: ServiceAsIs): ServiceFields => ({
     image: service.image,
     port: service.port === null ? '' : String(service.port),
     replicas: String(service.replicas),
     memoryMb: String(service.memoryMb),
     cpuMillicores: String(service.cpuMillicores),
     homeSite: service.homeSite ?? '',
+    public: service.publicHostname !== null,
 });
 
 /** The fields as values; what is wrong with them otherwise. The API checks the same and more (that the image exists). */
@@ -52,7 +62,9 @@ export const serviceWanted = (fields: ServiceFields): ServiceWanted | string => 
                 ? `CPU is a whole number of millicores from ${SERVICE_LIMITS.minCpuMillicores} to ${SERVICE_LIMITS.maxCpuMillicores} (1000 is one CPU).`
                 : homeSite === undefined
                   ? 'Choose a Site from the list.'
-                  : { image, port, replicas, memoryMb, cpuMillicores, homeSite };
+                  : fields.public && port === null
+                    ? 'A worker serves no HTTP, so it cannot be public: give it a port, or untick Public.'
+                    : { image, port, replicas, memoryMb, cpuMillicores, homeSite, public: fields.public };
 };
 
 /** What is wrong with a new Service's name; undefined when nothing is. */
@@ -65,7 +77,7 @@ export const serviceNameProblem = (name: string, existing: readonly Pick<Service
             ? `A Service named ${name} exists.`
             : undefined;
 
-/** A new Service for the API: a worker has no port, and no Site means no choice. */
+/** A new Service for the API: a worker has no port, no Site means no choice, and it is private unless ticked. */
 export const serviceInput = (name: string, wanted: ServiceWanted): ServiceInput => ({
     name,
     image: wanted.image,
@@ -74,10 +86,11 @@ export const serviceInput = (name: string, wanted: ServiceWanted): ServiceInput 
     cpuMillicores: wanted.cpuMillicores,
     ...(wanted.port === null ? {} : { port: wanted.port }),
     ...(wanted.homeSite === null ? {} : { homeSite: wanted.homeSite }),
+    ...(wanted.public ? { public: true } : {}),
 });
 
 /** Only what differs from the Service, for the API; a problem when nothing does. */
-export const servicePatch = (service: ServiceWanted, wanted: ServiceWanted): ServicePatch | string => {
+export const servicePatch = (service: ServiceAsIs, wanted: ServiceWanted): ServicePatch | string => {
     const patch: ServicePatch = {
         ...(wanted.image === service.image ? {} : { image: wanted.image }),
         ...(wanted.port === service.port ? {} : { port: wanted.port }),
@@ -85,6 +98,7 @@ export const servicePatch = (service: ServiceWanted, wanted: ServiceWanted): Ser
         ...(wanted.memoryMb === service.memoryMb ? {} : { memoryMb: wanted.memoryMb }),
         ...(wanted.cpuMillicores === service.cpuMillicores ? {} : { cpuMillicores: wanted.cpuMillicores }),
         ...(wanted.homeSite === service.homeSite ? {} : { homeSite: wanted.homeSite }),
+        ...(wanted.public === (service.publicHostname !== null) ? {} : { public: wanted.public }),
     };
     return Object.keys(patch).length === 0 ? 'Nothing is changed. To run what the tag points at now, use Redeploy.' : patch;
 };

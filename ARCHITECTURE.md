@@ -1221,6 +1221,20 @@ grants and their newest calls), the demo app `keys` and the guide
   certificate, `*.openupstream.app`, is the default certificate of
   Traefik's TLS store, so no default Domain needs one of its own (#84).
   Bucket hostnames (`<bucket>.s3.openupstream.app`) live there too.
+- A public Service (decision 182) has a hostname of its own there,
+  `<service>-<random>.openupstream.app`, made like a default hostname
+  from the Service's name: asked for with `public: true` when the Service
+  is created or changed (`oup service deploy --public`, a box on the
+  dashboard), shown as its `publicHostname`. It is a Domain row of the
+  kind `service`, verified from the start and tied to the Service by a
+  foreign key that cascades, with one Route `/` to that Service, so the
+  Routes operator, the wildcard certificate and metering treat it like a
+  default Domain. It is none of the Project's Domains in the API: not
+  listed, and no Route can be added to it or deleted from it. `public:
+  false` deletes it, and with it its Route; public again, the Service gets
+  a new hostname. Only a Service with a port can be public, and a public
+  one keeps its port unless the same change makes it private. Toggling it
+  is no deploy: the pods stay.
 - `openupstream.com` is only for our own services (#67). The hosted
   service is at `console.openupstream.com`, its platform domain (#123): the
   dashboard, madAuth under `/auth/*` and `/.well-known/*` (on the same site
@@ -1256,7 +1270,8 @@ grants and their newest calls), the demo app `keys` and the guide
   Like the platform's own routes, Traefik gives up connecting to a
   Service's pod after 1 s and retries GET and HEAD on another; the longer
   prefix always wins, whatever the method (explicit rule priorities). A Bucket or Service that a
-  Route still targets cannot be deleted; deleting a Domain deletes its
+  Route of one of the Project's Domains still targets cannot be deleted (a
+  public Service's own Route goes with it); deleting a Domain deletes its
   Routes, and deleting a Project deletes its Domains at once, so nothing of
   it is served any more.
 - The Routes operator applies, every 30 s, one IngressRoute per Domain and
@@ -1891,6 +1906,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 176 | The Incus dev cluster is installed and updated from `main` only. `up.sh` marks it with the ConfigMap `deploy-source` in `openupstream-system` (`branch: main`), and on a marked cluster every install step of `infra/dev-cluster` refuses a checkout that is not a commit of `origin/main` or has uncommitted changes, and `platform.sh` images of any other commit; a cluster without the mark takes any commit, as the throwaway ones do. Its k3s token and kubeconfig are kept in the main checkout's `infra/dev-cluster-incus/.state`, which the Incus scripts find from any git worktree | the rule in the docs alone; a check for every cluster; the state in each checkout that ran `up.sh`, or in the home folder | on 2026-11-29 the cluster ran an unmerged branch with a migration `main` did not have, so nothing could be deployed from `main` without breaking it, and four worktrees each held a copy of the kubeconfig while the main checkout held none that worked. A long-lived cluster with apps on it should run what is merged; branches are what the throwaway clusters are for, so the check follows a mark and not the script. One state folder beside the scripts, as the other dev clusters have, but one per machine and not per worktree |
 | 177 | Every deploy of a Service is timed step by step for us: a row in `service_deploys` per stored change (written in the same statement, from the request's arrival), closed by a control-plane pass every 3 s once the Service is `running` on it, with the steps read from Kubernetes' own timestamps (the pre-deploy run, the new pods' creation, `PodScheduled`, container start, `Ready`, the kubelet's `Pulled` event; `list events` added to the control plane's ClusterRole) and exported as Prometheus histograms on the metrics port, observed by the replica that ran the pass; a Grafana dashboard "Service deploys". A Service is `deploying` while its Deployment still has an old pod (`status.replicas` above `updatedReplicas`): with `maxUnavailable: 0` the old pod was counted as available and the Service read `running` as soon as its new pod existed; the Platform page's components (decision 164) follow the same rule | the Services operator reporting each step (it polls every 30 s, so it would have to watch pods too); kube-state-metrics' pod timestamps alone; only `oup` printing its wait per state; the histogram computed from the table on every scrape | the steps before the pods (the registry, the pre-deploy Job, the operator's 30 s pass, decision 54) are what kube-state-metrics cannot see and likely the biggest, and a customer's machine reports nothing to us. Kubernetes' timestamps make the steps exact to its second without watching anything, and the row keeps each deploy past Prometheus' 15 days for later analysis. Histograms per replica are the Prometheus convention and cost no database query per scrape. Without the state fix every deploy's end, and `oup service deploy`, came before the new version served |
 | 178 | The Services and Jobs operators are woken by a change of their rows: each holds a long-poll on the internal API (`GET /internal/v1/services` and `/jobs` with `?wait=<tag>`, the tag a hash of the rows' JSON, sent back as `ETag`), which the control plane answers once the rows differ from that tag, or with 304 after 25 s. It looks at them again after each notification on the Postgres channel `operator_rows`, sent by a row trigger on every table the rows are read from (one per transaction, none for a statement that writes no row) (`services`, `jobs`, `projects`, `databases`, `definition_roles`, `key_grants`), heard on a connection of its own per replica, straight to the primary (the platform's Databases keep CloudNativePG's Secret, whose URI is not the Pooler's), connected again after a failover and counted as a change. The pass every 30 s stays (decision 54) | a shorter interval (every pass applies every object of every Service, so the Kubernetes API's load grows with it); the same long-poll looking at the rows every second; a call from the control plane to the operator | measured (Open question 38): the wait for the next pass was 18 s of a 30 s deploy, more than all the rest. Waking on a change keeps the level-triggered pass and its safety, costs no query while nothing changes, and needs no port or credentials on the operator; comparing the rows' tag makes a write that changes nothing in them wake no pass, and lets one notification cover every table without knowing which rows it touched |
+| 182 | A Service may have a hostname of its own: `public: true` on create or `PATCH` (`oup service deploy --public`, a box on the dashboard) gives it `<service>-<random>.<customer domain>` with one Route `/` to it, kept as a Domain row of the new kind `service` with a cascading foreign key to the Service, verified from the start and hidden from the Project's Domains in the API; `public: false` deletes it, and public again draws a new hostname. Opt-in, only with a port, and no deploy. Services still reach each other only through public hostnames; a private address per Service stays undecided | more generated Domains per Project, routed by hand; every Service with a port public by default (Render's `<service>.onrender.com`); the hostname as a column of the Service that the operator reads; keeping the hostname across private and public | a Project had one generated hostname, so two Services that each need `/` (ProjectMatch's frontend and a separate trendmonitor3 frontend on the Incus dev cluster) needed a custom domain, whose HTTP-01 certificate a cluster unreachable from the internet never gets. Railway's per-service "Generate domain" is the model: set when the Service is made, nothing public unless asked, so a worker's or an internal API's port is not exposed. A Domain row reuses the routing table, the Routes operator, the wildcard certificate and metering unchanged, and the unique index on verified hostnames covers it; hiding it from the Project's Domains keeps a Route to another Service off a hostname that goes with its Service. Costs: a Service's hostname is a random one and changes when it is made private and public again; a custom domain is still the way to a stable name; the Routes operator serves it within its 30 s pass, not at once |
 
 ## Open questions
 
@@ -2251,6 +2267,15 @@ Decisions table once it is settled.
     Candidates for the rest: probe every second until first ready (a
     `startupProbe`); a shorter `minReadySeconds`; `maxSurge` of the
     replica count.
+41. **A private address per Service** (decision 182). Services of one
+    Project reach each other only through a public hostname and Traefik,
+    though `project-isolation` and `service-egress` already let their pods
+    connect within the namespace, and each Service with a port has a
+    Kubernetes Service `svc-<id>`, an id no customer knows. Candidates: a
+    name per Service inside its Project (`http://<service>`, as Compose,
+    Render's private network and Railway's `<service>.railway.internal`
+    give), against keeping one way in, through the ingress, which meters
+    and limits every request.
 
 ## Build order
 

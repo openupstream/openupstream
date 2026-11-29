@@ -30,6 +30,8 @@ export interface DesiredService {
     readonly environment?: DesiredEnvironment;
     /** Its pre-deploy Job's id (decision 173); null: none any more; left out: as it is. */
     readonly preDeployJobId?: string | null;
+    /** Whether it has a hostname of its own (decision 182); left out: as it is, or not on creation. */
+    readonly public?: boolean;
 }
 
 export type DeployPlan =
@@ -42,6 +44,9 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
     if (existing === undefined) {
         if (desired.port === undefined) {
             return { kind: 'invalid', reason: `a new Service needs --port, the port its container listens on, or --no-port for a worker` };
+        }
+        if (desired.port === null && desired.public === true) {
+            return { kind: 'invalid', reason: 'a worker serves no HTTP, so it cannot be --public' };
         }
         return {
             kind: 'create',
@@ -56,6 +61,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
                 ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
                 ...desired.environment,
                 ...(typeof desired.preDeployJobId === 'string' ? { preDeployJobId: desired.preDeployJobId } : {}),
+                ...(desired.public === true ? { public: true } : {}),
             },
         };
     }
@@ -68,7 +74,8 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
     }) as [keyof ServicePatch, number | Site | null | undefined][]).filter(([key, value]) => value !== undefined && existing[key as keyof ServiceDetails] !== value);
     const environment = environmentChange(existing, desired.environment ?? {});
     const preDeploy = desired.preDeployJobId === undefined || desired.preDeployJobId === existing.preDeployJobId ? {} : { preDeployJobId: desired.preDeployJobId };
-    if (changed.length === 0 && Object.keys(environment).length === 0 && Object.keys(preDeploy).length === 0 && desired.image === existing.image && desired.registryAuth === undefined) {
+    const publicity = desired.public === undefined || desired.public === (existing.publicHostname !== null) ? {} : { public: desired.public };
+    if (changed.length === 0 && Object.keys(environment).length === 0 && Object.keys(preDeploy).length === 0 && Object.keys(publicity).length === 0 && desired.image === existing.image && desired.registryAuth === undefined) {
         return { kind: 'redeploy', serviceId: existing.id };
     }
     return {
@@ -80,15 +87,18 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
             ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
             ...environment,
             ...preDeploy,
+            ...publicity,
         },
     };
 }
 
-/** One line per Service: name, state, replicas, image and the start of its digest. */
+/** One line per Service: name, state, replicas, image and the start of its digest, and its URL when it is public. */
 export const formatServices = (services: readonly ServiceDetails[]): string[] =>
     services.map(
         (service) =>
-            `${service.name.padEnd(24)} ${service.state.padEnd(10)} ${String(service.replicas).padStart(2)}×  ${service.image} (${service.imageDigest.slice(0, 19)})`,
+            `${service.name.padEnd(24)} ${service.state.padEnd(10)} ${String(service.replicas).padStart(2)}×  ${service.image} (${service.imageDigest.slice(0, 19)})${
+                service.publicHostname === null ? '' : `  https://${service.publicHostname}`
+            }`,
     );
 
 /**
