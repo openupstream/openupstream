@@ -231,6 +231,33 @@ billed for. Its request, what the scheduler counts, follows measured use:
   of their requests (built first, as step 2: the same amounts while
   request equals limit).
 
+### Tried on the Incus dev cluster (2026-11-29)
+
+Steps 3 and 4 on two compute VMs of 10 GB, from `main`, with swap files of
+2.4 GB (a quarter of their memory):
+
+- The pass lowered ProjectMatch's four Services on its first run, with
+  about 11 hours of history (× 2): `api` 1024 to 264 MiB, `apply-worker`
+  2048 to 401, `auth` 256 to 163, `site` 256 to 142. The memory the
+  scheduler counts on the compute nodes fell from 4,842 and 6,832 MiB to
+  4,259 and 4,801 MiB.
+- Resizes in place under gVisor work: every pod took its new request with
+  no restart. Two faults showed first:
+  - Pods made before decision 192 still had CPU request equal to limit
+    (Guaranteed); a resize may not change a pod's QoS class, so the API
+    refused it (422) until their Services rolled with the 2× CPU limit.
+  - With LimitedSwap the kubelet marked each resize Infeasible: "In-place
+    resize of containers with swap is not supported". Hence `NoSwap`. A
+    resize the kubelet marked Infeasible is not tried again until the
+    pod's spec changes; with `NoSwap` that leaves only requests above the
+    node's memory, which a request at or below its limit never is.
+- With `NoSwap` the app container's cgroup has `memory.swap.max` 0 (it
+  holds nothing under gVisor), the sandbox's is unlimited, and the pod's
+  is the agent's (limit less request: 760 MiB for `api`). `memory.reclaim`
+  of 50 MB on `site`'s pod moved 27.5 MB to swap; the pod kept serving.
+- Giving every PgBouncer a CPU request (decision 194) changed the
+  Poolers' pod template, and every Pooler's rollout hung: decision 197.
+
 ## Consequences
 
 - A Service or Job answers faster on an idle node, up to twice its CPU,
