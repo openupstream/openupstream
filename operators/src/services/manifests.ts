@@ -23,6 +23,7 @@
  */
 import {
     PROJECT_REGISTRY_AUTH,
+    SERVICE_CONTAINER,
     SERVICE_ID_LABEL,
     SPEC_VERSION_ANNOTATION,
     type ServiceRow,
@@ -163,14 +164,14 @@ const deployment = (row: ServiceRow): KubeObject => {
                     ...placement(row, podLabels),
                     containers: [
                         {
-                            name: 'app',
+                            name: SERVICE_CONTAINER,
                             image: row.pinnedImage,
                             // A worker has no port: nothing probes it (minReadySeconds below stands in).
                             ...(service.port === null ? {} : { ports: [{ name: 'http', containerPort: service.port, protocol: 'TCP' }] }),
                             ...environment,
                             ...identity?.container,
                             // CPU and memory are reserved and billed as configured; CPU may burst to twice that into idle cores (decision 192).
-                            resources: customerResources(service),
+                            resources: customerResources(service, row.memoryRequestMb),
                             ...(service.port === null
                                 ? {}
                                 : {

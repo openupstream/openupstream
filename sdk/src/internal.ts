@@ -140,6 +140,8 @@ export const jobObjectName = (job: Pick<Job, 'id'>): string => `job-${job.id}`;
 
 /** On a Service's Deployment and its pods: the Service's id, by which the control plane finds the pods for its logs. */
 export const SERVICE_ID_LABEL = 'openupstream.io/service-id';
+/** The one container of a Service's pods (and the name the memory sizing pass resizes, decision 193). */
+export const SERVICE_CONTAINER = 'app';
 
 /** On a Job's CronJob and its runs: the Job's id, by which the control plane lists the runs. */
 export const JOB_ID_LABEL = 'openupstream.io/job-id';
@@ -297,6 +299,12 @@ export interface ServiceRow {
      * Absent from a control plane older than Keys.
      */
     readonly keyAccess?: boolean;
+    /**
+     * What its pod template requests of memory, below `service.memoryMb`,
+     * which stays the limit (decision 193): the sizing pass's request as of
+     * the Service's last deploy. Absent: the request is the limit.
+     */
+    readonly memoryRequestMb?: number;
 }
 
 /** The audience of the token a pod presents to the key API (decision 168); the Kubernetes API accepts no such token. */
@@ -414,7 +422,7 @@ export const SPEC_VERSION_ANNOTATION = 'openupstream.io/spec-version';
  * so a change is not `running` before it has been applied and rolled out.
  */
 export const serviceSpecVersion = (
-    row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess' | 'secrets' | 'variables' | 'envVersion'>,
+    row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess' | 'secrets' | 'variables' | 'envVersion' | 'memoryRequestMb'>,
 ): string =>
     [
         row.pinnedImage,
@@ -429,6 +437,8 @@ export const serviceSpecVersion = (
         ...row.databases.map(rowDatabaseVersion),
         // Only when set, so a Service without a grant keeps the version an operator from before Keys computes.
         ...(row.keyAccess === true ? ['keys'] : []),
+        // Only when set, so a Service whose request is its limit keeps the version it had.
+        ...(row.memoryRequestMb === undefined ? [] : [`request:${row.memoryRequestMb}`]),
     ].join('|');
 
 /** One Job as the Jobs operator needs it. */

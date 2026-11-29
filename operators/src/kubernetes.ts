@@ -306,15 +306,17 @@ export const POD_DISK_REQUEST = '100Mi';
 export const CPU_BURST_FACTOR = 2;
 
 /**
- * A customer container's requests and limits (decisions 93, 192 and 195):
- * the configured CPU and memory are reserved and billed as configured,
- * memory is also the limit, and the disk is limited. The CPU limit is
+ * A customer container's requests and limits (decisions 93, 192, 193 and
+ * 195): the configured CPU and memory are billed as configured, the CPU is
+ * reserved, memory is the limit and reserved in full unless a smaller
+ * request is given (a Service's measured one), and the disk is limited. The CPU limit is
  * CPU_BURST_FACTOR times the configured CPU: the container is guaranteed
  * its configured CPU when the node is busy and uses idle cores up to the
  * limit, at no charge.
  */
-export const customerResources = (size: { readonly cpuMillicores: number; readonly memoryMb: number }) => ({
-    requests: { cpu: `${size.cpuMillicores}m`, memory: `${size.memoryMb}Mi`, 'ephemeral-storage': POD_DISK_REQUEST },
+export const customerResources = (size: { readonly cpuMillicores: number; readonly memoryMb: number }, memoryRequestMb?: number) => ({
+    // A Service's memory request follows its measured use (decision 193): below the limit once the sizing pass lowered it.
+    requests: { cpu: `${size.cpuMillicores}m`, memory: `${Math.min(memoryRequestMb ?? size.memoryMb, size.memoryMb)}Mi`, 'ephemeral-storage': POD_DISK_REQUEST },
     limits: { cpu: `${size.cpuMillicores * CPU_BURST_FACTOR}m`, memory: `${size.memoryMb}Mi`, 'ephemeral-storage': POD_DISK_LIMIT },
 });
 

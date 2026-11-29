@@ -43,7 +43,8 @@ import { CALLER_LIMIT, CALL_LIMIT, REFUSAL_LIMIT, createKeyApiServer, rememberin
 import { limitedCalls, recordKeyCall } from './keys/calls.js';
 import { rateLimiter } from './keys/limit.js';
 import { keyForCall, openKeyMaterial } from './keys/store.js';
-import { controlPlaneKube } from './kube.js';
+import { controlPlaneKube, podResizeKube } from './kube.js';
+import { SIZING_INTERVAL_MS, sizingPass } from './services/sizing.js';
 import { siteReader } from './sites.js';
 import { createMetricsApp } from './metrics.js';
 import { platformRowsMissing, seedPlatform } from './platform.js';
@@ -81,6 +82,7 @@ const ROLE_READINESS_LOCK = 7_310_008;
 const DATABASE_SETUP_LOCK = 7_310_009;
 /** Freeing a deleted Database's name on its server once it is gone (decision 189). */
 const RETIRED_NAMES_LOCK = 7_310_010;
+const MEMORY_SIZING_LOCK = 7_310_011;
 /** How often the roles that nothing has confirmed are asked about: a deploy waits for it, and a pass without one is one query. */
 const ROLE_READINESS_INTERVAL_MS = 1_000;
 /** How often the open deploys are looked at: a deploy's end is the one step timed by the pass itself (decision 177). */
@@ -321,6 +323,20 @@ async function main(): Promise<void> {
         ...(prometheusUrl === undefined
             ? []
             : [runExclusively('metering', locks('metering'), METERING_LOCK, () => meteringPass({ pool, prometheus: prometheusClient(prometheusUrl), storage, log }), interval, stop.signal, log)]),
+        // Services' memory requests follow their measured use (decision 193); without Prometheus they stay at the limit.
+        ...(prometheusUrl === undefined
+            ? []
+            : [
+                  runExclusively(
+                      'memory sizing',
+                      locks('memory sizing'),
+                      MEMORY_SIZING_LOCK,
+                      () => sizingPass({ pool, prometheus: prometheusClient(prometheusUrl), kube: podResizeKube(kubeConfig), log }),
+                      SIZING_INTERVAL_MS,
+                      stop.signal,
+                      log,
+                  ),
+              ]),
     ]);
     // What was counted since the last minute's flush, before the pool goes.
     await limited.flush();
