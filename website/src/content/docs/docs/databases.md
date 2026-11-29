@@ -40,7 +40,8 @@ It then has a URL per named Database in its environment:
 - `DATABASE_URL`, for the first Database it names
 
 These variables win over a Secret or Variable of the same name. One that
-names no Database gets no URL and holds no database password. A Database
+names no Database gets no URL, holds no database password and cannot open
+a connection to a Database at all. A Database
 that a Service or Job names cannot be deleted.
 
 ### A role of its own
