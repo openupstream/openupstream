@@ -2861,12 +2861,19 @@ Decisions table once it is settled.
     limits (the same amounts as long as request equals limit). Built.
     Step 3: encrypted swap on the compute nodes (`infra/swap/setup.sh`,
     run by both dev clusters' `up.sh`), the kubelet's `NoSwap`, the
-    swap agent's limits for gVisor pods, the 80% alert. Built; to be tried
-    with step 4 on a throwaway cluster, under load with Databases on the
-    same node. Step 4: the sizing pass
-    (`control-plane/src/services/sizing.ts`), in-place resizes and the
-    request in the pod template on deploys. Built; to be tried with step
-    3, in-place resizes under gVisor first.
+    swap agent's limits for gVisor pods, the 80% alert. Built. Step 4:
+    the sizing pass (`control-plane/src/services/sizing.ts`), in-place
+    resizes and the request in the pod template on deploys. Built. Steps
+    3 and 4 tried together on the Incus dev cluster (2026-11-29): the pass
+    lowered ProjectMatch's four Services (1024 to 264 MiB, 2048 to 401,
+    256 to 163 and 142), resized under gVisor with no restart, the memory
+    the scheduler counts on the two compute nodes fell from 4,842 and
+    6,832 MiB to 4,259 and 4,801, a gVisor pod swapped up to its limit less
+    its request, and the alert rule loaded. It turned up two faults, fixed
+    by decision 197 (the PgBouncers' rollout hung) and by `NoSwap` in place
+    of LimitedSwap (figures in the ADR). Not tried yet: a node under real
+    memory pressure with Databases on it, and a Site outage with lowered
+    requests.
 
 ### After v1: ProjectMatch
 
