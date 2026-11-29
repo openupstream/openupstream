@@ -190,6 +190,8 @@ test('PgBouncer follows the primary, one per Site', () => {
     assert.deepEqual(pooler.spec.cluster, { name: cluster.metadata.name });
     assert.equal(pooler.spec.instances, 2);
     assert.deepEqual(pooler.spec.pgbouncer.poolMode, 'transaction');
+    // One PgBouncer per Site: replaced one at a time, since a new one started first would have no Site to go to.
+    assert.deepEqual(pooler.spec.deploymentStrategy, { type: 'RollingUpdate', rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } });
     // A small CPU request, so busy Services do not starve it (decision 194).
     assert.deepEqual(pooler.spec.template?.spec?.containers, [{ name: 'pgbouncer', resources: { requests: { cpu: '25m' } } }]);
     assert.deepEqual(pooler.spec.template?.spec?.affinity?.podAntiAffinity?.requiredDuringSchedulingIgnoredDuringExecution, [
