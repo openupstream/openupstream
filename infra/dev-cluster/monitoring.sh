@@ -96,14 +96,14 @@ if [[ $GRAFANA == on ]] && ! kubectl -n "$NS" get secret grafana-admin >/dev/nul
     --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -base64 24)" >/dev/null
 fi
 
-LESS=()
+# Never empty: bash 3.2 (macOS) refuses an empty array's "${…[@]}" under set -u.
+LESS=(--set prometheus.prometheusSpec.replicas="$PROMETHEUS_REPLICAS")
 [[ $PLATFORM_LOGS == off ]] && LESS+=(-f "$ROOT/infra/monitoring/no-logs-values.yaml")
 [[ $GRAFANA == off ]] && LESS+=(--set grafana.enabled=false)
 helm upgrade --install kube-prometheus-stack oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 93.1.1 \
   -n "$NS" -f "$ROOT/infra/monitoring/kube-prometheus-stack-values.yaml" \
   "${ALERTS[@]}" "${LESS[@]}" \
   --set alertmanager.alertmanagerSpec.replicas="$SITE_REPLICAS" \
-  --set prometheus.prometheusSpec.replicas="$PROMETHEUS_REPLICAS" \
   --wait --timeout 10m >/dev/null
 # The volume of a Prometheus no longer run: its data is the other's copy.
 for ((i = PROMETHEUS_REPLICAS; i < SITE_REPLICAS; i++)); do
