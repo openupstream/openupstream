@@ -1259,7 +1259,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             if (source === undefined) {
                 return c.json({ error: `no Database ${restoreFrom.databaseId} in this Project to restore from` }, 400);
             }
-            const window = await kube.readRecoveryWindow(projectNamespace(project.id), clusterName(source));
+            const window = await kube.readRecoveryWindow(projectNamespace(project.id), clusterName({ id: source.serverId }));
             if (!window.ok) {
                 deps.log?.({ msg: 'cannot read ObjectStore', database: source.id, error: window.error });
                 return c.json({ error: 'cannot check the backups now' }, 503);

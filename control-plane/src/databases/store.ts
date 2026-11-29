@@ -1,5 +1,8 @@
 /**
  * Databases of one Project as the public API sees them: only live ones.
+ * A Database's size, Home site, growth and restore are its Postgres
+ * server's (decision 189, ADR-0015); each Database is the only one on its
+ * server for now, which has the Database's id and name.
  * Callers check first that the Project is live and the caller's
  * (projects/store.ts). Deleting only marks the row; the cleanup
  * (src/cleanup.ts) removes the Kubernetes objects and, after the retention
@@ -8,6 +11,7 @@
 import type { Database, DatabaseInput, DatabasePatch, DatabaseRestore, Site } from '@openupstream/sdk';
 import type pg from 'pg';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
+import { inTransaction } from '../db/transaction.js';
 import { type Result, ok } from '../result.js';
 
 interface DatabaseRow {
@@ -51,12 +55,15 @@ const toDatabase = (row: DatabaseRow): Database => ({
     ...restoreOf(row),
 });
 
+/** Selects a DatabaseRow from `databases d join postgres_servers s`. */
 const COLUMNS =
-    'id, project_id, name, home_site, memory_mb, storage_gb, auto_grow, max_storage_gb, created_at, restore_source_id, restore_target_time';
+    'd.id, d.project_id, d.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, d.created_at, d.restore_source_id, s.restore_target_time';
+
+const FROM = 'databases d join postgres_servers s on s.id = d.server_id';
 
 export async function listDatabases(pool: pg.Pool, projectId: string): Promise<Database[]> {
     const { rows } = await pool.query<DatabaseRow>(
-        `select ${COLUMNS} from databases where project_id = $1 and deleted_at is null order by created_at, id`,
+        `select ${COLUMNS} from ${FROM} where d.project_id = $1 and d.deleted_at is null order by d.created_at, d.id`,
         [projectId],
     );
     return rows.map(toDatabase);
@@ -64,7 +71,7 @@ export async function listDatabases(pool: pg.Pool, projectId: string): Promise<D
 
 export async function getDatabase(pool: pg.Pool, projectId: string, id: string): Promise<Database | undefined> {
     const { rows } = await pool.query<DatabaseRow>(
-        `select ${COLUMNS} from databases where id = $1 and project_id = $2 and deleted_at is null`,
+        `select ${COLUMNS} from ${FROM} where d.id = $1 and d.project_id = $2 and d.deleted_at is null`,
         [id, projectId],
     );
     return rows.map(toDatabase)[0];
@@ -74,9 +81,12 @@ export type CreateDatabaseError = { readonly kind: 'name-taken'; readonly name: 
 
 /**
  * `input` is validated by the API; the schema enforces the same rules again.
- * `app` gives the row its id and the sealed password of its `app` user
- * (decision 156) in the one insert, so the operator never sees the Database
- * without it; without `app`, CloudNativePG generates a password.
+ * The Database comes with a Postgres server of its own, with its id and
+ * name (decision 189), both inserted in one transaction. `app` gives them
+ * their id and the sealed password of the `app` user (decision 156) in the
+ * same transaction, so the operator never sees the Database without it;
+ * without `app`, CloudNativePG generates a password. A restore's source is
+ * a Database; its server is what is restored.
  */
 export async function createDatabase(
     pool: pg.Pool,
@@ -84,71 +94,113 @@ export async function createDatabase(
     input: DatabaseInput & { readonly homeSite: Site },
     app?: { readonly id: string; readonly sealedPassword: Buffer },
 ): Promise<Result<Database, CreateDatabaseError>> {
-    const inserted = await unlessCodes<pg.QueryResult<DatabaseRow>, CreateDatabaseError>(
-        pool.query<DatabaseRow>(
-            // A restored Database runs no setup SQL: it has the group roles and the cleanup function (decision 173) if its source had.
-            `insert into databases (project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb, id, app_password, group_roles, cleanup)
-             values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, true), $9, coalesce($10, gen_random_uuid()), $11,
-                     coalesce((select group_roles from databases where id = $6), true),
-                     coalesce((select cleanup from databases where id = $6), true)) returning ${COLUMNS}`,
-            [
-                projectId,
-                input.name,
-                input.homeSite,
-                input.memoryMb,
-                input.storageGb,
-                input.restoreFrom?.databaseId ?? null,
-                input.restoreFrom?.targetTime ?? null,
-                input.autoGrow ?? null,
-                input.maxStorageGb ?? null,
-                app?.id ?? null,
-                app?.sealedPassword ?? null,
-            ],
+    const inserted = await unlessCodes<DatabaseRow, CreateDatabaseError>(
+        inTransaction(
+            pool,
+            async (client) => {
+                const server = await client.query<{ id: string }>(
+                    `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb)
+                     values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6, (select server_id from databases where id = $7), $8, coalesce($9, true), $10)
+                     returning id`,
+                    [
+                        app?.id ?? null,
+                        projectId,
+                        input.name,
+                        input.homeSite,
+                        input.memoryMb,
+                        input.storageGb,
+                        input.restoreFrom?.databaseId ?? null,
+                        input.restoreFrom?.targetTime ?? null,
+                        input.autoGrow ?? null,
+                        input.maxStorageGb ?? null,
+                    ],
+                );
+                const serverId = (server.rows[0] as { id: string }).id;
+                // A restored Database runs no setup SQL: it has the group roles and the cleanup function (decision 173) if its source had.
+                await client.query(
+                    `insert into databases (id, project_id, name, server_id, restore_source_id, app_password, group_roles, cleanup)
+                     values ($1, $2, $3, $1, $4, $5,
+                             coalesce((select group_roles from databases where id = $4), true),
+                             coalesce((select cleanup from databases where id = $4), true))`,
+                    [serverId, projectId, input.name, input.restoreFrom?.databaseId ?? null, app?.sealedPassword ?? null],
+                );
+                const { rows } = await client.query<DatabaseRow>(`select ${COLUMNS} from ${FROM} where d.id = $1`, [serverId]);
+                return rows[0] as DatabaseRow;
+            },
+            () => true,
         ),
         { [UNIQUE_VIOLATION]: { kind: 'name-taken', name: input.name }, [ACCOUNT_HELD]: { kind: 'held' } },
     );
-    // An insert … returning without a conflict always returns its row.
-    return inserted.ok ? ok(toDatabase(inserted.value.rows[0] as DatabaseRow)) : inserted;
+    return inserted.ok ? ok(toDatabase(inserted.value)) : inserted;
 }
 
 /**
  * A Database that can be restored from: in the Project, live or deleted.
- * A deleted Database's row stays until its backups are deleted (cleanup.ts),
- * so a row means its archive and ObjectStore are still there.
+ * A deleted Database's row stays until its server's backups are deleted
+ * (cleanup.ts), so a row means its archive and ObjectStore are still
+ * there. What is restored is its server (decision 189), whose deletion is
+ * the one that counts.
  */
 export interface RestoreSourceRecord {
     readonly id: string;
+    readonly serverId: string;
     readonly deletedAt: Date | undefined;
 }
 
 export async function getRestoreSource(pool: pg.Pool, projectId: string, id: string): Promise<RestoreSourceRecord | undefined> {
-    const { rows } = await pool.query<{ id: string; deleted_at: Date | null }>(
-        'select id, deleted_at from databases where id = $1 and project_id = $2',
+    const { rows } = await pool.query<{ id: string; server_id: string; deleted_at: Date | null }>(
+        `select d.id, d.server_id, coalesce(s.deleted_at, d.deleted_at) as deleted_at
+         from databases d join postgres_servers s on s.id = d.server_id where d.id = $1 and d.project_id = $2`,
         [id, projectId],
     );
-    return rows.map((row) => ({ id: row.id, deletedAt: row.deleted_at ?? undefined }))[0];
+    return rows.map((row) => ({ id: row.id, serverId: row.server_id, deletedAt: row.deleted_at ?? undefined }))[0];
 }
 
+const SERVER_PATCH = `memory_mb = coalesce($3, s.memory_mb), storage_gb = coalesce($4, s.storage_gb),
+     auto_grow = coalesce($5, s.auto_grow), max_storage_gb = case when $6::boolean then $7::integer else s.max_storage_gb end`;
+
+const patchValues = (patch: DatabasePatch) => [patch.memoryMb ?? null, patch.storageGb ?? null, patch.autoGrow ?? null, 'maxStorageGb' in patch, patch.maxStorageGb ?? null];
+
 /**
- * Sets what `patch` has on a live Database; undefined when there is none.
+ * Sets what `patch` has on a live Postgres server; false when there is none.
  * `maxStorageGb: null` removes the limit, a missing key keeps it. The API
  * checks that storage only grows; the operator applies it.
  */
-export async function updateDatabase(pool: pg.Pool, projectId: string, id: string, patch: DatabasePatch): Promise<Database | undefined> {
-    const { rows } = await pool.query<DatabaseRow>(
-        `update databases set memory_mb = coalesce($3, memory_mb), storage_gb = coalesce($4, storage_gb),
-             auto_grow = coalesce($5, auto_grow), max_storage_gb = case when $6::boolean then $7::integer else max_storage_gb end
-         where id = $1 and project_id = $2 and deleted_at is null returning ${COLUMNS}`,
-        [id, projectId, patch.memoryMb ?? null, patch.storageGb ?? null, patch.autoGrow ?? null, 'maxStorageGb' in patch, patch.maxStorageGb ?? null],
-    );
-    return rows.map(toDatabase)[0];
-}
-
-/** Marks the Database deleted; false when there was no such live Database. */
-export async function deleteDatabase(pool: pg.Pool, projectId: string, id: string): Promise<boolean> {
+export async function updateServer(pool: pg.Pool, projectId: string, serverId: string, patch: DatabasePatch): Promise<boolean> {
     const { rowCount } = await pool.query(
-        'update databases set deleted_at = now() where id = $1 and project_id = $2 and deleted_at is null',
-        [id, projectId],
+        `update postgres_servers s set ${SERVER_PATCH} where s.id = $1 and s.project_id = $2 and s.deleted_at is null`,
+        [serverId, projectId, ...patchValues(patch)],
     );
     return rowCount === 1;
+}
+
+/** Sets what `patch` has on a live Database's server (updateServer); undefined when there is no such Database. */
+export async function updateDatabase(pool: pg.Pool, projectId: string, id: string, patch: DatabasePatch): Promise<Database | undefined> {
+    const { rowCount } = await pool.query(
+        `update postgres_servers s set ${SERVER_PATCH}
+         from databases d
+         where d.server_id = s.id and d.id = $1 and d.project_id = $2 and d.deleted_at is null`,
+        [id, projectId, ...patchValues(patch)],
+    );
+    return rowCount === 0 ? undefined : getDatabase(pool, projectId, id);
+}
+
+/**
+ * Marks the Database deleted, and its server once no live Database is left
+ * on it (decision 189: a server is deleted with its last Database); false
+ * when there was no such live Database.
+ */
+export async function deleteDatabase(pool: pg.Pool, projectId: string, id: string): Promise<boolean> {
+    const { rows } = await pool.query<{ deleted: boolean }>(
+        `with deleted as (
+             update databases set deleted_at = now() where id = $1 and project_id = $2 and deleted_at is null returning server_id, deleted_at
+         ), server as (
+             update postgres_servers s set deleted_at = deleted.deleted_at from deleted
+             where s.id = deleted.server_id and s.deleted_at is null
+               and not exists (select 1 from databases o where o.server_id = s.id and o.id <> $1 and o.deleted_at is null)
+         )
+         select exists (select 1 from deleted) as deleted`,
+        [id, projectId],
+    );
+    return rows[0]?.deleted === true;
 }

@@ -415,14 +415,14 @@ export async function deleteService(pool: pg.Pool, projectId: string, id: string
 /**
  * Where a single replica of a Service, or a Job's runs, go, in SQL over the
  * table aliased `t`: its home_site, else the Home site of its Project's
- * oldest live Database, else the default Site, the query parameter
+ * oldest live Postgres server (decision 189), else the default Site, the query parameter
  * `defaultSite` (ARCHITECTURE.md, "Containers"; ADR-0007).
  */
 export const siteOf = (t: string, defaultSite: string): string =>
     `coalesce(
         ${t}.home_site,
-        (select d.home_site from databases d where d.project_id = ${t}.project_id and d.deleted_at is null
-         order by d.created_at, d.id limit 1),
+        (select oldest.home_site from postgres_servers oldest where oldest.project_id = ${t}.project_id and oldest.deleted_at is null
+         order by oldest.created_at, oldest.id limit 1),
         ${defaultSite}::text
     )`;
 
