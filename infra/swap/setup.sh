@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Encrypted swap on a compute node and the kubelet's LimitedSwap
+# Encrypted swap on a compute node, with the kubelet told to tolerate it
 # (ARCHITECTURE.md, decision 193). Runs on the node as root, before k3s is
 # installed or with k3s running (then it restarts k3s once). Idempotent.
 #
@@ -16,11 +16,14 @@
 # disks; a dead disk takes the pages on it with it, and the processes they
 # belong to crash (chosen over mirroring them, decision 193).
 #
-# The kubelet keeps swap from Guaranteed pods and from containers whose
-# memory request equals their limit (LimitedSwap), so Databases never swap;
-# the others get swap in proportion to their request. Under gVisor that
-# limit does not hold, and the swap agent sets the pod's own
-# (operators/src/swap-agent).
+# The kubelet runs with swap on the node but gives no container any
+# (`swapBehavior: NoSwap`): Databases and the other runc pods never swap.
+# Customers' pods run under gVisor, whose memory the kubelet's container
+# limits do not reach; the swap agent gives each its swap on the pod's own
+# cgroup (operators/src/swap-agent). Not LimitedSwap: the kubelet refuses
+# to resize a container it gave swap in place ("In-place resize of
+# containers with swap is not supported", Incus dev cluster, 2026-11-29),
+# and the memory sizing pass lowers requests in place.
 set -euo pipefail
 
 SWAP_PRIORITY=10
@@ -76,7 +79,7 @@ dropin='apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 failSwapOn: false
 memorySwap:
-  swapBehavior: LimitedSwap'
+  swapBehavior: NoSwap'
 if [[ ! -f $KUBELET_DROPIN || $(cat "$KUBELET_DROPIN") != "$dropin" ]]; then
   printf '%s\n' "$dropin" >"$KUBELET_DROPIN"
   if systemctl is-active --quiet k3s; then

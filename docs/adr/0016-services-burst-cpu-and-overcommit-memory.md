@@ -200,8 +200,14 @@ billed for. Its request, what the scheduler counts, follows measured use:
   outside the RAID, at the same priority (8 GB each on 64 GB); on a dev
   cluster's VM, which has one disk, a swap file. dm-crypt encrypts each
   under a new random key at every boot. The kubelet runs with
-  `failSwapOn: false` and `swapBehavior: LimitedSwap`. Databases have
-  memory request equal to limit and get no swap.
+  `failSwapOn: false` and `swapBehavior: NoSwap`: it tolerates swap on the
+  node and gives no container any, so Databases and the other runc pods
+  never swap. LimitedSwap was the first choice and was tried on the Incus
+  dev cluster (2026-11-29): the kubelet refuses to resize a container it
+  gave swap in place ("In-place resize of containers with swap is not
+  supported"), and a Service's container becomes one the moment the
+  sizing pass lowers its request below its limit. Its limits did not hold
+  under gVisor anyway.
   - A quarter of the memory takes idle Services' cold pages and short
     peaks without letting a node sink so deep that it thrashes for long
     before anything fails; the earlier test used swap the size of memory,
@@ -210,8 +216,8 @@ billed for. Its request, what the scheduler counts, follows measured use:
     mirrored system part or the Databases' volume group. The cost: a dead
     disk takes the pages swapped to it, and the processes they belong to
     crash.
-- Since Kubernetes' swap limit does not hold under gVisor, the swap agent
-  sets each gVisor pod's `memory.swap.max` on its pod cgroup: to its limit
+- The swap agent gives each gVisor pod its swap on its pod cgroup's
+  `memory.swap.max`, the only swap a customer's pod gets: to its limit
   less its request, so a Service may swap out what it holds beyond what it
   was measured to need, never more than its configured memory in all. Not
   the kubelet's formula (request / node memory × swap size): with

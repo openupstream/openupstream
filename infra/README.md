@@ -15,7 +15,8 @@ which is why it lives in the monorepo.
   decision 90).
 - `swap/` — `setup.sh` puts encrypted swap on a compute node (swap
   partitions on a server, a swap file of a quarter of its memory on a dev
-  cluster's VM) and turns on the kubelet's LimitedSwap (ARCHITECTURE.md,
+  cluster's VM) and lets the kubelet run with it (`NoSwap`: the swap
+  agent gives gVisor pods their swap; ARCHITECTURE.md,
   decision 193).
 - `topolvm/` — TopoLVM, the Databases' local volumes: thick logical
   volumes in the volume group `openupstream` on the compute Sites
