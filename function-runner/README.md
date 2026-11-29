@@ -44,6 +44,11 @@ within 2 s whenever its text or one of the components it names changes;
   up. `nodeAddresses`, the cluster nodes' InternalIPs and ExternalIPs, are
   reachable on 80 and 443 only, as for a Service (decision 105), so a
   node's public address does not open its API server, kubelet or etcd.
+- The body of an outgoing request is read to its end whatever becomes of
+  the request: refused, failed, or answered before the body was sent. A
+  function sends the body while it waits for the response, and would
+  otherwise fail with "connection reset" in place of the answer or the
+  refusal.
 - A component that fails to load keeps its last version, with the
   Function's new settings; a file that does not parse keeps the last good
   configuration. Functions running the same
