@@ -110,10 +110,10 @@ test('a run is one attempt under gVisor with the pinned image, its timeout, the 
     assert.deepEqual(container?.command, ['node', 'dist/nightly.js']);
     assert.deepEqual(container?.args, ['--full']);
     assert.equal(container?.envFrom, undefined, 'it names no Secret');
-    // As a Service: CPU and memory reserved in full, memory and 2 GiB of disk as limits (CPU has none, decision 191), 300 Mbit/s each way.
+    // As a Service: CPU and memory reserved in full, CPU twice its request, memory and 2 GiB of disk as limits (decision 191), 300 Mbit/s each way.
     assert.deepEqual(container?.resources, {
         requests: { cpu: '250m', memory: '256Mi', 'ephemeral-storage': '100Mi' },
-        limits: { memory: '256Mi', 'ephemeral-storage': '2Gi' },
+        limits: { cpu: '500m', memory: '256Mi', 'ephemeral-storage': '2Gi' },
     });
     assert.deepEqual(job.spec.template.metadata.annotations, { 'kubernetes.io/ingress-bandwidth': '300M', 'kubernetes.io/egress-bandwidth': '300M' });
     assert.deepEqual(pod.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution, [

@@ -50,8 +50,8 @@ deletes it all.
    separate product.
 4. **Containers**: the customer's image from any registry, in three modes:
    Service (HTTP), Cron job, One-off job. gVisor sandbox. Scales 1..N, no
-   scale-to-zero. The configured CPU is guaranteed and idle cores are
-   used beyond it; memory is the configured size. A deploy starts the new
+   scale-to-zero. The configured CPU is guaranteed and billed, and idle
+   cores are used up to twice it; memory is the configured size. A deploy starts the new
    version before it stops the old one, unless the Service is set to stop
    first (for apps that must never run twice). Each pod has 2 GiB of scratch disk and 300 Mbit/s each
    way, less while its node's uplink is nearly full.
@@ -80,7 +80,8 @@ deletes it all.
    Every call is recorded for 30 days. Software keys, not a hardware
    security module. Designed, not built yet (decision 167).
 
-Billed by memory GB-h (configured limit), CPU-seconds, storage GB-h and
+Billed by memory GB-h (configured limit), CPU-hours of Services and Jobs
+(configured CPU; a Database's CPU is in its memory price), storage GB-h and
 egress GB (HTTP responses served to the internet). Copies in other Sites are
 included in the unit price, not billed separately.
 

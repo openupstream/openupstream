@@ -3,11 +3,14 @@
 Date: 2026-11-29
 Status: accepted
 
-Designed on 2026-11-29 with the maintainer. Decisions 191 (CPU, built),
-192 (memory, designed, not built) and 193 (CPU requests for Traefik and
-the PgBouncers, built) in `ARCHITECTURE.md` index it. It settles
-Open question 23 and changes decision 93 ("requests = limits") for CPU, and
-for memory once step 4 is built.
+Designed on 2026-11-29 with the maintainer. Decisions 191 (CPU bursting,
+built), 192 (memory, designed, not built), 193 (CPU requests for Traefik
+and the PgBouncers, built) and 194 (CPU billed as configured, built) in
+`ARCHITECTURE.md` index it. It settles Open question 23, changes decision
+93 ("requests = limits") for CPU, and for memory once step 4 is built,
+and changes the goal "customers pay for what they consume" and decisions
+114 and 115 for CPU. A first version had no CPU limit and kept measured
+billing; it was revised the same day, before it merged (see "CPU").
 
 ## Context
 
@@ -42,7 +45,7 @@ How others do it:
   users report a balance reset by every deploy, so start-up is slow
   ([forum](https://community.fly.io/t/throttling-on-deploy/25407)). These
   providers bill a flat price per instance; credits keep a cheap instance
-  from taking a whole core. We bill CPU as measured (decision 115), so a
+  from taking a whole core. We billed CPU as measured (decision 115), so a
   customer gains little from credits; they would mostly protect neighbours.
 - Neon, Supabase and RDS size Postgres by a fixed CPU-to-memory ratio; our
   Databases do (decision 151), with no CPU limit.
@@ -80,17 +83,57 @@ k3s 1.36):
 
 ### CPU (decision 191, built)
 
-A Service's or Job's pod requests its configured CPU and has no CPU limit.
-It is guaranteed that share when the node is busy (the request is its
-cgroup's `cpu.weight`) and uses idle cores beyond it, as a Database does.
-Memory keeps request equal to limit, and the API, `oup`, the dashboard,
-the room checks and billing stay as they are: CPU is billed as measured.
+A Service's or Job's pod requests its configured CPU and has a CPU limit
+of twice that (`CPU_BURST_FACTOR`). It is guaranteed its request when the
+node is busy (the request is its cgroup's `cpu.weight`) and uses idle
+cores up to the limit. Memory keeps request equal to limit, and the API,
+`oup`, the dashboard form and the room checks stay as they are.
 
 The request stays the configured CPU, not a share of memory as for
 Databases (which would remove the `cpu` field and guarantee a 2-CPU,
 512 MB Service only 125m) and not half of it (which would change what the
 `cpu` field promises). No credits: a burst lasts as long as the node has
-idle cores.
+idle cores, up to the limit.
+
+Why a cap of 2× and not no limit, as Databases have: under contention
+both give the same share, since the weight comes from the request. They
+differ when the node has idle cores:
+
+- Speed varies between 1× and 2× of what a customer tried, not between 1×
+  and the whole node, so a test on a quiet cluster does not promise what a
+  full one cannot keep.
+- A runaway loop or a crypto miner reaches 2× its CPU, not every idle core.
+- Cores also share L3 cache, memory bandwidth, hyperthread siblings and
+  boost clock; a Service spread over every idle core slows its neighbours,
+  Databases during checkpoints included, even when each gets its time
+  share.
+- gVisor shows the container its limit, rounded up, as its number of
+  cores, and Go and the JVM read the quota too, so thread pools size to
+  about 2× the configured CPU, not 16.
+- With CPU billed as configured (decision 194), bursts are free; without
+  a cap they would be unlimited free CPU.
+
+The cost: a burst beyond 2× is throttled by the CFS quota, so a burst of
+threads can still stall at the end of its 100 ms period.
+
+### CPU billed as configured (decision 194, built)
+
+Services and Jobs are billed `cpu_hours`: their pods' CPU request times
+the time they run, read from kube-state-metrics as their memory is
+(running Service pods minute by minute, Job runs to the second). A
+Database's CPU follows its memory (decision 151) and is in the price of
+its memory, its PgBouncers' 25m too, so a Database has no CPU event.
+`cpu_seconds` events from before stay; the CPU agent keeps counting each
+pod's CPU for the usage and capacity figures.
+
+A requested core cannot be scheduled for anyone else, used or not. Under
+measured billing an idle 2-CPU Service blocked two cores and paid for
+almost none, and busy customers paid for it through the price per
+CPU-second. Billing the reservation makes the bill computable before a
+deploy, follows one rule for CPU and memory, and gives customers a reason
+to right-size, which frees capacity. Fargate, Fly.io and GKE Autopilot
+bill by request or reservation; Railway bills use, which pays off for a
+platform that overcommits heavily, and openupstream reserves.
 
 ### Memory (decision 192, designed, not built)
 
@@ -138,16 +181,21 @@ billed for. Its request, what the scheduler counts, follows measured use:
 
 ## Consequences
 
-- A Service or Job answers faster on an idle node and is billed only for
-  the CPU it used. How fast depends on its neighbours; only the configured
-  CPU is promised.
-- Without a CFS quota gVisor gives the sandbox all the node's cores, so a
-  container sees 16 CPUs where it saw its configured share. Runtimes that
-  size thread pools by the core count (Go, the JVM, libuv's pool) start
-  more threads, and so may gVisor's own Sentry: the RuntimeClass overhead
-  (64 MiB, `infra/gvisor/runtimeclass.yaml`) was measured with CPU-limited pods and is to be
-  measured again without a limit before this reaches production.
-- Dropping the CPU limit moves Services and Jobs from the Guaranteed to the
+- A Service or Job answers faster on an idle node, up to twice its CPU,
+  and pays for its configured CPU whether it uses it or not. How fast
+  depends on its neighbours; only the configured CPU is promised.
+- An idle Service pays for its CPU around the clock: a 250m hobby Service
+  0.25 core-hours per hour. The price per core-hour must allow for that.
+  Customers who configured much CPU and use little pay more than before.
+- CPU billing still reads Prometheus (kube-state-metrics), as memory and
+  egress do; a long Prometheus outage still loses revenue.
+- gVisor shows the sandbox twice its CPU, rounded up, as its cores, where
+  it showed its configured share; thread pools sized by the core count
+  grow accordingly, and so may gVisor's own Sentry: the RuntimeClass
+  overhead (64 MiB, `infra/gvisor/runtimeclass.yaml`) was measured with
+  pods limited to their configured CPU and is to be measured again before
+  this reaches production.
+- A limit above the request moves Services and Jobs from the Guaranteed to the
   Burstable QoS class, where Databases already are (decision 151). With
   memory request equal to limit they are not evicted before others under
   memory pressure (the kubelet ranks by use above request). The kernel's
@@ -158,16 +206,16 @@ billed for. Its request, what the scheduler counts, follows measured use:
   before Databases and platform pods with larger requests.
 - Pods that request no CPU (the BestEffort class: Traefik, the Databases'
   PgBouncer Poolers, decision 157) had only Databases to compete with for
-  idle cores; now every busy Service competes with them, and they get the
+  idle cores; now every busy Service competes with them, and they got the
   lowest weight on the node. Decision 193 gives them small CPU requests
   (Traefik 100m, each PgBouncer 25m) in the same change.
-- A busy Service can take every idle core of its node, including cores a
-  Database would have burst into. Each keeps its request.
+- A busy Service can take idle cores a Database would have burst into, up
+  to twice its CPU. Each keeps its request.
 - Rolling decision 191 out restarts every Service once (start before stop)
   and changes the next run of every Job.
-- An idle Service still holds its configured CPU in the scheduler's count:
-  a node fits only as many Services as their configured CPU adds up to.
-  CPU is not overcommitted.
+- An idle Service still holds its configured CPU in the scheduler's count,
+  now paid for: a node fits only as many Services as their configured CPU
+  adds up to. CPU is not overcommitted.
 - Once memory is built: more Services fit on a node; a node can run out of
   memory in fact while it has room by requests, and then gets slow
   (swap) before the kernel kills anything. During a Site outage all pods
@@ -186,4 +234,6 @@ billed for. Its request, what the scheduler counts, follows measured use:
   "utility pricing, not per plan"); burst credits (our own code changing
   cgroup quotas behind the kubelet, uneven performance); a fixed memory
   request of half the limit; customers setting request and limit; billing
-  measured memory; the Descheduler now.
+  measured memory; the Descheduler now; no CPU limit (the first version);
+  measured CPU, or configured CPU plus measured CPU above it (AWS's T
+  instances in unlimited mode).

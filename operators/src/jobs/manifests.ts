@@ -126,7 +126,7 @@ const cronJob = (row: JobRow): KubeObject => {
                                     ...(job.args === null ? {} : { args: job.args }),
                                     ...environment,
                                     ...identity?.container,
-                                    // As for a Service: CPU and memory reserved, no CPU limit, memory and disk limited.
+                                    // As for a Service: CPU and memory reserved, CPU limited to twice that, memory and disk limited.
                                     resources: customerResources(job),
                                     securityContext: { allowPrivilegeEscalation: false },
                                 },

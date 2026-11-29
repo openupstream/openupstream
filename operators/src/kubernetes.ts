@@ -296,17 +296,26 @@ export const POD_DISK_LIMIT = '2Gi';
 export const POD_DISK_REQUEST = '100Mi';
 
 /**
- * A customer container's requests and limits (decisions 93 and 191): the
- * configured CPU and memory are reserved, memory is also the limit and is
- * billed as configured, and the disk is limited. CPU has no limit: the
- * container is guaranteed its configured CPU when the node is busy and uses
- * idle cores beyond it, as a Database does (decision 151); CPU is billed as
- * measured. Without a CFS quota gVisor gives the sandbox all the node's
- * cores, so the container sees them too.
+ * How far a Service's or Job's container may burst beyond its configured
+ * CPU into idle cores (decision 191): its CPU limit is this many times the
+ * configured CPU. It caps a runaway loop's reach on a node, keeps speed
+ * between 1× and 2× of what a customer tried, and gVisor shows the
+ * container that many CPUs (rounded up), so runtimes size their thread
+ * pools to it.
+ */
+export const CPU_BURST_FACTOR = 2;
+
+/**
+ * A customer container's requests and limits (decisions 93, 191 and 194):
+ * the configured CPU and memory are reserved and billed as configured,
+ * memory is also the limit, and the disk is limited. The CPU limit is
+ * CPU_BURST_FACTOR times the configured CPU: the container is guaranteed
+ * its configured CPU when the node is busy and uses idle cores up to the
+ * limit, at no charge.
  */
 export const customerResources = (size: { readonly cpuMillicores: number; readonly memoryMb: number }) => ({
     requests: { cpu: `${size.cpuMillicores}m`, memory: `${size.memoryMb}Mi`, 'ephemeral-storage': POD_DISK_REQUEST },
-    limits: { memory: `${size.memoryMb}Mi`, 'ephemeral-storage': POD_DISK_LIMIT },
+    limits: { cpu: `${size.cpuMillicores * CPU_BURST_FACTOR}m`, memory: `${size.memoryMb}Mi`, 'ephemeral-storage': POD_DISK_LIMIT },
 });
 
 /**

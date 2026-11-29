@@ -28,33 +28,24 @@ test('the share of an hour a Resource existed', () => {
 });
 
 describe('eventsForHour', () => {
-    test("pods' CPU is summed per Resource: both Database instances and the Pooler, every replica, every run", () => {
+    test("the configured CPU: a Service's running pods' core-minutes, summed over its replicas (decision 194)", () => {
         const pod = (name: string, value: number) => ({ labels: { namespace: ns, pod: name }, value });
         const { events, unattributed } = eventsForHour(hour, {
             ...empty,
-            cpu: [pod(`db-${db}-1`, 30), pod(`db-${db}-2`, 10), pod(`db-${db}-pooler-7d9f-abcde`, 2), pod(`svc-${svc}-5c8b-x1`, 100), pod(`svc-${svc}-5c8b-x2`, 50), pod(`job-${job}-29123456-q2`, 7), pod('madauth-1', 9)],
+            // Two replicas of 250m all hour, and one of 500m for 12 minutes: 2 × 0.25 × 60 + 0.5 × 12 core-minutes.
+            cpu: [pod(`svc-${svc}-5c8b-x1`, 15), pod(`svc-${svc}-5c8b-x2`, 15), pod(`svc-${svc}-7a1d-x3`, 6), pod('madauth-1', 9)],
         });
-        assert.deepEqual(
-            events.map((e) => [e.kind, e.resourceId, e.unit, e.quantity]),
-            [
-                ['postgres_server', db, 'cpu_seconds', 42],
-                ['service', svc, 'cpu_seconds', 150],
-                ['job', job, 'cpu_seconds', 7],
-            ],
-        );
+        assert.deepEqual(events.map((e) => [e.kind, e.resourceId, e.unit, e.quantity]), [['service', svc, 'cpu_hours', 0.6]]);
         assert.equal(unattributed, 1, 'a pod of no Resource');
         assert.ok(events.every((e) => e.accountId === account && e.projectId === project));
     });
 
-    test("an added Database's Poolers count for its server, whose instances they serve (decision 189)", () => {
-        const added = '60000000-0000-4000-8000-000000000001';
-        const pod = (name: string, value: number) => ({ labels: { namespace: ns, pod: name }, value });
+    test("a Database has no CPU event: its CPU follows its memory and is in that price (decisions 151 and 194)", () => {
         const { events } = eventsForHour(hour, {
             ...empty,
-            cpu: [pod(`db-${db}-1`, 30), pod(`db-${added}-pooler-7d9f-abcde`, 5)],
-            serverOf: new Map([[added, db]]),
+            databases: [{ id: db, projectId: project, memoryMb: 1024, storageGb: 10, createdAt: new Date(0), deletedAt: undefined }],
         });
-        assert.deepEqual(events.map((e) => [e.kind, e.resourceId, e.unit, e.quantity]), [['postgres_server', db, 'cpu_seconds', 35]]);
+        assert.deepEqual(events.map((e) => e.unit).sort(), ['memory_gb_hours', 'storage_gb_hours']);
     });
 
     test("a Service's and Job's memory from their running pods' byte-minutes; a Database's from its row, once, for its share of the hour", () => {
@@ -98,19 +89,26 @@ describe('eventsForHour', () => {
         assert.equal(unattributed, 1);
     });
 
-    test("a Job's runs bill their memory for exactly the seconds they ran, also when they cross the hour", () => {
+    test("a Job's runs bill their memory and CPU for exactly the seconds they ran, also when they cross the hour", () => {
         const at = (minute: number, second = 0) => new Date(hour.getTime() + minute * 60_000 + second * 1000);
         const GiB256 = 256 * 1024 ** 2;
         const { events } = eventsForHour(hour, {
             ...empty,
             jobRuns: [
                 // 120 runs of 3 s at 256 MiB: 360 s × 0.25 GB.
-                ...Array.from({ length: 120 }, (_, i) => ({ namespace: ns, pod: `job-${job}-${i}-abcde`, start: at(Math.floor(i / 2), (i % 2) * 30), end: at(Math.floor(i / 2), (i % 2) * 30 + 3), memoryBytes: GiB256 })),
+                ...Array.from({ length: 120 }, (_, i) => ({ namespace: ns, pod: `job-${job}-${i}-abcde`, start: at(Math.floor(i / 2), (i % 2) * 30), end: at(Math.floor(i / 2), (i % 2) * 30 + 3), memoryBytes: GiB256, cpuCores: 0.5 })),
                 // A run from 30 s before the hour to 30 s into it: half counts here.
-                { namespace: ns, pod: `job-${job}-x-fghij`, start: at(0, -30), end: at(0, 30), memoryBytes: GiB256 },
+                { namespace: ns, pod: `job-${job}-x-fghij`, start: at(0, -30), end: at(0, 30), memoryBytes: GiB256, cpuCores: 0.5 },
             ],
         });
-        assert.deepEqual(events.map((e) => [e.kind, e.unit, e.quantity]), [['job', 'memory_gb_hours', Math.round(((360 + 30) / 3600) * 0.25 * 1e6) / 1e6]]);
+        const seconds = 360 + 30;
+        assert.deepEqual(
+            events.map((e) => [e.kind, e.unit, e.quantity]),
+            [
+                ['job', 'memory_gb_hours', Math.round((seconds / 3600) * 0.25 * 1e6) / 1e6],
+                ['job', 'cpu_hours', Math.round((seconds / 3600) * 0.5 * 1e6) / 1e6],
+            ],
+        );
     });
 
     test('nothing for zero, and nothing for a Project whose Account is unknown', () => {
@@ -134,16 +132,16 @@ test('the hours to meter: after the last one, complete and settled, at most a da
     assert.equal(hoursToMeter(new Date('2026-10-01T00:00:00Z'), now)[0]?.toISOString(), '2026-11-01T11:00:00.000Z', 'from 14 days back');
 });
 
-test('Job runs from the start, completion, last-seen and memory answers; a run without completion ends when last seen', () => {
+test('Job runs from the start, completion, last-seen, memory and CPU answers; a run without completion ends when last seen', () => {
     const at = (labels: Record<string, string>, value: number) => ({ labels, value });
     const a = { namespace: ns, pod: `job-${job}-1-a` };
     const b = { namespace: ns, pod: `job-${job}-2-b` };
-    const runs = jobRunsOf([at(a, 1000), at(b, 2000), at({ namespace: ns, pod: 'job-x' }, 5)], [at(a, 1003)], [at(a, 1100), at(b, 2050)], [at(a, 2 ** 28), at(b, 2 ** 28)]);
+    const runs = jobRunsOf([at(a, 1000), at(b, 2000), at({ namespace: ns, pod: 'job-x' }, 5)], [at(a, 1003)], [at(a, 1100), at(b, 2050)], [at(a, 2 ** 28), at(b, 2 ** 28)], [at(a, 0.25)]);
     assert.deepEqual(
-        runs.map((r) => [r.pod, r.start.getTime() / 1000, r.end.getTime() / 1000]),
+        runs.map((r) => [r.pod, r.start.getTime() / 1000, r.end.getTime() / 1000, r.cpuCores]),
         [
-            [a.pod, 1000, 1003],
-            [b.pod, 2000, 2050],
+            [a.pod, 1000, 1003, 0.25],
+            [b.pod, 2000, 2050, 0],
         ],
     );
 });
@@ -160,6 +158,8 @@ describe('meteringPass', () => {
     let projectId: string;
     let accountId: string;
     let databaseId: string;
+    // Metering reads Services' pods from Prometheus, not their rows.
+    const serviceId = svc;
     const storage = fakeStorage();
     before(async () => {
         tdb = await createTestDatabase();
@@ -183,7 +183,8 @@ describe('meteringPass', () => {
         assert.equal(time?.getUTCMinutes(), 0, 'each hour queried at its end');
         if (noData) return ok([]);
         if (query === COVERAGE_QUERY) return ok([{ labels: {}, value: 42 }]);
-        return ok(query === CPU_QUERY ? [{ labels: { namespace: `project-${projectId}`, pod: `db-${databaseId}-1` }, value: 36 }] : []);
+        // One Service replica of 500m all hour: 30 core-minutes.
+        return ok(query === CPU_QUERY ? [{ labels: { namespace: `project-${projectId}`, pod: `svc-${serviceId}-a` }, value: 30 }] : []);
     };
 
     test('meters each settled hour once, with every unit, and the billing service reads the month', async () => {
@@ -201,9 +202,9 @@ describe('meteringPass', () => {
             events.rows.map((r) => [r.resource_kind, r.unit, Number(r.quantity)]),
             [
                 ['bucket', 'storage_gb_hours', 2],
-                ['postgres_server', 'cpu_seconds', 36],
                 ['postgres_server', 'memory_gb_hours', 0.5],
                 ['postgres_server', 'storage_gb_hours', 4],
+                ['service', 'cpu_hours', 0.5],
             ],
         );
         const usage = await accountUsage(tdb.pool, accountId, '2026-11');
@@ -246,7 +247,7 @@ describe('meteringPass', () => {
         await meteringPass({ pool: tdb.pool, prometheus: prometheus(false, true), storage, log: (e) => logs.push(e), now: () => new Date('2026-11-15T15:01:00Z') });
         assert.equal((await tdb.pool.query(`select 1 from metered_hours where hour = '2026-11-15T12:00:00Z'`)).rowCount, 1);
         assert.ok(logs.some((e) => e['msg'] === 'metering: no Prometheus data for the hour; only Databases and Buckets metered'));
-        const cpu = await tdb.pool.query(`select 1 from usage_events where unit = 'cpu_seconds' and interval_start = '2026-11-15T12:00:00Z'`);
+        const cpu = await tdb.pool.query(`select 1 from usage_events where unit = 'cpu_hours' and interval_start = '2026-11-15T12:00:00Z'`);
         assert.equal(cpu.rowCount, 0);
     });
 

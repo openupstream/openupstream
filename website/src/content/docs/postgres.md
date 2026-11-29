@@ -49,8 +49,8 @@ standby runs in the Frankfurt region.
 
 ## Billing
 
-By memory (GB-hours of the configured size), CPU-seconds and storage
-(GB-hours). The standby and the backups are included in the unit price.
+By memory (GB-hours of the configured size, which includes the CPU that
+comes with it) and storage (GB-hours). The standby and the backups are included in the unit price.
 
 ## How to use it
 
