@@ -1,10 +1,11 @@
 'use client';
 
 import type { Instance, Measured, ResourceUsage } from '@openupstream/sdk';
+import { instancesSummary } from '../lib/sections';
 import { formatBytes, formatCpu, formatMeasured, usedShare } from '../lib/usage';
 import { SiteName } from './sites';
 
-/** A Resource's CPU, memory and storage against what it was given, then its instances. */
+/** A Resource's CPU, memory and storage against what it was given, then its instances, closed until asked for. */
 export function Usage({ usage }: { readonly usage: ResourceUsage }) {
     return (
         <>
@@ -13,26 +14,37 @@ export function Usage({ usage }: { readonly usage: ResourceUsage }) {
                 <Meter label="Memory" measured={usage.memoryBytes} format={formatBytes} />
                 <Meter label="Storage" measured={usage.storageBytes} format={formatBytes} />
             </div>
-            {usage.instances.length > 0 && (
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Instance</th>
-                            <th>Site</th>
-                            <th>State</th>
-                            <th>CPU</th>
-                            <th>Memory</th>
-                            <th>Disk</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {usage.instances.map((instance) => (
-                            <InstanceRow key={instance.name} instance={instance} />
-                        ))}
-                    </tbody>
-                </table>
-            )}
+            {usage.instances.length > 0 && <Instances instances={usage.instances} />}
         </>
+    );
+}
+
+/** The instances behind one line that counts them per state, marked when one needs a look. */
+function Instances({ instances }: { readonly instances: readonly Instance[] }) {
+    const summary = instancesSummary(instances);
+    return (
+        <details>
+            <summary>
+                Instances <span className={summary.attention ? 'instances attention' : 'instances'}>{summary.text}</span>
+            </summary>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Instance</th>
+                        <th>Site</th>
+                        <th>State</th>
+                        <th>CPU</th>
+                        <th>Memory</th>
+                        <th>Disk</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {instances.map((instance) => (
+                        <InstanceRow key={instance.name} instance={instance} />
+                    ))}
+                </tbody>
+            </table>
+        </details>
     );
 }
 
