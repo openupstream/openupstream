@@ -274,8 +274,8 @@ others) run in both replicas, and a Postgres session advisory lock lets one
 pass of each kind run at a time. Each loop holds its lock on a connection of
 its own, never on one of the pool that the passes and the API share, and a
 request or pass waits at most 10 s for one of that pool's connections, then
-fails (#191). It serves two ports: the public API on 8080, and on 8081 an internal API for
-the operators and the billing service that ingress never routes. The
+fails (#191). It serves two ports: the public API on 8080, and on 8081 an
+internal API for the operators and the billing service that ingress never routes. The
 internal API accepts a request only with a ServiceAccount token issued for
 the audience `openupstream-control-plane`, checked with a TokenReview, from
 a ServiceAccount listed for that route (#53). `GET /internal/v1/databases`
