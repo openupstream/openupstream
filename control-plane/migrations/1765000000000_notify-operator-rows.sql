@@ -1,7 +1,7 @@
 -- Up Migration
 
 -- Wakes the Services and Jobs operators when what they apply may have
--- changed (ARCHITECTURE.md, decision 178): every statement that writes one
+-- changed (ARCHITECTURE.md, decision 178): every row written in one
 -- of the tables their rows are read from sends a notification on the
 -- channel `operator_rows`, which each control-plane replica listens on
 -- (src/db/changes.ts). A long-poll of an operator then compares the rows
@@ -15,12 +15,12 @@ begin
 end;
 $$;
 
-create trigger services_notify after insert or update or delete on services for each statement execute function notify_operator_rows();
-create trigger jobs_notify after insert or update or delete on jobs for each statement execute function notify_operator_rows();
-create trigger projects_notify after insert or update or delete on projects for each statement execute function notify_operator_rows();
-create trigger databases_notify after insert or update or delete on databases for each statement execute function notify_operator_rows();
-create trigger definition_roles_notify after insert or update or delete on definition_roles for each statement execute function notify_operator_rows();
-create trigger key_grants_notify after insert or update or delete on key_grants for each statement execute function notify_operator_rows();
+create trigger services_notify after insert or update or delete on services for each row execute function notify_operator_rows();
+create trigger jobs_notify after insert or update or delete on jobs for each row execute function notify_operator_rows();
+create trigger projects_notify after insert or update or delete on projects for each row execute function notify_operator_rows();
+create trigger databases_notify after insert or update or delete on databases for each row execute function notify_operator_rows();
+create trigger definition_roles_notify after insert or update or delete on definition_roles for each row execute function notify_operator_rows();
+create trigger key_grants_notify after insert or update or delete on key_grants for each row execute function notify_operator_rows();
 
 -- Down Migration
 

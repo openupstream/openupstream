@@ -54,6 +54,10 @@ test('a write to a table the operators read from is heard once it commits; a rol
     assert.equal(await changes.after(listening, 300), 'timeout', 'accounts feed no operator rows');
     await db.pool.query(`insert into projects (account_id, name) values ($1, $2)`, [account.rows[0]?.id, `p-${randomBytes(4).toString('hex')}`]);
     await changedAfter(changes, listening);
+    // A statement that writes no row, as a pass's conditional update often is: nothing to wake for.
+    const quiet = changes.version();
+    await db.pool.query(`update projects set name = name where false`);
+    assert.equal(await changes.after(quiet, 300), 'timeout', 'nothing for no row written');
     stop.abort();
 });
 
