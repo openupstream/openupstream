@@ -1304,7 +1304,8 @@ export type RouteInput =
           serviceId: Id;
       };
 
-export const RESOURCE_KINDS = ['database', 'bucket', 'service', 'job'] as const;
+/** `database` for usage before decision 189; a Postgres server's since. */
+export const RESOURCE_KINDS = ['database', 'postgres_server', 'bucket', 'service', 'job'] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
 /**

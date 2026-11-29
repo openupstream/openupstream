@@ -25,6 +25,7 @@ const project: Project = {
 
 const database: Database = {
     id: '5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44',
+    serverId: '5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44',
     projectId: project.id,
     name: 'orders',
     homeSite: 'hetzner-fsn1',
@@ -342,7 +343,7 @@ test('the same Database always gives the same objects and is left untouched', ()
     assert.deepEqual(frozen, database);
 });
 
-const restoredDatabase: Database = { ...database, id: 'a7c4e2f1-3d5b-4c6e-8f9a-0b1c2d3e4f5a', name: 'orders-restored' };
+const restoredDatabase: Database = { ...database, id: 'a7c4e2f1-3d5b-4c6e-8f9a-0b1c2d3e4f5a', serverId: 'a7c4e2f1-3d5b-4c6e-8f9a-0b1c2d3e4f5a', name: 'orders-restored' };
 const source = { database, targetTime: '2026-10-17T10:30:00Z' };
 
 test("a restored Database replays the source's archive up to the target time", () => {

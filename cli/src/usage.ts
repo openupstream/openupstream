@@ -33,7 +33,7 @@ const table = (rows: readonly (readonly string[])[], indent = ''): string[] => {
     return rows.map((row) => `${indent}${row.map((cell, column) => cell.padEnd(widths[column] ?? 0)).join('  ')}`.trimEnd());
 };
 
-const KIND = { database: 'Database', service: 'Service', job: 'Job', bucket: 'Bucket' } as const;
+const KIND = { database: 'Database', postgres_server: 'Postgres server', service: 'Service', job: 'Job', bucket: 'Bucket' } as const;
 
 const resourceRow = (resource: ResourceUsage): string[] => [
     KIND[resource.kind],

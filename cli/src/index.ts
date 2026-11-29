@@ -15,6 +15,7 @@
  *   oup pg restore <source> <name> [--time <RFC 3339>] …   a new Database as a copy of <source>
  *   oup pg resize <name> [--memory <MB>] [--storage <GB>]   storage only grows
  *   oup pg proxy <name> [--access read|write|owner] [--port <n>]   the Database on this machine
+ *   oup pg server list | show <name> | resize <name> … | delete <name>   the Postgres servers (decision 189)
  *   oup service list | show <name> | delete <name>
  *   oup service deploy <name> --image <ref> [--port … | --no-port] …
  *   oup service logs <name> [--tail <n>] [-f] [--timestamps]
@@ -89,7 +90,7 @@ import {
     strayFlag,
 } from './jobs.js';
 import { formatLogEntry, parseTail } from './logs.js';
-import { DATABASE_DEFAULTS, formatDatabases, growthOf, growthSettings, planRestore } from './databases.js';
+import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore } from './databases.js';
 import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunning } from './services.js';
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
@@ -129,6 +130,10 @@ const USAGE = `usage:
   oup pg resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]
   oup pg delete <name>
   oup pg proxy <name> [--access read|write|owner] [--port <n>]
+  oup pg server list
+  oup pg server show <name>
+  oup pg server resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow]
+  oup pg server delete <name>
   oup service list
   oup service show <name>
   oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>] [--memory <MB>]
@@ -426,8 +431,83 @@ const PG_FLAGS = {
     proxy: ['access', 'port'],
 } as const satisfies Record<string, readonly string[]>;
 
+/**
+ * `oup pg server`: the Project's Postgres servers (decision 189), which
+ * hold its Databases and have their sizes. Resizing one resizes every
+ * Database on it; deleting one deletes them all.
+ */
+async function pgServer(args: string[]): Promise<void> {
+    const [verb, ...rest] = args;
+    const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+            project: { type: 'string' },
+            memory: { type: 'string' },
+            storage: { type: 'string' },
+            'max-storage': { type: 'string' },
+            'no-max-storage': { type: 'boolean' },
+            'auto-grow': { type: 'boolean' },
+            'no-auto-grow': { type: 'boolean' },
+        },
+    });
+    const [name] = positionals;
+    if (verb === undefined || !['list', 'show', 'resize', 'delete'].includes(verb) || (verb !== 'list' && name === undefined)) {
+        return fail(USAGE);
+    }
+    const sizing = ['memory', 'storage', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'];
+    const stray = Object.keys(values).find((flag) => flag !== 'project' && (verb !== 'resize' || !sizing.includes(flag)));
+    if (stray !== undefined) {
+        return fail(`oup pg server ${verb} does not take --${stray}`);
+    }
+    const { client, project } = await inProject(values.project);
+    const servers = await client.listPostgresServers(project.id);
+    if (!servers.ok) {
+        return fail(servers.error.message);
+    }
+    const found = () => servers.value.find((candidate) => candidate.name === name) ?? fail(`no Postgres server ${name} in ${project.name}`);
+    switch (verb) {
+        case 'list':
+            return console.log(servers.value.length === 0 ? `No Postgres servers in ${project.name}.` : formatServers(servers.value).join('\n'));
+        case 'show': {
+            const shown = await client.getPostgresServer(project.id, found().id);
+            return shown.ok ? console.log(JSON.stringify(shown.value, null, 2)) : fail(shown.error.message);
+        }
+        case 'delete': {
+            const server = found();
+            const deleted = await client.deletePostgresServer(project.id, server.id);
+            return deleted.ok
+                ? console.log(`Deleted ${name} and its Databases (${server.databases.map((database) => database.name).join(', ')}). Their backups are kept for the retention window.`)
+                : fail(deleted.error.message);
+        }
+        default: {
+            const server = found();
+            const memoryMb = count('memory', values.memory);
+            const storageGb = count('storage', values.storage);
+            const growth = growthSettings(values);
+            if (!growth.ok) {
+                return fail(growth.reason);
+            }
+            if (memoryMb === undefined && storageGb === undefined && Object.keys(growth.settings).length === 0) {
+                return fail('oup pg server resize needs --memory, --storage, --max-storage, --no-max-storage, --auto-grow or --no-auto-grow');
+            }
+            const resized = await client.updatePostgresServer(project.id, server.id, {
+                ...(memoryMb === undefined ? {} : { memoryMb }),
+                ...(storageGb === undefined ? {} : { storageGb }),
+                ...growth.settings,
+            });
+            return resized.ok
+                ? console.log(`${name}: ${server.memoryMb} → ${resized.value.memoryMb} MB, ${server.storageGb} → ${resized.value.storageGb} GB, storage grows ${growthOf(resized.value)}`)
+                : fail(resized.error.message);
+        }
+    }
+}
+
 async function pg(args: string[]): Promise<void> {
     const [verb, ...rest] = args;
+    if (verb === 'server') {
+        return pgServer(rest);
+    }
     const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,

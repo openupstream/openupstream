@@ -118,6 +118,12 @@ oup site deploy dist --bucket my-site
   growth settings alone takes effect at once.
 - `oup pg list` (with each Database's growth: `auto`, `auto ≤ 40 GB` or
   `manual`), `oup pg show <name>` (JSON), `oup pg delete <name>`.
+- `oup pg server list | show <name> | resize <name> … | delete <name>`:
+  the Project's Postgres servers, the running Postgres that holds its
+  Databases and has their sizes, Home site and backups (decision 189). A
+  Database comes with a server of its own of the same name; `resize`
+  takes the flags of `oup pg resize` and resizes every Database on the
+  server; `delete` deletes the server with all its Databases.
 - `oup pg proxy <name> [--access read|write|owner] [--port <n>]`: the
   Database on this machine while it runs (decision 126). It listens on
   `127.0.0.1:5432`, or `--port`, and prints the URL to give `psql`, a

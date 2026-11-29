@@ -44,6 +44,8 @@ import {
     type BucketDetails,
     type Member,
     type Database,
+    type PostgresServer,
+    type PostgresServerDetails,
     type DatabaseAccess,
     type DatabaseDetails,
     type DatabaseProxy,
@@ -99,7 +101,8 @@ import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew } from '../data
 import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
 import { sealNewAppPassword } from '../databases/credentials.js';
-import { createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateDatabase } from '../databases/store.js';
+import { createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer } from '../databases/store.js';
+import { deleteServer, getServer, listServers } from '../databases/servers.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
 import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
@@ -453,12 +456,18 @@ const routeInput = z.union([
 ]);
 
 /** In-cluster connection through the Database's PgBouncer; CloudNativePG's application user and database. */
-/** What a size is checked for: a new Database in its Home site, or a grow of one that exists. */
+/** A Postgres server's sizes (decision 189): a server, or a Database's, under the server's id. */
+type Sized = Pick<PostgresServer, 'id' | 'projectId' | 'name' | 'homeSite' | 'memoryMb' | 'storageGb' | 'maxStorageGb'>;
+
+/** A Database's server as far as its sizes go: they are the server's, the Kubernetes objects named by the server's id. */
+const serverOf = (database: Database): Sized => ({ ...database, id: database.serverId });
+
+/** What a size is checked for: a new server in its Home site, or a grow of one that exists. */
 type RoomTarget = {
     readonly home: Site;
-    /** The compute Sites; undefined when they cannot be read, and then a new Database's size is accepted unchecked. */
+    /** The compute Sites; undefined when they cannot be read, and then a new server's size is accepted unchecked. */
     readonly sites: Sites | undefined;
-    readonly existing?: Database;
+    readonly existing?: Sized;
 };
 
 /** Who calls: the Accounts where their Member (or the Account token) has a role, and the grants that count for them. */
@@ -502,10 +511,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     };
 
     /** The state from the Cluster; `unknown` when Kubernetes cannot be asked, rather than failing the request. */
-    const stateFor = async (database: Database): Promise<DatabaseState> =>
+    const stateFor = async (database: Sized): Promise<DatabaseState> =>
         stateFrom(database, await kube.readCluster(projectNamespace(database.projectId), clusterName(database)));
     /** The state from the Cluster as read. */
-    const stateFrom = async (database: Database, cluster: Result<ClusterStatus | undefined, string>): Promise<DatabaseState> => {
+    const stateFrom = async (database: Sized, cluster: Result<ClusterStatus | undefined, string>): Promise<DatabaseState> => {
         if (!cluster.ok) {
             deps.log?.({ msg: 'cannot read Cluster', database: database.id, error: cluster.error });
             return 'unknown';
@@ -597,7 +606,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     const details = async (database: Database): Promise<DatabaseDetails> => ({
         ...database,
-        state: await stateFor(database),
+        state: await stateFor(serverOf(database)),
         connection: databaseConnection(database),
         readConnection: databaseReadConnection(database),
     });
@@ -1331,6 +1340,48 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return usable === undefined ? c.json(notFound, 404) : c.json(await details(usable.database));
     });
 
+    /**
+     * Resizes a Postgres server (decisions 110, 111 and 189): storage only
+     * grows, a held Account may only shrink memory, and a grow needs room
+     * on the nodes of its instances. The response refusing it, or undefined
+     * once the row has the new sizes.
+     */
+    const resize = async (c: Context<Env>, server: Sized, patch: z.infer<typeof databasePatch>) => {
+        const { memoryMb, storageGb, autoGrow, maxStorageGb } = patch;
+        if (storageGb !== undefined && storageGb < server.storageGb) {
+            return c.json({ error: `storage only grows: ${server.name} has ${server.storageGb} GB, and a volume cannot shrink` }, 400);
+        }
+        const maximum = maxStorageGb === undefined ? server.maxStorageGb : maxStorageGb;
+        if (maximum !== null && maximum < (storageGb ?? server.storageGb)) {
+            return c.json({ error: `maxStorageGb must be at least the storage, ${storageGb ?? server.storageGb} GB` }, 400);
+        }
+        // Growing costs more, so a held Account may only shrink memory (decision 78).
+        const grows = (memoryMb ?? 0) > server.memoryMb || (storageGb ?? 0) > server.storageGb;
+        if (grows) {
+            const project = await projectOf(c.get('accountIds'), server.projectId);
+            const holds = project === undefined ? [] : await holdsOf(pool, project.accountId);
+            if (holds.length > 0) {
+                return held(c, holds);
+            }
+            const room = await noRoom({ storageGb: storageGb ?? server.storageGb, memoryMb: memoryMb ?? server.memoryMb }, {
+                home: server.homeSite,
+                sites: await readSites().then((sites) => (sites.ok ? sites.value : undefined)),
+                existing: server,
+            });
+            if (room.value !== undefined) {
+                return insufficientStorage(c, room.value);
+            }
+        }
+        const updated = await updateServer(pool, server.projectId, server.id, {
+            ...(memoryMb === undefined ? {} : { memoryMb }),
+            ...(storageGb === undefined ? {} : { storageGb }),
+            ...(autoGrow === undefined ? {} : { autoGrow }),
+            ...(maxStorageGb === undefined ? {} : { maxStorageGb }),
+        });
+        return updated ? undefined : c.json(notFound, 404);
+    };
+
+    // Resizes the Database's server (decision 189), as before servers had a route of their own.
     app.patch('/v1/projects/:projectId/databases/:databaseId', async (c) => {
         const database = await databaseOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('databaseId'));
         if (database === undefined) {
@@ -1340,60 +1391,105 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!patch.success) {
             return c.json(invalid(patch.error.issues), 400);
         }
-        const { memoryMb, storageGb, autoGrow, maxStorageGb } = patch.data;
-        if (storageGb !== undefined && storageGb < database.storageGb) {
-            return c.json({ error: `storage only grows: ${database.name} has ${database.storageGb} GB, and a volume cannot shrink` }, 400);
+        const refused = await resize(c, serverOf(database), patch.data);
+        if (refused !== undefined) {
+            return refused;
         }
-        const maximum = maxStorageGb === undefined ? database.maxStorageGb : maxStorageGb;
-        if (maximum !== null && maximum < (storageGb ?? database.storageGb)) {
-            return c.json({ error: `maxStorageGb must be at least the storage, ${storageGb ?? database.storageGb} GB` }, 400);
-        }
-        // Growing costs more, so a held Account may only shrink memory (decision 78).
-        const grows = (memoryMb ?? 0) > database.memoryMb || (storageGb ?? 0) > database.storageGb;
-        if (grows) {
-            const project = await projectOf(c.get('accountIds'), database.projectId);
-            const holds = project === undefined ? [] : await holdsOf(pool, project.accountId);
-            if (holds.length > 0) {
-                return held(c, holds);
-            }
-        }
-        if (grows) {
-            const room = await noRoom({ storageGb: storageGb ?? database.storageGb, memoryMb: memoryMb ?? database.memoryMb }, {
-                home: database.homeSite,
-                sites: await readSites().then((sites) => (sites.ok ? sites.value : undefined)),
-                existing: database,
-            });
-            if (room.value !== undefined) {
-                return insufficientStorage(c, room.value);
-            }
-        }
-        const updated = await updateDatabase(pool, database.projectId, database.id, {
-            ...(memoryMb === undefined ? {} : { memoryMb }),
-            ...(storageGb === undefined ? {} : { storageGb }),
-            ...(autoGrow === undefined ? {} : { autoGrow }),
-            ...(maxStorageGb === undefined ? {} : { maxStorageGb }),
-        });
+        const updated = await getDatabase(pool, database.projectId, database.id);
         return updated === undefined ? c.json(notFound, 404) : c.json(await details(updated));
     });
+
+    /**
+     * The Services and Jobs that name one of these Databases: their
+     * containers would start without a Database their definition says
+     * they reach (decision 173), so it cannot be deleted. The 409 saying
+     * so, or undefined.
+     */
+    const stillNamed = async (c: Context<Env>, projectId: string, databaseIds: readonly string[], what: string) => {
+        const naming = await pool.query<{ kind: string; name: string }>(
+            `select 'Service' as kind, name from services s where project_id = $1
+                 and exists (select 1 from jsonb_array_elements(s.databases) x(e) where x.e->>'id' = any ($2::text[]))
+             union all
+             select 'Job', name from jobs j where project_id = $1
+                 and exists (select 1 from jsonb_array_elements(j.databases) x(e) where x.e->>'id' = any ($2::text[]))
+             order by 1 desc, 2`,
+            [projectId, databaseIds],
+        );
+        if (naming.rows.length === 0) {
+            return undefined;
+        }
+        const users = naming.rows.map((row) => `${row.kind} ${row.name}`);
+        return c.json(
+            {
+                error: `${users.join(', ')} ${users.length === 1 ? 'names' : 'name'} ${what}; take it out of ${users.length === 1 ? 'its' : 'their'} databases first`,
+                usedBy: naming.rows,
+            },
+            409,
+        );
+    };
 
     app.delete('/v1/projects/:projectId/databases/:databaseId', async (c) => {
         const database = await databaseOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('databaseId'));
         if (database === undefined) {
             return c.json(notFound, 404);
         }
-        // Its containers would start without a Database their definition says they reach (decision 173).
-        const naming = await pool.query<{ kind: string; name: string }>(
-            `select 'Service' as kind, name from services where project_id = $1 and databases @> $2::jsonb
-             union all
-             select 'Job', name from jobs where project_id = $1 and databases @> $2::jsonb
-             order by 1 desc, 2`,
-            [database.projectId, JSON.stringify([{ id: database.id }])],
-        );
-        if (naming.rows.length > 0) {
-            const users = naming.rows.map((row) => `${row.kind} ${row.name}`);
-            return c.json({ error: `${users.join(', ')} ${users.length === 1 ? 'names' : 'name'} this Database; take it out of ${users.length === 1 ? 'its' : 'their'} databases first`, usedBy: naming.rows }, 409);
+        const named = await stillNamed(c, database.projectId, [database.id], 'this Database');
+        if (named !== undefined) {
+            return named;
         }
+        // Its server goes with its last Database (decision 189).
         const deleted = await deleteDatabase(pool, database.projectId, database.id);
+        return deleted ? c.body(null, 202) : c.json(notFound, 404);
+    });
+
+    // Postgres servers (decision 189, ADR-0015): what is sized, placed and
+    // billed. For a role in the Account, as creating and resizing Databases
+    // is; a grant on a Database does not reach its server.
+    const findServer = async (c: Context<Env>) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId') ?? '');
+        const id = c.req.param('serverId') ?? '';
+        return project === undefined || !UUID.test(id) ? undefined : getServer(pool, project.id, id);
+    };
+    const serverDetails = async (server: PostgresServer): Promise<PostgresServerDetails> => ({ ...server, state: await stateFor(server) });
+
+    app.get('/v1/projects/:projectId/postgres-servers', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        return project === undefined ? c.json(notFound, 404) : c.json(await listServers(pool, project.id));
+    });
+
+    app.get('/v1/projects/:projectId/postgres-servers/:serverId', async (c) => {
+        const server = await findServer(c);
+        return server === undefined ? c.json(notFound, 404) : c.json(await serverDetails(server));
+    });
+
+    app.patch('/v1/projects/:projectId/postgres-servers/:serverId', async (c) => {
+        const server = await findServer(c);
+        if (server === undefined) {
+            return c.json(notFound, 404);
+        }
+        const patch = databasePatch.safeParse(await body(c));
+        if (!patch.success) {
+            return c.json(invalid(patch.error.issues), 400);
+        }
+        const refused = await resize(c, server, patch.data);
+        if (refused !== undefined) {
+            return refused;
+        }
+        const updated = await getServer(pool, server.projectId, server.id);
+        return updated === undefined ? c.json(notFound, 404) : c.json(await serverDetails(updated));
+    });
+
+    // Deletes the server with every Database on it; their backups are kept for the retention window.
+    app.delete('/v1/projects/:projectId/postgres-servers/:serverId', async (c) => {
+        const server = await findServer(c);
+        if (server === undefined) {
+            return c.json(notFound, 404);
+        }
+        const named = await stillNamed(c, server.projectId, server.databases.map((database) => database.id), 'a Database of this server');
+        if (named !== undefined) {
+            return named;
+        }
+        const deleted = await deleteServer(pool, server.projectId, server.id);
         return deleted ? c.body(null, 202) : c.json(notFound, 404);
     });
 
@@ -2510,8 +2606,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (project === undefined) {
             return c.json(notFound, 404);
         }
-        const [databases, services, jobs, buckets, pods] = await Promise.all([
-            listDatabases(pool, project.id),
+        const [servers, services, jobs, buckets, pods] = await Promise.all([
+            listServers(pool, project.id),
             listServices(pool, project.id),
             listJobs(pool, project.id),
             listBuckets(pool, project.id),
@@ -2534,7 +2630,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const sites = new Map(pods.value.map((pod) => [pod.name, pod.nodeName === undefined ? null : (siteOfNode.get(pod.nodeName) ?? null)]));
         const bucketBytes = new Map(sizes.flatMap(([id, size]) => (size.ok ? [[id, size.value] as const] : [])));
         const measured = measurements?.ok === true ? measurements.value : undefined;
-        return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ databases, services, jobs, buckets }, pods.value, sites, measured, bucketBytes)));
+        return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ servers, services, jobs, buckets }, pods.value, sites, measured, bucketBytes)));
     });
 
     app.get('/v1/projects/:projectId/jobs', async (c) => {

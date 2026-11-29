@@ -36,7 +36,7 @@ describe('eventsForHour', () => {
         assert.deepEqual(
             events.map((e) => [e.kind, e.resourceId, e.unit, e.quantity]),
             [
-                ['database', db, 'cpu_seconds', 42],
+                ['postgres_server', db, 'cpu_seconds', 42],
                 ['service', svc, 'cpu_seconds', 150],
                 ['job', job, 'cpu_seconds', 7],
             ],
@@ -56,8 +56,8 @@ describe('eventsForHour', () => {
             events.map((e) => [e.kind, e.unit, e.quantity]),
             [
                 ['service', 'memory_gb_hours', 1],
-                ['database', 'memory_gb_hours', 0.5],
-                ['database', 'storage_gb_hours', 5],
+                ['postgres_server', 'memory_gb_hours', 0.5],
+                ['postgres_server', 'storage_gb_hours', 5],
             ],
         );
     });
@@ -191,16 +191,16 @@ describe('meteringPass', () => {
             events.rows.map((r) => [r.resource_kind, r.unit, Number(r.quantity)]),
             [
                 ['bucket', 'storage_gb_hours', 2],
-                ['database', 'cpu_seconds', 36],
-                ['database', 'memory_gb_hours', 0.5],
-                ['database', 'storage_gb_hours', 4],
+                ['postgres_server', 'cpu_seconds', 36],
+                ['postgres_server', 'memory_gb_hours', 0.5],
+                ['postgres_server', 'storage_gb_hours', 4],
             ],
         );
         const usage = await accountUsage(tdb.pool, accountId, '2026-11');
         assert.deepEqual([usage?.hours, usage?.meteredHours], [720, 3]);
         assert.deepEqual(
-            usage?.usage.find((u) => u.resource.kind === 'database' && u.unit === 'storage_gb_hours'),
-            { projectId, resource: { kind: 'database', id: databaseId }, unit: 'storage_gb_hours', quantity: 8 },
+            usage?.usage.find((u) => u.resource.kind === 'postgres_server' && u.unit === 'storage_gb_hours'),
+            { projectId, resource: { kind: 'postgres_server', id: databaseId }, unit: 'storage_gb_hours', quantity: 8 },
             'two hours of 4 GB',
         );
         assert.equal(logs.filter((e) => e['msg'] === 'metering: hour metered').length, 2, 'the second pass found nothing new');

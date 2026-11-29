@@ -24,6 +24,9 @@ import type {
     DatabaseDetails,
     DatabaseInput,
     DatabasePatch,
+    PostgresServer,
+    PostgresServerDetails,
+    PostgresServerPatch,
     DatabaseProxy,
     DatabaseProxyInput,
     Domain,
@@ -285,7 +288,26 @@ export class OpenUpstreamClient {
         return this.#call('PATCH', `/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}`, patch);
     }
 
-    /** Deletes the Database at once; its backups are kept for the retention window. */
+    /** The Project's Postgres servers (decision 189): what holds its Databases, is sized and billed. */
+    listPostgresServers(projectId: Id): Promise<ApiResult<PostgresServer[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/postgres-servers`);
+    }
+
+    getPostgresServer(projectId: Id, serverId: Id): Promise<ApiResult<PostgresServerDetails>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/postgres-servers/${encodeURIComponent(serverId)}`);
+    }
+
+    /** Resizes the server: storage only grows; more memory without a restart. */
+    updatePostgresServer(projectId: Id, serverId: Id, patch: PostgresServerPatch): Promise<ApiResult<PostgresServerDetails>> {
+        return this.#call('PATCH', `/v1/projects/${encodeURIComponent(projectId)}/postgres-servers/${encodeURIComponent(serverId)}`, patch);
+    }
+
+    /** Deletes the server and every Database on it at once; their backups are kept for the retention window. */
+    deletePostgresServer(projectId: Id, serverId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/postgres-servers/${encodeURIComponent(serverId)}`);
+    }
+
+    /** Deletes the Database at once, and its server with its last Database; the backups are kept for the retention window. */
     deleteDatabase(projectId: Id, databaseId: Id): Promise<ApiResult<void>> {
         return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}`);
     }

@@ -200,6 +200,12 @@ oup pg resize main --storage 20
   are closed. Plan for about a minute in all.
 - The Database reads `resizing` until both instances have the new size.
 
+What you resize is the Database's **Postgres server**: the running
+Postgres that holds it. Each Database comes with a server of its own,
+named after it; `oup pg server list` shows them, and
+`oup pg server resize main --memory 1024` does the same as above. Usage
+is shown and billed per server.
+
 ## Storage that grows by itself
 
 Once the fuller of the two volumes is 90% used, storage grows by half, at
@@ -241,8 +247,10 @@ Database.
 oup pg delete main
 ```
 
-The Database is gone at once. Its backups are kept for the retention
-window, so it can still be restored into a new Database.
+The Database is gone at once, and its Postgres server with its last
+Database. Its backups are kept for the retention window, so it can still
+be restored into a new Database. `oup pg server delete main` deletes a
+server with every Database on it.
 
 ## Extensions
 

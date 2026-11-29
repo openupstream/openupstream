@@ -18,7 +18,7 @@
  */
 import {
     type Bucket,
-    type Database,
+    type PostgresServer,
     type Instance,
     type InstanceRole,
     type InstanceState,
@@ -39,7 +39,7 @@ import { type Result, ok } from '../result.js';
 const UUID_PATTERN = UUID.source.replace(/^\^|\$$/g, '');
 /** `db-<id>-1`, `db-<id>-pooler-…`, `svc-<id>-…`, `job-<id>-…`: the Resource's kind and id, and the rest. */
 const POD = new RegExp(`^(db|svc|job)-(${UUID_PATTERN})-(.+)$`);
-const KIND: Readonly<Record<string, ResourceKind>> = { db: 'database', svc: 'service', job: 'job' };
+const KIND: Readonly<Record<string, ResourceKind>> = { db: 'postgres_server', svc: 'service', job: 'job' };
 
 const MIB = 2 ** 20;
 const GIB = 2 ** 30;
@@ -66,7 +66,8 @@ export interface Measurements {
 }
 
 export interface ProjectRows {
-    readonly databases: readonly Database[];
+    /** Postgres servers (decision 189): what runs and is sized, under the server's id. */
+    readonly servers: readonly Pick<PostgresServer, 'id' | 'name' | 'memoryMb' | 'storageGb'>[];
     readonly services: readonly Service[];
     readonly jobs: readonly Job[];
     readonly buckets: readonly Bucket[];
@@ -149,14 +150,14 @@ export function usageOf(
     const none: Measured = { used: null, allocated: null };
 
     return [
-        ...rows.databases.map((database): ResourceUsage => {
-            const list = of('database', database.id);
+        ...rows.servers.map((database): ResourceUsage => {
+            const list = of('postgres_server', database.id);
             // PgBouncers have no size of the customer's choosing: the Database's memory is its instances',
             // used and allocated alike. Its CPU is all its pods', as it is billed (decision 114).
             const postgres = list.filter((instance) => instance.role === 'database');
             const members = postgres.filter((instance) => !ended(instance)).length;
             return {
-                kind: 'database',
+                kind: 'postgres_server',
                 id: database.id,
                 name: database.name,
                 cpuMillicores: { used: used(list, 'cpuMillicores'), allocated: null },

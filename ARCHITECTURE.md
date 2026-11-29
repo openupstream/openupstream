@@ -1555,8 +1555,9 @@ grants and their newest calls), the demo app `keys` and the guide
   per Resource, unit and interval start, so an emitter can retry without
   billing twice.
 - Units (GB is 2^30 bytes, as the sizes are); Resources are Databases,
-  Buckets, Services and Jobs (decision 189, designed, makes the Postgres
-  server the Resource in place of the Database):
+  Buckets, Services and Jobs; since decision 189 the Postgres server is
+  the Resource in place of the Database (kind `postgres_server`; events
+  from before stay `database`, under the same id):
   - `cpu_seconds`: actual consumption, summed over all pods of a Resource
     (both Database instances and its Pooler, all replicas of a Service, all
     runs of a Job), from the CPU agent (decision 115): a DaemonSet on the
@@ -2800,7 +2801,18 @@ Decisions table once it is settled.
     superuser's part in `template1` and the first Database's setup run at
     bootstrap; `oup pg proxy` at `owner` acts as the owner the API names.
     Servers from before keep the layout `app`. Tried on CloudNativePG
-    1.31.0-rc1 on a throwaway k3s (2026-11-29). Step 1: Postgres servers as rows and resources,
+    1.31.0-rc1 on a throwaway k3s (2026-11-29), then rolled out to the
+    Incus dev cluster: a new Database ran in two Sites with its database
+    and owner named after it, a Job as its owner created a table and
+    granted `oup_write_<name>`, and a Job with a role of its own wrote to
+    it. And the servers' API: `GET`, `PATCH` (the resize of a Database,
+    now said of its server) and `DELETE` (with every Database on it,
+    refused while a definition names one) on `…/postgres-servers`,
+    `serverId` on every Database, `oup pg server list|show|resize|delete`,
+    and usage metered and shown per server, under the new kind
+    `postgres_server` (events from before stay `database`). Left for
+    step 2: the dashboard's servers, which show nothing a Database's card
+    does not while every server holds one Database. Step 1: Postgres servers as rows and resources,
     the migration that gives each existing Database a server of its own
     under its id, the API (`…/postgres-servers`), `oup pg server`, the sdk
     and the dashboard, and a new server's per-Database layout. Step 2: a

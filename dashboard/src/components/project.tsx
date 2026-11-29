@@ -292,7 +292,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                 <DatabaseCard
                                     key={database.id}
                                     database={database}
-                                    usage={usageOf('database', database.id)}
+                                    usage={usageOf('postgres_server', database.serverId)}
                                     onResize={(patch) => change((client) => client.updateDatabase(project.id, database.id, patch))}
                                     onDelete={() => change((client) => client.deleteDatabase(project.id, database.id))}
                                 />
