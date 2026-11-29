@@ -145,10 +145,11 @@ no project-wide option, as for Secrets.
   the grants, and for a small Project that wants today's behaviour. A
   definition that names a Database with `owner` gets the URL every
   container gets today.
-- When a definition stops naming a Database, or is deleted, its role can
-  no longer log in and its Secret goes, at once. The role itself and its
-  grants stay (see "Tried on the dev cluster", 2): Postgres does not drop
-  a role that holds grants.
+- When a definition stops naming a Database, its role can no longer log
+  in and its Secret goes, at once; the role and its grants stay while the
+  Service or Job exists. When the Service or Job is deleted, its roles
+  are deleted with their grants (see "How a deleted Service's or Job's
+  role is deleted").
 - A Member's roles for `oup pg proxy` (`read`, `write`, `owner`) stay as
   they are. `read` and `write` become memberships in the same two group
   roles.
@@ -201,6 +202,11 @@ the Incus dev cluster.
   Databases of its Project with `owner`, oldest first. Each container's
   environment is the same after the update as before. Its pods restart
   once, for the label the network policy selects on.
+- A Database from before has no group roles and no `oup_admin`, which
+  only a superuser can give it. A definition can name it with `owner`
+  and not with a role of its own. The installation's one Project is
+  created again rather than set up by hand (see "How a deleted Service's
+  or Job's role is deleted").
 - ProjectMatch's install is then narrowed in its own repository: the
   apply worker and the site name no Database; `migrate` names `main` with
   `owner` and grants; the API, the scraper and the daily Jobs name it
@@ -217,8 +223,10 @@ role, SQL and rollout is never wrong once the roles exist.
    Service's roles exist", which has nothing to wait for until step 2.
 2. `databases` on Services and Jobs (rows, the migration, the API's
    checks, the sdk, `oup`'s flags, the dashboard's forms); a role and its
-   Secret per definition and Database; the two group roles; the URLs from
-   the list; the NetworkPolicy per Database. From here a container that
+   Secret per definition and Database; the three group roles and
+   `oup_admin`, with the deletion of a deleted definition's roles; a
+   connection limit on the Poolers; the URLs from the list; the
+   NetworkPolicy per Database. From here a container that
    names no Database reaches none.
 3. ProjectMatch's install narrowed; the docs and the demo apps.
 
@@ -281,9 +289,8 @@ four things the design leaned on, and what they changed in it:
    reason for `oup_connect` in place of a `CONNECT` grant per role.
    What works without a superuser: `login: false` in `managed.roles`
    stopped the role's sign-in through the Pooler and kept its table
-   grants. **So a role that is no longer named is switched off, not
-   dropped**, and a Service or Job of the same name that names the
-   Database again gets the grants its SQL gave that name before.
+   grants. So a role that is no longer named is switched off, and
+   dropping one takes the cleanup the next section settles.
 3. **The Pooler with roles added later: works.** Two roles created by
    SQL after the Poolers had started signed in through them without a
    reload; a wrong password did not get in. Not measured: the cost in
@@ -304,17 +311,57 @@ four things the design leaned on, and what they changed in it:
    policy. The Databases operator was stopped for the three minutes of
    this, since it puts `project-isolation` back every 30 s.
 
-**Open from the trials: who runs SQL as a superuser.** Two things need
-it and the platform has no way to do it today: the three group roles
-with their grants in a Database (new ones can get them from the SQL
-CloudNativePG runs at creation; the Databases that exist cannot), and
-`DROP OWNED BY` before a role is dropped. Candidates: the Databases
-operator executing SQL in the primary's pod (it would need `pods/exec`,
-which lets it run anything in a customer's Database pod); a role of the
-platform's in every Database with what it takes, which the control plane
-connects as (one more credential that reaches every Database); a runbook
-step by hand for the Databases that exist, and roles that are switched
-off and never dropped. To be decided with the maintainer before step 2.
+### How a deleted Service's or Job's role is deleted
+
+The trials left open who runs SQL as a superuser in a Database (Open
+question 37). The maintainer decided (2026-11-29):
+
+- **A role lives as long as its Service or Job.** While the definition
+  exists, its role in a Database stays, also after it stopped naming the
+  Database: it then cannot log in, and gets its login and its grants
+  back when the definition names the Database again. When the Service or
+  Job is deleted, its roles are deleted with their grants, so a name is
+  never taken over with what an earlier definition was granted.
+- **The Databases that exist are not set up by hand.** The one
+  installation's Project is created again, so every Database is a new
+  one and gets the group roles from the SQL CloudNativePG runs as a
+  superuser at creation. `docs/self-hosting.md` gets the statements for
+  whoever updates an installation that has Databases.
+- **Nothing becomes a superuser.** Deleting a role needs its grants gone
+  first, which was tried in two more ways on the dev cluster:
+  - *The role cleans up after itself*, signed in with its own password,
+    which the control plane holds: `DROP OWNED BY` ran, but took away
+    nothing a role had been granted by another ("no privileges could be
+    revoked"), and the role still could not be dropped.
+  - *A role of the platform's that is a member of the Service's role and
+    of the owner*: `DROP OWNED BY svc_api` took away its grants on
+    tables, a sequence, a schema, a function and its default privileges
+    without a warning; CloudNativePG's `DROP ROLE` then worked, and the
+    membership in `oup_write` the owner had granted went with it; another
+    Service's role with the same grants and the owner's tables were
+    untouched. As a member of the Service's role alone it could not.
+
+So every Database gets one more role, `oup_admin`: a login role that
+CloudNativePG manages (`managed.roles`), a member of `oup_connect`, of
+`app` and of every Service's and Job's role in that Database. The control
+plane generates and seals its password as it does `app`'s. When a Service
+or Job is deleted, the control plane connects to each Database it had a
+role in as `oup_admin`, runs `DROP OWNED BY` for that role and nothing
+else, and the role is then removed from the Cluster (`ensure: absent`).
+A delete that cannot reach the Database is tried again by a pass, and
+the role cannot log in meanwhile. In the trial a superuser made
+`oup_admin` and its memberships by SQL; that `managed.roles` does the
+same with `inRoles` is how a Member's roles get theirs today, and is
+checked again when it is built.
+
+What that costs: `oup_admin` can do what the owner can, read and drop
+every table. The control plane holds the owner's password already
+(decision 156), so it holds no kind of secret it did not; new is that it
+opens connections into Projects' Databases, which the Database's
+NetworkPolicy has to admit from the control plane's pods, and that a
+mistake in the one statement it runs there would be costly: it is built
+to take a role's name the platform made (`svc_…`, `job_…`) and never
+another.
 
 ## Consequences
 
@@ -342,6 +389,9 @@ off and never dropped. To be decided with the maintainer before step 2.
 - A role and a Secret per definition and Database for the control plane
   and the operator to create, rotate and remove, and more server
   connections on a Database that many definitions name.
+- The control plane connects to customers' Databases, which it never did:
+  as `oup_admin`, to delete a deleted Service's or Job's role. A role
+  that can do what the owner can exists in every Database for it.
 - A Database that a definition names cannot be deleted until the
   definition stops naming it; today deleting one restarts the Services.
 - What this does not limit: a role of its own that was granted
