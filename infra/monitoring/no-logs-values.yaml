@@ -1,0 +1,5 @@
+# Laid over kube-prometheus-stack-values.yaml by infra/dev-cluster/monitoring.sh
+# with PLATFORM_LOGS=off (ARCHITECTURE.md, decision 190): no Loki, so Grafana
+# gets no Loki data source. Lists replace the ones they are laid over.
+grafana:
+  additionalDataSources: []

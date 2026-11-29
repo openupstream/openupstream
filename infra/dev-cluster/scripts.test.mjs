@@ -28,6 +28,7 @@ case $args in
   *"get configmap cluster-layout"*clusterId*) [[ \${CLUSTER_ID_FAIL:-} == 1 ]] && exit 1; printf '%s' "\${CLUSTER_ID_STUB:-}" ;;
   *"get configmap cluster-layout"*) printf '%s' "\${LAYOUT_STUB:-}" ;;
   *"get configmap deploy-source"*) [[ \${DEPLOY_SOURCE_FAIL:-} == 1 ]] && exit 1; printf '%s' "\${DEPLOY_SOURCE_STUB:-}" ;;
+  *"get configmap monitoring-settings"*) ;;
   *"create configmap"*) echo "configmap $args" >>"$STUB_LOG"; echo '{}' ;;
   *"create namespace"*) echo '{}' ;;
   "apply -f -") cat >/dev/null ;;
@@ -362,6 +363,23 @@ test('every install step refuses a branch on a cluster installed from main, befo
         assert.notEqual(status, 0, step);
         assert.match(stderr, /installed from main only/, step);
         assert.equal(log, '', step);
+    }
+});
+
+test('monitoring.sh refuses settings it cannot run before it records or installs anything (decision 190)', () => {
+    const cluster = { CLUSTER_ID_STUB: '20261127-a1b2c3' };
+    const cases = [
+        [{ LAYOUT_STUB: 'multi-node', PROMETHEUS_REPLICAS: '3' }, /PROMETHEUS_REPLICAS must be 1 to 2/],
+        [{ LAYOUT_STUB: 'multi-node', PROMETHEUS_REPLICAS: 'one' }, /PROMETHEUS_REPLICAS must be 1 to 2/],
+        [{ LAYOUT_STUB: 'single-node', PROMETHEUS_REPLICAS: '2' }, /PROMETHEUS_REPLICAS must be 1 to 1/],
+        [{ LAYOUT_STUB: 'multi-node', PLATFORM_LOGS: 'no' }, /PLATFORM_LOGS must be on or off/],
+        [{ LAYOUT_STUB: 'multi-node', GRAFANA: 'disabled' }, /GRAFANA must be on or off/],
+    ];
+    for (const [env, message] of cases) {
+        const { status, stderr, log } = run('./monitoring.sh', { ...cluster, ...env });
+        assert.notEqual(status, 0, JSON.stringify(env));
+        assert.match(stderr, message);
+        assert.equal(log, '', 'records no settings');
     }
 });
 

@@ -289,7 +289,19 @@ It installs kube-prometheus-stack (Prometheus and Alertmanager twice, in
 two compute Sites, Grafana), the scrape targets and alert rules of
 `infra/monitoring`, and Loki with Alloy, Loki's data in a Garage bucket of
 its own. On a single node Prometheus, Alertmanager and Loki run once, Loki
-with one copy. `DatabaseWalNotArchived` fires for the
+with one copy. A dev cluster short of memory can run less (decision 190):
+`PROMETHEUS_REPLICAS=1` runs one Prometheus instead of two (about 1.6 GB),
+`PLATFORM_LOGS=off` no Loki and Alloy (about 2.6 GB on three nodes; the
+platform's own logs are then kept nowhere, `kubectl logs` still works) and
+`GRAFANA=off` no Grafana (about 1.1 GB). The script records them in the
+ConfigMap `monitoring/monitoring-settings` and keeps them on later runs
+until they are set again; turning one back on installs it again. Metering,
+storage auto-grow, the usage and the dashboard's capacity page need only
+Prometheus.
+
+```bash
+PROMETHEUS_REPLICAS=1 PLATFORM_LOGS=off GRAFANA=off ./monitoring.sh
+``` `DatabaseWalNotArchived` fires for the
 platform's Databases, whose backups do not work on a dev cluster (see below), and
 mails the address once a while. On the Hetzner dev cluster the kubeconfig
 points at hetzner-fsn1's
