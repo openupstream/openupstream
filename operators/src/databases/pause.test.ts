@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { Kube, KubeError, KubeObject } from '../kube.js';
 import { type Result, err, ok } from '../result.js';
 import {
+    poolersOf,
     GUARD_FIELD_MANAGER,
     type GuardState,
     type GuardStates,
@@ -213,4 +214,14 @@ test('the loop lists the Clusters once per interval and reads only pods in betwe
     await running;
     assert.equal(lists, 1, 'one list in the first 1.2 s');
     assert.deepEqual(applied.map(({ object }) => (object['spec'] as { pgbouncer: { paused: boolean } }).pgbouncer.paused), [true, false]);
+});
+
+test("a server's read-write Poolers are the ones its Cluster's annotation names, else the one named after the Cluster (decision 189)", () => {
+    const cluster = (annotations?: Record<string, string>): KubeObject => ({
+        apiVersion: 'postgresql.cnpg.io/v1',
+        kind: 'Cluster',
+        metadata: { name: 'db-s', namespace: 'project-p', ...(annotations === undefined ? {} : { annotations }) },
+    });
+    assert.deepEqual(poolersOf(cluster()), ['db-s-pooler']);
+    assert.deepEqual(poolersOf(cluster({ 'openupstream.io/poolers': 'db-s-pooler,db-a-pooler' })), ['db-s-pooler', 'db-a-pooler']);
 });

@@ -150,3 +150,14 @@ test('Prometheus not answering one query is an error', async () => {
     const down = await measure(async (query) => (query === memoryQuery(NAMESPACE) ? err('connect ECONNREFUSED') : ok([])), PROJECT, 'dedicated');
     assert.deepEqual(down, err('connect ECONNREFUSED'));
 });
+
+test("an added Database's Poolers are instances of its server (decision 189)", () => {
+    const added = '60000000-0000-4000-8000-000000000001';
+    const server = { ...database, databases: [{ id: DB, name: 'main' }, { id: added, name: 'auth' }] };
+    const pod = (name: string) => ({ name, nodeName: 'n1', containers: [{ restartCount: 0 }], ready: true }) as unknown as PodInfo;
+    const [usage] = usageOf({ servers: [server], services: [], jobs: [], buckets: [] }, [pod(`db-${DB}-1`), pod(`db-${added}-pooler-7d9f-abcde`)], new Map(), undefined, new Map());
+    assert.deepEqual(usage?.instances.map((instance) => [instance.name, instance.role]), [
+        ['1', 'database'],
+        ['pooler-7d9f-abcde', 'pooler'],
+    ]);
+});

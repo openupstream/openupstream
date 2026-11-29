@@ -102,14 +102,19 @@ const runningObjects = (database: { id: string; projectId: string }): ObjectRef[
  * resource, named by the Database's id; that resource's `delete` reclaim
  * policy makes CloudNativePG drop the Postgres database.
  */
-const databaseObjects = (database: { id: string; projectId: string }): ObjectRef[] => {
+const databaseObjects = (database: { id: string; projectId: string; founding?: boolean }): ObjectRef[] => {
     const namespace = projectNamespace(database.projectId);
     return [
         { apiVersion: CNPG, kind: 'Pooler', namespace, name: poolerName(database) },
         { apiVersion: CNPG, kind: 'Pooler', namespace, name: readPoolerName(database) },
         { apiVersion: CNPG, kind: 'Database', namespace, name: clusterName(database) },
-        { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppSecret(database) },
-        { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppVerifierSecret(database) },
+        // The founding Database's owner is the Cluster's bootstrap owner, whose Secret CloudNativePG reads while the server lives.
+        ...(database.founding === true
+            ? []
+            : [
+                  { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppSecret(database) },
+                  { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppVerifierSecret(database) },
+              ]),
     ];
 };
 
@@ -160,15 +165,15 @@ async function removeRunningObjects(deps: CleanupDeps): Promise<void> {
  * operator's (the server's retired names).
  */
 async function removeDeletedDatabases(deps: CleanupDeps): Promise<void> {
-    const { rows } = await deps.pool.query<DeletedDatabase & { settled: boolean }>(
-        `select d.id, d.project_id, d.deleted_at < now() - $1::interval as settled
+    const { rows } = await deps.pool.query<DeletedDatabase & { settled: boolean; founding: boolean }>(
+        `select d.id, d.project_id, d.deleted_at < now() - $1::interval as settled, d.id = d.server_id as founding
          from databases d join postgres_servers s on s.id = d.server_id
          where d.deleted_at is not null and d.objects_removed_at is null and s.deleted_at is null
          order by d.deleted_at`,
         [OPERATOR_GRACE],
     );
     for (const row of rows) {
-        const error = await removeAll(deps.kube, databaseObjects({ id: row.id, projectId: row.project_id }));
+        const error = await removeAll(deps.kube, databaseObjects({ id: row.id, projectId: row.project_id, founding: row.founding }));
         if (error !== undefined) {
             deps.log({ msg: 'cleanup: cannot remove the objects of a deleted Database', database: row.id, error });
             continue;

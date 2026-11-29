@@ -46,6 +46,17 @@ describe('eventsForHour', () => {
         assert.ok(events.every((e) => e.accountId === account && e.projectId === project));
     });
 
+    test("an added Database's Poolers count for its server, whose instances they serve (decision 189)", () => {
+        const added = '60000000-0000-4000-8000-000000000001';
+        const pod = (name: string, value: number) => ({ labels: { namespace: ns, pod: name }, value });
+        const { events } = eventsForHour(hour, {
+            ...empty,
+            cpu: [pod(`db-${db}-1`, 30), pod(`db-${added}-pooler-7d9f-abcde`, 5)],
+            serverOf: new Map([[added, db]]),
+        });
+        assert.deepEqual(events.map((e) => [e.kind, e.resourceId, e.unit, e.quantity]), [['postgres_server', db, 'cpu_seconds', 35]]);
+    });
+
     test("a Service's and Job's memory from their running pods' byte-minutes; a Database's from its row, once, for its share of the hour", () => {
         const { events } = eventsForHour(hour, {
             ...empty,

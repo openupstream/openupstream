@@ -1038,7 +1038,9 @@ export function serverManifests(
             },
         ];
     });
-    const retired = server.retiredPostgresNames.flatMap((postgresName) => {
+    // Not the bootstrap's: CloudNativePG sets its owner's password from the Cluster's application Secret whenever an
+    // instance becomes primary, so that role stays while the server lives; only its database goes.
+    const retired = server.retiredPostgresNames.filter((postgresName) => postgresName !== server.initdbName).flatMap((postgresName) => {
         const names = postgresNamesOf({ postgresName });
         return [absent(names.owner), absent(names.connect), absent(names.read), absent(names.write)];
     });

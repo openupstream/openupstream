@@ -230,7 +230,15 @@ test("only the Jobs that name a Database can connect to its pods, by a policy of
     };
     assert.deepEqual(spec.podSelector.matchLabels, { 'openupstream.io/component': 'jobs' });
     assert.deepEqual(spec.podSelector.matchExpressions, [{ key: 'openupstream.io/job-id', operator: 'In', values: [row().job.id] }]);
-    assert.deepEqual(spec.egress, [{ to: [{ podSelector: { matchLabels: { 'cnpg.io/cluster': `db-${main.id}` } } }], ports: [{ port: 5432, protocol: 'TCP' }] }]);
+    assert.deepEqual(spec.egress, [
+        {
+            to: [
+                { podSelector: { matchLabels: { 'cnpg.io/cluster': `db-${main.id}`, 'cnpg.io/podRole': 'instance' } } },
+                { podSelector: { matchExpressions: [{ key: 'cnpg.io/poolerName', operator: 'In', values: [`db-${main.id}-pooler`, `db-${main.id}-pooler-ro`] }] } },
+            ],
+            ports: [{ port: 5432, protocol: 'TCP' }],
+        },
+    ]);
     const egress = policies.find((o) => o.metadata.name === 'job-egress')?.['spec'] as { egress: { to: unknown[] }[] };
     assert.ok(egress.egress.some((rule) => JSON.stringify(rule.to).includes('"DoesNotExist"')));
 });
