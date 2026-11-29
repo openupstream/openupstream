@@ -195,7 +195,7 @@ async function prepareThrough(port: number, deps: PrepareDeps): Promise<Result<v
                 (error: unknown) => err(error instanceof Error ? error.message : String(error)),
             );
             if (connected.ok) {
-                const prepared = await actAsApp(login, client, proxy.access);
+                const prepared = await actAsOwner(login, client, proxy.access, proxy.owner ?? 'app');
                 await login.end().catch(() => undefined);
                 return prepared;
             }
@@ -228,22 +228,24 @@ const currentUser = async (connection: pg.Client): Promise<string | undefined> =
     (await connection.query<{ current_user: string }>('select current_user')).rows[0]?.current_user;
 
 /**
- * At `owner`: `app` as the role's default role, set by the role itself and
- * checked on a new login. A role that acts as `app` already is left alone:
- * `ALTER ROLE CURRENT_USER` would then change `app`.
+ * At `owner`: the Database's owner as the role's default role, set by the
+ * role itself and checked on a new login: `owner` from the API (decision
+ * 189), `app` from one that names none. A role that acts as the owner
+ * already is left alone: `ALTER ROLE CURRENT_USER` would then change the
+ * owner.
  */
-async function actAsApp(login: pg.Client, client: () => pg.Client, access: DatabaseAccess): Promise<Result<void, string>> {
+async function actAsOwner(login: pg.Client, client: () => pg.Client, access: DatabaseAccess, owner: string): Promise<Result<void, string>> {
     if (access !== 'owner') {
         return ok(undefined);
     }
     const before = await attempt(() => currentUser(login));
     if (!before.ok) {
-        return err(`cannot make the role act as app: ${before.error}`);
+        return err(`cannot make the role act as ${owner}: ${before.error}`);
     }
-    if (before.value !== 'app') {
-        const set = await attempt(() => login.query(`ALTER ROLE CURRENT_USER SET role = 'app'`));
+    if (before.value !== owner) {
+        const set = await attempt(() => login.query(`ALTER ROLE CURRENT_USER SET role = ${pg.escapeIdentifier(owner)}`));
         if (!set.ok) {
-            return err(`cannot make the role act as app: ${set.error}`);
+            return err(`cannot make the role act as ${owner}: ${set.error}`);
         }
     }
     const check = client();
@@ -253,7 +255,7 @@ async function actAsApp(login: pg.Client, client: () => pg.Client, access: Datab
     });
     await check.end().catch(() => undefined);
     if (!acting.ok) {
-        return err(`cannot check that the role acts as app: ${acting.error}`);
+        return err(`cannot check that the role acts as ${owner}: ${acting.error}`);
     }
-    return acting.value === 'app' ? ok(undefined) : err(`the role does not act as app after setting it (it acts as ${acting.value})`);
+    return acting.value === owner ? ok(undefined) : err(`the role does not act as ${owner} after setting it (it acts as ${acting.value})`);
 }

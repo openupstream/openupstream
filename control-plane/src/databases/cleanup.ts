@@ -19,7 +19,7 @@
  * runs one statement, with a role name of the form the platform makes,
  * which the function checks again.
  */
-import { ADMIN_ROLE, CLEANUP_FUNCTION, type Id, PLATFORM_SCHEMA, databaseAdminSecret, databasePrimaryHost, databaseRoleSecret, projectNamespace } from '@openupstream/sdk';
+import { ADMIN_ROLE, CLEANUP_FUNCTION, type Id, PLATFORM_SCHEMA, databaseAdminSecret, databasePrimaryHost, databaseRoleSecret, postgresNamesOf, projectNamespace } from '@openupstream/sdk';
 import pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
 import type { SecretManifest } from '../kube.js';
@@ -92,6 +92,8 @@ export const adminSecretManifest = (projectId: Id, credentials: AdminCredentials
 /** Where and as whom the cleanup function is called for one role. */
 export interface CleanupCall {
     readonly host: string;
+    /** The Postgres database the role is in (decision 189: `app` in a Database from before). */
+    readonly database: string;
     readonly password: string;
     readonly role: string;
 }
@@ -114,7 +116,7 @@ export const runCleanup: RunCleanup = async (call) => {
         port: 5432,
         user: ADMIN_ROLE,
         password: call.password,
-        database: 'app',
+        database: call.database,
         ssl: { rejectUnauthorized: false },
         connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
         statement_timeout: STATEMENT_TIMEOUT_MS,
@@ -149,8 +151,8 @@ export const DROPPED_ROLE_KEPT = '1 day';
  * Database wait for the next pass.
  */
 export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
-    const { rows } = await deps.pool.query<{ id: string; name: string; database_id: string; project_id: string; admin_password: Buffer }>(
-        `select r.id, r.name, d.id as database_id, d.project_id, d.admin_password
+    const { rows } = await deps.pool.query<{ id: string; name: string; database_id: string; project_id: string; admin_password: Buffer; postgres_name: string | null }>(
+        `select r.id, r.name, d.id as database_id, d.project_id, d.admin_password, d.postgres_name
          from definition_roles r join databases d on d.id = r.database_id join projects p on p.id = d.project_id
          where r.service_id is null and r.job_id is null and r.dropped_at is null
            and d.deleted_at is null and d.cleanup and d.admin_password is not null and p.deleted_at is null
@@ -170,7 +172,12 @@ export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
             deps.log({ msg: "cleanup: cannot open the admin role's password", database: row.database_id, error: password.error.kind });
             continue;
         }
-        const call: CleanupCall = { host: databasePrimaryHost({ id: row.database_id, projectId: row.project_id }), password: password.value, role: row.name };
+        const call: CleanupCall = {
+            host: databasePrimaryHost({ id: row.database_id, projectId: row.project_id }),
+            database: postgresNamesOf(row.postgres_name === null ? {} : { postgresName: row.postgres_name }).database,
+            password: password.value,
+            role: row.name,
+        };
         const outcome = await inTransaction<'dropped' | 'taken-over' | { readonly error: string }>(
             deps.pool,
             async (client) => {

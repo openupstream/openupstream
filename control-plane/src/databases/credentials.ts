@@ -18,16 +18,13 @@
  * restart (decision 152).
  */
 import { createHash, createHmac, pbkdf2Sync } from 'node:crypto';
-import { type Id, databaseAppSecret, databaseAppVerifierSecret, projectNamespace } from '@openupstream/sdk';
+import { type Id, databaseAppSecret, databaseAppVerifierSecret, postgresNamesOf, projectNamespace } from '@openupstream/sdk';
 import type pg from 'pg';
 import type { SecretManifest } from '../kube.js';
 import { type Result, ok } from '../result.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { type SecretStoreError, openProjectValue, sealProjectValue } from '../secrets/store.js';
 import { generatePassword } from './roles.js';
-
-/** The `app` user, as CloudNativePG names the application database's owner. */
-export const APP_USER = 'app';
 
 /** Postgres's own default for `scram_iterations`. */
 const SCRAM_ITERATIONS = 4096;
@@ -66,13 +63,15 @@ export const sealNewAppPassword = (pool: pg.Pool, kek: KeyEncryptionKey, databas
 
 export interface AppCredentials {
     readonly databaseId: Id;
+    /** The owner's name: `app` in a Database from before, `oup_owner_<postgresName>` since decision 189. */
+    readonly user: string;
     readonly password: string;
 }
 
 /** The `app` passwords of the Project's live Databases that have one of ours, opened. */
 export async function projectAppCredentials(pool: pg.Pool, kek: KeyEncryptionKey, projectId: Id): Promise<Result<readonly AppCredentials[], SecretStoreError>> {
-    const { rows } = await pool.query<{ id: string; app_password: Buffer }>(
-        `select id, app_password from databases
+    const { rows } = await pool.query<{ id: string; app_password: Buffer; postgres_name: string | null }>(
+        `select id, app_password, postgres_name from databases
          where project_id = $1 and deleted_at is null and app_password is not null
          order by created_at, id`,
         [projectId],
@@ -83,12 +82,12 @@ export async function projectAppCredentials(pool: pg.Pool, kek: KeyEncryptionKey
         if (!password.ok) {
             return password;
         }
-        credentials.push({ databaseId: row.id, password: password.value });
+        credentials.push({ databaseId: row.id, user: postgresNamesOf(row.postgres_name === null ? {} : { postgresName: row.postgres_name }).owner, password: password.value });
     }
     return ok(credentials);
 }
 
-const basicAuth = (projectId: Id, name: string, password: string, labels: Readonly<Record<string, string>> = {}): SecretManifest => ({
+const basicAuth = (projectId: Id, name: string, user: string, password: string, labels: Readonly<Record<string, string>> = {}): SecretManifest => ({
     apiVersion: 'v1',
     kind: 'Secret',
     type: 'kubernetes.io/basic-auth',
@@ -98,7 +97,7 @@ const basicAuth = (projectId: Id, name: string, password: string, labels: Readon
         labels: { 'openupstream.io/project-id': projectId, 'app.kubernetes.io/managed-by': 'openupstream-control-plane', ...labels },
     },
     data: {
-        username: Buffer.from(APP_USER, 'utf8').toString('base64'),
+        username: Buffer.from(user, 'utf8').toString('base64'),
         password: Buffer.from(password, 'utf8').toString('base64'),
     },
 });
@@ -112,7 +111,9 @@ const basicAuth = (projectId: Id, name: string, password: string, labels: Readon
 export const appSecretManifests = (projectId: Id, credentials: AppCredentials): readonly SecretManifest[] => {
     const database = { id: credentials.databaseId };
     return [
-        basicAuth(projectId, databaseAppSecret(database), credentials.password),
-        basicAuth(projectId, databaseAppVerifierSecret(database), scramVerifier(credentials.password, appVerifierSalt(credentials.databaseId)), { 'cnpg.io/reload': 'true' }),
+        basicAuth(projectId, databaseAppSecret(database), credentials.user, credentials.password),
+        basicAuth(projectId, databaseAppVerifierSecret(database), credentials.user, scramVerifier(credentials.password, appVerifierSalt(credentials.databaseId)), {
+            'cnpg.io/reload': 'true',
+        }),
     ];
 };

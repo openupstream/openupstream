@@ -18,7 +18,7 @@ test("a Database's salt never changes, and no two Databases share one", () => {
 });
 
 test("the app user's two Secrets: the password for Services, its verifier for CloudNativePG, the same on every render", () => {
-    const credentials = { databaseId: '5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44', password: 'kZ3-password_of-32-url-safe-chars' };
+    const credentials = { databaseId: '5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44', user: 'app', password: 'kZ3-password_of-32-url-safe-chars' };
     const [plain, verifier] = appSecretManifests('p1', credentials);
     const decoded = (value: string | undefined) => Buffer.from(value ?? '', 'base64').toString('utf8');
     assert.deepEqual([plain?.metadata.namespace, plain?.metadata.name, plain?.type], ['project-p1', `db-${credentials.databaseId}-app`, 'kubernetes.io/basic-auth']);

@@ -124,9 +124,10 @@ oup site deploy dist --bucket my-site
   database GUI or a migration tool. You log in with a Postgres role of
   your own, created the first time (the first start waits a minute or two
   for it): `--access read`, the default, reads every table; `write` also
-  inserts, updates and deletes rows; `owner` acts as `app`, the role the
-  Project's Services use, so migrations work and what they create belongs
-  to `app`. `read` and `write` go through the Pooler like a Service;
+  inserts, updates and deletes rows; `owner` acts as the Database's owner,
+  the role its owner's connection uses (`oup_owner_<name>`, `app` for a
+  Database from before), so migrations work and what they create belongs
+  to the owner. `read` and `write` go through the Pooler like a Service;
   `owner` goes to the primary, so migration tools' locks work, with at most
   5 connections at once, which end when the primary restarts. The same role
   and password every time, on any machine. Connections travel through a
@@ -170,7 +171,7 @@ oup site deploy dist --bucket my-site
   the ones its deploy names, and no others. `--database main` gives it
   `DATABASE_URL` as a Postgres role of its own, `svc_<name>` or
   `job_<name>`, which can connect and nothing else until the Database's
-  owner grants it rights in SQL: `GRANT oup_write TO svc_api;` for every
+  owner grants it rights in SQL: `GRANT oup_write_main TO svc_api;` for every
   table, or a grant on single tables. `--database main:owner` gives it the
   owner's connection, for the Job that changes the schema and runs those
   grants. Without `--database` it gets no `DATABASE_URL`. The flags work

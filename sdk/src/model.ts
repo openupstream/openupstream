@@ -435,7 +435,21 @@ export interface Database {
     createdAt: Timestamp;
     /** Set when the Database started as a copy of another one. */
     restoredFrom?: DatabaseRestore;
+    /**
+     * The Postgres database's name inside its server, and the stem of its
+     * owner and group roles (`oup_owner_<postgresName>`, decision 189): the
+     * Database's name with `-` as `_` when it was created, and its source's
+     * in a restore. Absent for a Database from before, whose database and
+     * owner are both `app`.
+     */
+    postgresName?: string;
 }
+
+/**
+ * The longest name a new Database may have: its owner and group roles
+ * (`oup_connect_<name>`) must fit Postgres's 63 characters (decision 189).
+ */
+export const DATABASE_NAME_MAX_LENGTH = 51;
 
 /**
  * Where a restored Database's data comes from (decision 108): another
@@ -561,6 +575,12 @@ export interface DatabaseProxy {
     user: string;
     password: string;
     database: string;
+    /**
+     * At `owner`: the Database's owner, which the role acts as, so what it
+     * creates belongs to the owner (`app` in a Database from before,
+     * `oup_owner_<postgresName>` since decision 189).
+     */
+    owner?: string;
     tunnelUrl: string;
 }
 

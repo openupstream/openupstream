@@ -50,8 +50,9 @@ export async function seedPlatform(pool: pg.Pool, options: { readonly billing: b
             );
             // Each Database with a Postgres server of its own under its id (decision 189).
             await client.query(
-                `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, created_at)
-                 select id, project_id, name, home_site, memory_mb, storage_gb, created_at from ${recordset}
+                // The layout `app`: the bootstrap creates them as every Database was created before decision 189.
+                `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, created_at, layout)
+                 select id, project_id, name, home_site, memory_mb, storage_gb, created_at, 'app' from ${recordset}
                  on conflict (id) do nothing`,
                 [rows],
             );

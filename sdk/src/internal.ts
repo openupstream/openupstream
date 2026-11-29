@@ -88,11 +88,11 @@ export const databaseAppSecret = (database: Pick<Database, 'id'>): string => `${
 export const databaseAppVerifierSecret = (database: Pick<Database, 'id'>): string => `${clusterName(database)}-app-scram`;
 
 /** Where the Project's Services and Jobs reach the Database: its Pooler, inside the cluster. */
-export const databaseConnection = (database: Pick<Database, 'id' | 'projectId'>): DatabaseConnection => ({
+export const databaseConnection = (database: Pick<Database, 'id' | 'projectId' | 'postgresName'>): DatabaseConnection => ({
     host: `${poolerName(database)}.${projectNamespace(database.projectId)}.svc.cluster.local`,
     port: 5432,
-    database: 'app',
-    user: 'app',
+    database: postgresNamesOf(database).database,
+    user: postgresNamesOf(database).owner,
 });
 
 /**
@@ -100,7 +100,7 @@ export const databaseConnection = (database: Pick<Database, 'id' | 'projectId'>)
  * and may read slightly old data (decision 157): the Database's `ro` Pooler.
  * Nothing answers there while no standby is ready.
  */
-export const databaseReadConnection = (database: Pick<Database, 'id' | 'projectId'>): DatabaseConnection => ({
+export const databaseReadConnection = (database: Pick<Database, 'id' | 'projectId' | 'postgresName'>): DatabaseConnection => ({
     ...databaseConnection(database),
     host: `${readPoolerName(database)}.${projectNamespace(database.projectId)}.svc.cluster.local`,
 });
@@ -323,7 +323,7 @@ export const keysUrl = (): string => `http://${CONTROL_PLANE_NAME}.${projectName
  * Database's owner. `access` is absent from a control plane before
  * decision 173, whose rows name every Database of the Project as owner.
  */
-export type RowDatabase = Pick<Database, 'id' | 'name'> & {
+export type RowDatabase = Pick<Database, 'id' | 'name' | 'postgresName'> & {
     readonly access?: DefinitionDatabaseAccess;
     readonly role?: { readonly id: Id; readonly name: string };
 };
@@ -334,6 +334,36 @@ export const definitionRoleName = (definition: { readonly kind: 'service' | 'job
 
 /** The group role a Service's or Job's own role is a member of, which lets it connect (made at a Database's creation). */
 export const CONNECT_GROUP_ROLE = 'oup_connect';
+
+/** A new Database's `postgresName`: its name with `-` as `_` (decision 189). */
+export const postgresNameFor = (name: string): string => name.replaceAll('-', '_');
+
+/**
+ * A Database's Postgres database, its owner and its group roles: named
+ * after its `postgresName` (decision 189, ADR-0015), or the names of a
+ * Database from before, whose server it is alone on.
+ */
+export interface PostgresNames {
+    readonly database: string;
+    readonly owner: string;
+    /** Has CONNECT on the database: a Service's or Job's own role is a member. */
+    readonly connect: string;
+    /** Reads every table; the owner may grant it. */
+    readonly read: string;
+    /** Reads and changes rows; the owner may grant it. */
+    readonly write: string;
+}
+
+export const postgresNamesOf = (database: Pick<Database, 'postgresName'>): PostgresNames =>
+    database.postgresName === undefined
+        ? { database: 'app', owner: 'app', connect: CONNECT_GROUP_ROLE, read: 'oup_read', write: 'oup_write' }
+        : {
+              database: database.postgresName,
+              owner: `oup_owner_${database.postgresName}`,
+              connect: `oup_connect_${database.postgresName}`,
+              read: `oup_read_${database.postgresName}`,
+              write: `oup_write_${database.postgresName}`,
+          };
 
 /**
  * A Service's or Job's role in a Database, as the Databases operator adds

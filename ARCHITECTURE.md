@@ -629,8 +629,10 @@ digest (#55).
   roles, named after it, with `CONNECT` only through
   `oup_connect_<name>`. Built so far: the `postgres_servers` table, which
   holds what this section says of a Database's sizes, Home site, growth,
-  restores and the removal of its objects; every Database is still the
-  only one on its server, under the server's id, as described below.
+  restores and the removal of its objects, and the per-Database layout
+  for new servers (a Database from before keeps `app`); every Database is
+  still the only one on its server, under the server's id, as described
+  below.
 - One CloudNativePG `Cluster` per Database, two instances: the primary in the
   Database's Home site (the default Site unless chosen), a streaming
   standby in another compute Site; a new Database needs room in its Home
@@ -2791,7 +2793,14 @@ Decisions table once it is settled.
     and the removal of objects on the server (a Database's server is
     deleted with it). Expand only (decision 163): the moved columns stay on
     `databases` for one release, kept equal by triggers in both
-    directions, and the next part drops them. Step 1: Postgres servers as rows and resources,
+    directions, and the next part drops them. And the per-Database layout
+    (ADR-0015 section 3): a new Database's server is created with it
+    (`postgres_servers.layout`), the database, owner and groups named
+    after the Database's `postgresName` (kept by a restore), the
+    superuser's part in `template1` and the first Database's setup run at
+    bootstrap; `oup pg proxy` at `owner` acts as the owner the API names.
+    Servers from before keep the layout `app`. Tried on CloudNativePG
+    1.31.0-rc1 on a throwaway k3s (2026-11-29). Step 1: Postgres servers as rows and resources,
     the migration that gives each existing Database a server of its own
     under its id, the API (`…/postgres-servers`), `oup pg server`, the sdk
     and the dashboard, and a new server's per-Database layout. Step 2: a

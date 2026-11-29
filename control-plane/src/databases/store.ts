@@ -8,7 +8,7 @@
  * (src/cleanup.ts) removes the Kubernetes objects and, after the retention
  * window, the backups and the row.
  */
-import type { Database, DatabaseInput, DatabasePatch, DatabaseRestore, Site } from '@openupstream/sdk';
+import { type Database, type DatabaseInput, type DatabasePatch, type DatabaseRestore, type Site, postgresNameFor } from '@openupstream/sdk';
 import type pg from 'pg';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
@@ -26,6 +26,7 @@ interface DatabaseRow {
     created_at: Date;
     restore_source_id: string | null;
     restore_target_time: Date | null;
+    postgres_name: string | null;
 }
 
 /** The restore a row records, if any; shared with the operators' rows (rows.ts). */
@@ -53,11 +54,12 @@ const toDatabase = (row: DatabaseRow): Database => ({
     maxStorageGb: row.max_storage_gb,
     createdAt: row.created_at.toISOString(),
     ...restoreOf(row),
+    ...(row.postgres_name === null ? {} : { postgresName: row.postgres_name }),
 });
 
 /** Selects a DatabaseRow from `databases d join postgres_servers s`. */
 const COLUMNS =
-    'd.id, d.project_id, d.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, d.created_at, d.restore_source_id, s.restore_target_time';
+    'd.id, d.project_id, d.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, d.created_at, d.restore_source_id, s.restore_target_time, d.postgres_name';
 
 const FROM = 'databases d join postgres_servers s on s.id = d.server_id';
 
@@ -98,9 +100,11 @@ export async function createDatabase(
         inTransaction(
             pool,
             async (client) => {
+                // A new server has the per-Database layout; a restore has its source's, and its source's names.
                 const server = await client.query<{ id: string }>(
-                    `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb)
-                     values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6, (select server_id from databases where id = $7), $8, coalesce($9, true), $10)
+                    `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb, layout)
+                     values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6, (select server_id from databases where id = $7), $8, coalesce($9, true), $10,
+                             coalesce((select s.layout from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), 'databases'))
                      returning id`,
                     [
                         app?.id ?? null,
@@ -118,11 +122,12 @@ export async function createDatabase(
                 const serverId = (server.rows[0] as { id: string }).id;
                 // A restored Database runs no setup SQL: it has the group roles and the cleanup function (decision 173) if its source had.
                 await client.query(
-                    `insert into databases (id, project_id, name, server_id, restore_source_id, app_password, group_roles, cleanup)
+                    `insert into databases (id, project_id, name, server_id, restore_source_id, app_password, group_roles, cleanup, postgres_name)
                      values ($1, $2, $3, $1, $4, $5,
                              coalesce((select group_roles from databases where id = $4), true),
-                             coalesce((select cleanup from databases where id = $4), true))`,
-                    [serverId, projectId, input.name, input.restoreFrom?.databaseId ?? null, app?.sealedPassword ?? null],
+                             coalesce((select cleanup from databases where id = $4), true),
+                             case when $4::uuid is null then $6 else (select postgres_name from databases where id = $4) end)`,
+                    [serverId, projectId, input.name, input.restoreFrom?.databaseId ?? null, app?.sealedPassword ?? null, postgresNameFor(input.name)],
                 );
                 const { rows } = await client.query<DatabaseRow>(`select ${COLUMNS} from ${FROM} where d.id = $1`, [serverId]);
                 return rows[0] as DatabaseRow;
