@@ -59,12 +59,12 @@ export const RUNTIME_CLASS = 'gvisor';
 /**
  * How long a worker (a Service without a port) runs before it counts as
  * available: one that crashes at start, nearly always within this, does
- * not replace the old pods (decision 179; 10 s before).
+ * not replace the old pods (decision 181; 10 s before).
  */
 export const WORKER_MIN_READY_SECONDS = 5;
 /**
  * Until a new pod first listens, it is probed every second, not every 5 s
- * as afterwards (decision 179): the first probe often comes before the
+ * as afterwards (decision 181): the first probe often comes before the
  * server listens, and the next one decided when a deploy was done.
  */
 export const STARTUP_PROBE_PERIOD_SECONDS = 1;
