@@ -26,7 +26,7 @@ export type RestoreCheckError =
     | { readonly kind: 'too-recent'; readonly latest: Date; readonly deleted: boolean };
 
 export function checkRestore(
-    source: RestoreSourceRecord,
+    source: Pick<RestoreSourceRecord, 'id' | 'deletedAt'>,
     window: RecoveryWindow | undefined,
     targetTime: Date | undefined,
     now: Date,

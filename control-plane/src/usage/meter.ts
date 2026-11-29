@@ -311,7 +311,8 @@ async function meterHour(
         deps.log({ msg: 'metering: no Prometheus data for the hour; only Databases and Buckets metered', hour: start.toISOString() });
     }
     const databases = await deps.pool.query<{ id: string; project_id: string; memory_mb: number; storage_gb: number; created_at: Date; deleted_at: Date | null }>(
-        `select id, project_id, memory_mb, storage_gb, created_at, deleted_at from databases
+        // What is sized and runs is the Postgres server (decision 189), metered under its id, which is its first Database's.
+        `select id, project_id, memory_mb, storage_gb, created_at, deleted_at from postgres_servers
          where created_at < $2 and (deleted_at is null or deleted_at > $1)`,
         [start, end],
     );

@@ -76,6 +76,7 @@ export const OPERATOR_GRACE = '5 minutes';
  */
 export const RESTORE_GRACE = '1 day';
 
+/** A deleted server's objects; each Database is the only one on its server, with the server's id (decision 189). */
 const runningObjects = (database: { id: string; projectId: string }): ObjectRef[] => {
     const namespace = projectNamespace(database.projectId);
     return [
@@ -104,7 +105,7 @@ const removeAll = async (kube: ControlPlaneKube, refs: readonly ObjectRef[]): Pr
 
 async function removeRunningObjects(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<DeletedDatabase & { settled: boolean }>(
-        `select id, project_id, deleted_at < now() - $1::interval as settled from databases
+        `select id, project_id, deleted_at < now() - $1::interval as settled from postgres_servers
          where deleted_at is not null and objects_removed_at is null order by deleted_at`,
         [OPERATOR_GRACE],
     );
@@ -115,7 +116,7 @@ async function removeRunningObjects(deps: CleanupDeps): Promise<void> {
             continue;
         }
         if (row.settled) {
-            await deps.pool.query('update databases set objects_removed_at = now() where id = $1', [row.id]);
+            await deps.pool.query('update postgres_servers set objects_removed_at = now() where id = $1', [row.id]);
             deps.log({ msg: 'cleanup: Database objects removed, backups kept', database: row.id, retention: deps.retention });
         }
     }
@@ -132,7 +133,7 @@ async function removeDeletedNamespaces(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string }>(
         `select id from projects p
          where deleted_at < now() - $1::interval and namespace_removed_at is null
-           and not exists (select 1 from databases d where d.project_id = p.id and d.objects_removed_at is null)
+           and not exists (select 1 from postgres_servers s where s.project_id = p.id and s.objects_removed_at is null)
          order by deleted_at`,
         [OPERATOR_GRACE],
     );
@@ -150,7 +151,7 @@ async function removeDeletedNamespaces(deps: CleanupDeps): Promise<void> {
 /** Records each live restored Database whose Cluster has a ready instance as finished. */
 async function recordFinishedRestores(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<DeletedDatabase>(
-        `select id, project_id from databases
+        `select id, project_id from postgres_servers
          where restore_source_id is not null and restore_finished_at is null and deleted_at is null`,
     );
     for (const row of rows) {
@@ -160,7 +161,7 @@ async function recordFinishedRestores(deps: CleanupDeps): Promise<void> {
             continue;
         }
         if (cluster.value !== undefined && cluster.value.readyInstances > 0) {
-            await deps.pool.query('update databases set restore_finished_at = now() where id = $1', [row.id]);
+            await deps.pool.query('update postgres_servers set restore_finished_at = now() where id = $1', [row.id]);
             deps.log({ msg: 'cleanup: restore finished', database: row.id });
         }
     }
@@ -168,9 +169,9 @@ async function recordFinishedRestores(deps: CleanupDeps): Promise<void> {
 
 async function purgeExpiredDatabases(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<DeletedDatabase>(
-        `select id, project_id from databases d
+        `select id, project_id from postgres_servers d
          where objects_removed_at is not null and deleted_at < now() - $1::interval
-           and not exists (select 1 from databases r where r.restore_source_id = d.id
+           and not exists (select 1 from postgres_servers r where r.restore_source_id = d.id
                            and r.restore_finished_at is null and r.created_at > now() - $2::interval)
          order by deleted_at`,
         [deps.retention, RESTORE_GRACE],
@@ -192,7 +193,8 @@ async function purgeExpiredDatabases(deps: CleanupDeps): Promise<void> {
             deps.log({ msg: 'cleanup: cannot remove ObjectStore', database: row.id, error });
             continue;
         }
-        await deps.pool.query('delete from databases where id = $1', [row.id]);
+        // Its Databases go with it (on delete cascade).
+        await deps.pool.query('delete from postgres_servers where id = $1', [row.id]);
         deps.log({ msg: 'cleanup: Database purged', database: row.id, backupObjects: deleted.value });
     }
 }
@@ -232,6 +234,7 @@ async function grantBucketKeyOwners(deps: CleanupDeps): Promise<void> {
 async function purgeEmptyProjects(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string }>(
         `select id from projects p where deleted_at is not null
+         and not exists (select 1 from postgres_servers s where s.project_id = p.id)
          and not exists (select 1 from databases d where d.project_id = p.id)
          and not exists (select 1 from buckets b where b.project_id = p.id) order by deleted_at`,
     );

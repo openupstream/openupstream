@@ -22,7 +22,7 @@ import { type ControlPlaneKube, DISK_FULL_PHASE } from '../kube.js';
 import type { PrometheusQuery, PrometheusSample } from '../prometheus.js';
 import { type Result, err, ok } from '../result.js';
 import { GiB, roomForGrowth } from './capacity.js';
-import { updateDatabase } from './store.js';
+import { updateServer } from './store.js';
 
 /** A Database grows once its fullest volume is this full. */
 export const GROW_AT = 0.9;
@@ -128,10 +128,11 @@ export async function growthPass(deps: GrowthDeps): Promise<void> {
         max_storage_gb: number | null;
         held: boolean;
     }>(
-        `select d.id, d.project_id, d.name, d.storage_gb, d.max_storage_gb,
+        // Per Postgres server (decision 189): its volumes are named after its id.
+        `select s.id, s.project_id, s.name, s.storage_gb, s.max_storage_gb,
                 exists (select 1 from account_holds h where h.account_id = p.account_id) as held
-         from databases d join projects p on p.id = d.project_id
-         where d.deleted_at is null and d.auto_grow`,
+         from postgres_servers s join projects p on p.id = s.project_id
+         where s.deleted_at is null and s.auto_grow`,
     );
     const usage = usageOf(used.value, capacity.value);
     await unblockFull(deps, usage);
@@ -149,7 +150,7 @@ export async function growthPass(deps: GrowthDeps): Promise<void> {
             deps.log({ msg: 'growth: no room on its nodes', database: step.row.id, wantedGb: step.toGb, error: toGb.error });
             continue;
         }
-        await updateDatabase(deps.pool, step.row.projectId, step.row.id, { storageGb: toGb.value });
+        await updateServer(deps.pool, step.row.projectId, step.row.id, { storageGb: toGb.value });
         deps.log({ msg: 'growth: grown', database: step.row.id, fromGb: step.row.storageGb, toGb: toGb.value });
     }
 }
@@ -161,7 +162,7 @@ async function unblockFull(deps: GrowthDeps, usage: ReadonlyMap<string, VolumeUs
         return;
     }
     const { rows } = await deps.pool.query<{ id: string; project_id: string; storage_gb: number }>(
-        'select id, project_id, storage_gb from databases where id = any($1) and deleted_at is null',
+        'select id, project_id, storage_gb from postgres_servers where id = any($1) and deleted_at is null',
         [full],
     );
     for (const row of rows) {

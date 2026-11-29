@@ -112,6 +112,6 @@ test('every table the Databases, Services and Jobs rows are read from notifies',
     );
     assert.deepEqual(
         rows.map((row) => row.table),
-        ['database_roles', 'databases', 'definition_roles', 'jobs', 'key_grants', 'projects', 'services'],
+        ['database_roles', 'databases', 'definition_roles', 'jobs', 'key_grants', 'postgres_servers', 'projects', 'services'],
     );
 });

@@ -38,11 +38,12 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
     const definitionRoles = await definitionRolesByDatabase(pool);
     const { rows } = await pool.query<Row>(`
         select p.id as project_id, p.account_id, p.name as project_name, p.created_at as project_created_at,
-               d.id as database_id, d.name as database_name, d.home_site, d.memory_mb, d.storage_gb, d.auto_grow, d.max_storage_gb,
-               d.created_at as database_created_at, d.restore_source_id, d.restore_target_time, d.restore_finished_at,
+               d.id as database_id, d.name as database_name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb,
+               d.created_at as database_created_at, d.restore_source_id, s.restore_target_time, s.restore_finished_at,
                d.app_password is not null as app_credentials,
                d.cleanup and d.admin_password is not null as cleanup
         from databases d
+        join postgres_servers s on s.id = d.server_id
         join projects p on p.id = d.project_id
         where d.deleted_at is null
         order by d.created_at, d.id`);

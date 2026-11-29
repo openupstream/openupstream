@@ -102,7 +102,7 @@ export async function createProject(
 }
 
 /**
- * Marks the Project and its live Databases and Buckets deleted and deletes
+ * Marks the Project and its live Databases, Postgres servers and Buckets deleted and deletes
  * its Domains with their Routes, so nothing of it is served any more; false
  * when there was no such live Project.
  */
@@ -117,6 +117,9 @@ export async function deleteProject(pool: pg.Pool, accountIds: readonly string[]
          ), databases as (
              update databases d set deleted_at = project.deleted_at
              from project where d.project_id = project.id and d.deleted_at is null
+         ), servers as (
+             update postgres_servers s set deleted_at = project.deleted_at
+             from project where s.project_id = project.id and s.deleted_at is null
          ), buckets as (
              update buckets b set deleted_at = project.deleted_at
              from project where b.project_id = project.id and b.deleted_at is null

@@ -627,8 +627,10 @@ digest (#55).
   backups and restores. A server is created with its first Database and
   deleted with its last; each Database keeps its own Poolers and its own
   roles, named after it, with `CONNECT` only through
-  `oup_connect_<name>`. Until it is built, every Database is a server of
-  its own, as described below.
+  `oup_connect_<name>`. Built so far: the `postgres_servers` table, which
+  holds what this section says of a Database's sizes, Home site, growth,
+  restores and the removal of its objects; every Database is still the
+  only one on its server, under the server's id, as described below.
 - One CloudNativePG `Cluster` per Database, two instances: the primary in the
   Database's Home site (the default Site unless chosen), a streaming
   standby in another compute Site; a new Database needs room in its Home
@@ -2783,7 +2785,13 @@ Decisions table once it is settled.
 
 13. Several Databases in one Postgres server (decision 189,
     [ADR-0015](docs/adr/0015-several-databases-per-postgres-server.md)).
-    Designed, not built. Step 1: Postgres servers as rows and resources,
+    Of step 1, built (2026-11-29): the `postgres_servers` table, with a
+    server per existing Database under its id and name, and the control
+    plane reading and writing sizes, Home site, growth, restores, metering
+    and the removal of objects on the server (a Database's server is
+    deleted with it). Expand only (decision 163): the moved columns stay on
+    `databases` for one release, kept equal by triggers in both
+    directions, and the next part drops them. Step 1: Postgres servers as rows and resources,
     the migration that gives each existing Database a server of its own
     under its id, the API (`…/postgres-servers`), `oup pg server`, the sdk
     and the dashboard, and a new server's per-Database layout. Step 2: a
