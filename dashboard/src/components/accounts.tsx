@@ -2,7 +2,7 @@
 
 import type { Account } from '@openupstream/sdk';
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { CHOSEN_ACCOUNT_KEY, shownAccount } from '../lib/accounts';
+import { CHOSEN_ACCOUNT_KEY, shownAccount, storageOf } from '../lib/accounts';
 import { api, refused } from '../lib/session';
 
 /** The signed-in Member's Accounts and the one the pages show. */
@@ -31,7 +31,8 @@ export const useAccounts = (): Accounts => useContext(AccountsContext);
 /**
  * Loads the Accounts of the Member `userId` (nobody: nothing is asked) for
  * the header and the pages below it. Which one is shown is kept in the
- * browser's storage: a preference of this browser, not of the Member.
+ * browser's storage, where there is one: a preference of this browser, not
+ * of the Member.
  */
 export function AccountsProvider({ userId, children }: { readonly userId: string | undefined; readonly children: ReactNode }) {
     const [accounts, setAccounts] = useState<readonly Account[] | undefined>(undefined);
@@ -49,12 +50,16 @@ export function AccountsProvider({ userId, children }: { readonly userId: string
         }
     }, [userId]);
     useEffect(() => {
-        setChosen(window.localStorage.getItem(CHOSEN_ACCOUNT_KEY));
+        if (userId === undefined) {
+            return;
+        }
+        // Without storage the first Account is shown, and a choice lasts until the page is left.
+        setChosen(storageOf(() => window.localStorage)?.getItem(CHOSEN_ACCOUNT_KEY) ?? null);
         void refresh();
-    }, [refresh]);
+    }, [userId, refresh]);
 
     const choose = useCallback((accountId: string) => {
-        window.localStorage.setItem(CHOSEN_ACCOUNT_KEY, accountId);
+        storageOf(() => window.localStorage)?.setItem(CHOSEN_ACCOUNT_KEY, accountId);
         setChosen(accountId);
     }, []);
 

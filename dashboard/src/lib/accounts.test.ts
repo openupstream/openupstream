@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { grantsLabel, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount } from './accounts';
+import { grantsLabel, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
 
 const account = (id: string) => ({ id, name: id, createdAt: '2026-11-15T00:00:00Z', holds: [] });
 
@@ -51,4 +51,15 @@ test('only an owner without another owner beside them is the last one', () => {
     assert.equal(isLastOwner(members[0]!, members), true);
     assert.equal(isLastOwner(members[1]!, members), false);
     assert.equal(isLastOwner(members[0]!, [...members, { id: 'm4', role: 'owner' as const }]), false);
+});
+
+test('storage that the browser blocks is no storage, not an error', () => {
+    const storage = { getItem: () => 'a' } as unknown as Storage;
+    assert.equal(storageOf(() => storage), storage);
+    assert.equal(
+        storageOf(() => {
+            throw new DOMException('The operation is insecure.', 'SecurityError');
+        }),
+        undefined,
+    );
 });

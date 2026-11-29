@@ -4,6 +4,19 @@ import type { Account, AccountToken, Grant, Member, MemberRole } from '@openupst
 export const CHOSEN_ACCOUNT_KEY = 'openupstream.account';
 
 /**
+ * The browser's storage, or undefined where the browser blocks it. Reading
+ * `window.localStorage` itself throws then, and nothing says so beforehand:
+ * the one place a catch stands in for a check.
+ */
+export const storageOf = (read: () => Storage): Storage | undefined => {
+    try {
+        return read();
+    } catch {
+        return undefined;
+    }
+};
+
+/**
  * The Account the pages show: the one chosen, while the Member still
  * reaches it, else their first. Undefined only without any Account.
  */

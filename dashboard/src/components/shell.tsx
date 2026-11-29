@@ -83,7 +83,7 @@ function UserMenu({ user }: { readonly user: MadauthUser }) {
     };
     return (
         <div className="user-menu" ref={menu}>
-            <button type="button" className="link" aria-expanded={open} aria-controls="user-menu-items" onClick={() => setOpen(!open)}>
+            <button type="button" className="link" aria-expanded={open} aria-controls={open ? 'user-menu-items' : undefined} onClick={() => setOpen(!open)}>
                 {user.email ?? user.name ?? user.id} <span aria-hidden="true">▾</span>
             </button>
             {open && (
