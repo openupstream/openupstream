@@ -542,7 +542,12 @@ using them needs nothing. Steps 2 to 4 are once per package (`sdk`, then
      patterns `sdk-v*` and `cli-v*`;
    - **tag rulesets** "sdk release tags" for `refs/tags/sdk-v*` and "cli
      release tags" for `refs/tags/cli-v*` that restrict creation, update
-     and deletion, bypassed only by repository and organization admins.
+     and deletion, bypassed only by repository and organization admins;
+   - a **branch ruleset** "main merge queue" for the default branch, with
+     no bypass: **Require merge queue** (squash, a group merges when all
+     its checks pass) and **Require status checks to pass** with the CI
+     workflow's four jobs `build`, `typecheck`, `test` and
+     `function-runner` (ARCHITECTURE.md, decision 184).
 4. **Trusted publishing**: on the package's page on npmjs.com, **Settings →
    Trusted publisher → GitHub Actions**: organization `openupstream`,
    repository `openupstream`, workflow `sdk-release.yml` (for the CLI

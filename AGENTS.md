@@ -75,6 +75,12 @@ terms consistently in code, docs and issues.
   force rebases and force-pushes of the child branches; for a dependent
   sequence, prefer merging each PR before starting the next one on fresh
   `main`.)
+- **`main` takes pull requests only through GitHub's merge queue**
+  (decision 184). `gh pr merge <PR#>` adds the pull request to the queue,
+  which runs CI on it on top of `main` and of the ones queued before it
+  and squash-merges it if that passes; a pull request that fails there is
+  removed from the queue and stays open. Check that it merged
+  (`gh pr view <PR#> --json state`) before building on it.
 - **Every completed change — not just GitHub issues — ends with a pull request
   that is then reviewed.** Once the change is done: push the branch
   (`git push -u`), open a PR with `gh pr create`, then run the code review as

@@ -5,11 +5,12 @@ name: Images
 # on main). Clusters pull them pinned by digest (ARCHITECTURE.md, decision
 # 55). Pull requests from forks build without pushing. A new package is
 # private on GHCR until it is made public once in its settings
-# (docs/self-hosting.md).
+# (docs/self-hosting.md). The merge queue's branches build nothing: the
+# commit is built when it lands on main.
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!gh-readonly-queue/**']
   pull_request:
 
 jobs:
