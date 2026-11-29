@@ -149,6 +149,15 @@ for site in "${SITES[0]}" "${SITES[1]}"; do
   incus exec -T --env DEBIAN_FRONTEND=noninteractive "$vm" -- bash -s <../gvisor/install.sh
 done
 
+# Encrypted swap and the kubelet's LimitedSwap on the compute VMs (decision
+# 193), a swap file of a quarter of their memory as on the Hetzner dev
+# cluster. Idempotent; on running VMs it restarts k3s once.
+for site in "${SITES[0]}" "${SITES[1]}"; do
+  vm=$(instance "$site")
+  echo "setting up swap on $vm"
+  incus exec -T --env DEBIAN_FRONTEND=noninteractive "$vm" -- bash -s -- --file <../swap/setup.sh
+done
+
 # The same k3s settings as on the Hetzner dev cluster, except the address:
 source ../dev-cluster/k3s-server-args.sh
 # the node's own on the home network is its InternalIP, and there is no

@@ -141,6 +141,14 @@ for node_ip in "${IPS[0]}" "${IPS[1]}"; do
   "${SSH[@]}" "root@$node_ip" bash -s <../gvisor/install.sh
 done
 
+# Encrypted swap and the kubelet's LimitedSwap on the compute nodes, before
+# k3s starts (decision 193): a VM has one disk, so a swap file of a quarter
+# of its memory stands in for the servers' swap partitions.
+for node_ip in "${IPS[0]}" "${IPS[1]}"; do
+  echo "setting up swap on $node_ip"
+  "${SSH[@]}" "root@$node_ip" bash -s -- --file <../swap/setup.sh
+done
+
 FIRST=${IPS[0]}
 COMPUTE="--node-label openupstream.io/compute-site=true --node-label openupstream.io/gvisor=true"
 install_k3s "${SITES[0]}" "$FIRST" --cluster-init $COMPUTE --node-label openupstream.io/default-site=true

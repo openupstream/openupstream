@@ -13,6 +13,10 @@ which is why it lives in the monorepo.
   starts; `runtimeclass.yaml` is the RuntimeClass `gvisor`, scheduled only
   on nodes labelled `openupstream.io/gvisor=true` (ARCHITECTURE.md,
   decision 90).
+- `swap/` — `setup.sh` puts encrypted swap on a compute node (swap
+  partitions on a server, a swap file of a quarter of its memory on a dev
+  cluster's VM) and turns on the kubelet's LimitedSwap (ARCHITECTURE.md,
+  decision 193).
 - `topolvm/` — TopoLVM, the Databases' local volumes: thick logical
   volumes in the volume group `openupstream` on the compute Sites
   (`values.yaml`), made by `vgcreate.sh` from a block device
