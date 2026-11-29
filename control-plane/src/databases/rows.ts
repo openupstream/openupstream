@@ -29,6 +29,11 @@ interface Row {
     restore_finished_at: Date | null;
     postgres_name: string | null;
     server_id: string;
+    server_name: string;
+    layout: 'app' | 'databases';
+    initdb_name: string | null;
+    retired_postgres_names: string[];
+    set_up: boolean;
 }
 
 /**
@@ -42,8 +47,9 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
         select p.id as project_id, p.account_id, p.name as project_name, p.created_at as project_created_at,
                d.id as database_id, d.name as database_name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb,
                d.created_at as database_created_at, d.restore_source_id, s.restore_target_time, s.restore_finished_at,
-               d.postgres_name, d.server_id, d.app_password is not null as app_credentials,
-               d.cleanup and d.admin_password is not null as cleanup
+               d.postgres_name, d.server_id, s.name as server_name, s.layout, s.initdb_name, s.retired_postgres_names,
+               d.setup_at is not null as set_up, d.app_password is not null as app_credentials,
+               d.cleanup and exists (select 1 from databases f where f.id = d.server_id and f.cleanup and f.admin_password is not null) as cleanup
         from databases d
         join postgres_servers s on s.id = d.server_id
         join projects p on p.id = d.project_id
@@ -81,6 +87,14 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
             // The Database has the cleanup function and `oup_admin` its password (decision 173).
             ...(row.cleanup ? { cleanup: true } : {}),
             ...(customerDomain !== undefined && withRoles.has(row.project_id) ? { tunnelHostname: tunnelHostname(row.project_id, customerDomain) } : {}),
+            server: {
+                id: row.server_id,
+                name: row.server_name,
+                layout: row.layout,
+                ...(row.initdb_name === null ? {} : { initdbName: row.initdb_name }),
+                retiredPostgresNames: row.retired_postgres_names,
+            },
+            ...(row.set_up ? { setUp: true } : {}),
         };
     });
 }

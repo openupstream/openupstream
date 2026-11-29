@@ -44,13 +44,17 @@ export interface AdminCredentials {
 }
 
 /**
- * `oup_admin`'s password in each live Database of the Project that has the
- * cleanup function, opened; one that has none yet gets one, generated and
- * sealed here. Two passes at once may each seal one: the row keeps the
- * first, and the next pass reads that.
+ * `oup_admin`'s password in each live Postgres server of the Project that
+ * has the cleanup function, opened; one that has none yet gets one,
+ * generated and sealed here. `oup_admin` is one per server (decision 189):
+ * its password is kept on the server's founding Database row, whose id is
+ * the server's, also once that Database is deleted. Two passes at once may
+ * each seal one: the row keeps the first, and the next pass reads that.
  */
 export async function projectAdminCredentials(pool: pg.Pool, kek: KeyEncryptionKey, projectId: Id): Promise<Result<readonly AdminCredentials[], SecretStoreError>> {
-    const without = await pool.query<{ id: string }>('select id from databases where project_id = $1 and deleted_at is null and cleanup and admin_password is null', [projectId]);
+    const founding = `from databases d join postgres_servers s on s.id = d.server_id
+         where d.project_id = $1 and d.id = d.server_id and s.deleted_at is null and d.cleanup`;
+    const without = await pool.query<{ id: string }>(`select d.id ${founding} and d.admin_password is null`, [projectId]);
     for (const { id } of without.rows) {
         const sealed = await sealProjectValue(pool, kek, projectId, sealedName(id), generatePassword());
         if (!sealed.ok) {
@@ -59,7 +63,7 @@ export async function projectAdminCredentials(pool: pg.Pool, kek: KeyEncryptionK
         await pool.query('update databases set admin_password = $2 where id = $1 and admin_password is null', [id, sealed.value]);
     }
     const { rows } = await pool.query<{ id: string; admin_password: Buffer }>(
-        'select id, admin_password from databases where project_id = $1 and deleted_at is null and cleanup and admin_password is not null order by created_at, id',
+        `select d.id, d.admin_password ${founding} and d.admin_password is not null order by d.created_at, d.id`,
         [projectId],
     );
     const credentials: AdminCredentials[] = [];
@@ -151,11 +155,12 @@ export const DROPPED_ROLE_KEPT = '1 day';
  * Database wait for the next pass.
  */
 export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
-    const { rows } = await deps.pool.query<{ id: string; name: string; database_id: string; project_id: string; admin_password: Buffer; postgres_name: string | null }>(
-        `select r.id, r.name, d.id as database_id, d.project_id, d.admin_password, d.postgres_name
+    const { rows } = await deps.pool.query<{ id: string; name: string; database_id: string; server_id: string; project_id: string; admin_password: Buffer; postgres_name: string | null }>(
+        `select r.id, r.name, d.id as database_id, d.server_id, d.project_id, f.admin_password, d.postgres_name
          from definition_roles r join databases d on d.id = r.database_id join projects p on p.id = d.project_id
+         join databases f on f.id = d.server_id
          where r.service_id is null and r.job_id is null and r.dropped_at is null
-           and d.deleted_at is null and d.cleanup and d.admin_password is not null and p.deleted_at is null
+           and d.deleted_at is null and d.cleanup and f.cleanup and f.admin_password is not null and p.deleted_at is null
          order by r.created_at, r.id`,
     );
     const unreachable = new Set<Id>();
@@ -167,13 +172,13 @@ export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
             deps.log({ msg: 'cleanup: not a role of a Service or Job; left alone', role: row.name, database: row.database_id });
             continue;
         }
-        const password = await adminPasswordOf(deps.pool, deps.kek, row.project_id, row.database_id, row.admin_password);
+        const password = await adminPasswordOf(deps.pool, deps.kek, row.project_id, row.server_id, row.admin_password);
         if (!password.ok) {
             deps.log({ msg: "cleanup: cannot open the admin role's password", database: row.database_id, error: password.error.kind });
             continue;
         }
         const call: CleanupCall = {
-            host: databasePrimaryHost({ id: row.database_id, projectId: row.project_id }),
+            host: databasePrimaryHost({ id: row.server_id, projectId: row.project_id }),
             database: postgresNamesOf(row.postgres_name === null ? {} : { postgresName: row.postgres_name }).database,
             password: password.value,
             role: row.name,

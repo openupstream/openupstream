@@ -57,8 +57,8 @@ export async function seedPlatform(pool: pg.Pool, options: { readonly billing: b
                 [rows],
             );
             await client.query(
-                `insert into databases (id, project_id, name, server_id, created_at)
-                 select id, project_id, name, id, created_at from ${recordset}
+                `insert into databases (id, project_id, name, server_id, created_at, setup_at)
+                 select id, project_id, name, id, created_at, created_at from ${recordset}
                  on conflict (id) do nothing`,
                 [rows],
             );

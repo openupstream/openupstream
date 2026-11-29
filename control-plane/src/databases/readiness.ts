@@ -86,6 +86,7 @@ interface Waiting {
     id: string;
     name: string;
     database_id: string;
+    server_id: string;
     project_id: string;
     /** `oup_admin`'s sealed password; null in a Database from before the role, or one that has none yet. */
     admin_password: Buffer | null;
@@ -96,16 +97,16 @@ interface Waiting {
 async function loginsOf(deps: ReadinessDeps, database: { readonly id: Id; readonly projectId: Id }, waiting: readonly Waiting[]): Promise<Result<readonly string[], string>> {
     const sealed = waiting[0]?.admin_password ?? null;
     if (sealed === null) {
-        const cluster = await deps.kube.readCluster(projectNamespace(database.projectId), clusterName(database));
+        const cluster = await deps.kube.readCluster(projectNamespace(database.projectId), clusterName({ id: waiting[0]?.server_id ?? database.id }));
         return cluster.ok ? ok(cluster.value?.rolesWithPassword ?? []) : cluster;
     }
-    const password = await adminPasswordOf(deps.pool, deps.kek, database.projectId, database.id, sealed);
+    const password = await adminPasswordOf(deps.pool, deps.kek, database.projectId, waiting[0]?.server_id ?? database.id, sealed);
     if (!password.ok) {
         return err(`cannot open the admin role's password: ${password.error.kind}`);
     }
     const postgresName = waiting[0]?.postgres_name ?? null;
     return deps.readLogins({
-        host: databasePrimaryHost(database),
+        host: databasePrimaryHost({ id: waiting[0]?.server_id ?? database.id, projectId: database.projectId }),
         database: postgresNamesOf(postgresName === null ? {} : { postgresName }).database,
         password: password.value,
         roles: waiting.map((role) => role.name),
@@ -120,8 +121,9 @@ async function loginsOf(deps: ReadinessDeps, database: { readonly id: Id; readon
  */
 export async function roleReadinessPass(deps: ReadinessDeps): Promise<void> {
     const { rows } = await deps.pool.query<Waiting>(
-        `select r.id, r.name, d.id as database_id, d.project_id, case when d.cleanup then d.admin_password end as admin_password, d.postgres_name
+        `select r.id, r.name, d.id as database_id, d.server_id, d.project_id, case when d.cleanup and f.cleanup then f.admin_password end as admin_password, d.postgres_name
          from definition_roles r join databases d on d.id = r.database_id join projects p on p.id = d.project_id
+         join databases f on f.id = d.server_id
          where r.ready_at is null and r.active and r.dropped_at is null and (r.service_id is not null or r.job_id is not null)
            and d.deleted_at is null and p.deleted_at is null
          order by d.id, r.created_at, r.id`,

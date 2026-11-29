@@ -56,6 +56,7 @@ import { deployMetrics, deployTimesPass } from './services/deploy-times.js';
 import { preDeployPass } from './services/pre-deploy.js';
 import { definitionRolesPass, runCleanup } from './databases/cleanup.js';
 import { readLogins, roleReadinessPass } from './databases/readiness.js';
+import { runSetup, setupPass } from './databases/setup.js';
 import { listServiceRows } from './services/store.js';
 import { listJobRows } from './jobs/store.js';
 import { createWaitlistSite } from './waitlist/site.js';
@@ -75,6 +76,8 @@ const METERING_LOCK = 7_310_004;
 // Not ROLE_CLEANUP_LOCK's number, which it had: each skipped its pass while the other ran.
 const DEPLOY_TIMES_LOCK = 7_310_007;
 const ROLE_READINESS_LOCK = 7_310_008;
+/** The setup of Databases added to a running server (decision 189). */
+const DATABASE_SETUP_LOCK = 7_310_009;
 /** How often the roles that nothing has confirmed are asked about: a deploy waits for it, and a pass without one is one query. */
 const ROLE_READINESS_INTERVAL_MS = 1_000;
 /** How often the open deploys are looked at: a deploy's end is the one step timed by the pass itself (decision 177). */
@@ -322,6 +325,7 @@ async function main(): Promise<void> {
             stop.signal,
             log,
         ),
+        runExclusively('database setup', pool, DATABASE_SETUP_LOCK, () => setupPass({ pool, kek: config.value.kek, runSetup, log }), ROLE_READINESS_INTERVAL_MS * 5, stop.signal, log),
         runExclusively(
             'pre-deploy',
             pool,

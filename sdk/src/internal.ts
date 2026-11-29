@@ -514,6 +514,26 @@ export interface DatabaseRow {
      * forwarder there.
      */
     readonly tunnelHostname?: string;
+    /**
+     * The Postgres server the Database is on (decision 189): the operator
+     * renders one Cluster per server, from its rows together. The sizes and
+     * Home site on `database` are the server's.
+     */
+    readonly server?: RowServer;
+    /** The Database had its setup (`oup.setup()`, ADR-0015 section 3a); absent while it waits for it. */
+    readonly setUp?: boolean;
+}
+
+/** A Postgres server as the operator needs it, on each row of its Databases. */
+export interface RowServer {
+    readonly id: Id;
+    readonly name: string;
+    /** `app`: a server from before, with its one Database; `databases`: the per-Database layout. */
+    readonly layout: 'app' | 'databases';
+    /** The Postgres database its bootstrap created, named in the Cluster for good; absent with the layout `app`. */
+    readonly initdbName?: string;
+    /** The names of its deleted Databases, whose roles are kept absent. */
+    readonly retiredPostgresNames: readonly string[];
 }
 
 /**

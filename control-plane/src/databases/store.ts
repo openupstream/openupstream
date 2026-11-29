@@ -12,7 +12,7 @@ import { type Database, type DatabaseInput, type DatabasePatch, type DatabaseRes
 import type pg from 'pg';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
-import { type Result, ok } from '../result.js';
+import { type Result, err, ok } from '../result.js';
 
 interface DatabaseRow {
     id: string;
@@ -104,9 +104,12 @@ export async function createDatabase(
             async (client) => {
                 // A new server has the per-Database layout; a restore has its source's, and its source's names.
                 const server = await client.query<{ id: string }>(
-                    `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb, layout)
+                    `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb,
+                                                   layout, initdb_name)
                      values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6, (select server_id from databases where id = $7), $8, coalesce($9, true), $10,
-                             coalesce((select s.layout from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), 'databases'))
+                             coalesce((select s.layout from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), 'databases'),
+                             case when $7::uuid is null then $11
+                                  else (select s.initdb_name from databases d join postgres_servers s on s.id = d.server_id where d.id = $7) end)
                      returning id`,
                     [
                         app?.id ?? null,
@@ -119,16 +122,18 @@ export async function createDatabase(
                         input.restoreFrom?.targetTime ?? null,
                         input.autoGrow ?? null,
                         input.maxStorageGb ?? null,
+                        postgresNameFor(input.name),
                     ],
                 );
                 const serverId = (server.rows[0] as { id: string }).id;
                 // A restored Database runs no setup SQL: it has the group roles and the cleanup function (decision 173) if its source had.
                 await client.query(
-                    `insert into databases (id, project_id, name, server_id, restore_source_id, app_password, group_roles, cleanup, postgres_name)
+                    // Its server's bootstrap (or the copy it is restored from) runs its setup: set up from the start.
+                    `insert into databases (id, project_id, name, server_id, restore_source_id, app_password, group_roles, cleanup, postgres_name, setup_at)
                      values ($1, $2, $3, $1, $4, $5,
                              coalesce((select group_roles from databases where id = $4), true),
                              coalesce((select cleanup from databases where id = $4), true),
-                             case when $4::uuid is null then $6 else (select postgres_name from databases where id = $4) end)`,
+                             case when $4::uuid is null then $6 else (select postgres_name from databases where id = $4) end, now())`,
                     [serverId, projectId, input.name, input.restoreFrom?.databaseId ?? null, app?.sealedPassword ?? null, postgresNameFor(input.name)],
                 );
                 const { rows } = await client.query<DatabaseRow>(`select ${COLUMNS} from ${FROM} where d.id = $1`, [serverId]);
@@ -139,6 +144,61 @@ export async function createDatabase(
         { [UNIQUE_VIOLATION]: { kind: 'name-taken', name: input.name }, [ACCOUNT_HELD]: { kind: 'held' } },
     );
     return inserted.ok ? ok(toDatabase(inserted.value)) : inserted;
+}
+
+export type AddDatabaseError =
+    | { readonly kind: 'name-taken'; readonly name: string }
+    | { readonly kind: 'held' }
+    | { readonly kind: 'no-server' }
+    | { readonly kind: 'layout-app'; readonly server: string }
+    | { readonly kind: 'postgres-name-taken'; readonly postgresName: string; readonly server: string };
+
+/**
+ * A new Database on a live Postgres server of the Project (decision 189,
+ * ADR-0015 step 2): its database, owner and groups named after it, made in
+ * the running server by the operator, and set up by the control plane
+ * (setup.ts) before it is ready. Refused on a server from before (layout
+ * `app`), and where a live or deleted Database on the server had the same
+ * Postgres name: a restore keeps its source's names, and a deleted one's
+ * roles are being removed.
+ */
+export async function addDatabase(
+    pool: pg.Pool,
+    projectId: string,
+    serverName: string,
+    name: string,
+    app?: { readonly id: string; readonly sealedPassword: Buffer },
+): Promise<Result<Database, AddDatabaseError>> {
+    const { rows } = await pool.query<{ id: string; name: string; layout: string; taken: boolean }>(
+        `select s.id, s.name, s.layout,
+                $3 = any (s.retired_postgres_names)
+                or exists (select 1 from databases d where d.server_id = s.id and d.deleted_at is null and d.postgres_name = $3) as taken
+         from postgres_servers s where s.project_id = $1 and s.name = $2 and s.deleted_at is null`,
+        [projectId, serverName, postgresNameFor(name)],
+    );
+    const server = rows[0];
+    if (server === undefined) {
+        return err({ kind: 'no-server' });
+    }
+    if (server.layout === 'app') {
+        return err({ kind: 'layout-app', server: server.name });
+    }
+    if (server.taken) {
+        return err({ kind: 'postgres-name-taken', postgresName: postgresNameFor(name), server: server.name });
+    }
+    const inserted = await unlessCodes<pg.QueryResult<{ id: string }>, AddDatabaseError>(
+        pool.query<{ id: string }>(
+            `insert into databases (id, project_id, name, server_id, app_password, postgres_name)
+             values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6) returning id`,
+            [app?.id ?? null, projectId, name, server.id, app?.sealedPassword ?? null, postgresNameFor(name)],
+        ),
+        { [UNIQUE_VIOLATION]: { kind: 'name-taken', name }, [ACCOUNT_HELD]: { kind: 'held' } },
+    );
+    if (!inserted.ok) {
+        return inserted;
+    }
+    const database = await getDatabase(pool, projectId, (inserted.value.rows[0] as { id: string }).id);
+    return database === undefined ? err({ kind: 'no-server' }) : ok(database);
 }
 
 /**
@@ -195,16 +255,22 @@ export async function updateDatabase(pool: pg.Pool, projectId: string, id: strin
 /**
  * Marks the Database deleted, and its server once no live Database is left
  * on it (decision 189: a server is deleted with its last Database); false
- * when there was no such live Database.
+ * when there was no such live Database. On a server that lives on, its
+ * Postgres name is retired: the operator keeps its roles absent, and the
+ * cleanup removes its Kubernetes objects and drops its database.
  */
 export async function deleteDatabase(pool: pg.Pool, projectId: string, id: string): Promise<boolean> {
     const { rows } = await pool.query<{ deleted: boolean }>(
         `with deleted as (
-             update databases set deleted_at = now() where id = $1 and project_id = $2 and deleted_at is null returning server_id, deleted_at
+             update databases set deleted_at = now() where id = $1 and project_id = $2 and deleted_at is null returning server_id, deleted_at, postgres_name
          ), server as (
              update postgres_servers s set deleted_at = deleted.deleted_at from deleted
              where s.id = deleted.server_id and s.deleted_at is null
                and not exists (select 1 from databases o where o.server_id = s.id and o.id <> $1 and o.deleted_at is null)
+         ), retired as (
+             update postgres_servers s set retired_postgres_names = array_append(s.retired_postgres_names, deleted.postgres_name) from deleted
+             where s.id = deleted.server_id and deleted.postgres_name is not null
+               and exists (select 1 from databases o where o.server_id = s.id and o.id <> $1 and o.deleted_at is null)
          )
          select exists (select 1 from deleted) as deleted`,
         [id, projectId],
