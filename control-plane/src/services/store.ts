@@ -437,7 +437,7 @@ export const siteOf = (t: string, defaultSite: string): string =>
 export const databasesOf = (t: string, column: 'service_id' | 'job_id'): string =>
     `coalesce(
         (select json_agg(
-                    json_build_object('id', d.id, 'name', d.name, 'postgresName', d.postgres_name, 'access', x.e->>'access',
+                    json_build_object('id', d.id, 'name', d.name, 'postgresName', d.postgres_name, 'serverId', d.server_id, 'access', x.e->>'access',
                                       'role', case when r.id is null then null else json_build_object('id', r.id, 'name', r.name) end)
                     order by x.ord)
          from jsonb_array_elements(${t}.databases) with ordinality x(e, ord)
@@ -451,6 +451,7 @@ export interface NamedRow {
     readonly id: string;
     readonly name: string;
     readonly postgresName: string | null;
+    readonly serverId?: string;
     readonly access: DefinitionDatabaseAccess;
     readonly role: { readonly id: string; readonly name: string } | null;
 }
@@ -461,6 +462,7 @@ export const rowDatabases = (named: readonly NamedRow[]): RowDatabase[] =>
         id: database.id,
         name: database.name,
         ...(database.postgresName === null || database.postgresName === undefined ? {} : { postgresName: database.postgresName }),
+        ...(database.serverId === undefined ? {} : { serverId: database.serverId }),
         access: database.access,
         ...(database.role === null ? {} : { role: database.role }),
     }));

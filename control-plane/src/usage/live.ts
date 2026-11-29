@@ -67,7 +67,7 @@ export interface Measurements {
 
 export interface ProjectRows {
     /** Postgres servers (decision 189): what runs and is sized, under the server's id. */
-    readonly servers: readonly Pick<PostgresServer, 'id' | 'name' | 'memoryMb' | 'storageGb'>[];
+    readonly servers: readonly Pick<PostgresServer, 'id' | 'name' | 'memoryMb' | 'storageGb' | 'databases'>[];
     readonly services: readonly Service[];
     readonly jobs: readonly Job[];
     readonly buckets: readonly Bucket[];
@@ -117,6 +117,8 @@ export function usageOf(
     bucketBytes: ReadonlyMap<string, number>,
 ): ResourceUsage[] {
     const instances = new Map<string, Instance[]>();
+    // A Database added to a server has Poolers named after its own id: they are its server's instances too.
+    const serverOf = new Map(rows.servers.flatMap((server) => server.databases.map((database) => [database.id, server.id] as const)));
     for (const pod of pods) {
         const match = POD.exec(pod.name);
         if (match === null) {
@@ -142,7 +144,7 @@ export function usageOf(
             memoryBytes: round(measurements?.memoryBytes.get(pod.name)),
             storageBytes: role === 'database' ? round(measurements?.diskBytes.get(pod.name)) : null,
         };
-        const key = `${kind} ${id}`;
+        const key = `${kind} ${kind === 'postgres_server' ? (serverOf.get(id) ?? id) : id}`;
         instances.set(key, [...(instances.get(key) ?? []), instance]);
     }
     const of = (kind: ResourceKind, id: string): Instance[] => [...(instances.get(`${kind} ${id}`) ?? [])].sort((a, b) => a.name.localeCompare(b.name));

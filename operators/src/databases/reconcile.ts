@@ -24,6 +24,7 @@ import {
     databaseManifests,
     liveClusterOf,
     restoredDatabaseManifests,
+    serverManifests,
 } from './manifests.js';
 import { type TunnelSettings, tunnelObjects } from './tunnel.js';
 
@@ -88,6 +89,25 @@ const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluste
           );
 };
 
+/** The objects of a server of the per-Database layout, from all its rows (`serverManifests`). */
+const serverManifestsFor = (members: readonly DatabaseRow[], config: DatabaseConfig, live: LiveCluster | undefined) => {
+    const head = members.find((member) => member.database.id === member.server?.id) ?? (members[0] as DatabaseRow);
+    const server = head.server;
+    const restore = head.database.restoredFrom;
+    if (server === undefined || server.initdbName === undefined) {
+        return err([{ kind: 'invalid-name' as const, field: 'database.postgresName' as const, value: '' }]);
+    }
+    return serverManifests(
+        head.project,
+        { id: server.id, name: server.name, initdbName: server.initdbName, retiredPostgresNames: server.retiredPostgresNames },
+        members.map((member) => ({ database: member.database, roles: member.roles ?? [], appCredentials: member.appCredentials === true })),
+        config,
+        live,
+        head.cleanup === true,
+        restore === undefined || head.restoring !== true ? undefined : { database: { id: restore.databaseId, projectId: head.project.id }, targetTime: restore.targetTime },
+    );
+};
+
 /** The Clusters that exist, by `liveClusterKey`. */
 export type LiveClusters = ReadonlyMap<string, LiveCluster>;
 
@@ -107,11 +127,24 @@ export function planDatabases(
     tunnel?: TunnelSettings,
     live: LiveClusters = new Map(),
 ): DatabasePlan {
-    const liveOf = (row: DatabaseRow) => live.get(liveClusterKey(projectNamespace(row.project.id), clusterName(row.database)));
-    const results = rows.map((row) => ({ row, result: manifestsFor(row, config, liveOf(row)) }));
+    const liveOf = (row: DatabaseRow) => live.get(liveClusterKey(projectNamespace(row.project.id), clusterName({ id: row.server?.id ?? row.database.id })));
+    // A server of the per-Database layout (decision 189) is rendered from its rows together; one from before, from its one row.
+    const layoutServers = new Map<string, DatabaseRow[]>();
+    for (const row of rows) {
+        if (row.server?.layout === 'databases') {
+            layoutServers.set(row.server.id, [...(layoutServers.get(row.server.id) ?? []), row]);
+        }
+    }
+    const single = rows.filter((row) => row.server?.layout !== 'databases');
+    const results = single.map((row) => ({ row, result: manifestsFor(row, config, liveOf(row)) }));
+    const serverResults = [...layoutServers.values()].map((members) => {
+        const head = members.find((member) => member.database.id === member.server?.id) ?? (members[0] as DatabaseRow);
+        return { row: head, result: serverManifestsFor(members, config, liveOf(head)) };
+    });
     const valid = results.flatMap(({ row, result }) => (result.ok ? [{ row, manifests: result.value }] : []));
+    const validServers = serverResults.flatMap(({ row, result }) => (result.ok ? [{ row, manifests: result.value }] : []));
     const projects = uniqueBy(
-        valid.map(({ row }) => row.project),
+        [...valid, ...validServers].map(({ row }) => row.project),
         (project) => project.id,
     );
     const tunnelHosts = new Map(rows.flatMap((row) => (row.tunnelHostname === undefined ? [] : [[row.project.id, row.tunnelHostname] as const])));
@@ -126,14 +159,25 @@ export function planDatabases(
                 ...(tunnel === undefined || hostname === undefined ? [] : tunnelObjects(project.id, hostname, tunnel)),
             ];
         }),
-        databases: valid.map(({ manifests }) => [
-            manifests.objectStore,
-            manifests.cluster,
-            manifests.pooler,
-            ...(manifests.readPooler === undefined ? [] : [manifests.readPooler]),
-            manifests.scheduledBackup,
-        ]),
-        invalid: results.flatMap(({ row, result }) =>
+        databases: [
+            ...valid.map(({ manifests }) => [
+                manifests.objectStore,
+                manifests.cluster,
+                manifests.pooler,
+                ...(manifests.readPooler === undefined ? [] : [manifests.readPooler]),
+                manifests.scheduledBackup,
+            ]),
+            // The Cluster first, so a Database resource or Pooler never names a Cluster that is not there yet.
+            ...validServers.map(({ manifests }) => [
+                manifests.objectStore,
+                manifests.cluster,
+                ...manifests.databases,
+                ...manifests.poolers,
+                ...manifests.primaryAliases,
+                manifests.scheduledBackup,
+            ]),
+        ],
+        invalid: [...results, ...serverResults].flatMap(({ row, result }) =>
             result.ok ? [] : [{ databaseId: row.database.id, errors: result.error }],
         ),
     };
