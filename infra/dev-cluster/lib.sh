@@ -155,6 +155,41 @@ check_build() { # repository root
   fi
 }
 
+# Refuses to install from anything but the branch a cluster is marked for
+# (decision 176): the ConfigMap deploy-source in openupstream-system names
+# it, e.g. `branch: main` on the Incus dev cluster (its up.sh writes it). The
+# manifests and scripts applied are this checkout's and the images are the
+# given commit's, so the checkout must be a commit of origin/<branch>
+# without changes to tracked files, and so must the image commit. A cluster
+# without the mark takes any commit. Changes nothing but origin/<branch>,
+# which it fetches.
+DEPLOY_SOURCE_CONFIGMAP=deploy-source
+check_deploy_source() { # repository root, image commit (default: the checkout's)
+  local root=$1 commit=${2:-HEAD} branch
+  if ! branch=$(kubectl -n "$LAYOUT_NAMESPACE" get configmap "$DEPLOY_SOURCE_CONFIGMAP" --ignore-not-found -o jsonpath='{.data.branch}'); then
+    echo "cannot read $LAYOUT_NAMESPACE/$DEPLOY_SOURCE_CONFIGMAP; is KUBECONFIG right?" >&2
+    return 1
+  fi
+  [[ -n $branch ]] || return 0
+  if ! git -C "$root" fetch --quiet origin "$branch"; then
+    echo "this cluster is installed from $branch only, and origin/$branch cannot be fetched to check" >&2
+    return 1
+  fi
+  if [[ -n $(git -C "$root" status --porcelain --untracked-files=no) ]]; then
+    echo "this cluster is installed from $branch only: $root has changes that are not committed" >&2
+    return 1
+  fi
+  if ! git -C "$root" merge-base --is-ancestor HEAD "origin/$branch"; then
+    echo "this cluster is installed from $branch only: $root is at $(git -C "$root" rev-parse --short HEAD), which is not on origin/$branch." \
+      "Merge the pull request first, or try the branch on a cluster of its own (infra/dev-cluster/README.md)" >&2
+    return 1
+  fi
+  if ! git -C "$root" merge-base --is-ancestor "$commit" "origin/$branch" 2>/dev/null; then
+    echo "this cluster is installed from $branch only: the images' commit $commit is not on origin/$branch" >&2
+    return 1
+  fi
+}
+
 # Prints the recorded layout; fails if none is recorded or the cluster
 # cannot be read. Checked explicitly: called as $(cluster_layout), where
 # set -e does not apply.
@@ -222,6 +257,8 @@ record_layout() { # single-node | multi-node
 # longer than one session and staging certificates are not trusted.
 load_layout() {
   LAYOUT=$(cluster_layout)
+  # Before anything is recorded or applied: every step loads the layout first.
+  check_deploy_source "${ROOT:-$(git rev-parse --show-toplevel)}" || return 1
   # A cluster installed before decision 149 gets its id on the first step
   # run again; its Databases then archive into a new, empty folder.
   CLUSTER_ID=$(recorded_cluster_id) || return 1

@@ -4,8 +4,9 @@ A k3s cluster with the three Sites' layout as three Incus VMs on one
 machine in your home network (ARCHITECTURE.md, decision 137). It's the
 counterpart of [`infra/dev-cluster-hetzner`](../dev-cluster-hetzner/README.md)
 on hardware of your own, and is meant to stay: a long-lived installation to
-run apps on, test upgrades of a running cluster, and try changes of
-openupstream, with `snapshot.sh` to go back.
+run apps on and test upgrades of a running cluster, with `snapshot.sh` to
+go back. It is installed and updated from `main` only (see
+[Update](#update)); a branch is tried on a cluster of its own.
 
 | VM | Site | Default size |
 | --- | --- | --- |
@@ -54,8 +55,15 @@ INCUS_REMOTE=um790 ./up.sh
 ```
 
 ```bash
-export KUBECONFIG=$PWD/.state/kubeconfig
+export KUBECONFIG=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/infra/dev-cluster-incus/.state/kubeconfig
 ```
+
+That is the one kubeconfig for this cluster on your machine: `up.sh`
+keeps the cluster's state (the k3s token and the kubeconfig) in the
+`.state` folder of the repository's main checkout, also when it runs in
+another git worktree, so every checkout and every agent session reaches
+the cluster with the same file (decision 176). `up.sh` prints the path;
+`STATE` names another folder.
 
 ```bash
 PLATFORM_DOMAIN=home.dev.example.com CUSTOMER_DOMAIN=home.dev.example.app CLUSTER_ISSUER=letsencrypt ../dev-cluster/install-multi-node.sh
@@ -90,6 +98,56 @@ Site off, point it at another VM's.
 Give the VMs fixed addresses in the router (DHCP reservations, after the
 first run): the DNS records and the kubeconfig name them.
 
+## Update
+
+The cluster takes only what is merged (decision 176). `up.sh` marks it
+with the ConfigMap `deploy-source` in `openupstream-system`
+(`branch: main`), and every install step of `../dev-cluster` then refuses
+to run unless the checkout is a commit of `origin/main` without
+uncommitted changes, and `platform.sh` unless the images' commit
+(`IMAGE_TAG`) is one too. Apps on it (`projectmatch-test`) then never run
+on a control plane that `main` does not have, and no session's deploy
+undoes another's. To try a branch, use a cluster of its own: the
+[Hetzner dev cluster](../dev-cluster-hetzner/README.md) or a
+[single node](../dev-cluster/README.md#a-single-node).
+
+To update it, in a checkout of `main` that is installed and built
+(`npm ci && npm run build`), once the Images workflow of that commit is
+done:
+
+```bash
+git fetch origin && git switch --detach origin/main
+```
+
+```bash
+PLATFORM_DOMAIN=home.dev.example.com CUSTOMER_DOMAIN=home.dev.example.app CLUSTER_ISSUER=letsencrypt ../dev-cluster/platform.sh
+```
+
+with `KUBECONFIG` as above and every setting the install was given
+(`MAIL`, `SIGNUP`, `SIGNUP_ALLOW`, `INITIAL_ADMIN_EMAIL`, `CLI_CLIENT_ID`,
+`UPLINK_MBIT`, …): `platform.sh` writes the ConfigMaps again from its
+environment, so a setting left out goes back to its default. What the
+cluster has now:
+
+```bash
+kubectl -n project-00000000-0000-4000-8000-000000000002 get configmap madauth-config control-plane-config -o jsonpath='{range .items[*]}{.data}{"\n"}{end}'
+```
+
+`platform.sh` rolls madAuth, the control plane, the dashboard and the
+operators to that commit's images; `operators.sh`, `ingress.sh`,
+`garage.sh` and `monitoring.sh` are run again only when what they install
+changed. Take a snapshot first when the update has a migration you may
+want to undo.
+
+A cluster made before the mark existed gets it once:
+
+```bash
+kubectl -n openupstream-system create configmap deploy-source --from-literal=branch=main
+```
+
+Deleting that ConfigMap lifts the rule; `DEPLOY_BRANCH= ./up.sh` creates a
+cluster without it.
+
 ## Snapshots
 
 ```bash
@@ -111,7 +169,7 @@ hibernated on purpose stays so. If anything fails or a wait gives up, the
 script still starts the VMs and wakes the Databases. Without that, a primary on a VM that stops first or boots last
 fails over, and a platform Database's old primary cannot rejoin (its
 archive check fails, see `../dev-cluster/README.md`); seen on the first
-snapshots. They need `kubectl` and `.state/kubeconfig`. Measured on the
+snapshots. They need `kubectl` and the state folder's kubeconfig. Measured on the
 UM790 Pro: `create` and `restore` about 3 minutes each, then about a
 minute until both instances of each Database are ready; a pod that lost
 its Database meanwhile (madAuth) can sit in CrashLoopBackOff for a few

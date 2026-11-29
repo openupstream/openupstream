@@ -63,6 +63,12 @@ const run = (command, env = {}) => {
     return { status: result.status, stdout: result.stdout, stderr: result.stderr, log: readFileSync(log, 'utf8') };
 };
 
+test("the state folder is the main checkout's, whichever worktree the scripts run in, unless STATE names another", () => {
+    const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: here, encoding: 'utf8' }).stdout.trim();
+    assert.equal(run('source ./lib.sh; state_dir').stdout, `${join(dirname(common), 'infra/dev-cluster-incus/.state')}\n`);
+    assert.equal(run('source ./lib.sh; state_dir', { STATE: '/somewhere/else' }).stdout, '/somewhere/else\n');
+});
+
 test('instance names carry the remote only when INCUS_REMOTE is set', () => {
     const names = 'source ./lib.sh; instance site-1; volume_name site-2';
     assert.equal(run(names).stdout, 'oup-site-1\noup-site-2-lvm\n');

@@ -15,6 +15,22 @@ POOL=${POOL:-default}
 # an Incus remote, nothing on the host itself.
 R=${INCUS_REMOTE:+$INCUS_REMOTE:}
 
+# Where the cluster's k3s token and kubeconfig are kept: the main checkout's
+# infra/dev-cluster-incus/.state, also when a script runs in another git
+# worktree, so every checkout on this machine reaches the cluster with the
+# same file (decision 176). STATE names another folder; outside a git
+# checkout it is .state beside the scripts.
+state_dir() {
+  local common
+  if [[ -n ${STATE:-} ]]; then
+    echo "$STATE"
+  elif common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    echo "$(dirname "$common")/infra/dev-cluster-incus/.state"
+  else
+    echo "$PWD/.state"
+  fi
+}
+
 instance() { echo "$R$PREFIX-$1"; }   # site → instance, as incus takes it
 volume_name() { echo "$PREFIX-$1-lvm"; } # compute site → its block volume
 

@@ -20,7 +20,7 @@
 # first, or boots last, fails over, and the old primary of a platform
 # Database cannot rejoin while its archive check fails
 # (../dev-cluster/README.md). A snapshot thus holds hibernated Databases,
-# and restore wakes them. Needs kubectl and .state/kubeconfig (KUBECONFIG);
+# and restore wakes them. Needs kubectl and the state folder's kubeconfig (KUBECONFIG);
 # without a kubeconfig, it skips this.
 set -euo pipefail
 
@@ -35,7 +35,7 @@ NAME=${2:-}
 # Name check up front, so a typo stops nothing.
 [[ $ACTION == list || $NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid name: $NAME" >&2; exit 2; }
 
-export KUBECONFIG=${KUBECONFIG:-$PWD/.state/kubeconfig}
+export KUBECONFIG=${KUBECONFIG:-$(state_dir)/kubeconfig}
 DATABASES=clusters.postgresql.cnpg.io
 # On the Databases this script hibernated, so it wakes only those, not one
 # someone hibernated on purpose. A snapshot keeps the label with them.
