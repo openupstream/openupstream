@@ -202,6 +202,11 @@ the Incus dev cluster.
   Databases of its Project with `owner`, oldest first. Each container's
   environment is the same after the update as before. Its pods restart
   once, for the label the network policy selects on.
+- A Database from before has no group roles and no `oup_admin`, which
+  only a superuser can give it. A definition can name it with `owner`
+  and not with a role of its own. The installation's one Project is
+  created again rather than set up by hand (see "How a deleted Service's
+  or Job's role is deleted").
 - ProjectMatch's install is then narrowed in its own repository: the
   apply worker and the site name no Database; `migrate` names `main` with
   `owner` and grants; the API, the scraper and the daily Jobs name it
