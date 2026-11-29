@@ -2,7 +2,7 @@
  * `oup pg`: Databases of the linked Project (ARCHITECTURE.md, "Postgres" and
  * "Backups"). Pure helpers; index.ts does the calls.
  */
-import { DATABASE_MIN_MEMORY_MB, type DatabaseDetails, type DatabaseInput, type Site, UUID } from '@openupstream/sdk';
+import { DATABASE_MIN_MEMORY_MB, type DatabaseDetails, type DatabaseInput, type PostgresServer, type Site, UUID } from '@openupstream/sdk';
 
 /** What `oup pg create` gives a Database for the flags left out. */
 export const DATABASE_DEFAULTS = { memoryMb: DATABASE_MIN_MEMORY_MB, storageGb: 1 } as const;
@@ -52,6 +52,13 @@ export const formatDatabases = (databases: readonly DatabaseDetails[]): string[]
                 : `  restored from ${database.restoredFrom.databaseId}${database.restoredFrom.targetTime === undefined ? '' : ` at ${database.restoredFrom.targetTime}`}`;
         return `${database.name.padEnd(24)} ${database.state.padEnd(12)} ${database.homeSite.padEnd(13)} ${String(database.memoryMb).padStart(6)} MB ${String(database.storageGb).padStart(4)} GB  ${growthOf(database).padEnd(14)}${restored}`;
     });
+
+/** One line per Postgres server (decision 189): name, Home site, memory and storage, growth, and its Databases. */
+export const formatServers = (servers: readonly PostgresServer[]): string[] =>
+    servers.map(
+        (server) =>
+            `${server.name.padEnd(24)} ${server.homeSite.padEnd(13)} ${String(server.memoryMb).padStart(6)} MB ${String(server.storageGb).padStart(4)} GB  ${growthOf(server).padEnd(14)}${server.databases.map((database) => database.name).join(', ')}`,
+    );
 
 export interface RestoreFlags {
     /** The source: the name of a live Database of the Project, or the id of a live or deleted one. */

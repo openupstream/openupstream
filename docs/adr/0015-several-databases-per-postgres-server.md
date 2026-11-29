@@ -81,8 +81,11 @@ None restores one database of a server on its own.
   them) while a definition names one of them, as deleting a Database is.
 - Who may create, resize and delete servers: what may do so with
   Databases today, a role in the Account. A grant on a Database does not
-  extend to its server: a Member with only grants sees the Database and
-  the name of its server, not its sizes.
+  extend to its server: a Member with only grants cannot call the
+  server's routes. Their Database still shows the server's sizes and its
+  `serverId`, read-only, as it did before servers existed (decided while
+  building step 1: hiding them would remove fields every client reads,
+  for sizes that were never secret).
 
 ### 3. Roles and rights are per Database
 

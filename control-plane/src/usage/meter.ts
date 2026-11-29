@@ -93,7 +93,7 @@ const NAMESPACE = new RegExp(`^project-(${UUID_PATTERN})$`);
  */
 const TRAEFIK_SERVICE = new RegExp(`^project-(${UUID_PATTERN})-domain-${UUID_PATTERN}-(svc|bucket)-(${UUID_PATTERN})-[0-9a-f]+@kubernetescrd$`);
 
-const KIND_OF_PREFIX: Readonly<Record<string, ResourceKind>> = { db: 'database', svc: 'service', job: 'job', bucket: 'bucket' };
+const KIND_OF_PREFIX: Readonly<Record<string, ResourceKind>> = { db: 'postgres_server', svc: 'service', job: 'job', bucket: 'bucket' };
 
 /** The share of the hour [start, start + 1 h) a Resource existed. */
 export const shareOfHour = (start: Date, createdAt: Date, deletedAt: Date | undefined): number => {
@@ -146,8 +146,8 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
     }
     for (const database of figures.databases) {
         const share = shareOfHour(start, database.createdAt, database.deletedAt);
-        add(database.projectId, 'database', database.id, 'memory_gb_hours', (database.memoryMb / 1024) * share);
-        add(database.projectId, 'database', database.id, 'storage_gb_hours', database.storageGb * share);
+        add(database.projectId, 'postgres_server', database.id, 'memory_gb_hours', (database.memoryMb / 1024) * share);
+        add(database.projectId, 'postgres_server', database.id, 'storage_gb_hours', database.storageGb * share);
     }
     for (const bucket of figures.buckets) {
         add(bucket.projectId, 'bucket', bucket.id, 'storage_gb_hours', (bucket.bytes / GiB) * shareOfHour(start, bucket.createdAt, bucket.deletedAt));

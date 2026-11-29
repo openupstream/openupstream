@@ -27,6 +27,7 @@ interface DatabaseRow {
     restore_source_id: string | null;
     restore_target_time: Date | null;
     postgres_name: string | null;
+    server_id: string;
 }
 
 /** The restore a row records, if any; shared with the operators' rows (rows.ts). */
@@ -55,11 +56,12 @@ const toDatabase = (row: DatabaseRow): Database => ({
     createdAt: row.created_at.toISOString(),
     ...restoreOf(row),
     ...(row.postgres_name === null ? {} : { postgresName: row.postgres_name }),
+    serverId: row.server_id,
 });
 
 /** Selects a DatabaseRow from `databases d join postgres_servers s`. */
 const COLUMNS =
-    'd.id, d.project_id, d.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, d.created_at, d.restore_source_id, s.restore_target_time, d.postgres_name';
+    'd.id, d.project_id, d.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, d.created_at, d.restore_source_id, s.restore_target_time, d.postgres_name, d.server_id';
 
 const FROM = 'databases d join postgres_servers s on s.id = d.server_id';
 

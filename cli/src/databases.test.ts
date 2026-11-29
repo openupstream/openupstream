@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DatabaseDetails } from '@openupstream/sdk';
-import { formatDatabases, growthOf, growthSettings, planRestore } from './databases.js';
+import { formatDatabases, formatServers, growthOf, growthSettings, planRestore } from './databases.js';
 
 const orders: DatabaseDetails = {
     id: '55555555-5555-4555-8555-555555555555',
@@ -70,4 +70,23 @@ test('the growth flags become the settings they name, nothing else', () => {
     assert.equal(growthSettings({ 'max-storage': '40', 'no-max-storage': true }).ok, false);
     assert.equal(growthSettings({ 'auto-grow': true, 'no-auto-grow': true }).ok, false);
     assert.equal(growthSettings({ 'max-storage': '2.5' }).ok, false);
+});
+
+test('oup pg server list: one line per server, with its sizes, growth and Databases', () => {
+    const server = {
+        id: '5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44',
+        projectId: 'p',
+        name: 'main',
+        homeSite: 'hetzner-fsn1',
+        memoryMb: 512,
+        storageGb: 4,
+        autoGrow: true,
+        maxStorageGb: null,
+        createdAt: '2026-11-29T00:00:00Z',
+        databases: [
+            { id: 'a', name: 'main' },
+            { id: 'b', name: 'auth' },
+        ],
+    };
+    assert.deepEqual(formatServers([server]), ['main                     hetzner-fsn1     512 MB    4 GB  auto          main, auth']);
 });

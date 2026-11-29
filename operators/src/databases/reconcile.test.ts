@@ -16,6 +16,7 @@ const project: Project = {
 
 const database = (id: string, name: string, overrides: Partial<Database> = {}): Database => ({
     id,
+    serverId: id,
     projectId: project.id,
     name,
     homeSite: 'hetzner-fsn1',

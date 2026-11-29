@@ -538,6 +538,7 @@ export const PLATFORM = {
     },
     database: {
         id: '00000000-0000-4000-8000-000000000003',
+        serverId: '00000000-0000-4000-8000-000000000003',
         projectId: '00000000-0000-4000-8000-000000000002',
         name: 'control-plane',
         memoryMb: 512,
@@ -548,6 +549,7 @@ export const PLATFORM = {
     },
     authDatabase: {
         id: '00000000-0000-4000-8000-000000000004',
+        serverId: '00000000-0000-4000-8000-000000000004',
         projectId: '00000000-0000-4000-8000-000000000002',
         name: 'auth',
         memoryMb: 512,
@@ -559,6 +561,7 @@ export const PLATFORM = {
     /** The billing service's state; seeded only where a billing service runs (BILLING_CALLERS). */
     billingDatabase: {
         id: '00000000-0000-4000-8000-000000000005',
+        serverId: '00000000-0000-4000-8000-000000000005',
         projectId: '00000000-0000-4000-8000-000000000002',
         name: 'billing',
         memoryMb: 512,

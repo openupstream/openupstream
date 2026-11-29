@@ -69,6 +69,7 @@ test('a component unreadable is unknown, with its pods and their Sites still lis
 
 const database: Database = {
     id: '00000000-0000-4000-8000-000000000003',
+    serverId: '00000000-0000-4000-8000-000000000003',
     projectId: '00000000-0000-4000-8000-000000000002',
     name: 'control-plane',
     homeSite: 'site-1',

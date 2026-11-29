@@ -16,7 +16,7 @@ const database = { id: DB, projectId: PROJECT, name: 'main', memoryMb: 512, stor
 const service = { id: SVC, projectId: PROJECT, name: 'web', replicas: 2, memoryMb: 256, cpuMillicores: 250 } as Service;
 const job = { id: JOB, projectId: PROJECT, name: 'report', memoryMb: 128, cpuMillicores: 100 } as Job;
 const bucket = { id: BUCKET, projectId: PROJECT, name: 'assets' } as Bucket;
-const rows = { databases: [database], services: [service], jobs: [job], buckets: [bucket] };
+const rows = { servers: [database], services: [service], jobs: [job], buckets: [bucket] };
 
 const pod = (name: string, phase: string, more: Partial<PodInfo> = {}): PodInfo => ({
     name,

@@ -33,10 +33,11 @@ const table = (rows: readonly (readonly string[])[], indent = ''): string[] => {
     return rows.map((row) => `${indent}${row.map((cell, column) => cell.padEnd(widths[column] ?? 0)).join('  ')}`.trimEnd());
 };
 
-const KIND = { database: 'Database', service: 'Service', job: 'Job', bucket: 'Bucket' } as const;
+const KIND = { database: 'Database', postgres_server: 'Postgres server', service: 'Service', job: 'Job', bucket: 'Bucket' } as const;
 
 const resourceRow = (resource: ResourceUsage): string[] => [
-    KIND[resource.kind],
+    // A kind a newer API sends shows as it is named, not as an empty column.
+    (KIND as Readonly<Record<string, string>>)[resource.kind] ?? resource.kind,
     resource.name,
     formatMeasured(resource.cpuMillicores, formatCpu),
     formatMeasured(resource.memoryBytes, formatBytes),

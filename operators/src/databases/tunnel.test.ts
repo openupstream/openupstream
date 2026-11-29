@@ -16,6 +16,7 @@ const project: Project = {
 const other: Project = { ...project, id: '1c9f7dae-8b5a-4f4a-8b8f-2a4a1e7a3b22', name: 'shop-dev' };
 const database = (id: string, owner: Project = project): Database => ({
     id,
+    serverId: id,
     projectId: owner.id,
     name: 'orders',
     homeSite: 'hetzner-fsn1',

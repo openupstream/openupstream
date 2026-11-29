@@ -11,6 +11,8 @@ import {
     type BucketDetails,
     type DatabaseDetails,
     type DatabaseProxy,
+    type PostgresServer,
+    type PostgresServerDetails,
     type Domain,
     type Grant,
     type JobDetails,
@@ -1557,6 +1559,66 @@ describe('Databases', () => {
     });
 });
 
+describe('Postgres servers (decision 189)', () => {
+    let projectId: string;
+    let main: DatabaseDetails;
+    const servers = (rest = '') => `/v1/projects/${projectId}/postgres-servers${rest}`;
+
+    before(async () => {
+        const response = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'server-tests' });
+        projectId = ((await response.json()) as Project).id;
+        main = (await (await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'main', memoryMb: 256, storageGb: 2 })).json()) as DatabaseDetails;
+    });
+
+    test('a Database comes with a server of its own, under its id and name, which lists it', async () => {
+        assert.equal(main.serverId, main.id);
+        const listed = (await (await call('GET', servers(), 'alice')).json()) as PostgresServer[];
+        assert.deepEqual(listed.map((server) => [server.id, server.name, server.memoryMb, server.storageGb, server.databases]), [
+            [main.id, 'main', 256, 2, [{ id: main.id, name: 'main' }]],
+        ]);
+        const shown = await call('GET', servers(`/${main.serverId}`), 'alice');
+        assert.equal(shown.status, 200);
+        assert.equal(((await shown.json()) as PostgresServerDetails).state, 'provisioning');
+    });
+
+    test('resizing the server resizes its Database, with the checks of a Database resize', async () => {
+        assert.equal((await call('PATCH', servers(`/${main.serverId}`), 'alice', { storageGb: 1 })).status, 400, 'storage only grows');
+        const resized = await call('PATCH', servers(`/${main.serverId}`), 'alice', { memoryMb: 512, storageGb: 3 });
+        assert.equal(resized.status, 200);
+        assert.deepEqual([((await resized.json()) as PostgresServerDetails).memoryMb], [512]);
+        const database = (await (await call('GET', `/v1/projects/${projectId}/databases/${main.id}`, 'alice')).json()) as DatabaseDetails;
+        assert.deepEqual([database.memoryMb, database.storageGb], [512, 3]);
+        // And the old way still works: a Database's resize is its server's.
+        assert.equal((await call('PATCH', `/v1/projects/${projectId}/databases/${main.id}`, 'alice', { memoryMb: 768 })).status, 200);
+        const server = (await (await call('GET', servers(`/${main.serverId}`), 'alice')).json()) as PostgresServerDetails;
+        assert.equal(server.memoryMb, 768);
+    });
+
+    test('only for a role in the Account; an unknown or malformed server is not found', async () => {
+        assert.equal((await call('GET', servers(), 'mallory')).status, 404);
+        assert.equal((await call('GET', servers('/00000000-0000-4000-8000-0000000000ff'), 'alice')).status, 404);
+        assert.equal((await call('GET', servers('/not-a-uuid'), 'alice')).status, 404);
+    });
+
+    test('deleting a server deletes its Databases; refused while a definition names one of them', async () => {
+        images.set('acme/servers:v1', `sha256:${'8'.repeat(64)}`);
+        const job = await call('POST', `/v1/projects/${projectId}/jobs`, 'alice', {
+            name: 'migrate', image: 'ghcr.io/acme/servers:v1', memoryMb: 256, cpuMillicores: 250, databases: [{ name: 'main', access: 'owner' }],
+        });
+        assert.equal(job.status, 201);
+        const refused = await call('DELETE', servers(`/${main.serverId}`), 'alice');
+        assert.equal(refused.status, 409);
+        assert.match(((await refused.json()) as { error: string }).error, /Job migrate names a Database of this server/);
+        assert.equal((await call('DELETE', `/v1/projects/${projectId}/jobs/${((await job.json()) as { id: string }).id}`, 'alice')).status, 202);
+
+        assert.equal((await call('DELETE', servers(`/${main.serverId}`), 'alice')).status, 202);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/databases/${main.id}`, 'alice')).status, 404);
+        assert.deepEqual(await (await call('GET', servers(), 'alice')).json(), []);
+        // Its name is free again, for a Database and its server.
+        assert.equal((await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'main', memoryMb: 256, storageGb: 1 })).status, 201);
+    });
+});
+
 describe('Database proxy: a caller\'s own role and the tunnel check', () => {
     let projectId: string;
     let database: DatabaseDetails;
@@ -3008,7 +3070,7 @@ describe("Usage: what a Project's Resources use now", () => {
         assert.ok(Math.abs(Date.parse(usage.measuredAt) - Date.now()) < 60_000);
         assert.deepEqual(usage.resources, [
             {
-                kind: 'database',
+                kind: 'postgres_server',
                 id: database.id,
                 name: 'main',
                 cpuMillicores: { used: 250, allocated: null },

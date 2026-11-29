@@ -28,6 +28,7 @@ interface Row {
     restore_target_time: Date | null;
     restore_finished_at: Date | null;
     postgres_name: string | null;
+    server_id: string;
 }
 
 /**
@@ -41,7 +42,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
         select p.id as project_id, p.account_id, p.name as project_name, p.created_at as project_created_at,
                d.id as database_id, d.name as database_name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb,
                d.created_at as database_created_at, d.restore_source_id, s.restore_target_time, s.restore_finished_at,
-               d.postgres_name, d.app_password is not null as app_credentials,
+               d.postgres_name, d.server_id, d.app_password is not null as app_credentials,
                d.cleanup and d.admin_password is not null as cleanup
         from databases d
         join postgres_servers s on s.id = d.server_id
@@ -72,6 +73,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                 createdAt: row.database_created_at.toISOString(),
                 ...restoreOf(row),
                 ...(row.postgres_name === null ? {} : { postgresName: row.postgres_name }),
+                serverId: row.server_id,
             },
             ...(row.restore_source_id !== null && row.restore_finished_at === null ? { restoring: true } : {}),
             ...(databaseRoles === undefined ? {} : { roles: databaseRoles }),
