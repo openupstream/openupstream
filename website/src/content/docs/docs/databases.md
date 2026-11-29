@@ -166,7 +166,7 @@ may do:
 - `owner`: act as the Database's owner (`oup_owner_main` for `main`; `app`
   for a Database from before), the role of its owner's connection, so
   migrations work and the tables they create belong to the owner. This
-  needs `oup` 0.8 or later for a new Database
+  needs an `oup` released after 0.7.0 for a new Database
 
 `read` and `write` go through PgBouncer, like a Service. `owner` goes to
 the primary, so migration tools that take an advisory lock work; it

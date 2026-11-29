@@ -9,8 +9,10 @@
 -- predefined roles, and no second Database.
 alter table databases add column postgres_name text check (postgres_name ~ '^[a-z][a-z0-9_]{0,50}$');
 
-alter table postgres_servers add column layout text not null default 'databases' check (layout in ('app', 'databases'));
-update postgres_servers set layout = 'app';
+-- The default is `app`, what the release before creates, which knows no
+-- layout during the rollout (decision 163); this release names
+-- `databases` on every server it creates.
+alter table postgres_servers add column layout text not null default 'app' check (layout in ('app', 'databases'));
 
 -- A Database on a server with the per-Database layout has its names; one
 -- on a server from before has none.

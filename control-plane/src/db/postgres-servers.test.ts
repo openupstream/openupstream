@@ -92,10 +92,20 @@ test('a server made for the release before has the layout app; a Database must f
     const check = (error: unknown) => error instanceof pg.DatabaseError && error.code === '23514';
     await assert.rejects(db.pool.query(`update databases set postgres_name = 'main' where id = $1`, [id]), check);
     const { rows } = await db.pool.query<{ id: string }>(
-        `insert into postgres_servers (project_id, name, home_site, memory_mb, storage_gb) values ($1, 'new', 'hetzner-fsn1', 256, 1) returning id`,
+        `insert into postgres_servers (project_id, name, home_site, memory_mb, storage_gb, layout) values ($1, 'new', 'hetzner-fsn1', 256, 1, 'databases') returning id`,
         [projectId],
     );
     await assert.rejects(db.pool.query(`insert into databases (id, project_id, name, server_id) values ($1, $2, 'new', $1)`, [rows[0]?.id, projectId]), check);
+});
+
+test('the release before inserts a server and its Database the way #175 does: the server gets the layout app, so the insert works', async () => {
+    const projectId = await newProject();
+    const { rows } = await db.pool.query<{ id: string }>(
+        `insert into postgres_servers (project_id, name, home_site, memory_mb, storage_gb) values ($1, 'during-rollout', 'hetzner-fsn1', 256, 1) returning id`,
+        [projectId],
+    );
+    await db.pool.query(`insert into databases (id, project_id, name, server_id) values ($1, $2, 'during-rollout', $1)`, [rows[0]?.id, projectId]);
+    assert.equal((await db.pool.query('select layout from postgres_servers where id = $1', [rows[0]?.id])).rows[0]?.layout, 'app');
 });
 
 test('a change on the server reaches its Databases, so the release before reads it there', async () => {
@@ -109,7 +119,7 @@ test('a Database inserted with a server takes the moved columns from it; the ser
     const projectId = await newProject();
     const otherProjectId = await newProject();
     const { rows } = await db.pool.query<{ id: string }>(
-        `insert into postgres_servers (project_id, name, home_site, memory_mb, storage_gb) values ($1, 'main', 'hetzner-fsn1', 256, 1) returning id`,
+        `insert into postgres_servers (project_id, name, home_site, memory_mb, storage_gb, layout) values ($1, 'main', 'hetzner-fsn1', 256, 1, 'databases') returning id`,
         [projectId],
     );
     const serverId = rows[0]?.id ?? '';
