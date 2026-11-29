@@ -141,8 +141,8 @@ export async function restoreServer(
             async (client) => {
                 await client.query(
                     `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, auto_grow, max_storage_gb,
-                                                   restore_source_id, restore_target_time, layout, initdb_name, retired_postgres_names)
-                     select $1, $2, $3, $4, $5, $6, coalesce($7, true), $8, s.id, $10, s.layout, s.initdb_name,
+                                                   restore_source_id, restore_target_time, layout, initdb_name, cleanup, retired_postgres_names)
+                     select $1, $2, $3, $4, $5, $6, coalesce($7, true), $8, s.id, $10, s.layout, s.initdb_name, s.cleanup,
                             -- A Database deleted after the target time is in the copy, alive: its name is not retired there.
                             array(select unnest(s.retired_postgres_names) except select unnest($11::text[]))
                      from postgres_servers s where s.id = $9`,

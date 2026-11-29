@@ -136,6 +136,8 @@ test("an added Database's row tells the operator the server's cleanup holds, fro
     const credentials = await projectAdminCredentials(db.pool, kek, projectId);
     assert.ok(credentials.ok);
     assert.equal(credentials.value.length, 1, 'one oup_admin per server');
+    const { rows } = await db.pool.query<{ has: boolean }>('select admin_password is not null as has from postgres_servers where id = $1', [auth.value.serverId]);
+    assert.equal(rows[0]?.has, true, "kept on the server's row");
     const row = (await listDatabaseRows(db.pool)).find((r) => r.database.id === auth.value.id);
     assert.equal(row?.cleanup, true);
 });

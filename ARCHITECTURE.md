@@ -2847,7 +2847,8 @@ Decisions table once it is settled.
     Poolers, Secrets and `Database` resource removed by the cleanup; a
     server's `initdb_name`; a Service's or Job's role rows in two
     Databases of one server sharing one password; `oup_admin`'s password
-    on the server's founding Database row; the rows the operator reads
+    on the server (`postgres_servers.admin_password`, moved there from the
+    founding Database row; a new one was generated, no copy); the rows the operator reads
     carry their server. And in the operators: a server of the
     per-Database layout rendered from its rows together, one Cluster
     bootstrapped with its `initdb_name`, per Database its Poolers

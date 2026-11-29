@@ -39,31 +39,31 @@ export const adminPasswordOf = (pool: pg.Pool, kek: KeyEncryptionKey, projectId:
     openProjectValue(pool, kek, projectId, sealedName(databaseId), sealed);
 
 export interface AdminCredentials {
-    readonly databaseId: Id;
+    /** The Postgres server's id: `oup_admin` is one role per server (decision 189). */
+    readonly serverId: Id;
     readonly password: string;
 }
 
 /**
  * `oup_admin`'s password in each live Postgres server of the Project that
  * has the cleanup function, opened; one that has none yet gets one,
- * generated and sealed here. `oup_admin` is one per server (decision 189):
- * its password is kept on the server's founding Database row, whose id is
- * the server's, also once that Database is deleted. Two passes at once may
- * each seal one: the row keeps the first, and the next pass reads that.
+ * generated and sealed here. `oup_admin` is one per server (decision 189),
+ * so is its password (`postgres_servers.admin_password`). Two passes at
+ * once may each seal one: the row keeps the first, and the next pass reads
+ * that.
  */
 export async function projectAdminCredentials(pool: pg.Pool, kek: KeyEncryptionKey, projectId: Id): Promise<Result<readonly AdminCredentials[], SecretStoreError>> {
-    const founding = `from databases d join postgres_servers s on s.id = d.server_id
-         where d.project_id = $1 and d.id = d.server_id and s.deleted_at is null and d.cleanup`;
-    const without = await pool.query<{ id: string }>(`select d.id ${founding} and d.admin_password is null`, [projectId]);
+    const servers = 'from postgres_servers s where s.project_id = $1 and s.deleted_at is null and s.cleanup';
+    const without = await pool.query<{ id: string }>(`select s.id ${servers} and s.admin_password is null`, [projectId]);
     for (const { id } of without.rows) {
         const sealed = await sealProjectValue(pool, kek, projectId, sealedName(id), generatePassword());
         if (!sealed.ok) {
             return sealed;
         }
-        await pool.query('update databases set admin_password = $2 where id = $1 and admin_password is null', [id, sealed.value]);
+        await pool.query('update postgres_servers set admin_password = $2 where id = $1 and admin_password is null', [id, sealed.value]);
     }
     const { rows } = await pool.query<{ id: string; admin_password: Buffer }>(
-        `select d.id, d.admin_password ${founding} and d.admin_password is not null order by d.created_at, d.id`,
+        `select s.id, s.admin_password ${servers} and s.admin_password is not null order by s.created_at, s.id`,
         [projectId],
     );
     const credentials: AdminCredentials[] = [];
@@ -72,7 +72,7 @@ export async function projectAdminCredentials(pool: pg.Pool, kek: KeyEncryptionK
         if (!password.ok) {
             return password;
         }
-        credentials.push({ databaseId: row.id, password: password.value });
+        credentials.push({ serverId: row.id, password: password.value });
     }
     return ok(credentials);
 }
@@ -83,7 +83,7 @@ export const adminSecretManifest = (projectId: Id, credentials: AdminCredentials
     kind: 'Secret',
     type: 'kubernetes.io/basic-auth',
     metadata: {
-        name: databaseAdminSecret({ id: credentials.databaseId }),
+        name: databaseAdminSecret({ id: credentials.serverId }),
         namespace: projectNamespace(projectId),
         labels: { 'openupstream.io/project-id': projectId, 'app.kubernetes.io/managed-by': 'openupstream-control-plane', 'cnpg.io/reload': 'true' },
     },
@@ -156,11 +156,11 @@ export const DROPPED_ROLE_KEPT = '1 day';
  */
 export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string; name: string; database_id: string; server_id: string; project_id: string; admin_password: Buffer; postgres_name: string | null }>(
-        `select r.id, r.name, d.id as database_id, d.server_id, d.project_id, f.admin_password, d.postgres_name
+        `select r.id, r.name, d.id as database_id, d.server_id, d.project_id, s.admin_password, d.postgres_name
          from definition_roles r join databases d on d.id = r.database_id join projects p on p.id = d.project_id
-         join databases f on f.id = d.server_id
+         join postgres_servers s on s.id = d.server_id
          where r.service_id is null and r.job_id is null and r.dropped_at is null
-           and d.deleted_at is null and d.cleanup and f.cleanup and f.admin_password is not null and p.deleted_at is null
+           and d.deleted_at is null and d.cleanup and s.cleanup and s.admin_password is not null and p.deleted_at is null
          order by r.created_at, r.id`,
     );
     const unreachable = new Set<Id>();

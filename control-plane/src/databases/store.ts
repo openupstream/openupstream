@@ -119,11 +119,12 @@ export async function createDatabase(
                 // A new server has the per-Database layout; a restore has its source's, and its source's names.
                 const server = await client.query<{ id: string }>(
                     `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb,
-                                                   layout, initdb_name)
+                                                   layout, initdb_name, cleanup)
                      values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6, (select server_id from databases where id = $7), $8, coalesce($9, true), $10,
                              coalesce((select s.layout from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), 'databases'),
                              case when $7::uuid is null then $11
-                                  else (select s.initdb_name from databases d join postgres_servers s on s.id = d.server_id where d.id = $7) end)
+                                  else (select s.initdb_name from databases d join postgres_servers s on s.id = d.server_id where d.id = $7) end,
+                             coalesce((select s.cleanup from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), true))
                      returning id`,
                     [
                         app?.id ?? null,
