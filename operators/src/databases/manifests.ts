@@ -674,7 +674,7 @@ export type RestoreError =
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
 
 /** RFC3339 shape and a real calendar time: Date.parse turns 02-30 into 03-02. */
-const isRfc3339 = (value: string): boolean => {
+export const isRfc3339 = (value: string): boolean => {
     const match = RFC3339.exec(value);
     if (match === null) {
         return false;

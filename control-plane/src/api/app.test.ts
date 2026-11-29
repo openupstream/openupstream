@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type CryptoKey, SignJWT, createLocalJWKSet, createRemoteJWKSet, exportJWK, generateKeyPair } from 'jose';
@@ -17,6 +18,7 @@ import {
     type LogEntry,
     type Member,
     type NodesReport,
+    type KeyEncryptionKeyTask,
     type PlatformReport,
     type Project,
     type ProjectUsage,
@@ -46,6 +48,7 @@ import { listServiceRows } from '../services/store.js';
 import { seedPlatform } from '../platform.js';
 import { listJobRows } from '../jobs/store.js';
 import { parseKeyEncryptionKey } from '../secrets/envelope.js';
+import { kekTask } from '../secrets/kek-task.js';
 import type { PrometheusQuery } from '../prometheus.js';
 import { err, ok } from '../result.js';
 import { cpuQuery, diskQuery, memoryQuery } from '../usage/live.js';
@@ -3036,6 +3039,57 @@ describe("The platform's own Project, read-only for madAuth's admins", () => {
         } finally {
             kubeDown = false;
         }
+    });
+});
+
+describe('The task to save the key-encryption key (decision 180)', () => {
+    const asAdmin = async (method: string, path: string, body?: unknown, roles: string[] = ['admin']) =>
+        api.request(`/v1/admin/key-encryption-key${path}`, {
+            method,
+            headers: { authorization: `Bearer ${await token('alice', { roles })}`, 'content-type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    const key = Buffer.alloc(32, 1).toString('base64');
+    const sha256 = createHash('sha256').update(key).digest('hex');
+
+    test('only for an admin signed in: not another role, not an API key, not a Member', async () => {
+        for (const [method, path] of [['GET', ''], ['POST', '/copy'], ['POST', '/confirm']] as const) {
+            assert.equal((await call(method, `/v1/admin/key-encryption-key${path}`, 'alice')).status, 403);
+            assert.equal((await asAdmin(method, path, undefined, ['support'])).status, 403);
+            const withKey = await api.request(`/v1/admin/key-encryption-key${path}`, { method, headers: { authorization: 'Bearer madauth_alice_read' } });
+            assert.equal(withKey.status, 403);
+            assert.equal((await api.request(`/v1/admin/key-encryption-key${path}`, { method })).status, 401);
+        }
+    });
+
+    test('open: the key and its SHA-256 are shown, never stored by a cache; a wrong SHA-256 does not close it', async () => {
+        assert.deepEqual(await (await asAdmin('GET', '')).json(), { id: 'test-kek', saved: null });
+        const copy = await asAdmin('POST', '/copy');
+        assert.equal(copy.status, 200);
+        assert.equal(copy.headers.get('cache-control'), 'no-store');
+        assert.deepEqual(await copy.json(), { id: 'test-kek', key, sha256 });
+        assert.equal((await asAdmin('POST', '/confirm', { sha256: sha256.replace(/.$/, 'x') })).status, 400);
+        assert.equal((await asAdmin('POST', '/confirm', {})).status, 400);
+        assert.deepEqual(await (await asAdmin('GET', '')).json(), { id: 'test-kek', saved: null });
+    });
+
+    test('confirmed with the SHA-256 as pasted: who and when is kept, and the key is shown no more', async () => {
+        const confirmed = await asAdmin('POST', '/confirm', { sha256: ` ${sha256.toUpperCase()}\n` });
+        assert.equal(confirmed.status, 200);
+        const task = (await confirmed.json()) as KeyEncryptionKeyTask;
+        assert.equal(task.id, 'test-kek');
+        assert.ok(task.saved !== null && !Number.isNaN(Date.parse(task.saved.at)));
+        assert.equal(task.saved.by, 'alice@example.test');
+        assert.equal((await asAdmin('POST', '/copy')).status, 409);
+        const again = (await (await asAdmin('POST', '/confirm', { sha256 })).json()) as KeyEncryptionKeyTask;
+        assert.deepEqual(again.saved, task.saved, 'the first confirmation stays');
+        assert.deepEqual(((await (await asAdmin('GET', '')).json()) as KeyEncryptionKeyTask).saved, task.saved);
+    });
+
+    test('a key with another id has a task of its own, open', async () => {
+        const rotated = parseKeyEncryptionKey('test-kek-2', Buffer.alloc(32, 2).toString('base64'));
+        assert.ok(rotated.ok);
+        assert.deepEqual(await kekTask(db.pool, rotated.value), { id: 'test-kek-2', saved: null });
     });
 });
 

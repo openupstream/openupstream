@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { componentStateLabel, databaseInstanceLine, instanceSite, needsAttention, replicasLabel } from '../lib/platform';
 import { api, refused } from '../lib/session';
 import { siteName } from '../lib/sites';
+import { KekTask } from './kek-task';
 
 /** How often the page reads the platform again while it is in front, like a Project's page. */
 const REFRESH_MS = 10_000;
@@ -96,12 +97,20 @@ export function PlatformPage() {
     }, [refresh]);
 
     if (report === undefined) {
-        return problem === undefined ? <p aria-busy="true">Loading…</p> : <p role="alert">{problem}</p>;
+        // The task does not wait for the report: it matters most when Kubernetes does not answer.
+        return (
+            <section>
+                <h1>Platform</h1>
+                <KekTask />
+                {problem === undefined ? <p aria-busy="true">Loading…</p> : <p role="alert">{problem}</p>}
+            </section>
+        );
     }
     const attention = needsAttention(report);
     return (
         <section>
             <h1>Platform</h1>
+            <KekTask />
             <p>
                 <small>
                     What openupstream itself runs on: the Project <code>{report.project.name}</code> of the Account <code>{report.account.name}</code>.

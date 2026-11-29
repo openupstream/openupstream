@@ -35,6 +35,8 @@ import type {
     LogEntry,
     LogQuery,
     NodesReport,
+    KeyEncryptionKeyCopy,
+    KeyEncryptionKeyTask,
     PlatformReport,
     AccountToken,
     AccountTokenInput,
@@ -212,6 +214,21 @@ export class OpenUpstreamClient {
     /** The platform's own Project, read-only: its Databases and components; only for madAuth's `admin` role, signed in (decision 164). */
     getPlatform(): Promise<ApiResult<PlatformReport>> {
         return this.#call('GET', '/v1/admin/platform');
+    }
+
+    /** Whether an admin has saved the key-encryption key; only for madAuth's `admin` role, signed in (decision 180). */
+    getKeyEncryptionKeyTask(): Promise<ApiResult<KeyEncryptionKeyTask>> {
+        return this.#call('GET', '/v1/admin/key-encryption-key');
+    }
+
+    /** The key-encryption key to copy, while nobody has confirmed saving it (409 afterwards). */
+    copyKeyEncryptionKey(): Promise<ApiResult<KeyEncryptionKeyCopy>> {
+        return this.#call('POST', '/v1/admin/key-encryption-key/copy');
+    }
+
+    /** Confirms the copy with its SHA-256 and closes the task. */
+    confirmKeyEncryptionKeySaved(sha256: string): Promise<ApiResult<KeyEncryptionKeyTask>> {
+        return this.#call('POST', '/v1/admin/key-encryption-key/confirm', { sha256 });
     }
 
     listProjects(): Promise<ApiResult<Project[]>> {

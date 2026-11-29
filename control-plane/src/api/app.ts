@@ -52,6 +52,7 @@ import {
     type JobRow,
     type JobRun,
     type JobState,
+    type KeyEncryptionKeyCopy,
     type PlatformReport,
     type Project,
     JOB_ID_LABEL,
@@ -116,6 +117,7 @@ import { createProject, deleteProject, getProject, listProjects } from '../proje
 import { type Result, err, ok } from '../result.js';
 import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
+import { confirmKekSaved, isKekSha256, kekSha256, kekTask, kekText } from '../secrets/kek-task.js';
 import { syncProjectSecrets } from '../secrets/render.js';
 import { preDeployPass } from '../services/pre-deploy.js';
 import { type Definition, syncDefinitionRoles } from '../databases/definition-roles.js';
@@ -196,6 +198,8 @@ const LOG_POLL_MS = 5_000;
 /** Checked against the compute Sites once parsed (siteFor). */
 const siteId = z.string().regex(SITE_ID, 'a Site id, as GET /v1/sites lists them');
 /** A Site's description: trimmed, at most MAX_DESCRIPTION_LENGTH characters; empty or null removes it. */
+const kekConfirmInput = z.object({ sha256: z.string().max(200) });
+
 const siteDescriptionInput = z.object({
     description: z
         .string()
@@ -754,6 +758,56 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             sites: described(sites.value.list, descriptions),
         };
         return c.json(report);
+    });
+
+    /**
+     * The task "save the key-encryption key" (decision 180): the key is in
+     * no backup, so the installation's admins are asked to copy it out until
+     * one confirms. Whether it is saved, never the key.
+     */
+    app.get('/v1/admin/key-encryption-key', async (c) => {
+        const refused = notAdmin(c, 'see the key-encryption key task');
+        return refused ?? c.json(await kekTask(pool, deps.kek));
+    });
+
+    /**
+     * The key itself, while its task is open: the one route that returns it.
+     * A POST that is never stored by a cache, and every answer is logged.
+     * Once someone has confirmed the key it answers 409.
+     */
+    app.post('/v1/admin/key-encryption-key/copy', async (c) => {
+        const refused = notAdmin(c, 'copy the key-encryption key');
+        const caller = c.get('identity');
+        // An admin is a madAuth user; the second test tells the compiler so.
+        if (refused !== undefined || caller.kind === 'account-token') {
+            return refused ?? c.json({ error: 'not for Account tokens' }, 403);
+        }
+        const task = await kekTask(pool, deps.kek);
+        if (task.saved !== null) {
+            return c.json({ error: `the key-encryption key ${task.id} is saved already and is shown no more` }, 409);
+        }
+        deps.log?.({ msg: 'the key-encryption key was shown', kekId: deps.kek.id, subject: caller.subject });
+        c.header('cache-control', 'no-store');
+        const copy: KeyEncryptionKeyCopy = { id: deps.kek.id, key: kekText(deps.kek), sha256: kekSha256(deps.kek) };
+        return c.json(copy);
+    });
+
+    /** Closes the task: the SHA-256 shows that what was saved is this key. */
+    app.post('/v1/admin/key-encryption-key/confirm', async (c) => {
+        const refused = notAdmin(c, 'confirm the key-encryption key');
+        const caller = c.get('identity');
+        if (refused !== undefined || caller.kind === 'account-token') {
+            return refused ?? c.json({ error: 'not for Account tokens' }, 403);
+        }
+        const input = kekConfirmInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        if (!isKekSha256(deps.kek, input.data.sha256)) {
+            return c.json({ error: 'that is not the SHA-256 of the key-encryption key; copy it from the task again' }, 400);
+        }
+        deps.log?.({ msg: 'the key-encryption key was confirmed as saved', kekId: deps.kek.id, subject: caller.subject });
+        return c.json(await confirmKekSaved(pool, deps.kek, { subject: caller.subject, email: caller.email }));
     });
 
     /** Names a Site that has a node, compute or not, or removes its name with null (ADR-0009). */

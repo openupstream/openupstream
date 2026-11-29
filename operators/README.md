@@ -130,6 +130,10 @@ Traefik already implements is configured, not reimplemented.
   is built by `Dockerfile` (GitHub Actions pushes it to
   `ghcr.io/openupstream/operators`); `infra/dev-cluster/platform.sh` deploys
   it pinned by digest.
+- `scripts/render-platform-recovery.ts` prints the platform Project's
+  Databases as Clusters that keep their ids and start from a lost
+  cluster's archive (`src/databases/recovery.ts`,
+  docs/runbooks/recover-control-plane.md).
 - `scripts/`: `render-database.ts` prints a Database's manifests as YAML
   (also for a restore); `reconcile-databases.ts` runs one pass against
   `$KUBECONFIG` with rows from a JSON file or the platform's own Database

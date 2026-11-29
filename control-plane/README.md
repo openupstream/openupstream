@@ -99,6 +99,9 @@ what the control plane sees.
 | --- | --- |
 | `GET /v1/login` | no token needed: `{issuer, clientId}`, where `oup login` signs in with the device grant; 404 without `CLI_CLIENT_ID` |
 | `GET /v1/admin/platform` | the platform Account's Project, read-only (decision 164): `{account, project, databases, components, sites}`; each Database with its `state`, `failedOver` and `instances` (`{name, site, running, primary}`), the Deployments `control-plane`, `madauth`, `dashboard` with `state`, `replicas`, `availableReplicas` and `instances`, all read live from Kubernetes. Only madAuth's role `admin`, signed in: 403 for anyone else, an API key or an Account token; 503 when the nodes cannot be read |
+| `GET /v1/admin/key-encryption-key` | the task "save the key-encryption key" (decision 180): `{id, saved}`, `saved` null while nobody confirmed this key id, else `{by, at}`; never the key. Only for madAuth's `admin` role, signed in |
+| `POST /v1/admin/key-encryption-key/copy` | `{id, key, sha256}`: the key as `SECRETS_KEK` holds it and the SHA-256 of that text, `cache-control: no-store`, each answer logged with the caller; 409 once the key is confirmed. The only route that returns the key |
+| `POST /v1/admin/key-encryption-key/confirm` | `{sha256}` → the task, now saved by the caller; 400 when it is not this key's SHA-256. The first confirmation of a key id stays |
 | `GET /v1/accounts` | the caller's Accounts, each with its `holds` and the caller's `role` in it |
 | `POST /v1/accounts` | `{name}` → 201: a new Account, the caller its first Member and owner |
 | `GET /v1/accounts/{id}/members` | the Members with their `role` (`owner`, `developer`, or null) and `grants` (`{databaseId, databaseName, projectId, projectName, access}`), for owners and developers; a Member without a role gets only themselves; 404 for anyone else |

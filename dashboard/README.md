@@ -45,6 +45,12 @@ What it does now:
   of each pod; what needs a look is named at the top; asked again every
   10 seconds while it is in front. No buttons: admins are not Members of
   the platform Account.
+- for madAuth's admins, the task "save the key-encryption key" (decision
+  180): one line on every page while it is open, and on "Platform" the
+  reason, the key with its SHA-256 once asked for, and a field for the
+  SHA-256 that confirms the copy (`src/components/kek-task.tsx`). Done, it
+  is a line saying who saved the key and when. It does not wait for the
+  platform report, which needs Kubernetes.
 - a Project's page (`/project?id=<id>`), asked again every 10 seconds
   while it is in front. It shows one section at a time (decision 172),
   chosen in a menu at its left that counts each kind (a row above it on a
