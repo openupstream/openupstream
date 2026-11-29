@@ -90,7 +90,7 @@ export function desiredDatabases(existing: readonly NamedDatabase[] | undefined,
         return ok(undefined);
     }
     const parsed: NamedDatabase[] = [];
-    for (const text of flags.database ?? flags['add-database'] ?? []) {
+    for (const text of (whole ? flags.database : flags['add-database']) ?? []) {
         const database = parseNamedDatabase(text, whole ? '--database' : '--add-database');
         if (!database.ok) {
             return database;

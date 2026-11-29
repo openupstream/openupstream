@@ -46,7 +46,10 @@ export async function syncDefinitionRoles(
 ): Promise<Result<void, SecretStoreError>> {
     const column = ownerColumn(definition);
     const name = definitionRoleName(definition);
-    for (const databaseId of own) {
+    // What it has already keeps its password and needs no new one sealed.
+    const has = await pool.query<{ database_id: string }>(`select database_id from definition_roles where ${column} = $1 and active`, [definition.id]);
+    const there = new Set(has.rows.map((row) => row.database_id));
+    for (const databaseId of own.filter((id) => !there.has(id))) {
         const id = randomUUID();
         const sealed = await sealProjectValue(pool, kek, projectId, sealedName(id), generatePassword());
         if (!sealed.ok) {
@@ -104,4 +107,35 @@ export async function definitionRolesByDatabase(pool: pg.Pool): Promise<Readonly
         byDatabase.set(row.database_id, [...(byDatabase.get(row.database_id) ?? []), { id: row.id, name: row.name, login: row.login }]);
     }
     return byDatabase;
+}
+
+/**
+ * Gives every Service and Job of the Project the roles its list asks for
+ * and it has not: a definition is stored before its roles, so a failure in
+ * between would leave it waiting for a role nobody makes. Run by the
+ * secrets pass, before it writes the roles' Secrets.
+ */
+export async function repairDefinitionRoles(pool: pg.Pool, kek: KeyEncryptionKey, projectId: Id): Promise<Result<void, SecretStoreError>> {
+    const missing = (table: 'services' | 'jobs', kind: 'service' | 'job', column: 'service_id' | 'job_id') =>
+        `select '${kind}' as kind, t.id, t.name,
+                array(select (x.e->>'id')::uuid from jsonb_array_elements(t.databases) x(e)
+                      join databases d on d.id = (x.e->>'id')::uuid and d.deleted_at is null
+                      where x.e->>'access' = 'own') as own
+         from ${table} t
+         where t.project_id = $1 and exists (
+             select 1 from jsonb_array_elements(t.databases) x(e)
+             join databases d on d.id = (x.e->>'id')::uuid and d.deleted_at is null
+             where x.e->>'access' = 'own'
+               and not exists (select 1 from definition_roles r where r.database_id = d.id and r.${column} = t.id and r.active))`;
+    const { rows } = await pool.query<{ kind: 'service' | 'job'; id: string; name: string; own: string[] }>(
+        `${missing('services', 'service', 'service_id')} union all ${missing('jobs', 'job', 'job_id')}`,
+        [projectId],
+    );
+    for (const row of rows) {
+        const synced = await syncDefinitionRoles(pool, kek, projectId, { kind: row.kind, id: row.id, name: row.name }, row.own);
+        if (!synced.ok) {
+            return synced;
+        }
+    }
+    return ok(undefined);
 }

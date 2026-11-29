@@ -3262,6 +3262,17 @@ describe('The Databases a definition names (decision 173)', () => {
         assert.deepEqual(scaled.databases, [{ name: 'main', access: 'own' }]);
     });
 
+    test("a definition stored without its role (a failure in between) is held, and gets the role from the next write of the Project's Secrets", async () => {
+        const created = await call('POST', services(), 'alice', { ...service, name: 'late', databases: [{ name: 'main' }] });
+        const late = (await created.json()) as ServiceDetails;
+        await db.pool.query('delete from definition_roles where service_id = $1', [late.id]);
+        assert.equal((await serviceRow(late.id))?.held, true, 'its pods would start without the URL');
+        assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek: domainDeps.kek }, projectId)).ok);
+        const row = await serviceRow(late.id);
+        assert.deepEqual([row?.held, row?.databases[0]?.role?.name], [undefined, 'svc_late']);
+        assert.equal((await call('DELETE', services(`/${late.id}`), 'alice')).status, 202);
+    });
+
     test('where there can be no role of its own: a name too long for one, and a Database from before the group roles', async () => {
         const long = 'x'.repeat(60);
         assert.equal((await call('POST', services(), 'alice', { ...service, name: long, databases: [{ name: 'main' }] })).status, 400);
@@ -3283,6 +3294,8 @@ describe('The Databases a definition names (decision 173)', () => {
         assert.deepEqual(roles.map((role) => [role.name, role.login]), [
             ['svc_api', false],
             ['job_nightly_report', true],
+            // Of the Service deleted in the test before.
+            ['svc_late', false],
         ]);
     });
 });
