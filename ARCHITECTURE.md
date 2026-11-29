@@ -1371,7 +1371,7 @@ grants and their newest calls), the demo app `keys` and the guide
   whoever installs a cluster that is kept saves a copy outside it, by hand
   today: an `age`-encrypted file in two places, checked against the
   cluster monthly (`docs/runbooks/recover-control-plane.md`; how the
-  install makes sure of it is Open question 40). A throwaway dev
+  install makes sure of it is Open question 41). A throwaway dev
   cluster's is generated per session and thrown away with it.
 - A Secret reaches the containers of the Services and Jobs whose
   definition names it, and no others (decision 170,
@@ -2246,7 +2246,7 @@ Decisions table once it is settled.
     second until first ready (a `startupProbe`); a shorter
     `minReadySeconds`; `maxSurge` of the replica count.
 
-38. **Writes the control plane's Database loses in a failover or a
+39. **Writes the control plane's Database loses in a failover or a
     restore.** Replication and archiving are asynchronous (decision 4), so
     the last seconds can be lost. For most rows that means doing something
     again. For a Key it does not: a Key created or rotated and used to
@@ -2256,14 +2256,14 @@ Decisions table once it is settled.
     the standby is away); let a new version encrypt only once it is
     archived; accept and document it.
 
-39. **A second place for the platform Project's backups.** All backups are
+40. **A second place for the platform Project's backups.** All backups are
     in one bucket in one Hetzner project (decision 27, which set archiving
     to two stores aside). Losing that account together with the cluster
     loses every Key. Candidates: a daily copy of the platform Project's
     folder to another provider, which still holds only ciphertext; a
     second archive target for those two Databases alone.
 
-40. **Making sure the key-encryption key is saved.** Today a runbook step
+41. **Making sure the key-encryption key is saved.** Today a runbook step
     by hand (`docs/runbooks/recover-control-plane.md`), which an installer
     can skip without noticing. Candidates: the install stops until the
     copy is confirmed; the dashboard shows the installation's admins a

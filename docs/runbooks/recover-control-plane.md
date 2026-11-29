@@ -224,8 +224,8 @@ backup retention window.
 ## Not covered yet
 
 - A script that renders the recovery manifests (steps 4 and 5).
-- Writes of the last seconds before the loss (Open question 38).
-- The backups are in one bucket at one provider (Open question 39).
+- Writes of the last seconds before the loss (Open question 39).
+- The backups are in one bucket at one provider (Open question 40).
 - Rotating the key-encryption key: the data keys record their key's id so
   it can be done, but nothing does it yet (planned runbook
   `rotate-secrets`).
