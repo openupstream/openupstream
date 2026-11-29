@@ -549,3 +549,63 @@ test("a Database with the cleanup function keeps the platform's two roles in its
     assert.ok(alone.ok);
     assert.deepEqual(alone.value.cluster.spec.managed?.roles?.map((role) => [role.name, role.inRoles]), [['oup_admin', ['oup_connect']], ['oup_cleaner', ['app']]]);
 });
+
+test('a Database with the per-Database layout gets a database and owner named after it and its setup at bootstrap (decision 189)', () => {
+    const initdb = manifestsFor({ postgresName: 'orders' }).cluster.spec.bootstrap?.initdb;
+    assert.equal(initdb?.database, 'orders');
+    assert.equal(initdb?.owner, 'oup_owner_orders');
+    assert.deepEqual(initdb?.postInitSQL, [
+        'CREATE ROLE oup_cleaner NOLOGIN',
+        'CREATE ROLE oup_admin NOLOGIN',
+        'CREATE ROLE oup_connect_orders NOLOGIN',
+        'CREATE ROLE oup_read_orders NOLOGIN',
+        'CREATE ROLE oup_write_orders NOLOGIN',
+    ]);
+    // template1, so every database made later has pgvector and the two functions; none of it uses Postgres's predefined roles.
+    const template = initdb?.postInitTemplateSQL ?? [];
+    assert.ok(template.some((statement) => statement.startsWith('CREATE FUNCTION oup.setup() RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog')));
+    assert.ok(template.some((statement) => statement.startsWith('CREATE FUNCTION oup.drop_owned(role_name text)')));
+    assert.ok(template.includes('CREATE EXTENSION IF NOT EXISTS vector'));
+    assert.ok(template.includes('GRANT EXECUTE ON FUNCTION oup.setup() TO oup_admin'));
+    assert.deepEqual(initdb?.postInitApplicationSQL, ['GRANT CONNECT ON DATABASE orders TO oup_connect_orders, oup_admin', 'SELECT oup.setup()']);
+    const statements = [...(initdb?.postInitSQL ?? []), ...template, ...(initdb?.postInitApplicationSQL ?? [])];
+    assert.deepEqual(statements.filter((statement) => /pg_(read|write)_all_data|\$\$|\$\(/.test(statement)), []);
+});
+
+test("with the per-Database layout, roles join that Database's groups and the owner, never a predefined role", () => {
+    const layout = { ...database, postgresName: 'orders' };
+    const roles = [
+        { id: '11111111-1111-4111-8111-111111111111', databaseId: database.id, access: 'read' as const, memberId: 'm1' },
+        { id: '22222222-2222-4222-8222-222222222222', databaseId: database.id, access: 'write' as const, memberId: 'm1' },
+        { id: '33333333-3333-4333-8333-333333333333', databaseId: database.id, access: 'owner' as const, memberId: 'm1' },
+        { id: '77777777-7777-4777-8777-777777777777', name: 'svc_api', login: true },
+    ];
+    const made = databaseManifests(project, layout, config, roles, undefined, false, true);
+    assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
+    const managed = made.value.cluster.spec.managed?.roles ?? [];
+    assert.deepEqual(
+        managed.map((role) => [role.name.replace(/_[0-9a-f]{32}$/, ''), role.inRoles]),
+        [
+            ['oup_read', ['oup_connect_orders', 'oup_read_orders']],
+            ['oup_write', ['oup_connect_orders', 'oup_write_orders']],
+            ['oup_owner', ['oup_owner_orders']],
+            ['svc_api', ['oup_connect_orders']],
+            ['oup_admin', []],
+            ['oup_cleaner', ['oup_owner_orders', 'svc_api']],
+        ],
+    );
+});
+
+test('a restore with the per-Database layout names its database and owner, or CloudNativePG would add an app database', () => {
+    const result = restoredDatabaseManifests(project, { ...restoredDatabase, postgresName: 'orders' }, config, source);
+    assert.ok(result.ok, JSON.stringify(!result.ok && result.error));
+    assert.deepEqual(result.value.cluster.spec.bootstrap, {
+        recovery: { source: 'origin', database: 'orders', owner: 'oup_owner_orders', recoveryTarget: { targetTime: '2026-10-17T10:30:00Z' } },
+    });
+});
+
+test('a postgresName that is not what the control plane makes of a name is refused, since it goes into SQL', () => {
+    for (const postgresName of ['Orders', 'orders-1', 'orders; drop', '1orders', 'a'.repeat(52)]) {
+        assert.deepEqual(errorsFor({ postgresName }), [{ kind: 'invalid-name', field: 'database.postgresName', value: postgresName }]);
+    }
+});

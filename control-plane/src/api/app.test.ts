@@ -1140,9 +1140,11 @@ describe('Databases', () => {
         assert.deepEqual(database.connection, {
             host: `db-${database.id}-pooler.project-${projectId}.svc.cluster.local`,
             port: 5432,
-            database: 'app',
-            user: 'app',
+            // Named after it (decision 189): its database and owner.
+            database: 'orders',
+            user: 'oup_owner_orders',
         });
+        assert.equal(database.postgresName, 'orders');
         assert.deepEqual(database.readConnection, { ...database.connection, host: `db-${database.id}-pooler-ro.project-${projectId}.svc.cluster.local` }, 'its standby, read-only (decision 157)');
         assert.equal(response.headers.get('location'), `/v1/projects/${projectId}/databases/${database.id}`);
     });
@@ -1178,6 +1180,13 @@ describe('Databases', () => {
         assert.equal((await post({ name: 'half', memoryMb: 256.5, storageGb: 1 })).status, 400);
         assert.equal((await post({ name: 'orders', memoryMb: 256, storageGb: 1 })).status, 409);
         assert.equal((await post({ name: 'lim', homeSite: 'ovh-lim', memoryMb: 256, storageGb: 1 })).status, 201);
+        // Its roles are named after it and must fit Postgres's 63 characters (decision 189).
+        assert.equal((await post({ name: 'a'.repeat(52), memoryMb: 256, storageGb: 1 })).status, 400);
+        const longest = await post({ name: `with-dash-${'a'.repeat(41)}`, memoryMb: 256, storageGb: 1 });
+        assert.equal(longest.status, 201);
+        const created = (await longest.json()) as DatabaseDetails;
+        assert.equal(created.postgresName, `with_dash_${'a'.repeat(41)}`);
+        assert.equal((await call('DELETE', `/v1/projects/${projectId}/databases/${created.id}`, 'alice')).status, 202);
     });
 
     test('the Sites are the compute nodes\' zones; a Site is checked against them and the default follows its label', async () => {
@@ -1489,6 +1498,9 @@ describe('Databases', () => {
         assert.equal(atTime.status, 201);
         const restored = (await atTime.json()) as DatabaseDetails;
         assert.deepEqual(restored.restoredFrom, { databaseId: source.id, targetTime: target.toISOString() });
+        // Its roles and grants inside are the source's, so are its names (decision 189).
+        assert.equal(restored.postgresName, 'source');
+        assert.deepEqual([restored.connection.database, restored.connection.user], ['source', 'oup_owner_source']);
         const row = (await listDatabaseRows(db.pool)).find((r) => r.database.id === restored.id);
         assert.deepEqual(row?.database.restoredFrom, { databaseId: source.id, targetTime: target.toISOString() });
         assert.equal(row?.restoring, true, 'the operator renders its recovery bootstrap');
@@ -1581,7 +1593,8 @@ describe('Database proxy: a caller\'s own role and the tunnel check', () => {
         assert.equal(role.access, 'read');
         assert.match(role.user, /^oup_read_[0-9a-f]{32}$/);
         assert.match(role.password, /^[A-Za-z0-9_-]{32}$/);
-        assert.equal(role.database, 'app');
+        assert.equal(role.database, 'orders');
+        assert.equal(role.owner, undefined, 'only at owner');
         assert.equal(role.tunnelUrl, `wss://pg-${projectId}.openupstream.test/databases/${database.id}/pooler`);
         const secret = appliedSecrets.filter((applied) => applied.type === 'kubernetes.io/basic-auth').at(-1);
         assert.equal(secret?.metadata.namespace, `project-${projectId}`);
@@ -1595,7 +1608,8 @@ describe('Database proxy: a caller\'s own role and the tunnel check', () => {
 
     test('owner reaches the primary with a role of its own; another Member gets their own roles', async () => {
         const owner = (await (await proxy('alice', { access: 'owner' })).json()) as DatabaseProxy;
-        assert.match(owner.user, /^oup_owner_/);
+        assert.match(owner.user, /^oup_owner_[0-9a-f]{32}$/);
+        assert.equal(owner.owner, 'oup_owner_orders', 'the role acts as the Database\'s owner');
         assert.equal(owner.tunnelUrl, `wss://pg-${projectId}.openupstream.test/databases/${database.id}/primary`);
         const write = (await (await proxy('alice', { access: 'write' })).json()) as DatabaseProxy;
         assert.match(write.tunnelUrl, /\/pooler$/);

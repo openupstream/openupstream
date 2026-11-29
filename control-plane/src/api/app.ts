@@ -26,6 +26,7 @@ import {
     DATABASE_ACCESS_LEVELS,
     MEMBER_ROLES,
     DATABASE_MIN_MEMORY_MB,
+    DATABASE_NAME_MAX_LENGTH,
     DNS_LABEL,
     HOSTNAME,
     JOB_LIMITS,
@@ -279,6 +280,10 @@ const databaseInput = z.strictObject({
 }).refine((input) => input.maxStorageGb == null || input.maxStorageGb >= input.storageGb, {
     message: 'at least storageGb',
     path: ['maxStorageGb'],
+}).refine((input) => input.restoreFrom !== undefined || input.name.length <= DATABASE_NAME_MAX_LENGTH, {
+    // Its roles are named after it (decision 189); a restore keeps its source's.
+    message: `at most ${DATABASE_NAME_MAX_LENGTH} characters, so its roles' names fit Postgres's 63`,
+    path: ['name'],
 });
 
 const databasePatch = z
@@ -1441,6 +1446,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             user: role.value.name,
             password: role.value.password,
             database: databaseConnection(database).database,
+            ...(access === 'owner' ? { owner: databaseConnection(database).user } : {}),
             tunnelUrl: `wss://${tunnelHostname(database.projectId, deps.customerDomain)}${tunnelPath(database.id, tunnelTargetOf(access))}`,
         };
         return c.json(response, role.value.created ? 201 : 200);

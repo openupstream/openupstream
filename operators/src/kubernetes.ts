@@ -515,7 +515,7 @@ export type EnvVar = { readonly name: string; readonly value: string } | { reado
 export function databaseEnv(projectId: Id, databases: readonly RowDatabase[]): EnvVar[] {
     const sets = databases.map((database) => {
         const password = `OUP_DATABASE_PASSWORD_${envSuffix(database)}`;
-        const ref = { id: database.id, projectId };
+        const ref = { id: database.id, projectId, ...(database.postgresName === undefined ? {} : { postgresName: database.postgresName }) };
         // As the definition's own role where it has one (decision 173), else as the Database's owner.
         const user = database.role?.name;
         const urlOf = (connection: DatabaseConnection) =>

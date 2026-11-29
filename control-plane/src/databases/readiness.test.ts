@@ -83,7 +83,9 @@ test('a Service waits for its role until Postgres, asked as oup_admin, says it i
     await passWith(asked, () => ok([]), ['svc_api']);
     assert.equal((await row())?.held, true, 'not there yet; what the Cluster lists is not asked');
     assert.deepEqual(asked.clusters, []);
-    assert.deepEqual(asked.postgres, [{ host: `db-${databaseId}-rw.project-${projectId}.svc.cluster.local`, password: credentials.value[0]?.password, roles: ['svc_api'] }]);
+    assert.deepEqual(asked.postgres, [
+        { host: `db-${databaseId}-rw.project-${projectId}.svc.cluster.local`, database: 'main', password: credentials.value[0]?.password, roles: ['svc_api'] },
+    ]);
     await passWith(asked, () => err('connection refused'));
     assert.equal((await row())?.held, true, 'a Database that cannot be asked: asked again');
     assert.equal(logs.at(-1)?.['error'], 'connection refused');

@@ -37,7 +37,9 @@ import {
     databaseCpuMillicores,
     databaseRoleName,
     databaseRoleSecret,
+    type PostgresNames,
     poolerName,
+    postgresNamesOf,
     readPoolerName,
 } from '@openupstream/sdk';
 import type { Cluster, ObjectStore, Pooler, ScheduledBackup } from '../generated/index.js';
@@ -209,6 +211,62 @@ export const POST_INIT_SQL = [
     ...CLEANUP_SQL,
 ] as const;
 
+/**
+ * A server with the per-Database layout (decision 189, ADR-0015 section
+ * 3a): what needs a superuser is put into `template1` when the Cluster is
+ * created, so every database created later is a copy that has it.
+ * - pgvector, in every database.
+ * - `oup.setup()`, the superuser's, `SECURITY DEFINER`, without arguments:
+ *   takes the names from `current_database()` and gives the owner ADMIN on
+ *   its two groups and the default privileges that make them cover what it
+ *   creates. Only `oup_admin` may call it.
+ * - `oup.drop_owned(role_name)`, as CLEANUP_SQL's, owned by `oup_cleaner`.
+ * The schema is the superuser's, so a database's owner can neither call,
+ * replace nor drop them. Bodies are quoted with `$fn$` (see CLEANUP_SQL).
+ */
+export const SETUP_FUNCTION = 'setup';
+const SETUP_BODY = [
+    "DECLARE db text := current_database(); BEGIN",
+    "IF db !~ '^[a-z][a-z0-9_]{0,50}$' THEN RAISE EXCEPTION 'not a Database: %', db; END IF;",
+    "EXECUTE format('GRANT %I, %I TO %I WITH ADMIN TRUE, INHERIT FALSE, SET FALSE', 'oup_read_' || db, 'oup_write_' || db, 'oup_owner_' || db);",
+    "EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I GRANT USAGE ON SCHEMAS TO %I, %I', 'oup_owner_' || db, 'oup_read_' || db, 'oup_write_' || db);",
+    "EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I GRANT SELECT ON TABLES TO %I', 'oup_owner_' || db, 'oup_read_' || db);",
+    "EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', 'oup_owner_' || db, 'oup_write_' || db);",
+    "EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I GRANT SELECT, USAGE ON SEQUENCES TO %I', 'oup_owner_' || db, 'oup_write_' || db);",
+    "EXECUTE format('GRANT USAGE ON SCHEMA public TO %I, %I', 'oup_read_' || db, 'oup_write_' || db);",
+    'END',
+].join(' ');
+export const TEMPLATE_SQL = [
+    'CREATE EXTENSION IF NOT EXISTS vector',
+    `CREATE SCHEMA ${PLATFORM_SCHEMA}`,
+    `REVOKE ALL ON SCHEMA ${PLATFORM_SCHEMA} FROM PUBLIC`,
+    `GRANT USAGE ON SCHEMA ${PLATFORM_SCHEMA} TO ${ADMIN_ROLE}`,
+    `CREATE FUNCTION ${PLATFORM_SCHEMA}.${SETUP_FUNCTION}() RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $fn$ ${SETUP_BODY} $fn$`,
+    `REVOKE ALL ON FUNCTION ${PLATFORM_SCHEMA}.${SETUP_FUNCTION}() FROM PUBLIC`,
+    `GRANT EXECUTE ON FUNCTION ${PLATFORM_SCHEMA}.${SETUP_FUNCTION}() TO ${ADMIN_ROLE}`,
+    ...CLEANUP_SQL.slice(CLEANUP_SQL.findIndex((statement) => statement.startsWith('CREATE FUNCTION'))),
+] as const;
+
+/** Made in the `postgres` database when the Cluster is created: the server's two roles and its first Database's groups. */
+export const serverInitSQL = (names: PostgresNames): readonly string[] => [
+    `CREATE ROLE ${CLEANER_ROLE} NOLOGIN`,
+    `CREATE ROLE ${ADMIN_ROLE} NOLOGIN`,
+    `CREATE ROLE ${names.connect} NOLOGIN`,
+    `CREATE ROLE ${names.read} NOLOGIN`,
+    `CREATE ROLE ${names.write} NOLOGIN`,
+];
+
+/**
+ * Run in the first Database once CloudNativePG made it, as the superuser:
+ * who may connect, and its setup, which needs the owner to exist. A
+ * Database added to a running server gets the same from a `Database`
+ * resource and the control plane's call of `oup.setup()` (step 2).
+ */
+export const firstDatabaseSQL = (names: PostgresNames): readonly string[] => [
+    `GRANT CONNECT ON DATABASE ${names.database} TO ${names.connect}, ${ADMIN_ROLE}`,
+    `SELECT ${PLATFORM_SCHEMA}.${SETUP_FUNCTION}()`,
+];
+
 /** What a Database's Cluster asks for now, read from Kubernetes; a field it does not state, or states in another form, is absent. */
 export interface LiveCluster {
     readonly memoryMb?: number;
@@ -261,14 +319,30 @@ export const ROLE_GRANTS: Readonly<Record<DatabaseAccess, readonly string[]>> = 
     owner: ['app'],
 };
 
+/**
+ * ROLE_GRANTS of a Database with the per-Database layout (decision 189):
+ * its own groups, which reach only its database, and CONNECT through its
+ * connect group; at `owner` its owner.
+ */
+export const roleGrantsFor = (database: Pick<Database, 'postgresName'>, access: DatabaseAccess): readonly string[] => {
+    if (database.postgresName === undefined) {
+        return ROLE_GRANTS[access];
+    }
+    const names = postgresNamesOf(database);
+    return { read: [names.connect, names.read], write: [names.connect, names.write], owner: [names.owner] }[access];
+};
+
 /** An `owner` role's connections go to the primary past the Pooler, each a Postgres backend: at most this many at once. */
 export const OWNER_CONNECTION_LIMIT = 5;
 
 /** The roles of a Cluster: the callers', the Services' and Jobs', and the platform's two where the Database has the cleanup function. */
-const managedRolesFor = (database: Pick<Database, 'id'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[], cleanup: boolean) => [
-    ...roles.map(managedRoleFor),
+const managedRolesFor = (database: Pick<Database, 'id' | 'postgresName'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[], cleanup: boolean) => [
+    ...roles.map((role) => managedRoleFor(database, role)),
     ...(cleanup ? cleanupRoles(database, roles) : []),
 ];
+
+/** A Database's `postgresName`: the stem of role names of at most 63 characters (`oup_connect_` is 12). */
+const POSTGRES_NAME = /^[a-z][a-z0-9_]{0,50}$/;
 
 /** A Service's or Job's role is named by the control plane; anything else is not put into a Cluster. */
 const DEFINITION_ROLE_NAME = /^(svc|job)_[a-z0-9_]{1,59}$/;
@@ -278,14 +352,14 @@ const DEFINITION_ROLE_NAME = /^(svc|job)_[a-z0-9_]{1,59}$/;
  * password, inherits its grants. A dropped one (decision 143) is only
  * named, `ensure: absent`, with no Secret, which the control plane deleted.
  */
-export const managedRoleFor = (role: DatabaseRoleRow | DefinitionRoleRow) =>
+export const managedRoleFor = (database: Pick<Database, 'postgresName'>, role: DatabaseRoleRow | DefinitionRoleRow) =>
     'name' in role
         ? role.dropped === true
             ? { name: role.name, comment: `openupstream role ${role.id} of a deleted Service or Job`, ensure: 'absent' as const }
-            : definitionRole(role)
+            : definitionRole(database, role)
         : role.dropped === true
         ? { name: databaseRoleName(role), comment: `openupstream ${role.access} role ${role.id}, dropped`, ensure: 'absent' as const }
-        : presentRole(role);
+        : presentRole(database, role);
 
 /**
  * A Service's or Job's own role (decision 173): a member of the group role
@@ -295,13 +369,13 @@ export const managedRoleFor = (role: DatabaseRoleRow | DefinitionRoleRow) =>
  * stays, with its grants, and cannot sign in: Postgres drops no role that
  * holds grants.
  */
-const definitionRole = (role: DefinitionRoleRow) => ({
+const definitionRole = (database: Pick<Database, 'postgresName'>, role: DefinitionRoleRow) => ({
     name: role.name,
     comment: `openupstream role ${role.id} of a Service or Job`,
     ensure: 'present' as const,
     login: role.login,
     inherit: true,
-    inRoles: [CONNECT_GROUP_ROLE],
+    inRoles: [postgresNamesOf(database).connect],
     passwordSecret: { name: databaseRoleSecret(role) },
     connectionLimit: -1,
 });
@@ -313,14 +387,15 @@ const definitionRole = (role: DefinitionRoleRow) => ({
  * Service's and Job's role there is, since CloudNativePG takes away a
  * membership a superuser granted that the Cluster does not name.
  */
-const cleanupRoles = (database: Pick<Database, 'id'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[]) => [
+const cleanupRoles = (database: Pick<Database, 'id' | 'postgresName'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[]) => [
     {
         name: ADMIN_ROLE,
         comment: 'openupstream: calls the cleanup function',
         ensure: 'present' as const,
         login: true,
         inherit: true,
-        inRoles: [CONNECT_GROUP_ROLE],
+        // With the per-Database layout it has CONNECT on each database itself, and is a member of nothing.
+        inRoles: database.postgresName === undefined ? [CONNECT_GROUP_ROLE] : [],
         passwordSecret: { name: databaseAdminSecret(database) },
         connectionLimit: 2,
     },
@@ -330,18 +405,18 @@ const cleanupRoles = (database: Pick<Database, 'id'>, roles: readonly (DatabaseR
         ensure: 'present' as const,
         login: false,
         inherit: true,
-        inRoles: [APP_DATABASE, ...roles.flatMap((role) => ('name' in role && role.dropped !== true ? [role.name] : []))],
+        inRoles: [postgresNamesOf(database).owner, ...roles.flatMap((role) => ('name' in role && role.dropped !== true ? [role.name] : []))],
         connectionLimit: -1,
     },
 ];
 
-const presentRole = (role: DatabaseRoleRow) => ({
+const presentRole = (database: Pick<Database, 'postgresName'>, role: DatabaseRoleRow) => ({
     name: databaseRoleName(role),
     comment: `openupstream ${role.access} role ${role.id}`,
     ensure: 'present' as const,
     login: true,
     inherit: true,
-    inRoles: [...ROLE_GRANTS[role.access]],
+    inRoles: [...roleGrantsFor(database, role.access)],
     passwordSecret: { name: databaseRoleSecret(role) },
     connectionLimit: role.access === 'owner' ? OWNER_CONNECTION_LIMIT : -1,
 });
@@ -407,7 +482,7 @@ export interface DatabaseManifests {
 
 export type DatabaseManifestError =
     | { readonly kind: 'invalid-id'; readonly field: 'project.id' | 'database.id'; readonly value: string }
-    | { readonly kind: 'invalid-name'; readonly field: 'project.name' | 'database.name'; readonly value: string }
+    | { readonly kind: 'invalid-name'; readonly field: 'project.name' | 'database.name' | 'database.postgresName'; readonly value: string }
     | { readonly kind: 'project-mismatch'; readonly projectId: string; readonly databaseProjectId: string }
     | { readonly kind: 'invalid-site'; readonly value: string }
     | { readonly kind: 'invalid-memory'; readonly memoryMb: number }
@@ -430,6 +505,11 @@ const validate = (project: Project, database: Database, roles: readonly (Databas
         [UUID.test(database.id), { kind: 'invalid-id', field: 'database.id', value: database.id }],
         [DNS_LABEL.test(project.name), { kind: 'invalid-name', field: 'project.name', value: project.name }],
         [DNS_LABEL.test(database.name), { kind: 'invalid-name', field: 'database.name', value: database.name }],
+        // Put into SQL and role names, so only what postgresNameFor makes of a new Database's name (decision 189).
+        [
+            database.postgresName === undefined || POSTGRES_NAME.test(database.postgresName),
+            { kind: 'invalid-name', field: 'database.postgresName', value: database.postgresName ?? '' },
+        ],
         [
             database.projectId === project.id,
             { kind: 'project-mismatch', projectId: project.id, databaseProjectId: database.projectId },
@@ -552,7 +632,16 @@ const clusterFor = (
         },
         bootstrap: {
             initdb: {
-                postInitApplicationSQL: [...POST_INIT_SQL],
+                ...(database.postgresName === undefined
+                    ? { postInitApplicationSQL: [...POST_INIT_SQL] }
+                    : {
+                          // The per-Database layout (decision 189): the database and owner named after it.
+                          database: postgresNamesOf(database).database,
+                          owner: postgresNamesOf(database).owner,
+                          postInitSQL: [...serverInitSQL(postgresNamesOf(database))],
+                          postInitTemplateSQL: [...TEMPLATE_SQL],
+                          postInitApplicationSQL: [...firstDatabaseSQL(postgresNamesOf(database))],
+                      }),
                 // The `app` user's password as a SCRAM verifier, from the control plane
                 // (decision 156): CloudNativePG applies it unchanged whenever an
                 // instance becomes primary, where it would salt a password of its own
@@ -750,6 +839,8 @@ export function restoredDatabaseManifests(
                 bootstrap: {
                     recovery: {
                         source: RESTORE_SOURCE,
+                        // Without them CloudNativePG creates an `app` database and owner in the copy (ADR-0015, section 5).
+                        ...(database.postgresName === undefined ? {} : { database: postgresNamesOf(database).database, owner: postgresNamesOf(database).owner }),
                         // Without a target, recovery replays every WAL file in the archive.
                         ...(source.targetTime === undefined ? {} : { recoveryTarget: { targetTime: source.targetTime } }),
                     },

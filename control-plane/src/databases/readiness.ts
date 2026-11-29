@@ -19,7 +19,7 @@
  * The rows the operators read name a role only once it is ready, and a
  * definition that waits for one is `held` (services/store.ts).
  */
-import { ADMIN_ROLE, type Id, clusterName, databasePrimaryHost, projectNamespace } from '@openupstream/sdk';
+import { ADMIN_ROLE, type Id, clusterName, databasePrimaryHost, postgresNamesOf, projectNamespace } from '@openupstream/sdk';
 import pg from 'pg';
 import type { ControlPlaneKube } from '../kube.js';
 import { type Result, err, ok } from '../result.js';
@@ -29,6 +29,8 @@ import { adminPasswordOf } from './cleanup.js';
 /** Where and as whom Postgres is asked about `roles`. */
 export interface LoginsCall {
     readonly host: string;
+    /** The Postgres database to connect to (decision 189: `app` in a Database from before). */
+    readonly database: string;
     readonly password: string;
     readonly roles: readonly string[];
 }
@@ -50,7 +52,7 @@ export const readLogins: ReadLogins = async (call) => {
         port: 5432,
         user: ADMIN_ROLE,
         password: call.password,
-        database: 'app',
+        database: call.database,
         ssl: { rejectUnauthorized: false },
         connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
         statement_timeout: STATEMENT_TIMEOUT_MS,
@@ -87,6 +89,7 @@ interface Waiting {
     project_id: string;
     /** `oup_admin`'s sealed password; null in a Database from before the role, or one that has none yet. */
     admin_password: Buffer | null;
+    postgres_name: string | null;
 }
 
 /** The names of `waiting` that exist with a login, as the Database itself or its Cluster says. */
@@ -100,7 +103,13 @@ async function loginsOf(deps: ReadinessDeps, database: { readonly id: Id; readon
     if (!password.ok) {
         return err(`cannot open the admin role's password: ${password.error.kind}`);
     }
-    return deps.readLogins({ host: databasePrimaryHost(database), password: password.value, roles: waiting.map((role) => role.name) });
+    const postgresName = waiting[0]?.postgres_name ?? null;
+    return deps.readLogins({
+        host: databasePrimaryHost(database),
+        database: postgresNamesOf(postgresName === null ? {} : { postgresName }).database,
+        password: password.value,
+        roles: waiting.map((role) => role.name),
+    });
 }
 
 /**
@@ -111,7 +120,7 @@ async function loginsOf(deps: ReadinessDeps, database: { readonly id: Id; readon
  */
 export async function roleReadinessPass(deps: ReadinessDeps): Promise<void> {
     const { rows } = await deps.pool.query<Waiting>(
-        `select r.id, r.name, d.id as database_id, d.project_id, case when d.cleanup then d.admin_password end as admin_password
+        `select r.id, r.name, d.id as database_id, d.project_id, case when d.cleanup then d.admin_password end as admin_password, d.postgres_name
          from definition_roles r join databases d on d.id = r.database_id join projects p on p.id = d.project_id
          where r.ready_at is null and r.active and r.dropped_at is null and (r.service_id is not null or r.job_id is not null)
            and d.deleted_at is null and p.deleted_at is null
