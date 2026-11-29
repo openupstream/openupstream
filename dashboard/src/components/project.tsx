@@ -23,6 +23,8 @@ import { api, refused } from '../lib/session';
 import { databaseNameProblem, databaseSizes, databaseUrlVariable, resizeOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
+import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
+import { scheduleLabel } from '../lib/jobs';
 import { JobCard, JobForm } from './jobs';
 import { BucketCard, BucketForm, DomainCard, DomainForm } from './routing';
 import { Keys, LISTED_CALLS } from './keys';
@@ -196,6 +198,8 @@ export function ProjectPage({ id }: { readonly id: string }) {
         }
     }, [accountId, choose]);
 
+    const section = useSection();
+
     /** Runs a change, then loads again; what the API refused otherwise. */
     const change = async (run: (client: OpenUpstreamClient) => Promise<ApiResult<unknown>>): Promise<string | undefined> => {
         const result = await run(await api());
@@ -225,6 +229,15 @@ export function ProjectPage({ id }: { readonly id: string }) {
     const allRoutes = Object.values(routes).flat();
     const usageOf = (kind: ResourceKind, resourceId: string): ResourceUsage | undefined =>
         usage?.resources.find((resource) => resource.kind === kind && resource.id === resourceId);
+    const counts: SectionCounts = {
+        databases: databases.length,
+        services: services.length,
+        jobs: jobs.length,
+        secrets: secrets.length,
+        keys: keys.length,
+        buckets: buckets.length,
+        domains: domains.length,
+    };
     return (
         <SitesContext.Provider value={sites}>
             <p>
@@ -238,131 +251,286 @@ export function ProjectPage({ id }: { readonly id: string }) {
                 !usage.measured && <p className="notice">CPU, memory and disk are not measured right now: this installation's Prometheus did not answer, or it has none.</p>
             )}
 
-            <section>
-                <h2>Databases</h2>
-                {databases.length === 0 ? (
-                    <p>No Databases yet. A Database is Postgres with a standby in a second data centre, PgBouncer in front and continuous backups.</p>
-                ) : (
-                    <ul className="resources">
-                        {databases.map((database) => (
-                            <DatabaseCard
-                                key={database.id}
-                                database={database}
-                                usage={usageOf('database', database.id)}
-                                onResize={(patch) => change((client) => client.updateDatabase(project.id, database.id, patch))}
-                                onDelete={() => change((client) => client.deleteDatabase(project.id, database.id))}
-                            />
-                        ))}
-                    </ul>
-                )}
-                <DatabaseForm existing={databases} onCreate={(input) => change((client) => client.createDatabase(project.id, input))} />
-            </section>
-
-            <section>
-                <h2>Services</h2>
-                {services.length === 0 ? (
-                    <p>No Services yet. A Service is a container that is always on: an HTTP server, or a worker without a port.</p>
-                ) : (
-                    <ul className="resources">
-                        {services.map((service) => (
-                            <ServiceCard
-                                key={service.id}
-                                service={service}
-                                usage={usageOf('service', service.id)}
-                                secrets={secretNames}
-                                onChange={(patch) => change((client) => client.updateService(project.id, service.id, patch))}
-                                onRedeploy={() => change((client) => client.deployService(project.id, service.id))}
-                                onDelete={() => change((client) => client.deleteService(project.id, service.id))}
-                            />
-                        ))}
-                    </ul>
-                )}
-                <ServiceForm existing={services} secrets={secretNames} onCreate={(input) => change((client) => client.createService(project.id, input))} />
-            </section>
-
-            <section>
-                <h2>Jobs</h2>
-                {jobs.length === 0 ? (
-                    <p>No Jobs yet. A Job is a container that runs to its end: on a schedule, or when started.</p>
-                ) : (
-                    <ul className="resources">
-                        {jobs.map((job) => (
-                            <JobCard
-                                key={job.id}
-                                job={job}
-                                usage={usageOf('job', job.id)}
-                                secrets={secretNames}
-                                onChange={(patch) => change((client) => client.updateJob(project.id, job.id, patch))}
-                                onRedeploy={() => change((client) => client.deployJob(project.id, job.id))}
-                                onRun={() => change((client) => client.startJobRun(project.id, job.id))}
-                                onDelete={() => change((client) => client.deleteJob(project.id, job.id))}
-                            />
-                        ))}
-                    </ul>
-                )}
-                <JobForm existing={jobs} secrets={secretNames} onCreate={(input) => change((client) => client.createJob(project.id, input))} />
-            </section>
-
-            <section>
-                <h2>Secrets</h2>
-                <Secrets secrets={secrets} onDelete={(name) => change((client) => client.deleteSecret(project.id, name))} />
-            </section>
-
-            <section>
-                <h2>Keys</h2>
-                <Keys
-                    keys={keys}
-                    loadCalls={(keyId) =>
-                        api()
-                            .then((client) => client.listKeyCalls(project.id, keyId, { limit: LISTED_CALLS }))
-                            .then((calls) => (calls.ok ? calls.value : refused(calls.error)))
-                    }
-                />
-            </section>
-
-            <section>
-                <h2>Buckets</h2>
-                {buckets.length === 0 ? (
-                    <p>No Buckets yet. A Bucket is S3 object storage with a key of its own; a Route serves it as a static site.</p>
-                ) : (
-                    <ul className="resources">
-                        {buckets.map((bucket) => (
-                            <BucketCard
-                                key={bucket.id}
-                                bucket={bucket}
-                                usage={usageOf('bucket', bucket.id)}
-                                defaultHostname={defaultHostname}
-                                servedAt={servedAt('bucket', bucket.id, domains, routes)}
-                                onDelete={() => change((client) => client.deleteBucket(project.id, bucket.id))}
-                            />
-                        ))}
-                    </ul>
-                )}
-                <BucketForm existing={buckets} onCreate={(input) => change((client) => client.createBucket(project.id, input))} />
-            </section>
-
-            <section>
-                <h2>Domains</h2>
-                <ul className="resources">
-                    {domains.map((domain) => (
-                        <DomainCard
-                            key={domain.id}
-                            domain={domain}
-                            routes={routes[domain.id] ?? []}
-                            allRoutes={allRoutes}
-                            targets={targets}
-                            ingress={defaultHostname === undefined ? undefined : ingressOf(defaultHostname)}
-                            onVerify={() => change((client) => client.verifyDomain(project.id, domain.id))}
-                            onDelete={() => change((client) => client.deleteDomain(project.id, domain.id))}
-                            onCreateRoute={(input) => change((client) => client.createRoute(project.id, domain.id, input))}
-                            onDeleteRoute={(route) => change((client) => client.deleteRoute(project.id, domain.id, route.id))}
-                        />
+            <div className="project">
+                <nav className="sections" aria-label="Project">
+                    {SECTIONS.map(({ id: sectionId, label }) => (
+                        <a key={sectionId} href={`#${sectionId}`} aria-current={sectionId === section ? 'page' : undefined}>
+                            {label}
+                            {sectionId !== 'overview' && <small>{counts[sectionId]}</small>}
+                        </a>
                     ))}
-                </ul>
-                <DomainForm existing={domains} onCreate={(input) => change((client) => client.createDomain(project.id, input))} />
-            </section>
+                </nav>
 
+                {/* Every section stays in the page, the others hidden: what is typed or open in one is kept while another is looked at. */}
+                <div>
+                    <Overview hidden={section !== 'overview'} loaded={loaded} defaultHostname={defaultHostname} />
+                    <Section
+                        hidden={section !== 'databases'}
+                        title="Databases"
+                        none={databases.length === 0 ? 'No Databases yet. A Database is Postgres with a standby in a second data centre, PgBouncer in front and continuous backups.' : undefined}
+                        create={{
+                            label: 'New Database',
+                            form: (done) => <DatabaseForm existing={databases} onCreate={(input) => done(change((client) => client.createDatabase(project.id, input)))} />,
+                        }}
+                    >
+                        <ul className="resources">
+                            {databases.map((database) => (
+                                <DatabaseCard
+                                    key={database.id}
+                                    database={database}
+                                    usage={usageOf('database', database.id)}
+                                    onResize={(patch) => change((client) => client.updateDatabase(project.id, database.id, patch))}
+                                    onDelete={() => change((client) => client.deleteDatabase(project.id, database.id))}
+                                />
+                            ))}
+                        </ul>
+                    </Section>
+                    <Section
+                        hidden={section !== 'services'}
+                        title="Services"
+                        none={services.length === 0 ? 'No Services yet. A Service is a container that is always on: an HTTP server, or a worker without a port.' : undefined}
+                        create={{
+                            label: 'New Service',
+                            form: (done) => (
+                                <ServiceForm existing={services} secrets={secretNames} onCreate={(input) => done(change((client) => client.createService(project.id, input)))} />
+                            ),
+                        }}
+                    >
+                        <ul className="resources">
+                            {services.map((service) => (
+                                <ServiceCard
+                                    key={service.id}
+                                    service={service}
+                                    usage={usageOf('service', service.id)}
+                                    secrets={secretNames}
+                                    onChange={(patch) => change((client) => client.updateService(project.id, service.id, patch))}
+                                    onRedeploy={() => change((client) => client.deployService(project.id, service.id))}
+                                    onDelete={() => change((client) => client.deleteService(project.id, service.id))}
+                                />
+                            ))}
+                        </ul>
+                    </Section>
+                    <Section
+                        hidden={section !== 'jobs'}
+                        title="Jobs"
+                        none={jobs.length === 0 ? 'No Jobs yet. A Job is a container that runs to its end: on a schedule, or when started.' : undefined}
+                        create={{
+                            label: 'New Job',
+                            form: (done) => <JobForm existing={jobs} secrets={secretNames} onCreate={(input) => done(change((client) => client.createJob(project.id, input)))} />,
+                        }}
+                    >
+                        <ul className="resources">
+                            {jobs.map((job) => (
+                                <JobCard
+                                    key={job.id}
+                                    job={job}
+                                    usage={usageOf('job', job.id)}
+                                    secrets={secretNames}
+                                    onChange={(patch) => change((client) => client.updateJob(project.id, job.id, patch))}
+                                    onRedeploy={() => change((client) => client.deployJob(project.id, job.id))}
+                                    onRun={() => change((client) => client.startJobRun(project.id, job.id))}
+                                    onDelete={() => change((client) => client.deleteJob(project.id, job.id))}
+                                />
+                            ))}
+                        </ul>
+                    </Section>
+                    <Section hidden={section !== 'secrets'} title="Secrets">
+                        <Secrets secrets={secrets} onDelete={(name) => change((client) => client.deleteSecret(project.id, name))} />
+                    </Section>
+                    <Section hidden={section !== 'keys'} title="Keys">
+                        <Keys
+                            keys={keys}
+                            loadCalls={(keyId) =>
+                                api()
+                                    .then((client) => client.listKeyCalls(project.id, keyId, { limit: LISTED_CALLS }))
+                                    .then((calls) => (calls.ok ? calls.value : refused(calls.error)))
+                            }
+                        />
+                    </Section>
+                    <Section
+                        hidden={section !== 'buckets'}
+                        title="Buckets"
+                        none={buckets.length === 0 ? 'No Buckets yet. A Bucket is S3 object storage with a key of its own; a Route serves it as a static site.' : undefined}
+                        create={{
+                            label: 'New Bucket',
+                            form: (done) => <BucketForm existing={buckets} onCreate={(input) => done(change((client) => client.createBucket(project.id, input)))} />,
+                        }}
+                    >
+                        <ul className="resources">
+                            {buckets.map((bucket) => (
+                                <BucketCard
+                                    key={bucket.id}
+                                    bucket={bucket}
+                                    usage={usageOf('bucket', bucket.id)}
+                                    defaultHostname={defaultHostname}
+                                    servedAt={servedAt('bucket', bucket.id, domains, routes)}
+                                    onDelete={() => change((client) => client.deleteBucket(project.id, bucket.id))}
+                                />
+                            ))}
+                        </ul>
+                    </Section>
+                    <Section
+                        hidden={section !== 'domains'}
+                        title="Domains"
+                        create={{
+                            label: 'New custom domain',
+                            form: (done) => <DomainForm existing={domains} onCreate={(input) => done(change((client) => client.createDomain(project.id, input)))} />,
+                        }}
+                    >
+                        <ul className="resources">
+                            {domains.map((domain) => (
+                                <DomainCard
+                                    key={domain.id}
+                                    domain={domain}
+                                    routes={routes[domain.id] ?? []}
+                                    allRoutes={allRoutes}
+                                    targets={targets}
+                                    ingress={defaultHostname === undefined ? undefined : ingressOf(defaultHostname)}
+                                    onVerify={() => change((client) => client.verifyDomain(project.id, domain.id))}
+                                    onDelete={() => change((client) => client.deleteDomain(project.id, domain.id))}
+                                    onCreateRoute={(input) => change((client) => client.createRoute(project.id, domain.id, input))}
+                                    onDeleteRoute={(route) => change((client) => client.deleteRoute(project.id, domain.id, route.id))}
+                                />
+                            ))}
+                        </ul>
+                    </Section>
+                </div>
+            </div>
         </SitesContext.Provider>
+    );
+}
+
+/** The section the address names (`#services`), followed as it changes; a change starts at the top of the page. */
+function useSection(): SectionId {
+    const [section, setSection] = useState<SectionId>('overview');
+    useEffect(() => {
+        const read = () => setSection(sectionOf(window.location.hash));
+        const changed = () => {
+            read();
+            window.scrollTo(0, 0);
+        };
+        read();
+        window.addEventListener('hashchange', changed);
+        return () => window.removeEventListener('hashchange', changed);
+    }, []);
+    return section;
+}
+
+/**
+ * One section of the page, hidden while another is chosen: its heading, the button that opens the form for
+ * a new Resource, and the Resources. The form is open by itself while there
+ * is none yet, and closes once it has created one.
+ */
+function Section(props: {
+    readonly hidden: boolean;
+    readonly title: string;
+    /** What to say while the Project has none of these; undefined when it has some. */
+    readonly none?: string | undefined;
+    readonly create?: {
+        readonly label: string;
+        /** `done` passes a change's result on and closes the form when nothing was refused. */
+        readonly form: (done: (change: Promise<string | undefined>) => Promise<string | undefined>) => React.ReactNode;
+    };
+    readonly children: React.ReactNode;
+}) {
+    const { create } = props;
+    // Undefined until the button was used: open then depends on whether there is anything yet.
+    const [asked, setAsked] = useState<boolean | undefined>(undefined);
+    const open = asked ?? props.none !== undefined;
+    const done = async (change: Promise<string | undefined>) => {
+        const refusal = await change;
+        if (refusal === undefined) {
+            setAsked(false);
+        }
+        return refusal;
+    };
+    return (
+        <section hidden={props.hidden}>
+            <div className="section-head">
+                <h2>{props.title}</h2>
+                {create !== undefined && (
+                    <button type="button" className={open ? 'link' : undefined} aria-expanded={open} onClick={() => setAsked(!open)}>
+                        {open ? 'Cancel' : create.label}
+                    </button>
+                )}
+            </div>
+            {props.none !== undefined && <p>{props.none}</p>}
+            {create !== undefined && open && <div className="new-resource">{create.form(done)}</div>}
+            {props.children}
+        </section>
+    );
+}
+
+/** Everything the Project has, one line each with its state; a kind's heading leads to its section. */
+function Overview({ hidden, loaded, defaultHostname }: { readonly hidden: boolean; readonly loaded: Loaded; readonly defaultHostname: string | undefined }) {
+    const { databases, services, jobs, secrets, keys, buckets, domains } = loaded;
+    const empty = [databases, services, jobs, secrets, keys, buckets].every((list) => list.length === 0);
+    return (
+        <section className="overview" hidden={hidden}>
+            {defaultHostname !== undefined && (
+                <p>
+                    <small>Served at</small>{' '}
+                    <a href={`https://${defaultHostname}`} rel="noreferrer">
+                        {defaultHostname}
+                    </a>
+                </p>
+            )}
+            {empty && (
+                <p>
+                    This Project is empty. Start with a <a href="#databases">Database</a>, a <a href="#services">Service</a> or a <a href="#buckets">Bucket</a>.
+                </p>
+            )}
+            <Kind section="databases" title="Databases" rows={databases.map((database) => ({ id: database.id, name: database.name, state: database.state, detail: `${database.memoryMb} MB memory, ${database.storageGb} GB storage` }))} />
+            <Kind
+                section="services"
+                title="Services"
+                rows={services.map((service) => ({
+                    id: service.id,
+                    name: service.name,
+                    state: service.state,
+                    detail: `${service.image}, ${service.replicas} ${service.replicas === 1 ? 'replica' : 'replicas'}${service.port === null ? ', a worker' : ''}`,
+                }))}
+            />
+            <Kind section="jobs" title="Jobs" rows={jobs.map((job) => ({ id: job.id, name: job.name, state: job.state, detail: scheduleLabel(job) }))} />
+            <Kind section="secrets" title="Secrets" rows={secrets.map((secret) => ({ id: secret.id, name: secret.name, detail: `set ${new Date(secret.updatedAt).toLocaleDateString()}` }))} />
+            <Kind section="keys" title="Keys" rows={keys.map((key) => ({ id: key.id, name: key.name, state: key.state, detail: `version ${key.version}` }))} />
+            <Kind section="buckets" title="Buckets" rows={buckets.map((bucket) => ({ id: bucket.id, name: bucket.name, detail: `created ${new Date(bucket.createdAt).toLocaleDateString()}` }))} />
+            <Kind
+                section="domains"
+                title="Domains"
+                rows={domains.map((domain) => ({
+                    id: domain.id,
+                    name: domain.hostname,
+                    detail: domain.kind === 'default' ? 'default' : domain.verification.state === 'pending' ? 'not verified yet' : 'verified',
+                }))}
+            />
+        </section>
+    );
+}
+
+/** One kind of Resource in the overview; nothing while the Project has none. */
+function Kind(props: {
+    readonly section: SectionId;
+    readonly title: string;
+    readonly rows: readonly { readonly id: string; readonly name: string; readonly state?: string; readonly detail: string }[];
+}) {
+    return props.rows.length === 0 ? null : (
+        <>
+            <h2>
+                <a href={`#${props.section}`}>{props.title}</a>
+            </h2>
+            <ul className="projects">
+                {props.rows.map((row) => (
+                    <li key={row.id}>
+                        <span>
+                            <strong>{row.name}</strong>
+                            <small>{row.detail}</small>
+                        </span>
+                        {row.state !== undefined && <span className={`state ${row.state}`}>{row.state}</span>}
+                    </li>
+                ))}
+            </ul>
+        </>
     );
 }
 
