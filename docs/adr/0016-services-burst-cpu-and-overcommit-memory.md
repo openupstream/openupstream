@@ -4,10 +4,10 @@ Date: 2026-11-29
 Status: accepted
 
 Designed on 2026-11-29 with the maintainer. Decisions 192 (CPU bursting,
-built), 193 (memory, designed; steps 2 and 3, metering from limits and swap, built), 194 (CPU requests for Traefik
+built), 193 (memory overcommit, built), 194 (CPU requests for Traefik
 and the PgBouncers, built) and 195 (CPU billed as configured, built) in
 `ARCHITECTURE.md` index it. It settles Open question 23, changes decision
-93 ("requests = limits") for CPU, and for memory once step 4 is built,
+93 ("requests = limits") for CPU and for Services' memory,
 and changes the goal "customers pay for what they consume" and decisions
 114 and 115 for CPU. A first version had no CPU limit and kept measured
 billing; it was revised the same day, before it merged (see "CPU").
@@ -152,7 +152,7 @@ and 256 MiB: 0.1 against 0.05; a Job run of 250m and 256 MiB for 339 s:
 0.0235 for both, although it used twice its CPU), no `cpu_seconds` event
 and no CPU event for a Database.
 
-### Memory (decision 193, designed; metering from limits and swap built)
+### Memory (decision 193, built)
 
 A Service's memory limit stays its configured memory, and is what it is
 billed for. Its request, what the scheduler counts, follows measured use:
@@ -167,13 +167,24 @@ billed for. Its request, what the scheduler counts, follows measured use:
   - after 7 days: peak of the last 7 days × 1.25.
   When use goes above the request, the next pass raises it. A change
   smaller than 10% is not made. The history belongs to the Service, not to
-  a deploy; a new configured memory starts it again.
-- The pass resizes running pods in place (`pods/resize`; a request is
-  bookkeeping for the scheduler and the kubelet, so no restart). The
-  Services operator writes the request into the pod template only when it
-  changes the template anyway (a deploy), so a sizing change never rolls a
-  Service. A pod that starts for another reason (a Site outage, a drain)
-  starts at the request of the last deploy.
+  a deploy; a new configured memory starts it again (`memory_sized_since`).
+  The peak covers all its pods of the last 7 days, also those from before
+  such a change: one query for all Services, and a peak it had before is
+  not forgotten, while its margins start wide again. Without an answer from
+  Prometheus nothing changes; a Service with no samples keeps what it has.
+- The pass writes the request to the Service's row (`memory_request_mb`)
+  and resizes its running pods in place (`pods/resize` on the container
+  `app`; a request is bookkeeping for the scheduler and the kubelet, so no
+  restart; the control plane's ClusterRole gets `patch` on it). A deploy
+  copies it to `template_memory_request_mb` in the statement that stores
+  the change, and the Services operator renders that one, so a sizing
+  change never rolls a Service and the operator stays a function of the
+  row. A pod that starts for another reason (a Site outage, a drain)
+  starts at the request of the last deploy and is resized within 5
+  minutes. Not chosen: the operator reading its live Deployment to keep the
+  template's request (state of its own in a pure pass), and templates that
+  always request the limit (pods moved in a Site outage would need their
+  full limit to be scheduled, just when room is shortest).
 - Jobs keep memory request equal to limit: a run is too short to measure
   before it ends.
 - Room checks keep counting requests.

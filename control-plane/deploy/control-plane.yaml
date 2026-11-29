@@ -104,6 +104,12 @@ rules:
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]
+  # The memory sizing pass (decision 193): a Service pod's memory request,
+  # set in place. A resize changes only the pod's requests and limits; the
+  # pass sets only the request of its container `app`.
+  - apiGroups: [""]
+    resources: [pods/resize]
+    verbs: [patch]
   # A deploy's times (decision 177): the kubelet's `Pulled` event of a new
   # pod says how long its image took. The pods' own times come from the
   # list above, the pre-deploy run's from the Jobs.

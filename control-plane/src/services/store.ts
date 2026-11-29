@@ -329,6 +329,18 @@ async function changeService(
         // Every change is a deploy, and one of a Service with a pre-deploy Job waits for that Job's run
         // (decision 173, ./pre-deploy.ts): set in the statement that stores the change, so the operator never
         // sees the new definition without the hold. The Job is the one this change gives, else the one it has.
+        // A deploy rolls the Service, so its pod template takes over the request the sizing pass wants (decision 193);
+        // a new memory size starts the history again, at the limit. Right-hand sides read the row as it was.
+        // Only a memory size that differs from the stored one resets; one sent unchanged is an ordinary deploy.
+        ...(changes.memoryMb !== undefined
+            ? [
+                  `memory_request_mb = case when memory_mb = $${entries.indexOf('memoryMb') + 3}::integer then memory_request_mb end`,
+                  `template_memory_request_mb = case when memory_mb = $${entries.indexOf('memoryMb') + 3}::integer then memory_request_mb end`,
+                  `memory_sized_since = case when memory_mb = $${entries.indexOf('memoryMb') + 3}::integer then memory_sized_since else now() end`,
+              ]
+            : entries.length === 0
+              ? []
+              : ['template_memory_request_mb = memory_request_mb']),
         ...(entries.length === 0
             ? []
             : [
@@ -483,6 +495,7 @@ interface OperatorRow extends Row {
     env_version: string;
     databases: NamedRow[];
     key_access: boolean;
+    template_memory_request_mb: number | null;
 }
 
 /**
@@ -499,7 +512,8 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 ${siteOf('s', '$2')} as site,
                 coalesce(s.env_version, '') as env_version,
                 ${databasesOf('s', 'service_id')} as databases,
-                exists (select 1 from key_grants kg where kg.service_id = s.id) as key_access
+                exists (select 1 from key_grants kg where kg.service_id = s.id) as key_access,
+                s.template_memory_request_mb
          from services s join projects p on p.id = s.project_id
          where p.deleted_at is null and ($1::uuid is null or s.project_id = $1)
          order by s.project_id, s.created_at, s.id`,
@@ -536,6 +550,10 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                     : {}),
                 databases: rowDatabases(row.databases),
                 keyAccess: row.key_access,
+                // Only when below the limit, so a Service the sizing pass has not lowered keeps the row it had.
+                ...(row.template_memory_request_mb !== null && row.template_memory_request_mb < service.memoryMb
+                    ? { memoryRequestMb: row.template_memory_request_mb }
+                    : {}),
             },
         ];
     });

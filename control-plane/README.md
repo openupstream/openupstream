@@ -421,6 +421,15 @@ live Project that has a data key, a Service or a Job, on one replica at a time (
 advisory lock). A Project without a namespace yet is skipped until an
 operator has created it.
 
+`src/services/sizing.ts` is the memory sizing pass (decision 193): every
+5 minutes, on one replica at a time, it asks Prometheus at
+`PROMETHEUS_URL` for each Service's peak memory over 7 days, sets the
+Service's `memory_request_mb` to that peak × a margin that narrows with
+its history's age (none in the first hour, × 2, after a day × 1.5, after
+a week × 1.25), and resizes its running pods in place
+(`pods/resize`). Each change is logged (`memory sizing:`). Without
+`PROMETHEUS_URL` it does not run, and every Service requests its limit.
+
 `src/databases/growth.ts` is storage auto-grow (decision 111): every
 `CLEANUP_INTERVAL_SECONDS`, on one replica at a time, it asks Prometheus at
 `PROMETHEUS_URL` for each Database volume's use (`kubelet_volume_stats_*`)

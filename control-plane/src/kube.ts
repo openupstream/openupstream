@@ -7,11 +7,13 @@
  */
 import { PassThrough } from 'node:stream';
 import { createInterface } from 'node:readline';
-import { ApiException, type KubeConfig, KubernetesObjectApi, Log, PatchStrategy } from '@kubernetes/client-node';
+import { ApiException, CoreV1Api, type KubeConfig, KubernetesObjectApi, Log, PatchStrategy, setHeaderOptions } from '@kubernetes/client-node';
 import {
     COMPUTE_SITE_LABEL,
     DEFAULT_SITE_LABEL,
     QUORUM_ONLY_TAINT,
+    SERVICE_CONTAINER,
+    SERVICE_ID_LABEL,
     SPEC_VERSION_ANNOTATION,
     ZONE_LABEL,
     type DatabaseState,
@@ -878,6 +880,54 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
             }
             // Applying into a missing namespace answers 404: there is nothing else it could be missing.
             return result.error.status === NOT_FOUND ? ok('no-namespace') : err(result.error.message);
+        },
+    };
+}
+
+/** A running pod of a Service and what its container `app` requests of memory now (its spec, which an in-place resize changes). */
+export interface ServicePodMemory {
+    readonly name: string;
+    /** undefined when the container states no memory request. */
+    readonly requestBytes: number | undefined;
+}
+
+/** What the memory sizing pass (decision 193) needs of Kubernetes. */
+export interface PodResizeKube {
+    /** The running pods of the Service `serviceId` in the namespace (its Deployment's, not its pre-deploy runs'). */
+    servicePodMemory(namespace: string, serviceId: string): Promise<Result<ServicePodMemory[], string>>;
+    /** Sets the memory request of the pod's container in place (`pods/resize`), its limit unchanged: no restart. */
+    resizePodMemory(namespace: string, pod: string, container: string, requestMb: number): Promise<Result<void, string>>;
+}
+
+export function podResizeKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIMEOUT_MS } = {}): PodResizeKube {
+    const api = KubernetesObjectApi.makeApiClient(config);
+    const core = config.makeApiClient(CoreV1Api);
+    return {
+        servicePodMemory: async (namespace, serviceId) => {
+            const result = await within(
+                api.list<PodObject>('v1', 'Pod', namespace, undefined, undefined, undefined, 'status.phase=Running', `${SERVICE_ID_LABEL}=${serviceId},openupstream.io/component=services`),
+                timeoutMs,
+            );
+            return result.ok
+                ? ok(
+                      result.value.items
+                          .filter((pod) => pod.metadata.deletionTimestamp === undefined)
+                          .map((pod) => {
+                              const memory = pod.spec?.containers?.find((container) => container.name === SERVICE_CONTAINER)?.resources?.requests?.['memory'];
+                              return { name: pod.metadata.name, requestBytes: memory === undefined ? undefined : bytesOf(memory) };
+                          }),
+                  )
+                : err(result.error.message);
+        },
+        resizePodMemory: async (namespace, pod, container, requestMb) => {
+            const result = await within(
+                core.patchNamespacedPodResize(
+                    { name: pod, namespace, body: { spec: { containers: [{ name: container, resources: { requests: { memory: `${requestMb}Mi` } } }] } } },
+                    setHeaderOptions('Content-Type', PatchStrategy.StrategicMergePatch),
+                ),
+                timeoutMs,
+            );
+            return result.ok ? ok(undefined) : err(result.error.message);
         },
     };
 }
