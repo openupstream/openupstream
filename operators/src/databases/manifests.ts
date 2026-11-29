@@ -142,7 +142,8 @@ const APP_DATABASE = 'app';
  *   them away, without holding them itself: ADMIN only. A membership the
  *   owner granted is one CloudNativePG leaves alone; one a superuser
  *   granted it revokes (tried on the dev cluster, 2026-11-29).
- * Needs Postgres 16 or later, for the options of a membership.
+ * Needs Postgres 16 or later, for the options of a membership. A restored
+ * Database runs none of this and has the roles its source had.
  */
 export const GROUP_ROLES_SQL = [
     'CREATE ROLE oup_connect NOLOGIN',

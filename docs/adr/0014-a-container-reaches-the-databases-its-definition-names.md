@@ -203,7 +203,8 @@ the Incus dev cluster.
   environment is the same after the update as before. Its pods restart
   once, for the label the network policy selects on.
 - A Database from before has no group roles and no `oup_admin`, which
-  only a superuser can give it. A definition can name it with `owner`
+  only a superuser can give it. Neither has a Database restored from
+  one: a restore runs no setup SQL and has the roles its source had. A definition can name it with `owner`
   and not with a role of its own. The installation's one Project is
   created again rather than set up by hand (see "How a deleted Service's
   or Job's role is deleted").
