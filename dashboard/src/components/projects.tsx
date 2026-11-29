@@ -2,11 +2,15 @@
 
 import type { ApiResult, OpenUpstreamClient, Project } from '@openupstream/sdk';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { projectNameProblem, projectsOf } from '../lib/projects';
+import { projectNameProblem, projectsOf, resourcesLabel } from '../lib/projects';
 import { api, refused } from '../lib/session';
 import { useAccounts } from './accounts';
 
-/** The Projects of the Account shown (the header names it); the first visit creates an Account (decision 62). */
+/**
+ * The Projects of the Account shown (the header names it), each with what it
+ * holds (decision 175); the first visit creates an Account (decision 62). A
+ * Project is deleted on its own page.
+ */
 export function Projects() {
     const accounts = useAccounts();
     const [loaded, setLoaded] = useState<readonly Project[] | undefined>(undefined);
@@ -69,21 +73,9 @@ export function Projects() {
                                 <a href={`/project?id=${project.id}`}>
                                     <strong>{project.name}</strong>
                                 </a>
-                                <small>created {new Date(project.createdAt).toLocaleDateString()}</small>
+                                {resourcesLabel(project.resources) !== undefined && <small>{resourcesLabel(project.resources)}</small>}
                             </span>
-                            {account.role !== null && (
-                                <button
-                                    type="button"
-                                    className="link danger"
-                                    onClick={() => {
-                                        if (window.confirm(`Delete the Project ${project.name} and everything in it? This cannot be undone.`)) {
-                                            void change((client) => client.deleteProject(project.id));
-                                        }
-                                    }}
-                                >
-                                    Delete
-                                </button>
-                            )}
+                            <small>created {new Date(project.createdAt).toLocaleDateString()}</small>
                         </li>
                     ))}
                 </ul>

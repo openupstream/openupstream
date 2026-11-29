@@ -291,6 +291,10 @@ const call = async (method: string, path: string, subject?: string, body?: unkno
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
 
+/** What `GET /v1/projects` says a Project holds, for alice (decision 175). */
+const heldBy = async (projectId: string) =>
+    ((await (await call('GET', '/v1/projects', 'alice')).json()) as Project[]).find((project) => project.id === projectId)?.resources;
+
 describe('the dashboard: the session cookie from a page of the same origin', () => {
     const withCookie = async (method: string, site: string | undefined, value?: string) =>
         api.request('/v1/projects', {
@@ -684,7 +688,9 @@ describe('Grants on Databases', () => {
     });
 
     test('a grant shows its Database and the Project name, and nothing else of the Account', async () => {
-        assert.deepEqual(((await (await call('GET', '/v1/projects', 'gus')).json()) as Project[]).map((project) => project.name), ['shop']);
+        const reached = (await (await call('GET', '/v1/projects', 'gus')).json()) as Project[];
+        assert.deepEqual(reached.map((project) => project.name), ['shop']);
+        assert.equal(reached[0]?.resources, undefined, 'not how many Resources the Project holds');
         assert.equal((await call('GET', `/v1/projects/${shop}`, 'gus')).status, 200);
         assert.equal((await call('GET', `/v1/projects/${other}`, 'gus')).status, 404);
         const listed = (await (await call('GET', `/v1/projects/${shop}/databases`, 'gus')).json()) as DatabaseDetails[];
@@ -1117,6 +1123,16 @@ describe('Databases', () => {
         });
         assert.deepEqual(database.readConnection, { ...database.connection, host: `db-${database.id}-pooler-ro.project-${projectId}.svc.cluster.local` }, 'its standby, read-only (decision 157)');
         assert.equal(response.headers.get('location'), `/v1/projects/${projectId}/databases/${database.id}`);
+    });
+
+    test('the Project list counts it, and no longer once it is deleted', async () => {
+        const resources = () => heldBy(projectId);
+        assert.deepEqual(await resources(), { databases: 1, services: 0, jobs: 0, buckets: 0 });
+        const other = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'counted', memoryMb: 512, storageGb: 10 });
+        assert.equal(other.status, 201);
+        assert.equal((await resources())?.databases, 2);
+        assert.equal((await call('DELETE', `/v1/projects/${projectId}/databases/${((await other.json()) as DatabaseDetails).id}`, 'alice')).status, 202);
+        assert.equal((await resources())?.databases, 1);
     });
 
     test("the operator sees it at once, with the app user's password ours and its Secrets written (decision 156)", async () => {
@@ -1594,6 +1610,7 @@ describe('Buckets', () => {
         assert.equal(response.status, 201);
         bucket = (await response.json()) as BucketDetails;
         const garage = storage.buckets.get('shop-assets');
+        assert.deepEqual(await heldBy(projectId), { databases: 0, services: 0, jobs: 0, buckets: 1 }, 'counted in the Project list');
         assert.ok(garage !== undefined);
         assert.deepEqual(bucket.access, {
             endpoint: 'https://shop-assets.s3.openupstream.test',
@@ -1652,6 +1669,7 @@ describe('Buckets', () => {
         assert.equal((await call('GET', path(`/${bucket.id}`), 'alice')).status, 404);
         assert.equal((await call('DELETE', path(`/${bucket.id}`), 'alice')).status, 404);
         assert.deepEqual(await (await call('GET', path(), 'alice')).json(), []);
+        assert.equal((await heldBy(projectId))?.buckets, 0, 'no longer counted in the Project list');
         assert.equal((await call('POST', path(), 'alice', { name: 'shop-assets' })).status, 409);
     });
 
@@ -2185,6 +2203,7 @@ describe('Services', () => {
         service = (await response.json()) as ServiceDetails;
         assert.equal(service.imageDigest, digest('1'));
         assert.equal(service.replicas, 1);
+        assert.deepEqual(await heldBy(projectId), { databases: 0, services: 1, jobs: 0, buckets: 0 }, 'counted in the Project list');
         assert.equal(service.homeSite, null);
         assert.equal(service.registryAuth, false);
         assert.equal(service.state, 'deploying');
@@ -2426,6 +2445,7 @@ describe('Jobs', () => {
         job = (await response.json()) as JobDetails;
         assert.equal(job.imageDigest, digest('1'));
         assert.deepEqual(job.command, ['node', 'dist/nightly.js']);
+        assert.deepEqual(await heldBy(projectId), { databases: 0, services: 0, jobs: 1, buckets: 0 }, 'counted in the Project list');
         assert.equal(job.args, null);
         assert.equal(job.timeoutSeconds, 3600);
         assert.equal(job.schedule, null);

@@ -297,6 +297,20 @@ export interface Project {
     /** DNS label, unique within the Account. */
     name: string;
     createdAt: Timestamp;
+    /**
+     * How many Resources of each kind the Project holds (`GET /v1/projects`
+     * only); left out for a caller who reaches the Project through a grant
+     * alone, who sees nothing else of it (decision 139).
+     */
+    resources?: ProjectResources;
+}
+
+/** A Project's Resources counted per kind; deleted ones do not count. */
+export interface ProjectResources {
+    databases: number;
+    services: number;
+    jobs: number;
+    buckets: number;
 }
 
 /** Postgres always runs with at least this much memory. */

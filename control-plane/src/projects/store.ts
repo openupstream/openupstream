@@ -26,17 +26,38 @@ const toProject = (row: ProjectRow): Project => ({
 
 const COLUMNS = 'id, account_id, name, created_at';
 
+/** What `listProjects` reads besides the Project: its Resources counted, and whether the caller is a Member of its Account. */
+interface ListedRow extends ProjectRow {
+    databases: number;
+    services: number;
+    jobs: number;
+    buckets: number;
+    member: boolean;
+}
+
 /**
  * The live Projects of the Accounts in `accountIds`, and those in
  * `grantedIds`, which a caller reaches through a grant on one of their
- * Databases (decision 139).
+ * Databases (decision 139). Each with its Resources counted per kind
+ * (decision 175), except those reached through a grant alone.
  */
 export async function listProjects(pool: pg.Pool, accountIds: readonly string[], grantedIds: readonly string[] = []): Promise<Project[]> {
-    const { rows } = await pool.query<ProjectRow>(
-        `select ${COLUMNS} from projects where (account_id = any($1) or id = any($2)) and deleted_at is null order by created_at, id`,
+    const { rows } = await pool.query<ListedRow>(
+        `select ${COLUMNS},
+                (select count(*)::int from databases where project_id = projects.id and deleted_at is null) as databases,
+                (select count(*)::int from services where project_id = projects.id) as services,
+                (select count(*)::int from jobs where project_id = projects.id) as jobs,
+                (select count(*)::int from buckets where project_id = projects.id and deleted_at is null) as buckets,
+                account_id = any($1) as member
+           from projects
+          where (account_id = any($1) or id = any($2)) and deleted_at is null
+          order by created_at, id`,
         [accountIds, grantedIds],
     );
-    return rows.map(toProject);
+    return rows.map((row) => ({
+        ...toProject(row),
+        ...(row.member ? { resources: { databases: row.databases, services: row.services, jobs: row.jobs, buckets: row.buckets } } : {}),
+    }));
 }
 
 export async function getProject(
