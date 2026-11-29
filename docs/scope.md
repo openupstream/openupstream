@@ -33,7 +33,11 @@ deletes it all.
    recovery into a new Database (also of a deleted one, within the backup
    retention window), pgvector enabled. Minor versions are updated for you;
    the major version is shown and changes only when you ask (minutes of
-   downtime), or after notice before it reaches end of life.
+   downtime), or after notice before it reaches end of life. Designed,
+   not built (decision 186): several Databases of a Project in one
+   Postgres server, which is what is sized, billed and restored, each
+   Database with its own roles and Poolers, so one service's tables stay
+   out of another's reach without a second server.
 2. **Object storage**: S3-compatible Buckets (Garage), every object stored in
    three Sites. Reads and writes keep working when one Site is down. Each
    Bucket has an access key of its own and is reached at its own hostname,

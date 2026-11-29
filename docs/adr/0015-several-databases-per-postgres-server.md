@@ -1,0 +1,243 @@
+# ADR-0015: Several Databases in one Postgres server
+
+Date: 2026-11-29
+Status: proposed
+
+Designed on 2026-11-29 with the maintainer; not built. Decision 186 in
+`ARCHITECTURE.md` indexes it. It changes what a Database is (decision 51's
+restore, 108, 154, 173 and the glossary), see "What it changes".
+
+## Context
+
+A Database is one CloudNativePG `Cluster` with one Postgres database in it,
+`app`. Every Database runs two instances and two PgBouncers, each instance
+with a memory floor of 256 MB, and a volume of its own.
+
+Porting ProjectMatch needs two sets of tables: ProjectMatch's own and those
+of its sign-in service. Only the sign-in service may reach its tables. Two
+Databases give that separation, at twice the memory floor, the PgBouncers
+and the storage minimum, for a sign-in database that holds a few MB. One
+Database with the sign-in tables in a schema of their own does not keep
+them apart well enough on this platform: `oup_read` and `oup_write`
+(decision 173) are members of `pg_read_all_data` and `pg_write_all_data`,
+which reach every table in every schema, and so do the Members' `read` and
+`write` roles for `oup pg proxy`.
+
+Postgres itself holds several databases in one server: a connection
+belongs to one database, a query cannot name a table of another, and the
+right to connect (`CONNECT`) is given per database. Roles, and memberships
+in roles, belong to the whole server.
+
+How others name it (docs read 2026-11-29):
+
+| | The running Postgres | What holds the tables | Users |
+| --- | --- | --- | --- |
+| [Amazon RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_CreateDBInstance.html) | DB instance (`DBName` creates the first database) | databases, created with SQL | per instance |
+| [DigitalOcean](https://docs.digitalocean.com/products/databases/postgresql/how-to/manage-users-and-databases/) | database cluster (comes with `defaultdb`) | databases, through the API | per cluster |
+| [Aiven](https://aiven.io/docs/products/postgresql/howto/create-database) | service (comes with `defaultdb`) | databases, through the API | per service |
+| [Neon](https://neon.com/docs/manage/databases) | project and branch (comes with a database) | databases, through the API | per branch |
+| [Azure](https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/overview) | flexible server | databases | per server |
+| [CloudNativePG](https://cloudnative-pg.io/documentation/current/declarative_database_management/) | `Cluster` | `Database` resources | `managed.roles`, per Cluster |
+
+All of them size, fail over, back up and restore the server as a whole.
+None restores one database of a server on its own.
+
+## Decision
+
+### 1. A Database is one Postgres database, in a Postgres server
+
+- A **Postgres server** is the running Postgres of a Project: its memory,
+  storage and CPU share, its Home site, its instances, failover and
+  failback, its major version, its backups and point-in-time recovery. It
+  is the billable Resource (`memory_gb_hours`, storage), in place of the
+  Database.
+- A **Database** is one Postgres database in a Postgres server. A server
+  holds one or more Databases of its own Project. A Database is what
+  everything else names, as today: grants, a definition's `databases`,
+  `DATABASE_URL_<NAME>`, `oup pg proxy`. So the separation between two
+  Databases follows from what each names, also when they share a server.
+- A Database's name stays unique in its Project. Nothing moves a Database
+  to another server; `pg_dump` and a new Database do.
+
+### 2. A server is created with its first Database and deleted with its last
+
+- `oup pg create main --memory 512 --storage 10` and `POST
+  …/databases` with sizes keep working: they create a Postgres server
+  named `main` with those sizes and the Database `main` in it.
+- `oup pg create auth --server main` (`server: 'main'` in the API, no
+  sizes) adds a Database to an existing server of the Project.
+- Deleting a server's last Database deletes the server. A server never
+  exists empty, so deleting a Database still ends what it is billed for,
+  and no empty server runs unnoticed.
+- `oup pg server list`, `resize`, `restore` and `delete` act on servers
+  (`…/postgres-servers`). Resizing, the storage that grows by itself, the
+  Home site and the major version move from the Database to the server;
+  `oup pg resize <database>` resizes the Database's server and says so.
+  Deleting a server deletes all its Databases, and is refused (409, naming
+  them) while a definition names one of them, as deleting a Database is.
+- Who may create, resize and delete servers: what may do so with
+  Databases today, a role in the Account. A grant on a Database does not
+  extend to its server: a Member with only grants sees the Database and
+  the name of its server, not its sizes.
+
+### 3. Roles and rights are per Database
+
+Postgres's roles belong to the server, so every right the platform gives is
+tied to one Database:
+
+- Inside the server, a Database's Postgres database, its owner and its
+  group roles are named after the Database's name when it is created, with
+  `-` as `_`:
+  - the database `<name>` and its owner role `oup_owner_<name>`, the user
+    of the owner's URL (in place of `app`);
+  - `oup_connect_<name>`, which alone has `CONNECT` on the database;
+  - `oup_read_<name>` (reads every table, view and sequence of the
+    database) and `oup_write_<name>` (also changes rows; no creating,
+    altering or dropping), which the owner may grant.
+  These names never change, also not in a restore. A Database name that
+  would make one of them longer than Postgres's 63 characters is refused
+  on create (names of at most 51 characters).
+- `oup_read_<name>` and `oup_write_<name>` are built from privileges in
+  that database, not from `pg_read_all_data` and `pg_write_all_data`:
+  default privileges of the owner role (`ALTER DEFAULT PRIVILEGES FOR
+  ROLE oup_owner_<name> …` on tables, sequences and schemas), so they
+  cover what the owner creates, now and later. An `owner` session acts as
+  the owner role, as today, so what a migration creates is covered. What
+  another role creates (a Service's role with `CREATE` on a schema of its
+  own) is not: its creator grants it. On a server, nothing is a member of
+  `pg_read_all_data` or `pg_write_all_data`, and they get no `CONNECT`
+  (decision 154 stays for servers from before).
+- A Service's or Job's role stays one per server, `svc_<name>` and
+  `job_<name>` (decision 173), so Postgres can still tell which Service
+  ran a query. For each Database of the server that its definition names
+  with `own`, it is a member of that Database's `oup_connect_<name>`, and
+  of nothing else. What it may do in each Database is that Database's
+  owner's SQL, one Database at a time:
+
+  ```sql
+  -- in main, as its owner
+  GRANT oup_write_main TO svc_api;
+  -- in auth, as its owner
+  GRANT oup_write_auth TO svc_auth;
+  ```
+
+  A definition that stops naming one Database of the server loses that
+  `oup_connect_<name>`; its role can no longer log in once it names none
+  of the server's Databases. The rest of decision 173's lifecycle (grants
+  stay while the Service exists, deleted with it) holds per Database: the
+  cleanup function lives in each Database and is called in each one the
+  role was in.
+- A Member's or token's roles for `oup pg proxy` stay one per Member,
+  Database and level (decision 126, already unique in the server): a
+  member of `oup_connect_<name>` and, by level, of `oup_read_<name>`,
+  `oup_write_<name>` or the owner role.
+- The control plane's own role (`oup_admin`, decision 173) is one per
+  server, with `CONNECT` on each of its Databases, and still can do
+  nothing but call the cleanup function.
+
+### 4. A Pooler per Database
+
+- Each Database keeps its own two Poolers (`rw` and, with a standby, `ro`,
+  decision 157), both pointing at its server's instances. A Pooler serves
+  only its own Database: PgBouncer's own `pg_hba` (the Pooler's
+  `pgbouncer.pg_hba`) admits that one database name and refuses others.
+- The egress policies of decision 173 stay per Database and select its
+  Poolers: a container whose definition names `main` but not `auth`
+  cannot open a connection to `auth`'s Poolers.
+- The instances are shared. A definition that names any Database of the
+  server may reach the instances directly, which session features
+  (`LISTEN`, advisory locks, `SET`) need; there, `CONNECT` (only through
+  `oup_connect_<name>`) is what keeps it out of the server's other
+  Databases.
+- A single Pooler per server would save one PgBouncer pair per further
+  Database (about 10 to 20 MB each) and allow nothing more: Postgres has
+  no query across databases through any pooler; `postgres_fdw` and
+  `dblink`, which would, are not offered.
+
+### 5. Backups and restores are per server
+
+- A server has one `ObjectStore` and one archive, as a Database has today:
+  `s3://<bucket>/<cluster id>/project-<project id>/db-<server id>/`.
+- A restore restores a server, never a Database: `restoreFrom: {serverId,
+  targetTime?}` on creating a server, `oup pg server restore <server>
+  --name <new> [--time …]`. It creates a new server (new id) with every
+  Database the source had at that time, as new Databases named
+  `<source Database's name>-<new server's name>` (`main` restored as
+  `before-bug` gives `main-before-bug`); inside, their Postgres names,
+  roles and grants are the source's. Nothing in the API, `oup` or the
+  dashboard speaks of restoring a Database.
+- A deleted Database is restored by restoring its server to a time before
+  the delete. A deleted server's backups are kept for the retention
+  window (decision 60), as a deleted Database's are today.
+
+### 6. Servers and Databases from before
+
+- The migration gives every existing Database a server of its own, with
+  the Database's id as the server's id, so the Cluster, its Secrets, the
+  ObjectStore's path and the Poolers keep their names (`db-<id>`), and
+  moves the sizes, the Home site and the restore fields to the server.
+- Such a server keeps its layout (the database `app`, owner `app`,
+  `oup_read`, `oup_write` and decision 154's `CONNECT` for the predefined
+  roles) and takes no second Database: a role that `app`'s owner made a
+  member of `oup_read` would read all of a second Database it may connect
+  to. A Project that wants to share a server creates a new one. The only
+  installation with such Databases in use is the Incus dev cluster, whose
+  `projectmatch-test` is created again (as ADR-0014 section 5 already
+  plans).
+
+### 7. Build order
+
+1. Postgres servers as rows and resources, the migration from section 6,
+   the API, `oup pg server`, the sdk and the dashboard; a new server's
+   layout from section 3 (with one Database, which is what a create
+   without `--server` gives).
+2. A second Database on a server (`--server`): the per-Database setup in
+   a running server, its Poolers and policies, the per-Database roles.
+3. Restores of servers (section 5), in place of restores of Databases.
+4. ProjectMatch's install: ProjectMatch and its sign-in service as two
+   Databases on one server.
+
+## What it changes
+
+Contradicts, and once built supersedes, these decisions:
+
+- Glossary: a Database was "one Postgres instance". It becomes one
+  Postgres database, in a Postgres server, which is the Resource billed.
+- Decision 51 and 108: a restore is a new Database from a Database's
+  archive. It becomes a new server from a server's archive.
+- Decision 154: `CONNECT` for `pg_read_all_data` and `pg_write_all_data`
+  on the application database. A new server gives `CONNECT` only to
+  `oup_connect_<name>`.
+- Decision 173: the group roles `oup_connect`, `oup_read`, `oup_write`
+  once per Database become `…_<name>` per Database and are built on
+  default privileges, so the grants in customers' SQL name the Database
+  (`GRANT oup_write_main TO svc_api`). Docs, demos and ProjectMatch's
+  install change with it.
+- `ARCHITECTURE.md`'s "One CloudNativePG `Cluster` per Database" becomes
+  one per Postgres server.
+
+## Consequences
+
+- Two Databases on one server cost one server's memory, CPU share and
+  storage floor, plus a PgBouncer pair. ProjectMatch's sign-in tables no
+  longer take a server of their own.
+- Separation between Databases on one server: Postgres refuses to connect
+  without `CONNECT`, and a container that does not name a Database cannot
+  reach its Poolers. It shares with the server's other Databases: memory,
+  CPU, `max_connections`, failover and every restart, resize and major
+  upgrade. A heavy query in one Database slows the others, and the
+  server's restore brings all of them back to the same time.
+- A grant names its Database, which is one more word in every grant, and
+  is what keeps a grant made in one Database out of the others.
+- `oup_read_<name>` and `oup_write_<name>` cover what the owner creates,
+  not what another role creates, which `pg_read_all_data` did. A customer
+  who creates tables as a Service's role grants them on.
+- Restoring one Database alone is not offered. Taking one Database back
+  means restoring its server under a new name and copying the data over.
+- The setup a Database needs inside a running server (its database,
+  owner, group roles, default privileges, cleanup function, pgvector)
+  is SQL with a superuser's rights, which CloudNativePG runs only at a
+  Cluster's bootstrap. How it runs for a Database added later is open
+  (Open question 44) and has to be settled and tried before step 2.
+- Two kinds of server layout exist until the servers from before are
+  gone, and the operator keeps both.
