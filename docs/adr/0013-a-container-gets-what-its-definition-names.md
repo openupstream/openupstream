@@ -107,7 +107,7 @@ Rules:
   Services and Jobs), as a Bucket that a Route serves cannot.
 - A run of a Job may still add variables of its own (`oup job run --env`,
   decision 95); they win over the Job's `secrets` and `variables`
-  for that run, and the platform's names are refused there too.
+  for that run, and names starting with `OUP_` are refused there too.
 
 ### 2. API, CLI and dashboard
 
