@@ -12,7 +12,10 @@ import {
     ACCOUNT_TOKEN_ROLES,
     API_KEY_SCOPES,
     BUCKET_NAME,
+    ENVIRONMENT_LIMITS,
+    RESERVED_ENVIRONMENT_PREFIX,
     KEY_ACCESS,
+    SECRETS_MAX_TOTAL_BYTES,
     KEY_CALL_LIMITS,
     SITE_ID,
     type Site,
@@ -27,7 +30,6 @@ import {
     PATH_PREFIX,
     SECRET_NAME,
     SECRET_VALUE_MAX_BYTES,
-    SECRETS_MAX_TOTAL_BYTES,
     SERVICE_LIMITS,
     SERVICE_ID_LABEL,
     TUNNEL_PATH,
@@ -110,7 +112,8 @@ import { type Result, err, ok } from '../result.js';
 import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { syncProjectSecrets } from '../secrets/render.js';
-import { deleteSecret, listSecrets, openProjectValue, putSecret, sealProjectValue } from '../secrets/store.js';
+import { type EnvironmentInput, environmentProblem } from '../environment/rules.js';
+import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
 import { listKeyCalls } from '../keys/calls.js';
 import { createKey, deleteKeyGrant, getKey, listKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
 import {
@@ -313,6 +316,12 @@ const serviceFields = {
     cpuMillicores: z.int().min(SERVICE_LIMITS.minCpuMillicores).max(SERVICE_LIMITS.maxCpuMillicores),
 };
 
+/** What a definition names for its containers (decision 170); what the lists may hold is checked by environmentProblem. */
+const environmentFields = {
+    secrets: z.array(z.string()).max(ENVIRONMENT_LIMITS.maxSecrets).optional(),
+    variables: z.record(z.string(), z.string()).optional(),
+};
+
 const serviceInput = z.strictObject({
     name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
     ...serviceFields,
@@ -320,6 +329,7 @@ const serviceInput = z.strictObject({
     replicas: serviceFields.replicas.optional(),
     homeSite: siteId.optional(),
     registryAuth: registryAuthInput.optional(),
+    ...environmentFields,
 });
 
 const servicePatch = z.strictObject({
@@ -330,6 +340,7 @@ const servicePatch = z.strictObject({
     cpuMillicores: serviceFields.cpuMillicores.optional(),
     homeSite: siteId.nullable().optional(),
     registryAuth: registryAuthInput.nullable().optional(),
+    ...environmentFields,
 });
 
 /** An entrypoint or its arguments: at least one entry; null in a PATCH removes it. */
@@ -367,6 +378,7 @@ const jobInput = z.strictObject({
     timeZone: jobFields.timeZone.optional(),
     homeSite: siteId.optional(),
     registryAuth: registryAuthInput.optional(),
+    ...environmentFields,
 });
 
 const jobPatch = z.strictObject({
@@ -380,12 +392,14 @@ const jobPatch = z.strictObject({
     timeZone: jobFields.timeZone.nullable().optional(),
     homeSite: siteId.nullable().optional(),
     registryAuth: registryAuthInput.nullable().optional(),
+    ...environmentFields,
 });
 
 const runInput = z.strictObject({
     args: argList.optional(),
     env: z
         .record(z.string().regex(SECRET_NAME, 'an environment variable name'), z.string())
+        .refine((env) => Object.keys(env).every((name) => !name.startsWith(RESERVED_ENVIRONMENT_PREFIX)), `names starting with ${RESERVED_ENVIRONMENT_PREFIX} are the platform's`)
         .refine((env) => Object.keys(env).length <= JOB_LIMITS.maxArgs, `at most ${JOB_LIMITS.maxArgs} variables`)
         .optional(),
 });
@@ -1620,7 +1634,15 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!stored.ok) {
             switch (stored.error.kind) {
                 case 'too-large':
-                    return c.json({ error: `the Project's Secrets would take ${stored.error.bytes} bytes, more than ${SECRETS_MAX_TOTAL_BYTES}` }, 400);
+                    return c.json(
+                        {
+                            error:
+                                stored.error.of === 'project'
+                                    ? `the Project's Secrets would take ${stored.error.bytes} bytes, more than ${SECRETS_MAX_TOTAL_BYTES}`
+                                    : `the Secrets of a Service or Job that names this one would take ${stored.error.bytes} bytes together, more than ${ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes}`,
+                        },
+                        400,
+                    );
                 case 'project-not-found':
                     return c.json(notFound, 404);
                 case 'invalid-name':
@@ -1638,12 +1660,41 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     app.delete('/v1/projects/:projectId/secrets/:name', async (c) => {
         const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
-        if (project === undefined || !(await deleteSecret(pool, project.id, c.req.param('name')))) {
+        const deleted = project === undefined ? ({ kind: 'not-found' } as const) : await deleteSecret(pool, project.id, c.req.param('name'));
+        if (deleted.kind === 'not-found' || project === undefined) {
             return c.json(notFound, 404);
+        }
+        if (deleted.kind === 'in-use') {
+            // Its containers would start without a value their definition says they read (decision 170).
+            const users = deleted.usedBy.map((user) => `${user.kind === 'service' ? 'Service' : 'Job'} ${user.name}`);
+            return c.json({ error: `${users.join(', ')} ${users.length === 1 ? 'names' : 'name'} this Secret; take it out of ${users.length === 1 ? 'its' : 'their'} secrets first`, usedBy: deleted.usedBy }, 409);
         }
         syncSecrets(project.id);
         return c.body(null, 204);
     });
+
+    /**
+     * Why what a definition is given for its containers' environment
+     * (decision 170) is refused, as the response, or undefined: the lists'
+     * own rules, a named Secret the Project has not (found now, not when a
+     * container starts), and the named values' size together. `kept` is
+     * what the definition keeps of the list a change leaves out.
+     */
+    const environmentRefusal = async (c: Context<Env>, projectId: string, given: EnvironmentInput, kept: EnvironmentInput = {}) => {
+        const problem = environmentProblem(given, kept);
+        if (problem !== undefined) {
+            return c.json({ error: problem }, 400);
+        }
+        const names = given.secrets ?? [];
+        const unknown = await unknownSecrets(pool, projectId, names);
+        if (unknown.length > 0) {
+            return c.json({ error: `the Project has no Secret ${unknown.join(', ')}; set ${unknown.length === 1 ? 'it' : 'them'} first (oup secret set)`, unknown }, 409);
+        }
+        const bytes = names.length === 0 ? 0 : await namedSecretsBytes(pool, projectId, names);
+        return bytes > ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes
+            ? c.json({ error: `the named Secrets take ${bytes} bytes together, more than ${ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes}` }, 400)
+            : undefined;
+    };
 
     // Keys (decision 167, docs/adr/0012-keys.md): managed here by owners and
     // developers; their material is never returned. Encrypting and
@@ -1952,6 +2003,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return held(c, holds);
         }
         const { registryAuth, homeSite, replicas, ...rest } = input.data;
+        const refused = await environmentRefusal(c, project.id, rest);
+        if (refused !== undefined) {
+            return refused;
+        }
         const site = await givenSite(c, homeSite);
         if (!site.ok) {
             return site.error;
@@ -1984,7 +2039,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                     return c.json(notFound, 404);
             }
         }
-        if (registryAuth !== undefined) {
+        if (registryAuth !== undefined || created.value.secrets.length > 0) {
             syncSecrets(project.id);
         }
         c.header('location', `/v1/projects/${project.id}/services/${created.value.id}`);
@@ -2016,6 +2071,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return site.error;
         }
         const { image, registryAuth, ...rest } = input.data;
+        const refused = await environmentRefusal(c, service.projectId, rest, service);
+        if (refused !== undefined) {
+            return refused;
+        }
         const change = await imageChange(service, image, registryAuth, registryAuthName(service.id), () => storedAuth(service));
         if (!change.ok) {
             return unresolved(c, change.error.image, change.error.error);
@@ -2027,7 +2086,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 ? c.json({ error: 'a Route serves this Service, so it keeps a port; delete the Route first' }, 409)
                 : c.json(notFound, 404);
         }
-        if (change.value.registryAuth !== undefined) {
+        if (change.value.registryAuth !== undefined || rest.secrets !== undefined) {
             syncSecrets(service.projectId);
         }
         return c.json(await serviceDetails(updated.value));
@@ -2137,7 +2196,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             case 'not-found':
                 return c.json(notFound, 404);
             case 'deleted':
-                if (service.registryAuth) {
+                // Its registry credentials and its Kubernetes Secret go (decision 170).
+                if (service.registryAuth || service.secrets.length > 0) {
                     syncSecrets(service.projectId);
                 }
                 return c.body(null, 202);
@@ -2221,6 +2281,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return c.json(invalid(input.error.issues), 400);
         }
         const { registryAuth, homeSite, command, args, timeoutSeconds, schedule, timeZone, ...rest } = input.data;
+        const refused = await environmentRefusal(c, project.id, rest);
+        if (refused !== undefined) {
+            return refused;
+        }
         const site = await givenSite(c, homeSite);
         if (!site.ok) {
             return site.error;
@@ -2263,7 +2327,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                     return c.json(notFound, 404);
             }
         }
-        if (registryAuth !== undefined) {
+        if (registryAuth !== undefined || created.value.secrets.length > 0) {
             syncSecrets(project.id);
         }
         c.header('location', `/v1/projects/${project.id}/jobs/${created.value.id}`);
@@ -2295,6 +2359,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return site.error;
         }
         const { image, registryAuth: givenAuth, ...rest } = input.data;
+        const refusedEnvironment = await environmentRefusal(c, job.projectId, rest, job);
+        if (refusedEnvironment !== undefined) {
+            return refusedEnvironment;
+        }
         // Without a schedule the time zone means nothing: removing the schedule removes it too, unless it is given.
         const timeZone = rest.schedule === null && rest.timeZone === undefined ? null : rest.timeZone;
         const shapeError = jobShapeError({
@@ -2315,7 +2383,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (updated === undefined) {
             return c.json(notFound, 404);
         }
-        if (change.value.registryAuth !== undefined) {
+        if (change.value.registryAuth !== undefined || rest.secrets !== undefined) {
             syncSecrets(job.projectId);
         }
         return c.json(await jobDetails(updated));
@@ -2339,7 +2407,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (job === undefined || !(await deleteJob(pool, job.projectId, job.id))) {
             return c.json(notFound, 404);
         }
-        if (job.registryAuth) {
+        if (job.registryAuth || job.secrets.length > 0) {
             syncSecrets(job.projectId);
         }
         // The Jobs operator removes the CronJob, and with it its runs, within one pass.

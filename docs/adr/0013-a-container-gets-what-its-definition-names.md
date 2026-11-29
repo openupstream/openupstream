@@ -1,9 +1,12 @@
 # ADR-0013: A container gets the Secrets and Variables its definition names
 
 Date: 2026-11-29
-Status: proposed
+Status: accepted
 
-Designed on 2026-11-29, not built. Decision 170 in `ARCHITECTURE.md`
+Designed on 2026-11-29. Step 1 (control plane, operators, sdk) is built;
+`oup` and the dashboard follow. One deviation: `project-secrets` is still
+written until the release after, not deleted once no pod reads it
+(`ARCHITECTURE.md`, Secrets). Decision 170 in `ARCHITECTURE.md`
 indexes it. It replaces decision 91's "every Service of the Project gets
 all of them".
 

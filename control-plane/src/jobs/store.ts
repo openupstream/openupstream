@@ -8,12 +8,13 @@
  * within one pass, and Kubernetes its runs with it, since they are the
  * CronJob's (decision 95).
  */
-import type { Job, JobRow, RowDatabase, Site } from '@openupstream/sdk';
+import { type Job, type JobRow, type RowDatabase, type Site, jobEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
+import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { parseImageReference, pinnedImage } from '../registry.js';
 import { type Result, ok } from '../result.js';
-import { databasesOf, siteOf } from '../services/store.js';
+import { databasesOf, queueEnvSecretRemoval, siteOf } from '../services/store.js';
 
 interface Row {
     id: string;
@@ -31,6 +32,8 @@ interface Row {
     time_zone: string | null;
     home_site: Site | null;
     has_registry_auth: boolean;
+    secret_names: string[];
+    variables: Record<string, string>;
     created_at: Date;
 }
 
@@ -38,7 +41,7 @@ interface Row {
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}command, ${t}args, ${t}memory_mb,
      ${t}cpu_millicores, ${t}timeout_seconds, ${t}schedule, ${t}time_zone, ${t}home_site,
-     ${t}registry_auth is not null as has_registry_auth, ${t}created_at`;
+     ${t}registry_auth is not null as has_registry_auth, ${t}secret_names, ${t}variables, ${t}created_at`;
 const COLUMNS = columns();
 
 const toJob = (row: Row): Job => ({
@@ -57,6 +60,8 @@ const toJob = (row: Row): Job => ({
     timeZone: row.time_zone,
     homeSite: row.home_site,
     registryAuth: row.has_registry_auth,
+    secrets: row.secret_names,
+    variables: row.variables,
     createdAt: row.created_at.toISOString(),
 });
 
@@ -100,6 +105,9 @@ export interface JobRecord {
     readonly timeZone: string | null;
     readonly homeSite: Site | null;
     readonly registryAuth: Buffer | null;
+    /** What its definition names for its runs (decision 170); none when left out. */
+    readonly secrets?: readonly string[] | undefined;
+    readonly variables?: Readonly<Record<string, string>> | undefined;
 }
 
 export type CreateJobError =
@@ -111,8 +119,8 @@ export async function createJob(pool: pg.Pool, projectId: string, record: JobRec
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateJobError>(
         pool.query<Row>(
             `insert into jobs (id, project_id, name, image, image_digest, command, args, memory_mb, cpu_millicores,
-                               timeout_seconds, schedule, time_zone, home_site, registry_auth)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning ${COLUMNS}`,
+                               timeout_seconds, schedule, time_zone, home_site, registry_auth, secret_names, variables, env_version)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ${envVersionSql('$2::uuid', '$15::text[]')}) returning ${COLUMNS}`,
             [
                 record.id,
                 projectId,
@@ -128,6 +136,8 @@ export async function createJob(pool: pg.Pool, projectId: string, record: JobRec
                 record.timeZone,
                 record.homeSite,
                 record.registryAuth,
+                [...(record.secrets ?? [])],
+                JSON.stringify(record.variables ?? {}),
             ],
         ),
         {
@@ -155,6 +165,9 @@ export interface JobChanges {
     readonly timeZone?: string | null | undefined;
     readonly homeSite?: Site | null | undefined;
     readonly registryAuth?: Buffer | null | undefined;
+    /** Each replaces the whole list or map. */
+    readonly secrets?: readonly string[] | undefined;
+    readonly variables?: Readonly<Record<string, string>> | undefined;
 }
 
 const COLUMN_OF: Record<keyof JobChanges, string> = {
@@ -169,10 +182,18 @@ const COLUMN_OF: Record<keyof JobChanges, string> = {
     timeZone: 'time_zone',
     homeSite: 'home_site',
     registryAuth: 'registry_auth',
+    secrets: 'secret_names',
+    variables: 'variables',
 };
 
 const valueOf = (changes: JobChanges, key: keyof JobChanges): unknown => {
     const value = changes[key];
+    if (key === 'variables') {
+        return JSON.stringify(value);
+    }
+    if (key === 'secrets') {
+        return [...(changes.secrets ?? [])];
+    }
     return key === 'command' || key === 'args' ? asJson(value as readonly string[] | null) : value;
 };
 
@@ -190,13 +211,23 @@ export async function updateJob(pool: pg.Pool, projectId: string, id: string, ch
         `update jobs set ${assignments.join(', ')} where id = $1 and project_id = $2 returning ${COLUMNS}`,
         [id, projectId, ...entries.map((key) => valueOf(changes, key))],
     );
+    if (rows[0] !== undefined && changes.secrets?.length === 0) {
+        // It names no Secret any more: its Kubernetes Secret goes (decision 170).
+        await queueEnvSecretRemoval(pool, projectId, jobEnvSecret({ id }));
+    }
     return rows.map(toJob)[0];
 }
 
 /** Whether there was such a Job. */
 export async function deleteJob(pool: pg.Pool, projectId: string, id: string): Promise<boolean> {
-    const deleted = await pool.query('delete from jobs where id = $1 and project_id = $2', [id, projectId]);
-    return deleted.rowCount === 1;
+    // With the row goes its Kubernetes Secret, queued in the same statement, as for a Service.
+    const deleted = await pool.query<{ deleted: string }>(
+        `with gone as (delete from jobs where id = $1 and project_id = $2 returning id, project_id),
+              queued as (insert into env_secret_removals (project_id, name) select project_id, $3 from gone on conflict do nothing)
+         select count(*) as deleted from gone`,
+        [id, projectId, jobEnvSecret({ id })],
+    );
+    return deleted.rows[0]?.deleted === '1';
 }
 
 interface OperatorRow extends Row {
@@ -251,6 +282,8 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
                 pinnedImage: pinnedImage(image.value, job.imageDigest),
                 site: row.site,
                 databases: row.databases,
+                secrets: row.secret_names,
+                variables: row.variables,
                 keyAccess: row.key_access,
             },
         ];

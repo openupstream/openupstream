@@ -124,7 +124,7 @@ test('a Project without Secrets reads as empty; deleted Secrets are gone', async
     assert.equal(empty.value.size, 0);
 
     await putSecret(db.pool, kek, projectId, { name: 'TOKEN', value: 'x' });
-    assert.equal(await deleteSecret(db.pool, projectId, 'TOKEN'), true);
-    assert.equal(await deleteSecret(db.pool, projectId, 'TOKEN'), false);
+    assert.deepEqual(await deleteSecret(db.pool, projectId, 'TOKEN'), { kind: 'deleted' });
+    assert.deepEqual(await deleteSecret(db.pool, projectId, 'TOKEN'), { kind: 'not-found' });
     assert.deepEqual(await listSecrets(db.pool, projectId), []);
 });

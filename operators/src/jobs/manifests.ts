@@ -14,7 +14,7 @@
  * retried, stopped at the Job's timeout and kept 24 hours after it finished. Its pod prefers the Job's Site and goes to
  * the other one when that one is down.
  */
-import { JOB_ID_LABEL, PROJECT_REGISTRY_AUTH, PROJECT_SECRETS, SPEC_VERSION_ANNOTATION, type JobRow, jobObjectName, jobSpecVersion } from '@openupstream/sdk';
+import { JOB_ID_LABEL, PROJECT_REGISTRY_AUTH, PROJECT_SECRETS, SPEC_VERSION_ANNOTATION, type JobRow, jobEnvSecret, jobObjectName, jobSpecVersion } from '@openupstream/sdk';
 import type { KubeObject } from '../kube.js';
 import type { NodeBlocks } from '../nodes.js';
 import {
@@ -25,6 +25,7 @@ import {
     ZONE_LABEL,
     customerEgressPolicy,
     customerResources,
+    containerEnvironment,
     databaseEnv,
     keyIdentity,
     keyServiceAccount,
@@ -67,7 +68,10 @@ const cronJob = (row: JobRow): KubeObject => {
     const { project, job } = row;
     // With a grant on a Key its runs can tell the key API which Job they are (decision 168).
     const identity = row.keyAccess === true ? keyIdentity(jobObjectName(job)) : undefined;
-    const env = [...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)), ...(identity?.env ?? [])];
+    const environment = containerEnvironment(row, jobEnvSecret(job), PROJECT_SECRETS, [
+        ...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)),
+        ...(identity?.env ?? []),
+    ]);
     const runLabels = { ...labels(project.id), [JOB_ID_LABEL]: job.id, [JOB_NAME_LABEL]: job.name };
     return {
         apiVersion: 'batch/v1',
@@ -118,8 +122,7 @@ const cronJob = (row: JobRow): KubeObject => {
                                     image: row.pinnedImage,
                                     ...(job.command === null ? {} : { command: job.command }),
                                     ...(job.args === null ? {} : { args: job.args }),
-                                    envFrom: [{ secretRef: { name: PROJECT_SECRETS } }],
-                                    ...(env.length === 0 ? {} : { env }),
+                                    ...environment,
                                     ...identity?.container,
                                     // As for a Service: CPU and memory as reserved and billed, and the disk limit.
                                     resources: customerResources(job),

@@ -208,3 +208,12 @@ test("Job runs reach the control plane's pods on the key API's port", () => {
     const rules = (policy?.['spec'] as { egress: { to: unknown[]; ports?: { port: number }[] }[] }).egress;
     assert.deepEqual(rules.filter((rule) => JSON.stringify(rule.to).includes('control-plane')).map((rule) => rule.ports), [[{ port: 8084, protocol: 'TCP' }]]);
 });
+
+test("a run gets the Job's Variables and the Kubernetes Secret of the Secrets it names (decision 170)", () => {
+    const container = (overrides: Partial<JobRow>) => specOf(cronJobOf([{ ...row(), ...overrides }])).jobTemplate.spec.template.spec.containers[0];
+    const named = container({ secrets: ['SITE_LOGINS'], variables: { SITES: 'a,b' } });
+    assert.deepEqual(named?.envFrom, [{ secretRef: { name: `job-${row().job.id}-env` } }]);
+    assert.deepEqual(named?.env?.[0], { name: 'SITES', value: 'a,b' });
+    assert.equal(container({ secrets: [], variables: {} })?.envFrom, undefined);
+    assert.deepEqual(container({})?.envFrom, [{ secretRef: { name: 'project-secrets' } }]);
+});

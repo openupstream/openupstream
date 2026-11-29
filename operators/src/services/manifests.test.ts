@@ -342,3 +342,35 @@ test("a Service that lost its grant loses its ServiceAccount, after its Deployme
     await reconcileServices(kept.kube, [{ ...row(), keyAccess: true }], NODE_BLOCKS);
     assert.deepEqual(kept.removed, []);
 });
+
+test("a Service's containers get its Variables and the Kubernetes Secret of the Secrets it names, not the Project's (decision 170)", () => {
+    const container = (overrides: Partial<ServiceRow>) =>
+        podOf(planServices([{ ...row(), ...overrides }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')).spec.containers[0];
+    const database = { id: '44444444-4444-4444-8444-444444444444', name: 'main' };
+    const named = container({
+        secrets: ['API_KEY'],
+        variables: { LOG_LEVEL: 'debug', BASE_URL: 'https://x', DATABASE_URL: 'postgres://mine' },
+        envVersion: 'e1',
+        databases: [database],
+    });
+    assert.deepEqual(named?.envFrom, [{ secretRef: { name: 'svc-22222222-2222-4222-8222-222222222222-env' } }]);
+    const env = named?.env as { name: string; value?: string }[];
+    assert.deepEqual(env.slice(0, 2), [{ name: 'BASE_URL', value: 'https://x' }, { name: 'LOG_LEVEL', value: 'debug' }]);
+    // The platform's DATABASE_URL wins, and each name is there once, as Kubernetes asks.
+    assert.equal(env.filter((entry) => entry.name === 'DATABASE_URL').length, 1);
+    assert.match(env.find((entry) => entry.name === 'DATABASE_URL')?.value ?? '', /^postgres:\/\/app:/);
+    assert.equal(new Set(env.map((entry) => entry.name)).size, env.length);
+
+    const none = container({ secrets: [], variables: {} });
+    assert.equal(none?.envFrom, undefined, 'names no Secret: waits for none');
+    assert.equal(none?.env, undefined);
+    // A row of a control plane from before decision 170.
+    assert.deepEqual(container({})?.envFrom, [{ secretRef: { name: 'project-secrets' } }]);
+});
+
+test('a Service rolls on the version of the Secrets it names', () => {
+    const annotation = (overrides: Partial<ServiceRow>) =>
+        podOf(planServices([{ ...row(), ...overrides }], NODE_BLOCKS).find((o) => o.kind === 'Deployment')).metadata.annotations['openupstream.io/secrets-version'];
+    assert.equal(annotation({ secrets: ['A'], envVersion: 'e1', secretsVersion: 'v9' }), 'e1');
+    assert.equal(annotation({ secretsVersion: 'v9' }), 'v9');
+});

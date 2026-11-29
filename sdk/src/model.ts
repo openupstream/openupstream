@@ -547,8 +547,28 @@ export interface Service {
     homeSite: Site | null;
     /** Whether the image is pulled with registry credentials. */
     registryAuth: boolean;
+    /** The Project's Secrets its containers read, by name: each is an environment variable of that name (decision 170). */
+    secrets: string[];
+    /** Its plain settings, environment variables anyone who may read the Project can see; not for credentials. */
+    variables: Record<string, string>;
     createdAt: Timestamp;
 }
+
+/**
+ * Limits of what a Service's or Job's definition names for its containers'
+ * environment (decision 170). The values of the Secrets a definition names
+ * share one Kubernetes Secret, hence their total.
+ */
+export const ENVIRONMENT_LIMITS = {
+    maxSecrets: 256,
+    maxVariables: 256,
+    maxVariableValueBytes: 32 * 1024,
+    maxVariablesTotalBytes: 256 * 1024,
+    maxNamedSecretsTotalBytes: 512 * 1024,
+} as const;
+
+/** Names starting with this are the platform's own variables and cannot be a Secret's or a Variable's in a definition. */
+export const RESERVED_ENVIRONMENT_PREFIX = 'OUP_';
 
 /** Creates a Service; the tag is resolved to a digest while the request waits. */
 export interface ServiceInput {
@@ -562,6 +582,10 @@ export interface ServiceInput {
     cpuMillicores: number;
     homeSite?: Site;
     registryAuth?: RegistryAuth;
+    /** Names of Secrets of the Project; default none. An unknown name is refused. */
+    secrets?: string[];
+    /** Default none. */
+    variables?: Record<string, string>;
 }
 
 /**
@@ -577,6 +601,10 @@ export interface ServicePatch {
     cpuMillicores?: number;
     homeSite?: Site | null;
     registryAuth?: RegistryAuth | null;
+    /** Replaces the whole list. */
+    secrets?: string[];
+    /** Replaces the whole map. */
+    variables?: Record<string, string>;
 }
 
 /**
@@ -641,6 +669,10 @@ export interface Job {
     homeSite: Site | null;
     /** Whether the image is pulled with registry credentials. */
     registryAuth: boolean;
+    /** The Project's Secrets its runs read, by name, as a Service's. */
+    secrets: string[];
+    /** Its plain settings, as a Service's. A run's own `env` wins over both. */
+    variables: Record<string, string>;
     createdAt: Timestamp;
 }
 
@@ -658,6 +690,10 @@ export interface JobInput {
     timeZone?: string;
     homeSite?: Site;
     registryAuth?: RegistryAuth;
+    /** Names of Secrets of the Project; default none. */
+    secrets?: string[];
+    /** Default none. */
+    variables?: Record<string, string>;
 }
 
 /**
@@ -676,6 +712,10 @@ export interface JobPatch {
     timeZone?: string | null;
     homeSite?: Site | null;
     registryAuth?: RegistryAuth | null;
+    /** Replaces the whole list. */
+    secrets?: string[];
+    /** Replaces the whole map. */
+    variables?: Record<string, string>;
 }
 
 /**
@@ -795,6 +835,8 @@ export interface Secret {
     name: string;
     createdAt: Timestamp;
     updatedAt: Timestamp;
+    /** The Services and Jobs that name it: only their containers get it, and a change restarts those Services. Empty: unused. */
+    usedBy: { kind: 'service' | 'job'; id: Id; name: string }[];
 }
 
 export interface SecretInput {

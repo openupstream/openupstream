@@ -9,8 +9,9 @@
  * Services operator removes its Deployment within one pass, as it does for
  * every object of its own no row asks for.
  */
-import type { RowDatabase, Service, ServiceRow, Site } from '@openupstream/sdk';
+import { type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
+import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { parseImageReference, pinnedImage } from '../registry.js';
 import { type Result, err, ok } from '../result.js';
@@ -28,13 +29,16 @@ interface Row {
     port: number | null;
     home_site: Site | null;
     has_registry_auth: boolean;
+    secret_names: string[];
+    variables: Record<string, string>;
     created_at: Date;
 }
 
 /** The columns toService reads, of the table aliased `t` when given. */
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}replicas, ${t}memory_mb,
-     ${t}cpu_millicores, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}created_at`;
+     ${t}cpu_millicores, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
+     ${t}variables, ${t}created_at`;
 const COLUMNS = columns();
 
 const toService = (row: Row): Service => ({
@@ -50,6 +54,8 @@ const toService = (row: Row): Service => ({
     port: row.port,
     homeSite: row.home_site,
     registryAuth: row.has_registry_auth,
+    secrets: row.secret_names,
+    variables: row.variables,
     createdAt: row.created_at.toISOString(),
 });
 
@@ -88,6 +94,9 @@ export interface ServiceRecord {
     readonly port: number | null;
     readonly homeSite: Site | null;
     readonly registryAuth: Buffer | null;
+    /** What its definition names for its containers (decision 170); none when left out. */
+    readonly secrets?: readonly string[] | undefined;
+    readonly variables?: Readonly<Record<string, string>> | undefined;
 }
 
 export type CreateServiceError =
@@ -102,8 +111,9 @@ export async function createService(
 ): Promise<Result<Service, CreateServiceError>> {
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateServiceError>(
         pool.query<Row>(
-            `insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning ${COLUMNS}`,
+            `insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
+                                   secret_names, variables, env_version)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')}) returning ${COLUMNS}`,
             [
                 record.id,
                 projectId,
@@ -116,6 +126,8 @@ export async function createService(
                 record.port,
                 record.homeSite,
                 record.registryAuth,
+                [...(record.secrets ?? [])],
+                JSON.stringify(record.variables ?? {}),
             ],
         ),
         {
@@ -141,6 +153,9 @@ export interface ServiceChanges {
     readonly port?: number | null | undefined;
     readonly homeSite?: Site | null | undefined;
     readonly registryAuth?: Buffer | null | undefined;
+    /** Each replaces the whole list or map. */
+    readonly secrets?: readonly string[] | undefined;
+    readonly variables?: Readonly<Record<string, string>> | undefined;
 }
 
 const COLUMN_OF: Record<keyof ServiceChanges, string> = {
@@ -152,7 +167,13 @@ const COLUMN_OF: Record<keyof ServiceChanges, string> = {
     port: 'port',
     homeSite: 'home_site',
     registryAuth: 'registry_auth',
+    secrets: 'secret_names',
+    variables: 'variables',
 };
+
+/** A change's value as its column takes it: the Variables as JSON, the rest as they are. */
+const columnValue = (changes: ServiceChanges, key: keyof ServiceChanges): unknown =>
+    key === 'variables' ? JSON.stringify(changes.variables) : key === 'secrets' ? [...(changes.secrets ?? [])] : changes[key];
 
 export type UpdateServiceError = 'not-found' | 'routed';
 
@@ -176,7 +197,7 @@ export async function updateService(
                       .query<Row>(`update services set ${assignments.join(', ')} where id = $1 and project_id = $2 returning ${COLUMNS}`, [
                           id,
                           projectId,
-                          ...entries.map((key) => changes[key]),
+                          ...entries.map((key) => columnValue(changes, key)),
                       ])
                       .then(({ rows }) => rows.map(toService)[0]),
                   { [SERVICE_ROUTED]: 'routed' as const },
@@ -184,7 +205,16 @@ export async function updateService(
     if (!updated.ok) {
         return updated;
     }
+    if (updated.value !== undefined && changes.secrets?.length === 0) {
+        // It names no Secret any more: its Kubernetes Secret goes (decision 170).
+        await queueEnvSecretRemoval(pool, projectId, serviceEnvSecret({ id }));
+    }
     return updated.value === undefined ? err('not-found') : ok(updated.value);
+}
+
+/** Leaves a definition's Kubernetes Secret for the secrets pass to delete, which tries until it is gone. */
+export async function queueEnvSecretRemoval(pool: pg.Pool, projectId: string, name: string): Promise<void> {
+    await pool.query('insert into env_secret_removals (project_id, name) values ($1, $2) on conflict do nothing', [projectId, name]);
 }
 
 export type DeleteServiceOutcome = 'deleted' | 'not-found' | 'routed';
@@ -195,14 +225,23 @@ export async function deleteService(pool: pg.Pool, projectId: string, id: string
     if ((routed.rowCount ?? 0) > 0) {
         return 'routed';
     }
-    const deleted = await unlessCodes(pool.query('delete from services where id = $1 and project_id = $2', [id, projectId]), {
-        // A Route created in between: the deferred foreign key refuses the delete.
-        [FOREIGN_KEY_VIOLATION]: 'routed' as const,
-    });
+    // With the row goes its Kubernetes Secret: queued in the same statement, so a deleted Service never leaves its values behind.
+    const deleted = await unlessCodes(
+        pool.query<{ deleted: string }>(
+            `with gone as (delete from services where id = $1 and project_id = $2 returning id, project_id),
+                  queued as (insert into env_secret_removals (project_id, name) select project_id, $3 from gone on conflict do nothing)
+             select count(*) as deleted from gone`,
+            [id, projectId, serviceEnvSecret({ id })],
+        ),
+        {
+            // A Route created in between: the deferred foreign key refuses the delete.
+            [FOREIGN_KEY_VIOLATION]: 'routed' as const,
+        },
+    );
     if (!deleted.ok) {
         return deleted.error;
     }
-    return deleted.value.rowCount === 1 ? 'deleted' : 'not-found';
+    return deleted.value.rows[0]?.deleted === '1' ? 'deleted' : 'not-found';
 }
 
 /**
@@ -237,6 +276,7 @@ interface OperatorRow extends Row {
     project_created_at: Date;
     site: Site;
     secrets_version: string;
+    env_version: string;
     databases: RowDatabase[];
     key_access: boolean;
 }
@@ -253,6 +293,7 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 p.name as project_name, p.account_id, p.created_at as project_created_at,
                 ${siteOf('s', '$2')} as site,
                 coalesce(p.secrets_version, '') as secrets_version,
+                coalesce(s.env_version, '') as env_version,
                 ${databasesOf('s')} as databases,
                 exists (select 1 from key_grants kg where kg.service_id = s.id) as key_access
          from services s join projects p on p.id = s.project_id
@@ -283,6 +324,9 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 pinnedImage: pinnedImage(image.value, service.imageDigest),
                 site: row.site,
                 secretsVersion: row.secrets_version,
+                secrets: row.secret_names,
+                variables: row.variables,
+                envVersion: row.env_version,
                 databases: row.databases,
                 keyAccess: row.key_access,
             },

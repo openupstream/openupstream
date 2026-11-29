@@ -948,11 +948,14 @@ digest (#55).
   A Service with two or more replicas also gets a PodDisruptionBudget
   `svc-<id>` (decision 160), so draining a node stops one of its pods at a
   time. Pods mount no
-  ServiceAccount token, read `project-secrets` with `envFrom` and do not
-  start before it exists; a version of the Project's Secrets on the pod
-  template rolls the Service when they change. The control plane records
-  that version only after it wrote the new values, so pods never restart
-  into the old ones.
+  ServiceAccount token. A Service that names Secrets (decision 170) reads
+  its own Kubernetes Secret `svc-<id>-env` with `envFrom` and does not
+  start before it exists; its Variables are in the container's `env`,
+  before the platform's entries, and one of a name the platform sets for
+  the pod is left out. A version of the Secrets it names on the pod
+  template rolls the Service when one of them changes. The control plane
+  records that version only after it wrote the new values, so pods never
+  restart into the old ones.
 - Every Service and Job gets a URL per live Database of its Project
   (#97): `DATABASE_URL_<NAME>` (the name upper-cased, `-` as `_`) and the
   oldest Database's also as `DATABASE_URL`, pointing at its Pooler; and
@@ -987,8 +990,9 @@ digest (#55).
   alike; there is no run history in the control plane.
 - The Jobs operator applies one CronJob `job-<id>` per Job, suspended when
   the Job has no schedule, with the pod rules of a Service (gVisor, image
-  by digest, requests = limits, no ServiceAccount token, `envFrom`
-  `project-secrets`, the Databases' URLs, the egress policy), in the Job's
+  by digest, requests = limits, no ServiceAccount token, `envFrom` its
+  own `job-<id>-env` when it names Secrets, its Variables, the Databases'
+  URLs, the egress policy), in the Job's
   Site by preference. A Service or Job with a grant on a Key is the one
   exception to "no ServiceAccount token": it runs as a ServiceAccount of
   its own, bound to no role, with a token that only the key API accepts
@@ -1251,40 +1255,61 @@ grants and their newest calls), the demo app `keys` and the guide
   credentials: without the key, neither the cluster nor a restore of the
   control plane's Database can read any Secret. The dev cluster's is
   generated per session and thrown away with it.
-- The control plane renders all of a Project's Secrets into one Kubernetes
-  `Secret`, `project-secrets`, in the Project's namespace (#91): right after
-  every change through the API, and again every 30 s on one replica (an
+- A Secret reaches the containers of the Services and Jobs whose
+  definition names it, and no others (decision 170,
+  [ADR-0013](docs/adr/0013-a-container-gets-what-its-definition-names.md)).
+  A definition has `secrets`, names of its Project's Secrets, each an
+  environment variable of that name, and `variables`, its plain settings,
+  which the API returns. A container's environment is those and what the
+  platform sets; there is no project-wide option. A definition cannot name
+  a Secret the Project has not (409), a Secret that a definition names
+  cannot be deleted (409, naming them), a name is a Secret or a Variable
+  of a definition and not both, and names starting with `OUP_` are the
+  platform's (400). At most 256 of each per definition; a Variable's value
+  at most 32 KiB, a definition's Variables together 256 KiB.
+- The control plane writes one Kubernetes `Secret` per Service and per Job
+  that names Secrets, `svc-<id>-env` and `job-<id>-env`, in the Project's
+  namespace, with the values that definition names: right after
+  every change through the API (of a Secret, or of a definition's list),
+  and again every 30 s on one replica (an
   advisory lock, like the cleanup), so a write that failed, or that came
-  before an operator created the namespace, arrives within one pass; a
-  Project with Services but no Secrets gets an empty one, since a Service's
-  pods wait for it rather than start without their values (the
+  before an operator created the namespace, arrives within one pass (the
   API does not wait for its write; a replica runs a Project's API writes
   one after another, so two quick changes land in order; a pass, or a
   write from the other replica, can still cross one, which the next pass
   repairs). It
   alone holds the key-encryption key, so no decrypted value crosses the
-  internal API. Services and jobs read the Secret via `envFrom`. Changing a
-  Secret rolls the Services that use it.
+  internal API. A definition that names no Secret gets no Kubernetes
+  Secret, and its pods wait for none. When a Service or Job is deleted, or
+  stops naming any Secret, its Kubernetes Secret is queued for removal in
+  the same statement (`env_secret_removals`) and deleted by the next
+  write or pass, which tries until it is gone.
+- Each Service's row carries the version of the Secrets it names: their
+  names and update times. The control plane records it after it wrote the
+  values, a new Service has it from creation on, and the Services operator
+  puts it on the pod template: changing a Secret restarts the Services
+  that name it and no other. A Job's runs read their values when they
+  start.
 - The API takes a value with `PUT …/secrets/{name}` (an environment
-  variable name) and never returns it; a value is at most 64 KiB and a
-  Project's values together at most 512 KiB, since they share one
-  Kubernetes Secret and every container's environment.
+  variable name) and never returns it; a value is at most 64 KiB and the
+  values a definition names together at most 512 KiB, since they share one
+  Kubernetes Secret. `GET …/secrets` says for each Secret which Services
+  and Jobs name it (`usedBy`).
+- Until the release after this one, the control plane also still writes
+  all of a Project's values into `project-secrets`, which the pods of an
+  operator from before decision 170 read during an update; no pod of a
+  current operator reads it. With it stays the limit of 512 KiB for a
+  Project's values together. Both go with step 3 of Build order 11. This
+  is later than ADR-0013 says ("deleted once no pod reads it"): the
+  control plane would have to read every Deployment and CronJob to know.
+- The migration gave every Service and Job that existed the names of all
+  Secrets its Project had, so its environment stayed what it was; its
+  owner narrows the list. Not built yet (step 2): `oup`'s flags and the
+  dashboard's forms for the two lists, and marking a Variable that the
+  platform's value overrides.
 - The envelope protects copies of the control plane's Database that leave the
   cluster (backups). It does not protect against someone with cluster-admin;
   that is accepted.
-- Designed, not built (decision 170,
-  [ADR-0013](docs/adr/0013-a-container-gets-what-its-definition-names.md)):
-  a Secret stops reaching every container. A Service's or Job's definition
-  names the Secrets it reads (`secrets`) and carries its plain settings
-  (`variables`); its environment is those and what the platform sets,
-  nothing else. The control plane then writes one Kubernetes Secret per
-  Service and Job in place of `project-secrets`, a changed Secret restarts
-  only the Services that name it, a definition cannot name a Secret that
-  does not exist, and a named Secret cannot be deleted. Existing Services
-  and Jobs get all their Project's Secrets named by the migration, so
-  nothing changes for them until their owner narrows it. Until this is
-  built, everything above holds as written.
-
 ## Metering and billing
 
 - Usage events are written to an append-only table in the control plane's
@@ -1711,7 +1736,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 167 | Built 2026-11-28 ([ADR-0012](docs/adr/0012-keys.md); settles the key part of Open question 8): Keys, a ninth product. A Key is a symmetric key of a Project (AES-256-GCM, versions added by `rotate`) whose material stays in the control plane's Database under the Project's data key; Services and Jobs encrypt and decrypt at most 4096 bytes per call through the key API, a third port of the control plane, with an optional authenticated context. A deleted Key is kept 7 days and can be restored | Secrets limited to named Services with a key pair of the customer's; a Key Resource that hands the private key to granted Services; key pairs with the public key in the app; AWS KMS from the Service | with the key in a Service's environment, whoever takes over that Service keeps it and nothing records its use; the control plane already holds the envelope and runs in two Sites; symmetric calls are what the first customer's code does today |
 | 168 | Built 2026-11-28, run on the Incus dev cluster the same day ([ADR-0012](docs/adr/0012-keys.md)): a grant (decision 139) may name a Service or a Job as its holder and a Key as its Resource, at `encrypt`, `decrypt` or `both`. A Service or Job with a grant gets a ServiceAccount bound to no role and a projected token for the audience `openupstream-keys`, valid an hour, checked by the key API with a TokenReview (as decision 53); the egress policies allow the control plane's pods on the key API's port. An exception to decisions 93 and 104 | an Account token in the pod, as a Secret; a fixed token per Service in its environment; the caller's pod address | nothing for the customer to store or roll, a stolen token expires within the hour and ends with its pod, and no secret that every Service of the Project would receive |
 | 169 | Built 2026-11-28, run on the Incus dev cluster the same day ([ADR-0012](docs/adr/0012-keys.md)): every call of the key API, allowed or refused, is recorded for 30 days in the control plane's Database (time, Key and version, Service or Job, operation, outcome, context; never plaintext or ciphertext) and read with `GET …/keys/{id}/calls` and `oup key log`; a Service or Job may make 20 calls a second per Key on each control plane replica, and calls above that are counted per minute instead of recorded | counts and last use only; no record | after a Service was taken over the customer must be able to see what was decrypted; the limit bounds both the damage and the writes. Contexts are stored, so they are personal data the platform processes |
-| 170 | Designed, not built ([ADR-0013](docs/adr/0013-a-container-gets-what-its-definition-names.md)): a container gets the Secrets and Variables its definition names. A Service and a Job each have `secrets` (names of the Project's Secrets, each an environment variable) and `variables` (plain settings, shown by the API); the environment is those and what the platform sets, with no project-wide option. The control plane writes one Kubernetes Secret per Service and Job (`svc-<id>-env`, `job-<id>-env`) in place of `project-secrets`, with a version of its own, so a changed Secret restarts only the Services that name it. A definition cannot name an unknown Secret, a named Secret cannot be deleted, names starting with `OUP_` are refused, and a definition without Secrets gets no Kubernetes Secret; the control plane deletes one with its Service or Job. `--secret`, `--env` and `--env-file` on `oup service deploy` and `oup job deploy` state the whole environment, `--add-secret`, `--remove-secret`, `--set-env` and `--unset-env` change one entry. The migration names all of a Project's Secrets on its existing Services and Jobs. Replaces decision 91's "every Service of the Project gets all of them" | project-wide Secrets with an optional limit to named Services; scoped by default with a flag for project-wide; the binding on the Secret (`oup secret set NAME --service api`) | porting ProjectMatch put its scraper's site logins into the public API's environment and the sign-in signing key into the container of a browser that reads third-party pages; one rule, so a definition says everything its container can see; Keys already grant per Service (decision 168); the same fields carry plain settings, which had to be Secrets, and end the restart of every Service on every change. Costs: a breaking change while only the dev cluster's `projectmatch-test` uses Secrets, more flags per deploy (Open question 35), and Databases still reach every container (Open question 36) |
+| 170 | Built in the control plane, the operators and the sdk (Build order 11, step 1); `oup` and the dashboard follow in step 2 ([ADR-0013](docs/adr/0013-a-container-gets-what-its-definition-names.md)): a container gets the Secrets and Variables its definition names. A Service and a Job each have `secrets` (names of the Project's Secrets, each an environment variable) and `variables` (plain settings, shown by the API); the environment is those and what the platform sets, with no project-wide option. The control plane writes one Kubernetes Secret per Service and Job (`svc-<id>-env`, `job-<id>-env`) in place of `project-secrets`, with a version of its own, so a changed Secret restarts only the Services that name it. A definition cannot name an unknown Secret, a named Secret cannot be deleted, names starting with `OUP_` are refused, and a definition without Secrets gets no Kubernetes Secret; the control plane deletes one with its Service or Job. `--secret`, `--env` and `--env-file` on `oup service deploy` and `oup job deploy` state the whole environment, `--add-secret`, `--remove-secret`, `--set-env` and `--unset-env` change one entry. The migration names all of a Project's Secrets on its existing Services and Jobs. Replaces decision 91's "every Service of the Project gets all of them" | project-wide Secrets with an optional limit to named Services; scoped by default with a flag for project-wide; the binding on the Secret (`oup secret set NAME --service api`) | porting ProjectMatch put its scraper's site logins into the public API's environment and the sign-in signing key into the container of a browser that reads third-party pages; one rule, so a definition says everything its container can see; Keys already grant per Service (decision 168); the same fields carry plain settings, which had to be Secrets, and end the restart of every Service on every change. Costs: a breaking change while only the dev cluster's `projectmatch-test` uses Secrets, more flags per deploy (Open question 35), and Databases still reach every container (Open question 36) |
 
 ## Open questions
 
@@ -2373,18 +2398,20 @@ Decisions table once it is settled.
     decrypted all three, and `oup key log` listed the seven calls.
 11. Secrets and Variables named per Service and Job (decision 170,
     [ADR-0013](docs/adr/0013-a-container-gets-what-its-definition-names.md)).
-    Designed, nothing built. Step 1: `secrets` and `variables` on Services
+    Step 1 is built, steps 2 and 3 are not. Step 1: `secrets` and `variables` on Services
     and Jobs (rows, the migration that names all of a Project's Secrets on
     its existing ones, the API's checks, the sdk), the control plane's
     Kubernetes Secret per Service and Job with its own version, and the
     operators reading it and rendering the variables, with
-    `project-secrets` written until nothing reads it. Step 2: `--secret`,
+    `project-secrets` still written beside them. Step 2: `--secret`,
     `--env` and `--env-file` in `oup`, the lists in `oup service show`,
     `oup job show` and `oup secret list`, the dashboard's forms, the docs
     and the demo apps' instructions. Step 3: on the Incus dev cluster,
     update with ProjectMatch installed and check that nothing restarts
     without its values; then narrow ProjectMatch's install in its
-    repository.
+    repository, and stop writing `project-secrets` (with the Project-wide
+    limit of 512 KiB and the operators' reading of it for rows without
+    `secrets`).
 
 ### After v1: ProjectMatch
 

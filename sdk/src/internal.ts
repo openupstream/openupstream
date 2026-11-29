@@ -110,6 +110,11 @@ export const databaseReadConnection = (database: Pick<Database, 'id' | 'projectI
  * values; the control plane writes it, Services and Jobs read it with `envFrom`.
  */
 export const PROJECT_SECRETS = 'project-secrets';
+/** The Kubernetes Secret with the values of the Secrets a Service's or a Job's definition names (decision 170); it exists only while the definition names one. */
+export const serviceEnvSecret = (service: Pick<Service, 'id'>): string => `svc-${service.id}-env`;
+export const jobEnvSecret = (job: Pick<Job, 'id'>): string => `job-${job.id}-env`;
+/** A map's entries by name, so two maps with the same entries give the same version. */
+const sortedEntries = (map: Readonly<Record<string, string>>): [string, string][] => Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
 /**
  * The `kubernetes.io/dockerconfigjson` Secret in a Project's namespace with
@@ -259,6 +264,18 @@ export interface ServiceRow {
     /** The Project's live Databases, oldest first: the Service gets a DATABASE_URL for each (decision 97). */
     readonly databases: readonly RowDatabase[];
     /**
+     * What its definition names for its containers (decision 170): the
+     * Secrets' names (their values are in `serviceEnvSecret`, which the
+     * control plane writes, when there is at least one), the plain
+     * Variables, and the version of the named Secrets' values last written
+     * there, which rolls the Service when it changes. All three absent from
+     * a control plane older than decision 170, whose Services read
+     * `project-secrets` and `secretsVersion`.
+     */
+    readonly secrets?: readonly string[];
+    readonly variables?: Readonly<Record<string, string>>;
+    readonly envVersion?: string;
+    /**
      * Whether the Service has a grant on a Key (decision 168): its pods then
      * run as a ServiceAccount of their own with a token for the key API.
      * Absent from a control plane older than Keys.
@@ -307,7 +324,9 @@ export const SPEC_VERSION_ANNOTATION = 'openupstream.io/spec-version';
  * `deploying` until the Deployment carries the version its row asks for,
  * so a change is not `running` before it has been applied and rolled out.
  */
-export const serviceSpecVersion = (row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'secretsVersion' | 'databases' | 'keyAccess'>): string =>
+export const serviceSpecVersion = (
+    row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'secretsVersion' | 'databases' | 'keyAccess' | 'secrets' | 'variables' | 'envVersion'>,
+): string =>
     [
         row.pinnedImage,
         row.service.replicas,
@@ -315,7 +334,8 @@ export const serviceSpecVersion = (row: Pick<ServiceRow, 'service' | 'pinnedImag
         row.service.cpuMillicores,
         row.service.port,
         row.site,
-        row.secretsVersion,
+        // From decision 170 on, the Service's own environment in place of the Project's Secrets.
+        ...(row.secrets === undefined ? [row.secretsVersion] : [`env:${row.envVersion ?? ''}`, JSON.stringify([row.secrets, sortedEntries(row.variables ?? {})])]),
         ...row.databases.map((database) => `${database.id}=${database.name}`),
         // Only when set, so a Service without a grant keeps the version an operator from before Keys computes.
         ...(row.keyAccess === true ? ['keys'] : []),
@@ -334,6 +354,9 @@ export interface JobRow {
     readonly site: Site;
     /** The Project's live Databases, oldest first: its runs get a DATABASE_URL for each (decision 97). */
     readonly databases: readonly RowDatabase[];
+    /** What its definition names for its runs (decision 170), as a ServiceRow's; a run reads the values when it starts, so there is no version. */
+    readonly secrets?: readonly string[];
+    readonly variables?: Readonly<Record<string, string>>;
     /** Whether the Job has a grant on a Key (decision 168), as a ServiceRow's. */
     readonly keyAccess?: boolean;
 }
@@ -345,7 +368,7 @@ export interface JobRow {
  * template. The Secrets are not part of it: a run's pod reads them when it
  * starts, so nothing needs to change when they do.
  */
-export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess'>): string =>
+export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess' | 'secrets' | 'variables'>): string =>
     JSON.stringify([
         row.pinnedImage,
         row.job.command,
@@ -359,6 +382,8 @@ export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' 
         row.databases,
         // Only when set, as in serviceSpecVersion.
         ...(row.keyAccess === true ? ['keys'] : []),
+        // Only from a control plane with decision 170.
+        ...(row.secrets === undefined ? [] : [{ secrets: row.secrets, variables: sortedEntries(row.variables ?? {}) }]),
     ]);
 
 export interface DatabaseRow {

@@ -147,6 +147,34 @@ export const databaseMetricsPolicyFor = (projectId: Id) => ({
     },
 });
 
+/**
+ * A container's environment as its definition names it (decision 170):
+ * `envFrom` the definition's own Kubernetes Secret when it names a Secret
+ * (the control plane writes it, and the pod waits for it), and its
+ * Variables in `env`, before `platform`, the entries the platform sets.
+ * Kubernetes takes each name in `env` once, so a Variable of a name the
+ * platform sets for this pod is left out: the platform's value wins, as it
+ * does over a Secret, since `env` goes before `envFrom`.
+ *
+ * `secrets` undefined is a row from a control plane before decision 170:
+ * the pod then reads every Secret of its Project from `legacySecret`.
+ */
+export const containerEnvironment = (
+    definition: { readonly secrets?: readonly string[] | undefined; readonly variables?: Readonly<Record<string, string>> | undefined },
+    ownSecret: string,
+    legacySecret: string,
+    platform: readonly EnvVar[],
+): { envFrom?: { secretRef: { name: string } }[]; env?: EnvVar[] } => {
+    const taken = new Set(platform.map((entry) => entry.name));
+    const variables = Object.entries(definition.variables ?? {})
+        .filter(([name]) => !taken.has(name))
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([name, value]) => ({ name, value }));
+    const env = [...variables, ...platform];
+    const source = definition.secrets === undefined ? legacySecret : definition.secrets.length > 0 ? ownSecret : undefined;
+    return { ...(source === undefined ? {} : { envFrom: [{ secretRef: { name: source } }] }), ...(env.length === 0 ? {} : { env }) };
+};
+
 /** The volume that holds a pod's token for the key API. */
 const KEYS_TOKEN_VOLUME = 'openupstream-token';
 
