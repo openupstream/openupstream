@@ -92,3 +92,18 @@ export const serversOf = (databases: readonly { readonly id: string; readonly na
     return ids.map((id) => ({ id, name: (databases.find((database) => database.id === id) ?? databases.find((database) => database.serverId === id))?.name ?? id }));
 };
 
+/**
+ * The Databases grouped by their Postgres server (decision 189), servers in
+ * the order of their first Database. A server is named as the API names it
+ * (`names`, by id); where the API did not say, as `serversOf` names it.
+ */
+export const groupByServer = <D extends { readonly id: string; readonly name: string; readonly serverId: string }>(
+    databases: readonly D[],
+    names: ReadonlyMap<string, string>,
+): { id: string; name: string; databases: D[] }[] =>
+    serversOf(databases).map((server) => ({
+        id: server.id,
+        name: names.get(server.id) ?? server.name,
+        databases: databases.filter((database) => database.serverId === server.id),
+    }));
+

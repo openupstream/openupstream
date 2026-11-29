@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseNameProblem, databaseSizes, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, resizeOf, serversOf, usedShare } from './usage';
+import { databaseNameProblem, databaseSizes, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, groupByServer, resizeOf, serversOf, usedShare } from './usage';
 
 test('bytes in the largest unit, CPU in CPUs', () => {
     assert.deepEqual([0, 512, 1024, 138_092_544, 2 ** 30, 1.5 * 2 ** 30, 250 * 2 ** 30, 2 ** 50].map(formatBytes), ['0 B', '512 B', '1.0 KB', '132 MB', '1.0 GB', '1.5 GB', '250 GB', '1024 TB']);
@@ -55,6 +55,19 @@ test('the Postgres servers of a Project, by the Databases on them (decision 189)
             { id: 's3', name: 'left' },
         ],
     );
+});
+
+test("the Databases under their Postgres server, named as the API names it (decision 189)", () => {
+    const databases = [
+        { id: 's1', name: 'main', serverId: 's1' },
+        { id: 'd3', name: 'other', serverId: 's2' },
+        { id: 'd2', name: 'auth', serverId: 's1' },
+    ];
+    // s2 kept its name after the Database it was named after was deleted; s1 is missing from the API's answer.
+    assert.deepEqual(groupByServer(databases, new Map([['s2', 'first']])), [
+        { id: 's1', name: 'main', databases: [databases[0], databases[2]] },
+        { id: 's2', name: 'first', databases: [databases[1]] },
+    ]);
 });
 
 test('CPU beyond what was given reads as a guaranteed share, not a cap (decision 192)', () => {
