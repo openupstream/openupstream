@@ -1012,7 +1012,9 @@ digest (#55).
   owner and (kept so by its Cluster) of every Service's and Job's role;
   `oup.drop_owned(role_name)`, a function that runs as it, takes only a
   name of the form `svc_…` or `job_…` and runs `DROP OWNED BY`, in a
-  schema the Database's owner has no right on; and `oup_admin`, a role
+  schema the Database's owner has no right on (its body quoted with
+  `$fn$`: the SQL at a Database's creation reaches Postgres as container
+  arguments, where Kubernetes turns `$$` into `$`); and `oup_admin`, a role
   that may execute that function and nothing else, with a password the
   control plane generates, seals and writes into `db-<id>-admin`. A pass
   of the control plane, every 30 s on one replica, connects to the
