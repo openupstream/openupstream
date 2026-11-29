@@ -5,23 +5,22 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { KEK_TASK_PAGE, KEK_TASK_REASON, kekCopyText, kekSavedLine, looksLikeSha256 } from '../lib/kek-task';
 import { api, refused } from '../lib/session';
 
-/** The task as the API has it now; undefined until it answered, or when it refused. */
-function useKekTask(): { readonly task: KeyEncryptionKeyTask | undefined; readonly setTask: (task: KeyEncryptionKeyTask) => void } {
+/** The task as the API has it now, or why it could not be read; `read` asks again. */
+function useKekTask() {
     const [task, setTask] = useState<KeyEncryptionKeyTask | undefined>(undefined);
-    useEffect(() => {
-        let current = true;
-        void api()
-            .then((client) => client.getKeyEncryptionKeyTask())
-            .then((result) => {
-                if (current && result.ok) {
-                    setTask(result.value);
-                }
-            });
-        return () => {
-            current = false;
-        };
+    const [unread, setUnread] = useState<string | undefined>(undefined);
+    const read = useCallback(async () => {
+        const result = await (await api()).getKeyEncryptionKeyTask();
+        setUnread(result.ok ? undefined : refused(result.error));
+        if (result.ok) {
+            setTask(result.value);
+        }
     }, []);
-    return { task, setTask };
+    useEffect(() => {
+        // The import of madAuth failing is the page's own problem, shown by the shell.
+        read().catch(() => undefined);
+    }, [read]);
+    return { task, unread, setTask, read };
 }
 
 /** One line on every other page of an admin, while the task is open. */
@@ -40,10 +39,13 @@ export function KekTaskNotice() {
 /** A value to read and to copy. */
 function Copyable({ label, value, copied }: { readonly label: string; readonly value: string; readonly copied?: string }) {
     const [done, setDone] = useState(false);
-    const copy = async () => {
-        await navigator.clipboard.writeText(copied ?? value);
-        setDone(true);
-    };
+    const [refusal, setRefusal] = useState(false);
+    // The browser may refuse the clipboard: then the text is selected by hand.
+    const copy = () =>
+        navigator.clipboard.writeText(copied ?? value).then(
+            () => setDone(true),
+            () => setRefusal(true),
+        );
     return (
         <p>
             {label}
@@ -52,6 +54,7 @@ function Copyable({ label, value, copied }: { readonly label: string; readonly v
             <button type="button" className="link" onClick={() => void copy()}>
                 {done ? 'Copied' : 'Copy'}
             </button>
+            {refusal && <small> The browser did not allow copying: select the text instead.</small>}
         </p>
     );
 }
@@ -62,7 +65,7 @@ function Copyable({ label, value, copied }: { readonly label: string; readonly v
  * with that SHA-256. Done, it is one line saying who saved the key.
  */
 export function KekTask() {
-    const { task, setTask } = useKekTask();
+    const { task, unread, setTask, read } = useKekTask();
     const [copy, setCopy] = useState<KeyEncryptionKeyCopy | undefined>(undefined);
     const [sha256, setSha256] = useState('');
     const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -75,8 +78,11 @@ export function KekTask() {
         setProblem(result.ok ? undefined : refused(result.error));
         if (result.ok) {
             setCopy(result.value);
+        } else {
+            // Refused because another admin has confirmed meanwhile: the task says so.
+            await read();
         }
-    }, []);
+    }, [read]);
     const confirm = async (event: FormEvent) => {
         event.preventDefault();
         if (!looksLikeSha256(sha256)) {
@@ -95,7 +101,7 @@ export function KekTask() {
     };
 
     if (task === undefined) {
-        return null;
+        return unread === undefined ? null : <p role="alert">Whether the key-encryption key is saved could not be read: {unread}</p>;
     }
     if (task.saved !== null) {
         return (
