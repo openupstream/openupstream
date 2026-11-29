@@ -61,6 +61,7 @@ import { fakeStorage } from '../testing/storage.js';
 import { type NodeLabels, sitesOf } from '../sites.js';
 import { createApi, tunnelProjectOf } from './app.js';
 import { type Authenticate, SESSION_TOKEN_TYPE, madauthAuthenticator, sessionVerifier } from './auth.js';
+import { insertDatabase } from '../testing/databases.js';
 
 const ISSUER = 'https://openupstream.test';
 
@@ -1552,7 +1553,7 @@ describe('Databases', () => {
             404,
         );
         await assert.rejects(
-            db.pool.query(`insert into databases (project_id, name, home_site, memory_mb, storage_gb) values ($1, 'sneaky', 'hetzner-fsn1', 256, 1)`, [projectId]),
+            insertDatabase(db.pool, { projectId, name: 'sneaky' }),
             /is deleted/,
         );
         assert.equal((await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'db-tests' })).status, 201);

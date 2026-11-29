@@ -151,16 +151,16 @@ create trigger postgres_servers_moved_columns_to_databases after update on postg
 
 -- Down Migration
 
-drop trigger postgres_servers_moved_columns_to_databases on postgres_servers;
-drop function postgres_servers_moved_columns_to_databases();
-drop trigger databases_delete_server on databases;
-drop function databases_delete_server();
-drop trigger databases_moved_columns_to_server on databases;
-drop function databases_moved_columns_to_server();
-drop trigger databases_server_in_project on databases;
-drop trigger databases_moved_columns_on_insert on databases;
-drop function databases_moved_columns_on_insert();
-drop function databases_server_in_project();
+drop trigger if exists postgres_servers_moved_columns_to_databases on postgres_servers;
+drop function if exists postgres_servers_moved_columns_to_databases();
+drop trigger if exists databases_delete_server on databases;
+drop function if exists databases_delete_server();
+drop trigger if exists databases_moved_columns_to_server on databases;
+drop function if exists databases_moved_columns_to_server();
+drop trigger if exists databases_server_in_project on databases;
+drop trigger if exists databases_moved_columns_on_insert on databases;
+drop function if exists databases_moved_columns_on_insert();
+drop function if exists databases_server_in_project();
 alter table databases drop column server_id;
 drop table postgres_servers;
-drop function postgres_servers_project_alive();
+drop function if exists postgres_servers_project_alive();

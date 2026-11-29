@@ -5,6 +5,7 @@ import { fakeStorage } from '../testing/storage.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { COVERAGE_QUERY, CPU_QUERY, HOUR_MS, eventsForHour, hoursToMeter, jobRunsOf, meteringPass, shareOfHour } from './meter.js';
 import { accountUsage, monthBounds } from './store.js';
+import { insertDatabase } from '../testing/databases.js';
 
 const GiB = 1024 ** 3;
 const project = '11111111-1111-4111-8111-111111111111';
@@ -153,9 +154,7 @@ describe('meteringPass', () => {
         tdb = await createTestDatabase();
         accountId = (await tdb.pool.query<{ id: string }>(`insert into accounts (name) values ('Acme') returning id`)).rows[0]?.id ?? '';
         projectId = (await tdb.pool.query<{ id: string }>(`insert into projects (account_id, name) values ($1, 'shop') returning id`, [accountId])).rows[0]?.id ?? '';
-        databaseId = (
-            await tdb.pool.query<{ id: string }>(`insert into databases (project_id, name, home_site, memory_mb, storage_gb, created_at) values ($1, 'main', 'hetzner-fsn1', 512, 4, '2026-11-01') returning id`, [projectId])
-        ).rows[0]?.id ?? '';
+        databaseId = await insertDatabase(tdb.pool, { projectId, name: 'main', memoryMb: 512, storageGb: 4, createdAt: '2026-11-01' });
         const created = await storage.createBucket('shop-assets');
         assert.ok(created.ok);
         const garage = storage.buckets.get('shop-assets');
@@ -241,7 +240,7 @@ describe('meteringPass', () => {
     });
 
     test('a deleted Database is billed for the part of the hour it lived', async () => {
-        await tdb.pool.query(`update databases set deleted_at = '2026-11-15T15:15:00Z' where id = $1`, [databaseId]);
+        await tdb.pool.query(`update postgres_servers set deleted_at = '2026-11-15T15:15:00Z' where id = $1`, [databaseId]);
         await meteringPass({ pool: tdb.pool, prometheus: prometheus(), storage, log: () => undefined, now: () => new Date('2026-11-15T17:06:00Z') });
         const events = await tdb.pool.query<{ unit: string; quantity: string; interval_start: Date }>(
             `select unit, quantity, interval_start from usage_events where resource_id = $1 and unit = 'storage_gb_hours' and interval_start >= '2026-11-15T15:00:00Z' order by interval_start`,

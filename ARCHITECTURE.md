@@ -2792,9 +2792,10 @@ Decisions table once it is settled.
     server per existing Database under its id and name, and the control
     plane reading and writing sizes, Home site, growth, restores, metering
     and the removal of objects on the server (a Database's server is
-    deleted with it). Expand only (decision 163): the moved columns stay on
-    `databases` for one release, kept equal by triggers in both
-    directions, and the next part drops them. And the per-Database layout
+    deleted with it). Expand first (decision 163): the moved columns
+    stayed on `databases` for one release, kept equal by triggers in both
+    directions; the contract release dropped them with the triggers
+    (`1765900000000_drop-moved-database-columns`). And the per-Database layout
     (ADR-0015 section 3): a new Database's server is created with it
     (`postgres_servers.layout`), the database, owner and groups named
     after the Database's `postgresName` (kept by a restore), the
