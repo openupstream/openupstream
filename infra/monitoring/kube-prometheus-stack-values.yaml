@@ -184,14 +184,37 @@ prometheus:
           accessModes: [ReadWriteOnce]
           resources:
             requests: {storage: 20Gi}
+    # Memory requests here and below are about what each container used at
+    # its peak on the Incus dev cluster (2026-11-29, a day's maximum of its
+    # working set), so the scheduler counts what monitoring really takes
+    # (decision 185). Prometheus's grows with the series it keeps (285,000
+    # then, 1.49 GB at its peak, against a limit of 1.5 GB before).
     resources:
-      requests: {cpu: 100m, memory: 768Mi}
-      limits: {memory: 1536Mi}
+      requests: {cpu: 100m, memory: 1536Mi}
+      limits: {memory: 3Gi}
+
+prometheusOperator:
+  resources:
+    requests: {cpu: 10m, memory: 96Mi}
+    limits: {memory: 192Mi}
+  # The config-reloader beside Prometheus and Alertmanager.
+  prometheusConfigReloader:
+    resources:
+      requests: {cpu: 5m, memory: 32Mi}
+      limits: {memory: 64Mi}
+
+kube-state-metrics:
+  resources:
+    requests: {cpu: 10m, memory: 96Mi}
+    limits: {memory: 192Mi}
 
 prometheus-node-exporter:
   # Every node, the non-compute Sites' too.
   tolerations:
     - {key: openupstream.io/quorum-only, operator: Exists, effect: NoSchedule}
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 96Mi}
 
 grafana:
   # Reached by `kubectl port-forward`, later over Tailscale (decision on
@@ -203,6 +226,15 @@ grafana:
   affinity: *computeSites
   persistence:
     enabled: false
+  # 413 MB in use, 826 MB at its peak (opening dashboards).
+  resources:
+    requests: {cpu: 20m, memory: 832Mi}
+    limits: {memory: 1664Mi}
+  # The dashboard and data source sidecars, about 90 MB each.
+  sidecar:
+    resources:
+      requests: {cpu: 5m, memory: 112Mi}
+      limits: {memory: 224Mi}
   additionalDataSources:
     - name: Loki
       type: loki
