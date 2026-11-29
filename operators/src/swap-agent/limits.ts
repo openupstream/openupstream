@@ -1,9 +1,11 @@
 /**
  * What the swap agent sets (ARCHITECTURE.md, decision 193): the most each
  * gVisor pod may swap, written to its pod cgroup's `memory.swap.max`.
- * Kubernetes' LimitedSwap sets a container's swap limit, but a gVisor pod's
- * memory is counted in its sandbox's cgroup, which has none (measured on the
- * dev cluster, 2026-11-15); the pod's own cgroup bounds all of it.
+ * The kubelet gives no container swap (`swapBehavior: NoSwap`, infra/swap):
+ * it would refuse to resize one with swap in place. A gVisor pod's memory is
+ * counted in its sandbox's cgroup, which the kubelet's container limits do
+ * not reach (measured on the dev cluster, 2026-11-15); the pod's own cgroup
+ * bounds all of it, and this is the only swap a customer's pod gets.
  *
  * The limit is the pod's memory limit less its request: what it holds beyond
  * what it was measured to need may go to swap, never more than its configured

@@ -149,7 +149,7 @@ for site in "${SITES[0]}" "${SITES[1]}"; do
   incus exec -T --env DEBIAN_FRONTEND=noninteractive "$vm" -- bash -s <../gvisor/install.sh
 done
 
-# Encrypted swap and the kubelet's LimitedSwap on the compute VMs (decision
+# Encrypted swap, which the kubelet tolerates, on the compute VMs (decision
 # 193), a swap file of a quarter of their memory as on the Hetzner dev
 # cluster. Idempotent; on running VMs it restarts k3s once.
 for site in "${SITES[0]}" "${SITES[1]}"; do

@@ -141,7 +141,7 @@ for node_ip in "${IPS[0]}" "${IPS[1]}"; do
   "${SSH[@]}" "root@$node_ip" bash -s <../gvisor/install.sh
 done
 
-# Encrypted swap and the kubelet's LimitedSwap on the compute nodes, before
+# Encrypted swap, which the kubelet tolerates, on the compute nodes, before
 # k3s starts (decision 193): a VM has one disk, so a swap file of a quarter
 # of its memory stands in for the servers' swap partitions.
 for node_ip in "${IPS[0]}" "${IPS[1]}"; do

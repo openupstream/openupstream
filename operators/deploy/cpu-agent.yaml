@@ -9,8 +9,8 @@
 # their names.
 #
 # A second container, the swap agent (decision 193), writes each gVisor
-# pod's swap limit to its pod cgroup's memory.swap.max, which Kubernetes'
-# LimitedSwap does not bound under gVisor. It runs as root, since the
+# pod's swap limit to its pod cgroup's memory.swap.max: the only swap a
+# customer's pod gets, since the kubelet runs with NoSwap (infra/swap). It runs as root, since the
 # cgroup files are root's, with no capabilities and a read-only root
 # filesystem, and mounts /sys/fs/cgroup writable; the CPU agent's mount stays
 # read-only. The image is the operators' image, pinned by digest when
