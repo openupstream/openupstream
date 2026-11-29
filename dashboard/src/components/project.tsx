@@ -20,7 +20,7 @@ import {
 } from '@openupstream/sdk';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api, refused } from '../lib/session';
-import { databaseNameProblem, databaseSizes, databaseUrlVariable, resizeOf, serversOf } from '../lib/usage';
+import { databaseNameProblem, databaseSizes, databaseUrlVariable, groupByServer, resizeOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
 import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
@@ -49,6 +49,8 @@ type Loaded = {
      */
     readonly granted?: readonly { readonly database: DatabaseDetails; readonly access: DatabaseAccess }[];
     readonly databases: readonly DatabaseDetails[];
+    /** The Postgres servers' names by id (decision 189); empty from a control plane without the route (then a server is named after a Database on it). */
+    readonly serverNames: ReadonlyMap<string, string>;
     readonly services: readonly ServiceDetails[];
     readonly jobs: readonly JobDetails[];
     readonly secrets: readonly Secret[];
@@ -81,6 +83,7 @@ const loadGranted = async (client: OpenUpstreamClient, project: Project): Promis
             project,
             granted: grantedDatabases(databases.value, grants),
             databases: databases.value,
+            serverNames: new Map(),
             services: [],
             jobs: [],
             secrets: [],
@@ -99,9 +102,10 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (reached.ok && accounts.ok && accounts.value.find((account) => account.id === reached.value.accountId)?.role === null) {
         return loadGranted(client, reached.value);
     }
-    const [project, databases, services, jobs, secrets, keys, buckets, domains, usage, sites] = await Promise.all([
+    const [project, databases, servers, services, jobs, secrets, keys, buckets, domains, usage, sites] = await Promise.all([
         client.getProject(id),
         client.listDatabases(id),
+        client.listPostgresServers(id),
         client.listServices(id),
         client.listJobs(id),
         client.listSecrets(id),
@@ -126,6 +130,10 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (!secrets.ok) {
         return secrets;
     }
+    // A 404 is a control plane from before Postgres servers: their Databases name them then.
+    if (!servers.ok && servers.error.status !== 404) {
+        return servers;
+    }
     // A 404 is a control plane from before Keys (or its old replica during an update): the Project has none there.
     if (!keys.ok && keys.error.status !== 404) {
         return keys;
@@ -146,6 +154,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
               value: {
                   project: project.value,
                   databases: databases.value,
+                  serverNames: new Map(servers.ok ? servers.value.map((server) => [server.id, server.name]) : []),
                   services: services.value,
                   jobs: jobs.value,
                   secrets: secrets.value,
@@ -222,7 +231,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     if (loaded.granted !== undefined) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
-    const { project, databases, services, jobs, secrets, keys, buckets, domains, routes, usage, sites } = loaded;
+    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains, routes, usage, sites } = loaded;
     const secretNames = secrets.map((secret) => secret.name);
     const databaseNames = databases.map((database) => database.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
@@ -287,20 +296,20 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             form: (done) => (
                                 <>
                                     <DatabaseForm existing={databases} onCreate={(input) => done(change((client) => client.createDatabase(project.id, input)))} />
-                                    <DatabaseOnServerForm existing={databases} onCreate={(input) => done(change((client) => client.createDatabase(project.id, input)))} />
+                                    <DatabaseOnServerForm existing={databases} serverNames={serverNames} onCreate={(input) => done(change((client) => client.createDatabase(project.id, input)))} />
                                 </>
                             ),
                         }}
                     >
                         <ul className="resources">
-                            {databases.map((database) => (
-                                <DatabaseCard
-                                    key={database.id}
-                                    database={database}
-                                    usage={usageOf('postgres_server', database.serverId)}
-                                    sharedWith={databases.filter((other) => other.serverId === database.serverId && other.id !== database.id).map((other) => other.name)}
-                                    onResize={(patch) => change((client) => client.updateDatabase(project.id, database.id, patch))}
-                                    onDelete={() => change((client) => client.deleteDatabase(project.id, database.id))}
+                            {groupByServer(databases, serverNames).map((server) => (
+                                <PostgresServerCard
+                                    key={server.id}
+                                    name={server.name}
+                                    databases={server.databases}
+                                    usage={usageOf('postgres_server', server.id)}
+                                    onResize={(patch) => change((client) => client.updatePostgresServer(project.id, server.id, patch))}
+                                    onDelete={(database) => change((client) => client.deleteDatabase(project.id, database.id))}
                                 />
                             ))}
                         </ul>
@@ -496,7 +505,7 @@ function Overview({
     readonly defaultHostname: string | undefined;
     readonly onDelete: () => Promise<string | undefined>;
 }) {
-    const { project, databases, services, jobs, secrets, keys, buckets, domains } = loaded;
+    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains } = loaded;
     const [refusal, setRefusal] = useState<string | undefined>(undefined);
     const [deleting, setDeleting] = useState(false);
     const empty = [databases, services, jobs, secrets, keys, buckets].every((list) => list.length === 0);
@@ -515,7 +524,19 @@ function Overview({
                     This Project is empty. Start with a <a href="#databases">Database</a>, a <a href="#services">Service</a> or a <a href="#buckets">Bucket</a>.
                 </p>
             )}
-            <Kind section="databases" title="Databases" rows={databases.map((database) => ({ id: database.id, name: database.name, state: database.state, detail: `${database.memoryMb} MB memory, ${database.storageGb} GB storage` }))} />
+            <Kind
+                section="databases"
+                title="Databases"
+                rows={groupByServer(databases, serverNames).flatMap((server) =>
+                    server.databases.map((database) => ({
+                        id: database.id,
+                        name: database.name,
+                        state: database.state,
+                        // The sizes are the server's: a shared server says so instead of showing them once per Database.
+                        detail: server.databases.length === 1 ? `${database.memoryMb} MB memory, ${database.storageGb} GB storage` : `on the Postgres server ${server.name} with ${server.databases.length - 1} more`,
+                    })),
+                )}
+            />
             <Kind
                 section="services"
                 title="Services"
@@ -591,55 +612,51 @@ function Kind(props: {
     );
 }
 
-function DatabaseCard(props: {
-    readonly database: DatabaseDetails;
+/**
+ * A Postgres server (decision 189) with the Databases in it: its sizes, Home
+ * site, resize and usage once, as they are the server's; each Database with
+ * its state, its connection and its delete.
+ */
+function PostgresServerCard(props: {
+    readonly name: string;
+    /** Its Databases, at least one: a server is deleted with its last. */
+    readonly databases: readonly DatabaseDetails[];
     readonly usage: ResourceUsage | undefined;
-    /** The other Databases on its Postgres server (decision 189), whose sizes are the same ones. */
-    readonly sharedWith: readonly string[];
     readonly onResize: (patch: { memoryMb?: number; storageGb?: number }) => Promise<string | undefined>;
-    readonly onDelete: () => Promise<string | undefined>;
+    readonly onDelete: (database: DatabaseDetails) => Promise<string | undefined>;
 }) {
-    const { database, usage } = props;
+    const { name, databases, usage } = props;
     const [resizing, setResizing] = useState(false);
-    const [problem, setProblem] = useState<string | undefined>(undefined);
-    const { connection } = database;
+    // The server's sizes and Site, which each of its Databases shows the same.
+    const sizes = databases[0];
+    if (sizes === undefined) {
+        return null;
+    }
     return (
         <li>
             <div className="resource-head">
                 <span>
-                    <strong>{database.name}</strong> <span className={`state ${database.state}`}>{database.state}</span>
+                    <strong>{name}</strong> <small>Postgres server</small>
                 </span>
                 <span className="actions">
                     <button type="button" className="link" onClick={() => setResizing(!resizing)}>
                         {resizing ? 'Cancel' : 'Resize'}
                     </button>
-                    <button
-                        type="button"
-                        className="link danger"
-                        onClick={() => {
-                            if (window.confirm(`Delete the Database ${database.name} and its data? Its backups are kept for the retention time.`)) {
-                                void props.onDelete().then(setProblem);
-                            }
-                        }}
-                    >
-                        Delete
-                    </button>
                 </span>
             </div>
             <small>
-                {database.memoryMb} MB memory, {database.storageGb} GB storage
-                {database.autoGrow ? (database.maxStorageGb === null ? ', grows by itself' : `, grows by itself up to ${database.maxStorageGb} GB`) : ''}, primary in <SiteName id={database.homeSite} />
-                {props.sharedWith.length > 0 ? `; on one Postgres server with ${props.sharedWith.join(', ')}, which shares these sizes` : ''}
+                {sizes.memoryMb} MB memory, {sizes.storageGb} GB storage
+                {sizes.autoGrow ? (sizes.maxStorageGb === null ? ', grows by itself' : `, grows by itself up to ${sizes.maxStorageGb} GB`) : ''}, primary in <SiteName id={sizes.homeSite} />
+                {databases.length > 1 ? `; shared by its ${databases.length} Databases` : ''}
             </small>
-            {problem !== undefined && <p role="alert">{problem}</p>}
             {resizing && (
                 <SizesForm
-                    memoryMb={String(database.memoryMb)}
-                    storageGb={String(database.storageGb)}
+                    memoryMb={String(sizes.memoryMb)}
+                    storageGb={String(sizes.storageGb)}
                     submit="Resize"
-                    note="A new memory size restarts the instances one after the other; writes pause for seconds. Storage only grows."
-                    onSubmit={async (sizes) => {
-                        const patch = resizeOf(database, sizes);
+                    note="A new memory size restarts the instances one after the other; writes pause for seconds in every Database on the server. Storage only grows."
+                    onSubmit={async (wanted) => {
+                        const patch = resizeOf(sizes, wanted);
                         if (typeof patch === 'string') {
                             return patch;
                         }
@@ -652,6 +669,47 @@ function DatabaseCard(props: {
                 />
             )}
             {usage !== undefined && <Usage usage={usage} />}
+            <ul className="server-databases">
+                {databases.map((database) => (
+                    <DatabaseRow key={database.id} database={database} server={databases.length === 1 ? name : undefined} onDelete={() => props.onDelete(database)} />
+                ))}
+            </ul>
+        </li>
+    );
+}
+
+/** One Database in its server's card: its state, how to reach it, and its delete. */
+function DatabaseRow(props: {
+    readonly database: DatabaseDetails;
+    /** Set when it is its server's last Database, which a delete removes with it. */
+    readonly server: string | undefined;
+    readonly onDelete: () => Promise<string | undefined>;
+}) {
+    const { database } = props;
+    const [problem, setProblem] = useState<string | undefined>(undefined);
+    const { connection } = database;
+    return (
+        <li>
+            <div className="resource-head">
+                <span>
+                    <small>Database</small> <strong>{database.name}</strong> <span className={`state ${database.state}`}>{database.state}</span>
+                </span>
+                <span className="actions">
+                    <button
+                        type="button"
+                        className="link danger"
+                        onClick={() => {
+                            const server = props.server === undefined ? '' : ` It is the last on the Postgres server ${props.server}, which is deleted with it.`;
+                            if (window.confirm(`Delete the Database ${database.name} and its data?${server} Its backups are kept for the retention time.`)) {
+                                void props.onDelete().then(setProblem);
+                            }
+                        }}
+                    >
+                        Delete
+                    </button>
+                </span>
+            </div>
+            {problem !== undefined && <p role="alert">{problem}</p>}
             <details>
                 <summary>Connection</summary>
                 <dl>
@@ -727,10 +785,15 @@ function DatabaseForm(props: {
 /** A new Database on an existing Postgres server of the Project (decision 189): no sizes, those are the server's. */
 function DatabaseOnServerForm(props: {
     readonly existing: readonly DatabaseDetails[];
+    /** The servers' names by id, as the API names them: a server keeps its name when the Database it was named after is deleted. */
+    readonly serverNames: ReadonlyMap<string, string>;
     readonly onCreate: (input: { name: string; server: string }) => Promise<string | undefined>;
 }) {
     // A server from before (its Database named `app` inside, no postgresName) takes no second Database.
-    const servers = serversOf(props.existing.filter((database) => database.postgresName !== undefined));
+    const servers = groupByServer(
+        props.existing.filter((database) => database.postgresName !== undefined),
+        props.serverNames,
+    );
     const [name, setName] = useState('');
     const [server, setServer] = useState(servers[0]?.name ?? '');
     const [problem, setProblem] = useState<string | undefined>(undefined);
