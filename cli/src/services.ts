@@ -7,9 +7,10 @@
  * in the change, so its tag is resolved again; the same settings → deploy
  * the tag again (POST …/deploy). Every deploy thus runs what the tag points
  * at now. Flags left out keep what the Service has; on creation they take
- * the defaults below.
+ * the defaults below, and it names no Secret and has no Variable.
  */
 import type { RegistryAuth, ServiceDetails, ServiceInput, ServicePatch, ServiceState, Site } from '@openupstream/sdk';
+import { type DesiredEnvironment, environmentChange } from './environment.js';
 import { waitUntil } from './wait.js';
 
 /** What a new Service gets for the flags left out. */
@@ -25,6 +26,8 @@ export interface DesiredService {
     readonly cpuMillicores?: number;
     readonly homeSite?: Site;
     readonly registryAuth?: RegistryAuth;
+    /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
+    readonly environment?: DesiredEnvironment;
 }
 
 export type DeployPlan =
@@ -49,6 +52,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
                 cpuMillicores: desired.cpuMillicores ?? DEFAULTS.cpuMillicores,
                 ...(desired.homeSite === undefined ? {} : { homeSite: desired.homeSite }),
                 ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
+                ...desired.environment,
             },
         };
     }
@@ -59,7 +63,8 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
         cpuMillicores: desired.cpuMillicores,
         homeSite: desired.homeSite,
     }) as [keyof ServicePatch, number | Site | null | undefined][]).filter(([key, value]) => value !== undefined && existing[key as keyof ServiceDetails] !== value);
-    if (changed.length === 0 && desired.image === existing.image && desired.registryAuth === undefined) {
+    const environment = environmentChange(existing, desired.environment ?? {});
+    if (changed.length === 0 && Object.keys(environment).length === 0 && desired.image === existing.image && desired.registryAuth === undefined) {
         return { kind: 'redeploy', serviceId: existing.id };
     }
     return {
@@ -69,6 +74,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
             ...Object.fromEntries(changed),
             image: desired.image,
             ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
+            ...environment,
         },
     };
 }

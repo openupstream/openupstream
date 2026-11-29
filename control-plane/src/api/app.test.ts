@@ -3005,6 +3005,8 @@ describe('The environment a definition names (decision 170)', () => {
         assert.deepEqual(row?.secrets, ['API_KEY']);
         assert.deepEqual(row?.variables, { LOG_LEVEL: 'debug', DATABASE_URL: 'postgres://mine' });
         assert.ok(row?.envVersion);
+        // Without a Database of the Project's nothing sets DATABASE_URL but the Variable.
+        assert.deepEqual(api.overridden, []);
         const jobRow = (await listJobRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.job.id === scraper.id);
         assert.deepEqual([jobRow?.secrets, jobRow?.variables], [['SITE_LOGINS'], { SITES: 'a,b' }]);
 
@@ -3016,6 +3018,18 @@ describe('The environment a definition names (decision 170)', () => {
                 ['SITE_LOGINS', [{ kind: 'job', id: scraper.id, name: 'scraper' }]],
             ],
         );
+    });
+
+    test("a Variable or Secret of a name the platform sets for the Project's Databases is marked as overridden", async () => {
+        assert.equal((await call('PUT', secrets('/DATABASE_READ_URL_MAIN'), 'alice', { value: 'postgres://old' })).status, 201);
+        assert.equal((await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'main', memoryMb: 256, storageGb: 1 })).status, 201);
+        const patched = await call('PATCH', jobs(`/${scraper.id}`), 'alice', { secrets: ['SITE_LOGINS', 'DATABASE_READ_URL_MAIN'], variables: { SITES: 'a,b', DATABASE_URL_OTHER: 'x' } });
+        assert.deepEqual(((await patched.json()) as JobDetails).overridden, ['DATABASE_READ_URL_MAIN']);
+        const listed = (await (await call('GET', services(), 'alice')).json()) as ServiceDetails[];
+        assert.deepEqual(listed.find((candidate) => candidate.id === api.id)?.overridden, ['DATABASE_URL']);
+        assert.deepEqual(listed.find((candidate) => candidate.name === 'bare')?.overridden, []);
+        assert.equal((await call('PATCH', jobs(`/${scraper.id}`), 'alice', { secrets: ['SITE_LOGINS'], variables: { SITES: 'a,b' } })).status, 200);
+        assert.equal((await call('DELETE', secrets('/DATABASE_READ_URL_MAIN'), 'alice')).status, 204);
     });
 
     test('a changed Secret rolls the Service that names it and no other', async () => {

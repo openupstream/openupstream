@@ -135,7 +135,10 @@ oup site deploy dist --bucket my-site
   Account token gets roles of its own.
 - `oup service deploy <name> --image <ref> [--port <n> | --no-port] [--replicas <n>]
   [--memory <MB>] [--cpu <millicores>] [--site <site>]
-  [--registry-user <user> --registry-password-stdin] [--no-wait]`: brings
+  [--registry-user <user> --registry-password-stdin] [--no-wait]
+  [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]…
+  [--no-secrets] [--no-env] [--add-secret <NAME>]… [--remove-secret <NAME>]…
+  [--set-env <NAME>=<value>]… [--unset-env <NAME>]…`: brings
   the Service to what the flags say (ARCHITECTURE.md, decision 94). A new
   one needs `--port`, or `--no-port` for a worker that serves no HTTP
   (decision 98), which also removes an existing Service's port; memory, CPU and replicas default to 256 MB, 250
@@ -144,7 +147,24 @@ oup site deploy dist --bucket my-site
   runs what the tag points at now, pinned by digest. Then it waits until the
   Service is running (up to 5 minutes), unless `--no-wait`. The registry
   password comes from stdin.
-- `oup service list`, `oup service show <name>` (JSON),
+- The environment of a Service or Job (ARCHITECTURE.md, decision 170): its
+  containers get the Secrets its deploy names and its Variables, and
+  nothing else of the Project's. `--secret NAME` names a Secret, which must
+  exist; `--env NAME=value` sets a Variable, a plain setting that everyone
+  who may read the Project can see; `--env-file <path>` reads Variables
+  from a file with one `NAME=value` per line (empty lines and lines
+  starting with `#` are skipped, `export ` in front of a name is dropped,
+  a value in a pair of quotes loses them, and `--env` wins over a file).
+  These state the whole list: on a Service or Job that exists, the
+  `--secret` flags replace the Secrets it named and `--env` with
+  `--env-file` its Variables, and `oup` prints each name that goes;
+  `--no-secrets` and `--no-env` empty a list. `--add-secret`,
+  `--remove-secret`, `--set-env` and `--unset-env` change one entry and
+  keep the rest; the two kinds do not go together for one list. Without
+  any of them a deploy leaves both lists as they are.
+- `oup service list`, `oup service show <name>` (JSON, with the Secrets it
+  names, its Variables with their values, and under `overridden` those the
+  platform's own variable of that name replaces),
   `oup service delete <name>` (refused while a Route serves it).
 - `oup service logs <name> [--tail <n>] [-f | --follow] [--timestamps]`:
   the last lines (100 by default) of every replica, sorted by time, each
@@ -158,7 +178,7 @@ oup site deploy dist --bucket my-site
   [--time-zone <IANA name>] [--timeout <seconds>] [--memory <MB>]
   [--cpu <millicores>] [--site <site>] [--registry-user <user>
   --registry-password-stdin] [--no-wait] [--no-command | -- <command>
-  <arg>…]`: brings the
+  <arg>…]`, and the flags for its environment as for a Service: brings the
   Job to what the flags say, as `oup service deploy` does for a Service
   (ARCHITECTURE.md, decision 95). What follows `--` replaces the image's
   entrypoint; without it the Job keeps its command (the image's on
@@ -169,7 +189,7 @@ oup site deploy dist --bucket my-site
   to run (up to 2 minutes), unless `--no-wait`.
 - `oup job run <name> [--env NAME=value]… [--no-wait] [-- <arg>…]`: starts a
   One-off job, with the args after `--` instead of the Job's and the
-  variables added to its environment, and waits until it has finished:
+  variables added to its environment (over the Job's own of that name), and waits until it has finished:
   exit 0 when it succeeded, 1 when it failed or timed out, so a CI step
   (a migration) fails with it; a run stopped meanwhile ends the wait at
   once. `--no-wait` prints the run's id and returns.
@@ -180,11 +200,13 @@ oup site deploy dist --bucket my-site
 - `oup job logs <name> [<run>] [--tail <n>] [-f | --follow] [--timestamps]`:
   a run's output, the newest run's without `<run>`; `-f` ends once the run
   has finished. Runs, and so their output, are kept a day.
-- `oup secret list` (names only), `oup secret set <NAME>`, `oup secret
-  delete <NAME>`. The value comes from stdin, never from an argument, which
+- `oup secret list` (names, each with the Services and Jobs that name it,
+  or `unused`), `oup secret set <NAME>`, `oup secret
+  delete <NAME>` (refused while a Service or Job names it). The value comes from stdin, never from an argument, which
   shells keep in their history: piped (one trailing line break is dropped,
   as `echo` adds it) or typed at the prompt, which does not echo it. The
-  Project's Services restart with the new value.
+  Services that name it restart with the new value; one that nothing
+  names reaches no container.
 - `oup key list`, `oup key create <name>`, `oup key show <name>`: a
   Project's Keys (encryption keys that stay in the platform; nothing
   prints or takes key material). `oup key rotate <name>` adds a version

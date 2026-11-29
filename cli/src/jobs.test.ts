@@ -21,7 +21,10 @@ const existing: JobDetails = {
     homeSite: null,
     registryAuth: false,
     createdAt: '2026-11-01T00:00:00Z',
+    secrets: [],
+    variables: {},
     state: 'ready',
+    overridden: [],
 };
 
 test('a new Job is created with the defaults for what the flags leave out, unscheduled unless told', () => {
@@ -122,7 +125,9 @@ test('--no-command goes back to the image entrypoint', () => {
 });
 
 test("a flag of another verb is refused, not ignored", () => {
-    assert.equal(strayFlag('deploy', { image: 'x', env: ['A=1'] }), 'env');
+    assert.equal(strayFlag('deploy', { image: 'x', env: ['A=1'], secret: ['S'] }), undefined, 'a Job names Secrets and has Variables');
+    assert.equal(strayFlag('deploy', { image: 'x', tail: '5' }), 'tail');
+    assert.equal(strayFlag('run', { secret: ['S'] }), 'secret');
     assert.equal(strayFlag('run', { schedule: '@daily' }), 'schedule');
     assert.equal(strayFlag('run', { env: ['A=1'], 'no-wait': true, project: 'shop' }), undefined);
     assert.equal(strayFlag('list', { project: undefined }), undefined);

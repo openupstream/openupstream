@@ -617,6 +617,12 @@ export type ServiceState = 'deploying' | 'running' | 'degraded' | 'unknown';
 /** A Service as the API returns it. */
 export interface ServiceDetails extends Service {
     state: ServiceState;
+    /**
+     * Those of its `secrets` and `variables` whose value its containers do
+     * not get, because the platform sets a variable of that name for the
+     * Project's Databases (`DATABASE_URL…`, decision 97) and its value wins.
+     */
+    overridden: string[];
 }
 
 /** Limits of a Job, checked by the API; memory and CPU as for a Service. */
@@ -728,6 +734,8 @@ export type JobState = 'deploying' | 'ready' | 'unknown';
 /** A Job as the API returns it. */
 export interface JobDetails extends Job {
     state: JobState;
+    /** Those of its `secrets` and `variables` that the platform's own variables override, as a Service's. */
+    overridden: string[];
 }
 
 /**

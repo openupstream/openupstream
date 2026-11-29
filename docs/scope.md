@@ -55,7 +55,7 @@ deletes it all.
 6. **Secrets**: encrypted key-value store injected as environment variables.
    Each Service and Job names the Secrets it reads and carries its plain
    settings as Variables (decision 170); a Secret that none names reaches
-   no container. The API has it; `oup` and the dashboard not yet.
+   no container. The API and `oup` have it; the dashboard's forms not yet.
 7. **Log stream**: a live tail of a Service's or job's output.
 8. **Functions**: code of the customer's that answers a Route's requests
    itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly

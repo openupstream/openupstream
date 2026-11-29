@@ -10,6 +10,7 @@
  */
 import type { Job, JobDetails, JobInput, JobPatch, JobRun, RegistryAuth, Site } from '@openupstream/sdk';
 import { DEFAULTS as SERVICE_DEFAULTS } from './services.js';
+import { type DesiredEnvironment, ENVIRONMENT_FLAGS, environmentChange } from './environment.js';
 import { type Result, err, ok } from './result.js';
 
 /** What a new Job gets for the flags left out; the timeout is the API's default. */
@@ -28,6 +29,8 @@ export interface DesiredJob {
     readonly timeZone?: string;
     readonly homeSite?: Site;
     readonly registryAuth?: RegistryAuth;
+    /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
+    readonly environment?: DesiredEnvironment;
 }
 
 export type JobDeployPlan =
@@ -38,7 +41,7 @@ export type JobDeployPlan =
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 export function planJobDeploy(existing: Job | undefined, desired: DesiredJob): JobDeployPlan {
-    const { name, image, registryAuth, schedule, ...settings } = desired;
+    const { name, image, registryAuth, schedule, environment, ...settings } = desired;
     if (existing === undefined) {
         return {
             kind: 'create',
@@ -53,6 +56,7 @@ export function planJobDeploy(existing: Job | undefined, desired: DesiredJob): J
                 ...(settings.timeZone === undefined ? {} : { timeZone: settings.timeZone }),
                 ...(settings.homeSite === undefined ? {} : { homeSite: settings.homeSite }),
                 ...(registryAuth === undefined ? {} : { registryAuth }),
+                ...environment,
             },
         };
     }
@@ -60,13 +64,14 @@ export function planJobDeploy(existing: Job | undefined, desired: DesiredJob): J
     const changed = Object.entries(wanted).filter(
         ([key, value]) => value !== undefined && !same(existing[key as keyof Job], value),
     );
-    if (changed.length === 0 && image === existing.image && registryAuth === undefined) {
+    const environmentPatch = environmentChange(existing, environment ?? {});
+    if (changed.length === 0 && Object.keys(environmentPatch).length === 0 && image === existing.image && registryAuth === undefined) {
         return { kind: 'redeploy', jobId: existing.id };
     }
     return {
         kind: 'update',
         jobId: existing.id,
-        patch: { ...Object.fromEntries(changed), image, ...(registryAuth === undefined ? {} : { registryAuth }) } as JobPatch,
+        patch: { ...Object.fromEntries(changed), image, ...(registryAuth === undefined ? {} : { registryAuth }), ...environmentPatch } as JobPatch,
     };
 }
 
@@ -104,6 +109,7 @@ export const JOB_FLAGS = {
         'registry-user',
         'registry-password-stdin',
         'no-wait',
+        ...ENVIRONMENT_FLAGS,
     ],
     run: ['project', 'env', 'no-wait'],
     logs: ['project', 'tail', 'follow', 'timestamps'],

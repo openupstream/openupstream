@@ -96,6 +96,8 @@ import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostn
 import { apiAccess } from './session.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
+import { type DesiredEnvironment, ENVIRONMENT_FLAGS, ENVIRONMENT_OPTIONS, type Environment, type EnvironmentFlags, desiredEnvironment, removedNames } from './environment.js';
+import { formatSecrets, secretSetMessage } from './secrets.js';
 import { waitUntil } from './wait.js';
 import { formatUsage } from './usage.js';
 import { formatSites } from './sites.js';
@@ -131,6 +133,8 @@ const USAGE = `usage:
   oup service show <name>
   oup service deploy <name> --image <ref> [--port <n> | --no-port] [--replicas <n>] [--memory <MB>] [--cpu <millicores>]
                      [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
+                     [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
+                     [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
   oup service logs <name> [--tail <n>] [-f | --follow] [--timestamps]
   oup service delete <name>
   oup job list
@@ -138,6 +142,8 @@ const USAGE = `usage:
   oup job deploy <name> --image <ref> [--schedule <cron> | --no-schedule] [--time-zone <IANA name>]
                  [--timeout <seconds>] [--memory <MB>] [--cpu <millicores>] [--site <site>]
                  [--registry-user <user> --registry-password-stdin] [--no-wait] [--no-command | -- <command> <arg>…]
+                 [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
+                 [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
   oup job run <name> [--env NAME=value]… [--no-wait] [-- <arg>…]
   oup job runs <name>
   oup job stop <name> <run>
@@ -193,6 +199,16 @@ log in with a Postgres role of your own: --access read (the default) reads
 every table, write also changes rows, owner acts as app, the role the
 Project's Services use, so migrations work; owner connections go to the
 primary, so migration tools' locks work, at most 5 at once.
+
+A Service or Job gets the Secrets its deploy names and no others: --secret
+NAME (the Secret must exist: oup secret set), and plain settings as
+Variables: --env NAME=value or --env-file with one NAME=value per line.
+These state the whole list: given for a Service that exists, they replace
+what it has, and oup prints the names that go; --no-secrets and --no-env
+empty one. To change one entry and keep the rest: --add-secret,
+--remove-secret, --set-env, --unset-env. Without any of them a deploy
+leaves both lists as they are. A Variable is shown to everyone who may read
+the Project: credentials belong in a Secret.
 
 member acts on your only Account, or on --account. An owner may do
 everything, the Account's Members included; a developer every Project and
@@ -591,6 +607,7 @@ async function service(args: string[]): Promise<void> {
             image: { type: 'string' },
             port: { type: 'string' },
             'no-port': { type: 'boolean' },
+            ...ENVIRONMENT_OPTIONS,
             replicas: { type: 'string' },
             memory: { type: 'string' },
             cpu: { type: 'string' },
@@ -610,6 +627,10 @@ async function service(args: string[]): Promise<void> {
     const logFlag = (['tail', 'follow', 'timestamps'] as const).find((flag) => values[flag] !== undefined);
     if (verb !== 'logs' && logFlag !== undefined) {
         return fail(`oup service ${verb} does not take --${logFlag}`);
+    }
+    const environmentFlag = ENVIRONMENT_FLAGS.find((flag) => values[flag] !== undefined);
+    if (verb !== 'deploy' && environmentFlag !== undefined) {
+        return fail(`oup service ${verb} does not take --${environmentFlag}`);
     }
     const { client, project } = await inProject(values.project);
     const services = await client.listServices(project.id);
@@ -654,7 +675,7 @@ async function serviceDeploy(
     client: OpenUpstreamClient,
     project: Project,
     existing: Parameters<typeof planServiceDeploy>[0],
-    flags: { name: string; image?: string; port?: string; 'no-port'?: boolean; replicas?: string; memory?: string; cpu?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
+    flags: EnvironmentFlags & { name: string; image?: string; port?: string; 'no-port'?: boolean; replicas?: string; memory?: string; cpu?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
 ): Promise<void> {
     if (flags.image === undefined) {
         return fail('oup service deploy needs --image');
@@ -666,6 +687,7 @@ async function serviceDeploy(
         return fail('--port and --no-port exclude each other');
     }
     const registryAuth = await registryAuthFrom(flags);
+    const environment = await environmentFrom(existing, flags);
     const port = flags['no-port'] === true ? null : count('port', flags.port);
     const replicas = count('replicas', flags.replicas);
     const memoryMb = count('memory', flags.memory);
@@ -679,6 +701,7 @@ async function serviceDeploy(
         ...(cpuMillicores === undefined ? {} : { cpuMillicores }),
         ...(flags.site === undefined || !isSite(flags.site) ? {} : { homeSite: flags.site }),
         ...(registryAuth === undefined ? {} : { registryAuth }),
+        environment,
     };
     const plan = planServiceDeploy(existing, desired);
     const deployed =
@@ -691,6 +714,9 @@ async function serviceDeploy(
                 : await client.deployService(project.id, plan.serviceId);
     if (!deployed.ok) {
         return fail(deployed.error.message);
+    }
+    if (plan.kind === 'update') {
+        reportRemoved(flags.name, existing, plan.patch);
     }
     const verb = plan.kind === 'create' ? 'Created' : plan.kind === 'update' ? 'Changed' : 'Deployed';
     console.log(`${verb} ${flags.name}: ${deployed.value.image} at ${deployed.value.imageDigest}`);
@@ -717,6 +743,37 @@ async function printLogs(opened: ApiResult<AsyncIterable<LogEntry>>, options: { 
     }
     for await (const entry of opened.value) {
         console.log(formatLogEntry(entry, options));
+    }
+}
+
+/**
+ * The Secrets and Variables the flags ask for (environment.ts), with the
+ * `--env-file`s read here.
+ */
+async function environmentFrom(existing: Environment | undefined, flags: EnvironmentFlags): Promise<DesiredEnvironment> {
+    const files: { path: string; text: string }[] = [];
+    for (const path of flags['env-file'] ?? []) {
+        const text = await readFile(path, 'utf8').then(
+            (content) => ({ ok: true as const, content }),
+            (error: unknown) => ({ ok: false as const, error }),
+        );
+        if (!text.ok) {
+            return fail(`cannot read ${path}: ${text.error instanceof Error ? text.error.message : String(text.error)}`);
+        }
+        files.push({ path, text: text.content });
+    }
+    const desired = desiredEnvironment(existing, flags, files);
+    return desired.ok ? desired.value : fail(desired.error);
+}
+
+/** Says which names a change takes away: stating a whole list drops what is not repeated. */
+function reportRemoved(name: string, existing: Environment | undefined, change: DesiredEnvironment): void {
+    const removed = removedNames(existing, change);
+    if (removed.secrets.length > 0) {
+        console.log(`${name} no longer names the ${removed.secrets.length === 1 ? 'Secret' : 'Secrets'} ${removed.secrets.join(', ')}`);
+    }
+    if (removed.variables.length > 0) {
+        console.log(`${name} loses the ${removed.variables.length === 1 ? 'Variable' : 'Variables'} ${removed.variables.join(', ')}`);
     }
 }
 
@@ -751,7 +808,7 @@ async function job(args: string[]): Promise<void> {
             cpu: { type: 'string' },
             site: { type: 'string' },
             'no-command': { type: 'boolean' },
-            env: { type: 'string', multiple: true },
+            ...ENVIRONMENT_OPTIONS,
             'registry-user': { type: 'string' },
             'registry-password-stdin': { type: 'boolean' },
             'no-wait': { type: 'boolean' },
@@ -849,7 +906,7 @@ async function jobDeploy(
         'registry-user'?: string;
         'registry-password-stdin'?: boolean;
         'no-wait'?: boolean;
-    },
+    } & EnvironmentFlags,
 ): Promise<void> {
     if (flags.image === undefined) {
         return fail('oup job deploy needs --image');
@@ -867,6 +924,7 @@ async function jobDeploy(
         return fail('nothing after --; leave it out to keep the command');
     }
     const registryAuth = await registryAuthFrom(flags);
+    const environment = await environmentFrom(existing, flags);
     const timeoutSeconds = count('timeout', flags.timeout);
     const memoryMb = count('memory', flags.memory);
     const cpuMillicores = count('cpu', flags.cpu);
@@ -882,6 +940,7 @@ async function jobDeploy(
         ...(flags['time-zone'] === undefined ? {} : { timeZone: flags['time-zone'] }),
         ...(flags.site === undefined || !isSite(flags.site) ? {} : { homeSite: flags.site }),
         ...(registryAuth === undefined ? {} : { registryAuth }),
+        environment,
     };
     const plan = planJobDeploy(existing, desired);
     const deployed =
@@ -892,6 +951,9 @@ async function jobDeploy(
               : await client.deployJob(project.id, plan.jobId);
     if (!deployed.ok) {
         return fail(deployed.error.message);
+    }
+    if (plan.kind === 'update') {
+        reportRemoved(flags.name, existing, plan.patch);
     }
     const verb = plan.kind === 'create' ? 'Created' : plan.kind === 'update' ? 'Changed' : 'Deployed';
     const when = deployed.value.schedule === null ? 'on demand' : `on ${deployed.value.schedule} (${deployed.value.timeZone ?? 'UTC'})`;
@@ -1052,7 +1114,7 @@ async function secret(args: string[]): Promise<void> {
             if (!secrets.ok) {
                 return fail(secrets.error.message);
             }
-            console.log(secrets.value.length === 0 ? `No Secrets in ${project.name}.` : secrets.value.map((s) => `${s.name.padEnd(32)} ${s.updatedAt}`).join('\n'));
+            console.log(secrets.value.length === 0 ? `No Secrets in ${project.name}.` : formatSecrets(secrets.value).join('\n'));
             return;
         }
         case 'set': {
@@ -1065,7 +1127,7 @@ async function secret(args: string[]): Promise<void> {
                 return fail(`no value for ${name} on stdin; pipe it in, e.g. printf %s "$VALUE" | oup secret set ${name}`);
             }
             const stored = await client.putSecret(project.id, { name: name as string, value });
-            return stored.ok ? console.log(`Set ${name} in ${project.name}; its Services restart with it.`) : fail(stored.error.message);
+            return stored.ok ? console.log(secretSetMessage(stored.value, project.name)) : fail(stored.error.message);
         }
         case 'delete': {
             const deleted = await client.deleteSecret(project.id, name as string);

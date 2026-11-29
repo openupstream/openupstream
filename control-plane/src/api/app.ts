@@ -14,6 +14,7 @@ import {
     BUCKET_NAME,
     ENVIRONMENT_LIMITS,
     RESERVED_ENVIRONMENT_PREFIX,
+    databaseEnvNames,
     KEY_ACCESS,
     SECRETS_MAX_TOTAL_BYTES,
     KEY_CALL_LIMITS,
@@ -1878,18 +1879,24 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return serviceStateOf(deployment.value, wanted === undefined ? '' : serviceSpecVersion(wanted));
     };
     /** The Services with their state; the rows they are compared with are read once for all of them. */
+    /** Which of a definition's Secrets and Variables the platform's variables for the Project's Databases override. */
+    const overriddenOf = (definition: { readonly secrets: readonly string[]; readonly variables: Readonly<Record<string, string>> }, databases: readonly { readonly name: string }[]): string[] => {
+        const platform = new Set(databaseEnvNames(databases));
+        return [...definition.secrets, ...Object.keys(definition.variables)].filter((name) => platform.has(name));
+    };
+
     const servicesDetails = async (services: readonly Service[]): Promise<ServiceDetails[]> => {
         const projectIds = [...new Set(services.map((service) => service.projectId))];
         const site = await defaultSite();
         if (site === undefined) {
-            return services.map((service) => ({ ...service, state: 'unknown' }));
+            return services.map((service) => ({ ...service, state: 'unknown', overridden: [] }));
         }
         const rows = (await Promise.all(projectIds.map((projectId) => listServiceRows(pool, site, projectId)))).flat();
         return Promise.all(
-            services.map(async (service) => ({
-                ...service,
-                state: await serviceStateFor(service, rows.find((row) => row.service.id === service.id)),
-            })),
+            services.map(async (service) => {
+                const row = rows.find((candidate) => candidate.service.id === service.id);
+                return { ...service, state: await serviceStateFor(service, row), overridden: overriddenOf(service, row?.databases ?? []) };
+            }),
         );
     };
     const serviceDetails = async (service: Service): Promise<ServiceDetails> => (await servicesDetails([service]))[0] as ServiceDetails;
@@ -2055,7 +2062,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         c.header('location', `/v1/projects/${project.id}/services/${created.value.id}`);
         // The Services operator creates the Deployment within one pass.
-        return c.json({ ...created.value, state: 'deploying' } satisfies ServiceDetails, 201);
+        return c.json({ ...(await serviceDetails(created.value)), state: 'deploying' } satisfies ServiceDetails, 201);
     });
 
     const serviceOf = async (accountIds: string[], projectId: string, id: string) => {
@@ -2236,10 +2243,15 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const projectIds = [...new Set(jobs.map((job) => job.projectId))];
         const site = await defaultSite();
         if (site === undefined) {
-            return jobs.map((job) => ({ ...job, state: 'unknown' }));
+            return jobs.map((job) => ({ ...job, state: 'unknown', overridden: [] }));
         }
         const rows = (await Promise.all(projectIds.map((projectId) => listJobRows(pool, site, projectId)))).flat();
-        return Promise.all(jobs.map(async (job) => ({ ...job, state: await jobStateFor(job, rows.find((row) => row.job.id === job.id)) })));
+        return Promise.all(
+            jobs.map(async (job) => {
+                const row = rows.find((candidate) => candidate.job.id === job.id);
+                return { ...job, state: await jobStateFor(job, row), overridden: overriddenOf(job, row?.databases ?? []) };
+            }),
+        );
     };
     const jobDetails = async (job: Job): Promise<JobDetails> => (await jobsDetails([job]))[0] as JobDetails;
     /** The Job's stored credentials, opened; undefined when it has none. */
@@ -2353,7 +2365,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         c.header('location', `/v1/projects/${project.id}/jobs/${created.value.id}`);
         // The Jobs operator creates the CronJob within one pass.
-        return c.json({ ...created.value, state: 'deploying' } satisfies JobDetails, 201);
+        return c.json({ ...(await jobDetails(created.value)), state: 'deploying' } satisfies JobDetails, 201);
     });
 
     const jobOf = async (accountIds: string[], projectId: string, id: string) => {
