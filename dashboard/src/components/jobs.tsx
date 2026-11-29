@@ -1,6 +1,6 @@
 'use client';
 
-import { type JobDetails, type JobInput, type JobPatch, type JobRun, type ResourceUsage } from '@openupstream/sdk';
+import { type JobDetails, type JobInput, type JobPatch, type JobRun, type NamedDatabase, type ResourceUsage } from '@openupstream/sdk';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { NEW_JOB, type JobFields, type JobWanted, jobFieldsOf, jobInput, jobNameProblem, jobPatch, jobWanted, formatSeconds, runDuration, scheduleLabel } from '../lib/jobs';
 import { shortDigest } from '../lib/services';
@@ -8,6 +8,8 @@ import { api, refused } from '../lib/session';
 import { LogView } from './logs';
 import { SiteName, SiteOptions } from './sites';
 import { type Environment, type EnvironmentFields as EnvironmentState, NO_ENVIRONMENT, environmentFieldsOf, environmentInput, environmentPatch, environmentSummary, environmentWanted, withEnvironment } from '../lib/environment';
+import { namedInput, namedPatch, namedProblem, namedSummary, withChanges } from '../lib/named-databases';
+import { DatabasesFields } from './named-databases';
 import { EnvironmentFields } from './environment';
 import { Usage } from './usage';
 
@@ -24,6 +26,8 @@ export function JobCard(props: {
     readonly usage: ResourceUsage | undefined;
     /** The names of the Project's Secrets, for the Job to name. */
     readonly secrets: readonly string[];
+    /** The names of the Project's Databases, for the Job to reach. */
+    readonly databases: readonly string[];
     readonly onChange: (patch: JobPatch) => Change;
     readonly onRedeploy: () => Change;
     readonly onRun: () => Change;
@@ -84,11 +88,15 @@ export function JobCard(props: {
                     </>
                 )}
                 {job.registryAuth && ', pulled with registry credentials'}
-                {environmentSummary(job) !== undefined && (
-                    <>
-                        <br />
-                        {environmentSummary(job)}
-                    </>
+                {[namedSummary(job.databases), environmentSummary(job)].flatMap((line) =>
+                    line === undefined
+                        ? []
+                        : [
+                              <span key={line}>
+                                  <br />
+                                  {line}
+                              </span>,
+                          ],
                 )}
                 {(job.command !== null || job.args !== null) && (
                     <>
@@ -109,8 +117,14 @@ export function JobCard(props: {
                     }
                     environment={environmentFieldsOf(job)}
                     secrets={props.secrets}
-                    onSubmit={async (wanted, environment) => {
-                        const patch = withEnvironment(jobPatch(job, wanted), environmentPatch(job, environment));
+                    named={job.databases}
+                    databases={props.databases}
+                    onSubmit={async (wanted, environment, named) => {
+                        const unfit = namedProblem(job.name, named);
+                        if (unfit !== undefined) {
+                            return unfit;
+                        }
+                        const patch = withChanges(withEnvironment(jobPatch(job, wanted), environmentPatch(job, environment)), namedPatch(job.databases, named));
                         if (typeof patch === 'string') {
                             return patch;
                         }
@@ -243,7 +257,7 @@ function Runs(props: { readonly projectId: string; readonly jobId: string; reado
     );
 }
 
-export function JobForm(props: { readonly existing: readonly JobDetails[]; readonly secrets: readonly string[]; readonly onCreate: (input: JobInput) => Change }) {
+export function JobForm(props: { readonly existing: readonly JobDetails[]; readonly secrets: readonly string[]; readonly databases: readonly string[]; readonly onCreate: (input: JobInput) => Change }) {
     const [name, setName] = useState('');
     // A new form after each Job, so its fields start over.
     const [created, setCreated] = useState(0);
@@ -257,19 +271,21 @@ export function JobForm(props: { readonly existing: readonly JobDetails[]; reado
                 resetOn={name}
                 environment={NO_ENVIRONMENT}
                 secrets={props.secrets}
+                named={[]}
+                databases={props.databases}
                 note={
                     <>
                         The Job runs the image&apos;s own command, and the image must be public: another command, or an image from a private registry, is given to{' '}
                         <a href="/cli">oup job deploy</a>.
                     </>
                 }
-                onSubmit={async (wanted, environment) => {
+                onSubmit={async (wanted, environment, named) => {
                     const trimmed = name.trim();
-                    const found = jobNameProblem(trimmed, props.existing);
+                    const found = jobNameProblem(trimmed, props.existing) ?? namedProblem(trimmed, named);
                     if (found !== undefined) {
                         return found;
                     }
-                    const refusal = await props.onCreate({ ...jobInput(trimmed, wanted), ...environmentInput(environment) });
+                    const refusal = await props.onCreate({ ...jobInput(trimmed, wanted), ...environmentInput(environment), ...namedInput(named) });
                     if (refusal === undefined) {
                         setName('');
                         setCreated(created + 1);
@@ -292,19 +308,23 @@ function FieldsForm(props: {
     /** The Secrets it names and its Variables to start from, and the Project's Secrets to choose from. */
     readonly environment: EnvironmentState;
     readonly secrets: readonly string[];
+    /** The Databases it names to start from, and the Project's to choose from. */
+    readonly named: readonly NamedDatabase[];
+    readonly databases: readonly string[];
     readonly submit: string;
     readonly note: ReactNode;
     /** The further fields' values: a change of them takes the message away, as a change of these fields does. */
     readonly resetOn?: string;
     readonly children?: ReactNode;
-    readonly onSubmit: (wanted: JobWanted, environment: Environment) => Change;
+    readonly onSubmit: (wanted: JobWanted, environment: Environment, named: readonly NamedDatabase[]) => Change;
 }) {
     const [fields, setFields] = useState(props.initial);
     const [environment, setEnvironment] = useState(props.environment);
+    const [named, setNamed] = useState<readonly NamedDatabase[]>(props.named);
     const [busy, setBusy] = useState(false);
     // What was wrong is about what was typed then: kept with it, and gone once anything differs.
     const [problem, setProblem] = useState<{ readonly text: string; readonly about: string } | undefined>(undefined);
-    const typed = JSON.stringify([fields, environment, props.resetOn]);
+    const typed = JSON.stringify([fields, environment, named, props.resetOn]);
     const set = (field: keyof JobFields) => (event: { readonly target: { readonly value: string } }) => setFields({ ...fields, [field]: event.target.value });
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -313,13 +333,13 @@ function FieldsForm(props: {
             setProblem({ text: wanted, about: typed });
             return;
         }
-        const named = environmentWanted(environment);
-        if (typeof named === 'string') {
-            setProblem({ text: named, about: typed });
+        const meant = environmentWanted(environment);
+        if (typeof meant === 'string') {
+            setProblem({ text: meant, about: typed });
             return;
         }
         setBusy(true);
-        const refusal = await props.onSubmit(wanted, named);
+        const refusal = await props.onSubmit(wanted, meant, named);
         setProblem(refusal === undefined ? undefined : { text: refusal, about: typed });
         setBusy(false);
     };
@@ -357,6 +377,7 @@ function FieldsForm(props: {
                     <SiteOptions current={fields.homeSite} />
                 </select>
             </label>
+            <DatabasesFields value={named} available={props.databases} onChange={setNamed} />
             <EnvironmentFields value={environment} available={props.secrets} onChange={setEnvironment} />
             <button type="submit" disabled={busy}>
                 {busy ? 'Working…' : props.submit}
