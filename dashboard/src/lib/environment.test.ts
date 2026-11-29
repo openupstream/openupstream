@@ -47,6 +47,7 @@ test('with the other fields: nothing changed only when neither did', () => {
 test('a card says what the containers get, and which names the platform replaces', () => {
     assert.equal(environmentSummary({ secrets: [], variables: {} }), undefined);
     assert.equal(environmentSummary({ secrets: ['B', 'A'], variables: {} }), 'Secrets A, B');
+    assert.equal(environmentSummary({ secrets: [], variables: { LONG: 'x'.repeat(41), FITS: 'y'.repeat(40) } }), `Variables FITS=${'y'.repeat(40)}, LONG=${'x'.repeat(40)}…`);
     assert.equal(
         environmentSummary({ secrets: ['A'], variables: { DATABASE_URL: 'x', MODE: 'test' }, overridden: ['DATABASE_URL'] }),
         "Secret A; Variables DATABASE_URL (replaced by the platform's)=x, MODE=test",

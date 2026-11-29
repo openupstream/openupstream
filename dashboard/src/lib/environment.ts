@@ -80,11 +80,16 @@ export const environmentInput = (wanted: Environment): { secrets?: string[]; var
 export const withEnvironment = <P extends object>(patch: P | string, environment: { secrets?: string[]; variables?: Record<string, string> }): (P & { secrets?: string[]; variables?: Record<string, string> }) | string =>
     typeof patch === 'string' ? (Object.keys(environment).length === 0 ? patch : (environment as P & typeof environment)) : { ...patch, ...environment };
 
+/** How much of a Variable's value a card shows. */
+const SUMMARY_VALUE_LENGTH = 40;
+
 /** One line for a card: what the containers get, with the names the platform's own variables replace marked. */
 export const environmentSummary = (definition: Environment & { readonly overridden?: readonly string[] }): string | undefined => {
     const mark = (name: string) => ((definition.overridden ?? []).includes(name) ? `${name} (replaced by the platform's)` : name);
     const secrets = [...definition.secrets].sort().map(mark);
-    const variables = byName(Object.entries(definition.variables)).map(([name, value]) => `${mark(name)}=${value}`);
+    // A value is cut: the form under Change has it whole.
+    const short = (value: string) => (value.length > SUMMARY_VALUE_LENGTH ? `${value.slice(0, SUMMARY_VALUE_LENGTH)}…` : value);
+    const variables = byName(Object.entries(definition.variables)).map(([name, value]) => `${mark(name)}=${short(value)}`);
     const parts = [
         ...(secrets.length === 0 ? [] : [`${secrets.length === 1 ? 'Secret' : 'Secrets'} ${secrets.join(', ')}`]),
         ...(variables.length === 0 ? [] : [`${variables.length === 1 ? 'Variable' : 'Variables'} ${variables.join(', ')}`]),
