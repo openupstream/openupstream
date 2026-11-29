@@ -63,7 +63,11 @@ None restores one database of a server on its own.
 
 - `oup pg create main --memory 512 --storage 10` and `POST
   …/databases` with sizes keep working: they create a Postgres server
-  named `main` with those sizes and the Database `main` in it.
+  named `main` with those sizes and the Database `main` in it. Server
+  names are unique in a Project; a server keeps its name when the
+  Database it was named after is deleted, so where `main` is taken the
+  create is refused (409) and names `--server main` and `--server-name
+  <other>` (`serverName` in the API), which names the new server.
 - `oup pg create auth --server main` (`server: 'main'` in the API, no
   sizes) adds a Database to an existing server of the Project.
 - Deleting a server's last Database deletes the server. A server never
@@ -96,7 +100,10 @@ tied to one Database:
     altering or dropping), which the owner may grant.
   These names never change, also not in a restore. A Database name that
   would make one of them longer than Postgres's 63 characters is refused
-  on create (names of at most 51 characters).
+  on create (names of at most 51 characters). A restored server holds
+  its source's Postgres names (section 5), so adding a Database to a
+  server where a Postgres database or role of its name exists already is
+  refused (409, naming it); another Database name does.
 - `oup_read_<name>` and `oup_write_<name>` are built from privileges in
   that database, not from `pg_read_all_data` and `pg_write_all_data`:
   default privileges of the owner role (`ALTER DEFAULT PRIVILEGES FOR
@@ -164,7 +171,10 @@ tied to one Database:
   Database the source had at that time, as new Databases named
   `<source Database's name>-<new server's name>` (`main` restored as
   `before-bug` gives `main-before-bug`); inside, their Postgres names,
-  roles and grants are the source's. Nothing in the API, `oup` or the
+  roles and grants are the source's. Before anything is created, the
+  restore is refused (409, naming them) when one of those names is
+  longer than a Database name may be or is taken in the Project; a
+  shorter or other `--name` does. Nothing in the API, `oup` or the
   dashboard speaks of restoring a Database.
 - A deleted Database is restored by restoring its server to a time before
   the delete. A deleted server's backups are kept for the retention
