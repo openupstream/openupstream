@@ -547,7 +547,12 @@ using them needs nothing. Steps 2 to 4 are once per package (`sdk`, then
      no bypass: **Require merge queue** (squash, a group merges when all
      its checks pass) and **Require status checks to pass** with the CI
      workflow's four jobs `build`, `typecheck`, `test` and
-     `function-runner` (ARCHITECTURE.md, decision 184).
+     `function-runner` (ARCHITECTURE.md, decision 184);
+   - under General, **Allow auto-merge**: `gh pr merge` queues a pull
+     request through it, and fails with "Auto merge is not allowed for
+     this repository" without it. A pull request is still queued only
+     when someone asks for it; asked for before its checks have passed,
+     it is queued once they have.
 4. **Trusted publishing**: on the package's page on npmjs.com, **Settings →
    Trusted publisher → GitHub Actions**: organization `openupstream`,
    repository `openupstream`, workflow `sdk-release.yml` (for the CLI
