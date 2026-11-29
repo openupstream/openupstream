@@ -1,5 +1,5 @@
 // Every monitoring container keeps a memory request and limit (ARCHITECTURE.md,
-// decision 184), at the path its chart reads. CI has no Helm, so this reads
+// decision 185), at the path its chart reads. CI has no Helm, so this reads
 // the values files; `helm template` showed these paths reach the pods
 // (kube-prometheus-stack 93.1.1, loki 7.5.0, alloy 1.15.0). Run by `npm test`
 // at the repository root.

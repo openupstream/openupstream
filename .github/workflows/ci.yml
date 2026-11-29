@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue (decision 184) runs these jobs on a pull request merged
+  # on top of main and of the ones queued before it, and merges it only if
+  # they pass. The ruleset on main requires all four by name.
+  merge_group:
 
 jobs:
   # Build, typecheck and test run side by side as three jobs, so a pull
@@ -13,8 +17,8 @@ jobs:
   #   when that misses. Only main saves the cache (in the build job), pull
   #   requests read it, as with the Rust cache below.
   # - a pull request that touches only docs/ and the Markdown files at the
-  #   root skips the steps (the jobs still report success): no build or
-  #   test reads those files. A README inside a workspace is not among
+  #   root skips the steps (the jobs still report success), in the merge
+  #   queue too: no build or test reads those files. A README inside a workspace is not among
   #   them, the website builds its CLI reference from cli/README.md.
   node:
     name: ${{ matrix.task }}
@@ -47,8 +51,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request is checked out as its merge into the base branch:
-          # the first parent is the base, which the next step compares with.
+          # A pull request is checked out as its merge into the base branch,
+          # the merge queue's commit is the squashed pull request on the
+          # one queued before it: the first parent is what the next step
+          # compares with.
           fetch-depth: 2
       - name: Does the change touch more than the docs?
         id: code
@@ -56,7 +62,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         # A git error counts as a change: better a build too many.
         run: |
-          if [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- \
+          if [ "$EVENT" = push ] || ! git diff --quiet HEAD^1 HEAD -- \
             . ':(exclude)docs' ':(exclude,glob)*.md'
           then
             echo "changed=true" >>"$GITHUB_OUTPUT"
@@ -96,8 +102,8 @@ jobs:
     #
     # A cold build compiles wasmtime for over three minutes, so:
     # - a pull request that touches no Rust skips the steps (the job still
-    #   reports success); pushes to main always run them, which keeps the
-    #   cache from expiring;
+    #   reports success), in the merge queue too; pushes to main always run
+    #   them, which keeps the cache from expiring;
     # - the three target directories are cached. Only main saves the cache,
     #   pull requests read it: their own copies would crowd the image
     #   builds' layers out of the repository's cache.
@@ -105,8 +111,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request is checked out as its merge into the base branch:
-          # the first parent is the base, which the next step compares with.
+          # A pull request is checked out as its merge into the base branch,
+          # the merge queue's commit is the squashed pull request on the
+          # one queued before it: the first parent is what the next step
+          # compares with.
           fetch-depth: 2
       - name: Does the change touch the Rust?
         id: rust
@@ -114,7 +122,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         # A git error counts as a change: better a build too many.
         run: |
-          if [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- \
+          if [ "$EVENT" = push ] || ! git diff --quiet HEAD^1 HEAD -- \
             function-runner examples/functions rust-toolchain.toml .github/workflows/ci.yml
           then
             echo "changed=true" >>"$GITHUB_OUTPUT"

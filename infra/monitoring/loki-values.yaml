@@ -74,7 +74,7 @@ singleBinary:
   persistence:
     # Write-ahead log and the chunks not yet flushed; small.
     size: 5Gi
-  # Up to 256 MB at its peak (decision 184); the limit protects the etcd on
+  # Up to 256 MB at its peak (decision 185); the limit protects the etcd on
   # the non-compute Site's node.
   resources:
     requests: {cpu: 50m, memory: 320Mi}

@@ -187,7 +187,7 @@ prometheus:
     # Memory requests here and below are about what each container used at
     # its peak on the Incus dev cluster (2026-11-29, a day's maximum of its
     # working set), so the scheduler counts what monitoring really takes
-    # (decision 184). Prometheus's grows with the series it keeps (285,000
+    # (decision 185). Prometheus's grows with the series it keeps (285,000
     # then, 1.49 GB at its peak, against a limit of 1.5 GB before).
     resources:
       requests: {cpu: 100m, memory: 1536Mi}

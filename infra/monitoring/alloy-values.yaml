@@ -78,7 +78,7 @@ alloy:
           url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
         }
       }
-  # Up to 340 MB at its peak on a compute node (decision 184).
+  # Up to 340 MB at its peak on a compute node (decision 185).
   resources:
     requests: {cpu: 10m, memory: 384Mi}
     limits: {memory: 768Mi}
