@@ -5,7 +5,7 @@ import type { ControlPlaneKube, SecretManifest } from '../kube.js';
 import { err, ok } from '../result.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import type { KeyEncryptionKey } from './envelope.js';
-import { registryAuthManifest, projectSecretManifest, secretsPass, syncProjectSecrets } from './render.js';
+import { definitionSecretManifest, registryAuthManifest, secretsPass, syncProjectSecrets } from './render.js';
 import { deleteSecret, putSecret, sealProjectValue } from './store.js';
 import { createService, deleteService, updateService } from '../services/store.js';
 import { createJob } from '../jobs/store.js';
@@ -74,44 +74,36 @@ const fakeKube = (failing: readonly string[] = [], missing: readonly string[] = 
     return { kube, applied };
 };
 
-test("the manifest holds every value base64 encoded, in the Project's namespace", () => {
-    const secret = projectSecretManifest('11111111-1111-4111-8111-111111111111', new Map([['A', 'ä b']]));
-    assert.equal(secret.metadata.name, 'project-secrets');
+test("a definition's manifest holds the values it names, base64 encoded, in the Project's namespace", () => {
+    const secret = definitionSecretManifest('11111111-1111-4111-8111-111111111111', 'svc-x-env', ['A', 'GONE'], new Map([['A', 'ä b'], ['OTHER', 'no']]));
+    assert.equal(secret.metadata.name, 'svc-x-env');
     assert.equal(secret.metadata.namespace, 'project-11111111-1111-4111-8111-111111111111');
     assert.deepEqual(secret.data, { A: Buffer.from('ä b').toString('base64') });
 });
 
-test('a pass writes every live Project that had Secrets, an emptied one too, and goes on past a failure', async () => {
-    const [withValues, emptied, failing, deleted, without] = [
-        await createProject(),
-        await createProject(),
-        await createProject(),
-        await createProject(),
-        await createProject(),
-    ];
-    for (const projectId of [withValues, emptied, failing, deleted]) {
+test('a pass writes every live Project that had Secrets or has a Service, not a deleted one, and goes on past a failure', async () => {
+    const [withValues, failing, deleted, without, untouched] = [await createProject(), await createProject(), await createProject(), await createProject(), await createProject()];
+    for (const projectId of [withValues, failing, deleted]) {
         assert.ok((await putSecret(db.pool, kek, projectId, { name: 'TOKEN', value: `v-${projectId}` })).ok);
     }
-    assert.ok(await deleteSecret(db.pool, emptied, 'TOKEN'));
     await db.pool.query('update projects set deleted_at = now() where id = $1', [deleted]);
-
-    const logs: Record<string, unknown>[] = [];
-    const { kube, applied } = fakeKube([`project-${failing}`]);
-    await secretsPass({ pool: db.pool, kube, kek, log: (entry) => logs.push(entry) });
-
-    assert.deepEqual(applied.get(`project-${withValues}/project-secrets`)?.data, { TOKEN: Buffer.from(`v-${withValues}`).toString('base64') });
-    assert.deepEqual(applied.get(`project-${emptied}/project-secrets`)?.data, {});
-    assert.ok(!applied.has(`project-${deleted}/project-secrets`));
-    assert.ok(!applied.has(`project-${without}/project-secrets`));
-    // A Service alone is enough: its pods wait for the Secret, so the Project gets an empty one.
+    // A Service alone is enough: its registry credentials Secret is named by its pods.
     await db.pool.query(
         `insert into services (project_id, name, image, image_digest, memory_mb, cpu_millicores, port)
          values ($1, 'web', 'nginx', $2, 128, 100, 80)`,
         [without, `sha256:${'0'.repeat(64)}`],
     );
-    const again = fakeKube();
-    await secretsPass({ pool: db.pool, kube: again.kube, kek, log: () => undefined });
-    assert.deepEqual(again.applied.get(`project-${without}/project-secrets`)?.data, {});
+
+    const logs: Record<string, unknown>[] = [];
+    const { kube, applied } = fakeKube([`project-${failing}`]);
+    await secretsPass({ pool: db.pool, kube, kek, log: (entry) => logs.push(entry) });
+
+    assert.ok(applied.has(`project-${withValues}/project-registry-auth`));
+    assert.ok(applied.has(`project-${without}/project-registry-auth`));
+    assert.ok(!applied.has(`project-${deleted}/project-registry-auth`));
+    assert.ok(!applied.has(`project-${untouched}/project-registry-auth`));
+    // No Kubernetes Secret holds all of a Project's values any more (decision 170).
+    assert.ok([...applied.keys()].every((key) => !key.endsWith('/project-secrets')));
     assert.deepEqual(logs.find((entry) => entry['msg'] === 'cannot write the Secrets of a Project'), {
         msg: 'cannot write the Secrets of a Project',
         projectId: failing,
@@ -143,26 +135,13 @@ test("the registry credentials Secret has an entry per Service's repository, as 
     });
 });
 
-test('the version the Services roll on moves only once the values are written', async () => {
+test('before the Project has a namespace nothing is written, and a failed write is an error', async () => {
     const projectId = await createProject();
-    const version = async () =>
-        (await db.pool.query<{ secrets_version: string | null }>('select secrets_version from projects where id = $1', [projectId])).rows[0]
-            ?.secrets_version;
     assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '1' })).ok);
     const missing = fakeKube([], [`project-${projectId}`]);
     assert.deepEqual(await syncProjectSecrets({ pool: db.pool, kube: missing.kube, kek }, projectId), { ok: true, value: 'no-namespace' });
-    assert.equal(await version(), null);
-    const failing = fakeKube([`project-${projectId}`]);
-    assert.equal((await syncProjectSecrets({ pool: db.pool, kube: failing.kube, kek }, projectId)).ok, false);
-    assert.equal(await version(), null);
-    const { kube } = fakeKube();
-    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
-    const first = await version();
-    assert.ok(first);
-    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '2' })).ok);
-    assert.equal(await version(), first);
-    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
-    assert.notEqual(await version(), first);
+    assert.equal(missing.applied.size, 0);
+    assert.equal((await syncProjectSecrets({ pool: db.pool, kube: fakeKube([`project-${projectId}`]).kube, kek }, projectId)).ok, false);
 });
 
 test("a pass writes each role's Secret of the Project's live Databases, as CloudNativePG reads it (decision 126)", async () => {
@@ -380,4 +359,20 @@ test('a write that read a definition before it stopped naming Secrets queues the
     assert.notEqual(first, none, 'with the template change, so the Service rolls once');
     assert.ok((await syncProjectSecrets({ pool: db.pool, kube: fakeKube().kube, kek }, projectId)).ok);
     assert.equal(await version(), first);
+});
+
+test("a pass removes a queued Kubernetes Secret of a Project that has nothing else, such as the project-secrets every Project had", async () => {
+    const projectId = await createProject();
+    await db.pool.query(`insert into env_secret_removals (project_id, name) values ($1, 'project-secrets')`, [projectId]);
+    const removed: string[] = [];
+    const kube: ControlPlaneKube = {
+        ...fakeKube().kube,
+        remove: async (ref) => {
+            removed.push(`${ref.namespace}/${ref.name}`);
+            return ok(undefined);
+        },
+    };
+    await secretsPass({ pool: db.pool, kube, kek, log: () => undefined });
+    assert.ok(removed.includes(`project-${projectId}/project-secrets`));
+    assert.equal((await db.pool.query('select 1 from env_secret_removals where project_id = $1', [projectId])).rowCount, 0);
 });

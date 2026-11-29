@@ -16,7 +16,6 @@ import {
     RESERVED_ENVIRONMENT_PREFIX,
     databaseEnvNames,
     KEY_ACCESS,
-    SECRETS_MAX_TOTAL_BYTES,
     KEY_CALL_LIMITS,
     SITE_ID,
     type Site,
@@ -1637,12 +1636,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             switch (stored.error.kind) {
                 case 'too-large':
                     return c.json(
-                        {
-                            error:
-                                stored.error.of === 'project'
-                                    ? `the Project's Secrets would take ${stored.error.bytes} bytes, more than ${SECRETS_MAX_TOTAL_BYTES}`
-                                    : `the Secrets of a Service or Job that names this one would take ${stored.error.bytes} bytes together, more than ${ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes}`,
-                        },
+                        { error: `the Secrets of a Service or Job that names this one would take ${stored.error.bytes} bytes together, more than ${ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes}` },
                         400,
                     );
                 case 'project-not-found':

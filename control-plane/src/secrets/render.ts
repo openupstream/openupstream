@@ -10,7 +10,7 @@
  * writes every Project's, every interval, so a change whose write failed,
  * or that came before the Project had a namespace, arrives within one pass.
  */
-import { PROJECT_REGISTRY_AUTH, PROJECT_SECRETS, type RegistryAuth, databaseRoleSecret, jobEnvSecret, projectNamespace, serviceEnvSecret } from '@openupstream/sdk';
+import { PROJECT_REGISTRY_AUTH, type RegistryAuth, databaseRoleSecret, jobEnvSecret, projectNamespace, serviceEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import type { ControlPlaneKube, SecretManifest } from '../kube.js';
@@ -43,9 +43,6 @@ const secretManifest = (projectId: string, name: string, type: string, data: Rec
     },
     data,
 });
-
-export const projectSecretManifest = (projectId: string, values: ReadonlyMap<string, string>): SecretManifest =>
-    secretManifest(projectId, PROJECT_SECRETS, 'Opaque', Object.fromEntries([...values].map(([name, value]) => [name, base64(value)])));
 
 /**
  * A Service's or Job's own Kubernetes Secret (decision 170): the values of
@@ -178,8 +175,9 @@ async function registryCredentials(
 }
 
 /**
- * Writes the Project's two Secrets with what it has now, empty ones when it
- * has nothing left, the `app` user's two of each Database (decision 156)
+ * Writes the Project's registry credentials (an empty Secret when it has
+ * none), each Service's and Job's Secret with the values it names
+ * (decision 170), the `app` user's two of each Database (decision 156)
  * and one per role of its Databases (decision 126).
  * `no-namespace` until an operator has created the Project's namespace.
  */
@@ -188,7 +186,6 @@ export async function syncProjectSecrets(
     projectId: string,
 ): Promise<Result<'applied' | 'no-namespace', string>> {
     // Read before the values: a change in between leaves an older version recorded, so the next pass writes again.
-    const version = await secretsVersionOf(deps.pool, projectId);
     const definitions = await definitionsOf(deps.pool, projectId);
     const values = await readSecretValues(deps.pool, deps.kek, projectId);
     if (!values.ok) {
@@ -198,19 +195,13 @@ export async function syncProjectSecrets(
     if (!credentials.ok) {
         return credentials;
     }
-    // Still written for pods from before decision 170, whose template reads it: an operator of that version
-    // may be running during an update. No container of a current operator's pods gets it. To go with the next release.
-    const secrets = await deps.kube.applySecret(projectSecretManifest(projectId, values.value));
-    if (!secrets.ok || secrets.value === 'no-namespace') {
-        return secrets;
+    const registry = await deps.kube.applySecret(registryAuthManifest(projectId, credentials.value));
+    if (!registry.ok || registry.value === 'no-namespace') {
+        return registry;
     }
     const own = await syncDefinitionSecrets(deps, projectId, definitions, values.value);
     if (!own.ok || own.value === 'no-namespace') {
         return own;
-    }
-    const registry = await deps.kube.applySecret(registryAuthManifest(projectId, credentials.value));
-    if (!registry.ok || registry.value === 'no-namespace') {
-        return registry;
     }
     // A password that cannot be opened is reported at the end: the roles' Secrets do not wait for it.
     const apps = await projectAppCredentials(deps.pool, deps.kek, projectId);
@@ -242,27 +233,14 @@ export async function syncProjectSecrets(
     if (!ended.ok) {
         return ended;
     }
-    // Only now may the Services roll: their pods will read these values.
-    await deps.pool.query('update projects set secrets_version = $2 where id = $1 and secrets_version is distinct from $2', [projectId, version]);
     return apps.ok ? registry : err(`cannot read the Databases' app passwords: ${apps.error.kind}`);
 }
 
-/** Changes whenever a Secret is created, changed or deleted: names and update times, no values. */
-const secretsVersionOf = async (pool: pg.Pool, projectId: string): Promise<string> => {
-    const { rows } = await pool.query<{ version: string }>(
-        `select md5(coalesce(string_agg(name || '@' || updated_at::text, ',' order by name), '')) as version
-         from secrets where project_id = $1`,
-        [projectId],
-    );
-    return rows[0]?.version ?? '';
-};
-
 /**
  * One pass over every live Project that has ever had a Secret or registry
- * credentials (it has a data key), or has a Service or Job: its pods wait for
- * `project-secrets` to exist, so they never start without the values they
- * are meant to have, and a Project without Secrets gets an empty one. A
- * Project whose write fails is logged; the others go on.
+ * credentials (it has a data key), has a Service or Job, whose pods wait
+ * for their Secrets to exist, or has a Kubernetes Secret still to remove. A Project whose write fails is logged; the
+ * others go on.
  */
 export async function secretsPass(deps: SecretsDeps): Promise<void> {
     const projects = await deps.pool.query<{ id: string }>(
@@ -270,7 +248,8 @@ export async function secretsPass(deps: SecretsDeps): Promise<void> {
          where p.deleted_at is null
            and (exists (select 1 from project_data_keys k where k.project_id = p.id)
                 or exists (select 1 from services s where s.project_id = p.id)
-                or exists (select 1 from jobs j where j.project_id = p.id))
+                or exists (select 1 from jobs j where j.project_id = p.id)
+                or exists (select 1 from env_secret_removals r where r.project_id = p.id))
          order by p.id`,
     );
     const outcomes = await Promise.all(

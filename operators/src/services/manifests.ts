@@ -23,7 +23,6 @@
  */
 import {
     PROJECT_REGISTRY_AUTH,
-    PROJECT_SECRETS,
     SERVICE_ID_LABEL,
     SPEC_VERSION_ANNOTATION,
     type ServiceRow,
@@ -115,7 +114,7 @@ const deployment = (row: ServiceRow): KubeObject => {
     const { project, service } = row;
     // With a grant on a Key the pods can tell the key API which Service they are (decision 168).
     const identity = row.keyAccess === true ? keyIdentity(serviceObjectName(service)) : undefined;
-    const environment = containerEnvironment(row, serviceEnvSecret(service), PROJECT_SECRETS, [
+    const environment = containerEnvironment(row, serviceEnvSecret(service), [
         ...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)),
         ...(identity?.env ?? []),
     ]);
@@ -138,8 +137,8 @@ const deployment = (row: ServiceRow): KubeObject => {
             // Nothing probes a worker: it must run for 10 s before it replaces an old pod, so one that crashes at start does not.
             ...(service.port === null ? { minReadySeconds: WORKER_MIN_READY_SECONDS } : {}),
             template: {
-                // The version of the values its pods read: its own named Secrets' from decision 170 on, the Project's before.
-                metadata: { labels: podLabels, annotations: { [SECRETS_VERSION_ANNOTATION]: row.secrets === undefined ? row.secretsVersion : (row.envVersion ?? ''), ...POD_BANDWIDTH_ANNOTATIONS } },
+                // The version of the values its pods read: those of the Secrets it names.
+                metadata: { labels: podLabels, annotations: { [SECRETS_VERSION_ANNOTATION]: row.envVersion, ...POD_BANDWIDTH_ANNOTATIONS } },
                 spec: {
                     terminationGracePeriodSeconds: TERMINATION_GRACE_PERIOD_SECONDS,
                     runtimeClassName: RUNTIME_CLASS,

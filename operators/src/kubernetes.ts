@@ -156,9 +156,6 @@ export const databaseMetricsPolicyFor = (projectId: Id) => ({
  * Kubernetes takes each name in `env` once, so a Variable of a name the
  * platform sets for this pod is left out: the platform's value wins, as it
  * does over a Secret, since `env` goes before `envFrom`.
- *
- * `secrets` undefined is a row from a control plane before decision 170:
- * the pod then reads every Secret of its Project from `legacySecret`.
  */
 /**
  * A value as Kubernetes takes it literally in `env`: there `$(NAME)` is
@@ -168,18 +165,17 @@ export const databaseMetricsPolicyFor = (projectId: Id) => ({
 export const literalEnvValue = (value: string): string => value.replaceAll('$', () => '$$');
 
 export const containerEnvironment = (
-    definition: { readonly secrets?: readonly string[] | undefined; readonly variables?: Readonly<Record<string, string>> | undefined },
+    definition: { readonly secrets: readonly string[]; readonly variables: Readonly<Record<string, string>> },
     ownSecret: string,
-    legacySecret: string,
     platform: readonly EnvVar[],
 ): { envFrom?: { secretRef: { name: string } }[]; env?: EnvVar[] } => {
     const taken = new Set(platform.map((entry) => entry.name));
-    const variables = Object.entries(definition.variables ?? {})
+    const variables = Object.entries(definition.variables)
         .filter(([name]) => !taken.has(name))
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([name, value]) => ({ name, value: literalEnvValue(value) }));
     const env = [...variables, ...platform];
-    const source = definition.secrets === undefined ? legacySecret : definition.secrets.length > 0 ? ownSecret : undefined;
+    const source = definition.secrets.length > 0 ? ownSecret : undefined;
     return { ...(source === undefined ? {} : { envFrom: [{ secretRef: { name: source } }] }), ...(env.length === 0 ? {} : { env }) };
 };
 

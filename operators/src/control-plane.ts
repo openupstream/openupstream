@@ -81,6 +81,13 @@ export const parseRoutings = (body: unknown): Result<DomainRouting[], FetchRowsE
 
 export type FetchRoutings = () => Promise<Result<DomainRouting[], FetchRowsError>>;
 
+/** What a definition names for its containers (decision 170): names, and Variables with text values. */
+const isEnvironment = (value: Record<string, unknown>): boolean =>
+    Array.isArray(value['secrets']) &&
+    value['secrets'].every((name: unknown) => typeof name === 'string') &&
+    isObject(value['variables']) &&
+    Object.values(value['variables']).every((text) => typeof text === 'string');
+
 /** Only the shape the Services operator relies on; the control plane checked the values when it stored them. */
 const isServiceRow = (value: unknown): value is ServiceRow =>
     isObject(value) &&
@@ -97,12 +104,13 @@ const isServiceRow = (value: unknown): value is ServiceRow =>
     typeof value['pinnedImage'] === 'string' &&
     /@sha256:[0-9a-f]{64}$/.test(value['pinnedImage']) &&
     isSite(value['site']) &&
-    typeof value['secretsVersion'] === 'string';
+    isEnvironment(value) &&
+    typeof value['envVersion'] === 'string';
 
 export const parseServiceRows = (body: unknown): Result<ServiceRow[], FetchRowsError> =>
     Array.isArray(body) && body.every(isServiceRow)
         ? ok(body)
-        : err({ kind: 'malformed', message: 'expected an array of { project, service, pinnedImage, site, secretsVersion }' });
+        : err({ kind: 'malformed', message: 'expected an array of { project, service, pinnedImage, site, secrets, variables, envVersion }' });
 
 export type FetchServices = () => Promise<Result<ServiceRow[], FetchRowsError>>;
 
@@ -126,12 +134,13 @@ const isJobRow = (value: unknown): value is JobRow =>
     (value['job']['timeZone'] === null || typeof value['job']['timeZone'] === 'string') &&
     typeof value['pinnedImage'] === 'string' &&
     /@sha256:[0-9a-f]{64}$/.test(value['pinnedImage']) &&
-    isSite(value['site']);
+    isSite(value['site']) &&
+    isEnvironment(value);
 
 export const parseJobRows = (body: unknown): Result<JobRow[], FetchRowsError> =>
     Array.isArray(body) && body.every(isJobRow)
         ? ok(body)
-        : err({ kind: 'malformed', message: 'expected an array of { project, job, pinnedImage, site }' });
+        : err({ kind: 'malformed', message: 'expected an array of { project, job, pinnedImage, site, secrets, variables }' });
 
 export type FetchJobs = () => Promise<Result<JobRow[], FetchRowsError>>;
 

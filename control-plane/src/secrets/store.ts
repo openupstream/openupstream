@@ -8,7 +8,7 @@
  */
 import type pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
-import { ENVIRONMENT_LIMITS, SECRET_NAME, SECRETS_MAX_TOTAL_BYTES, type Secret, type SecretInput } from '@openupstream/sdk';
+import { ENVIRONMENT_LIMITS, SECRET_NAME, type Secret, type SecretInput } from '@openupstream/sdk';
 import { type Result, err, ok } from '../result.js';
 import {
     CIPHERTEXT_OVERHEAD_BYTES,
@@ -27,7 +27,7 @@ export type Db = pg.Pool | pg.PoolClient;
 export type SecretStoreError =
     | { readonly kind: 'project-not-found'; readonly projectId: string }
     | { readonly kind: 'invalid-name'; readonly name: string }
-    | { readonly kind: 'too-large'; readonly projectId: string; readonly bytes: number; readonly of: 'definition' | 'project' }
+    | { readonly kind: 'too-large'; readonly projectId: string; readonly bytes: number }
     | { readonly kind: 'envelope'; readonly projectId: string; readonly error: EnvelopeError };
 
 interface SecretRow {
@@ -140,17 +140,7 @@ export async function putSecret(
     );
     const bytes = Number(others.rows[0]?.bytes ?? 0) + Buffer.byteLength(input.value, 'utf8');
     if (bytes > ENVIRONMENT_LIMITS.maxNamedSecretsTotalBytes) {
-        return err({ kind: 'too-large', projectId, bytes, of: 'definition' });
-    }
-    // And all of the Project's values together, while `project-secrets` is still written with them all
-    // (render.ts): the limit goes with it.
-    const project = await db.query<{ bytes: string }>(
-        `select coalesce(sum(octet_length(ciphertext) - $3), 0) as bytes from secrets where project_id = $1 and name <> $2`,
-        [projectId, input.name, CIPHERTEXT_OVERHEAD_BYTES],
-    );
-    const projectBytes = Number(project.rows[0]?.bytes ?? 0) + Buffer.byteLength(input.value, 'utf8');
-    if (projectBytes > SECRETS_MAX_TOTAL_BYTES) {
-        return err({ kind: 'too-large', projectId, bytes: projectBytes, of: 'project' });
+        return err({ kind: 'too-large', projectId, bytes });
     }
     const ciphertext = encryptSecretValue(dataKey.value, { projectId, name: input.name }, input.value);
     const written = await db.query<{ id: string }>(

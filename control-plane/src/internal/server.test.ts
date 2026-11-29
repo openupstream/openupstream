@@ -52,7 +52,9 @@ const serviceRows: ServiceRow[] = [
         },
         pinnedImage: `docker.io/library/nginx@sha256:${'a'.repeat(64)}`,
         site: 'hetzner-fsn1',
-        secretsVersion: 'd41d8cd98f00b204e9800998ecf8427e',
+        secrets: ['API_KEY'],
+        variables: { MODE: 'test' },
+        envVersion: 'd41d8cd98f00b204e9800998ecf8427e',
         databases: [{ id: PLATFORM.database.id, name: PLATFORM.database.name }],
     },
 ];
@@ -76,6 +78,8 @@ const jobRows: JobRow[] = [
         pinnedImage: `docker.io/library/nginx@sha256:${'a'.repeat(64)}`,
         site: 'hetzner-fsn1',
         databases: [],
+        secrets: [],
+        variables: {},
     },
 ];
 const madauthSidecar = 'system:serviceaccount:project-00000000-0000-4000-8000-000000000002:madauth';

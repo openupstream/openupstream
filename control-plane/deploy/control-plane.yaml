@@ -79,8 +79,7 @@ rules:
     resources: [jobs]
     verbs: [create, list, delete]
   # Each Service's and Job's Secret with the values it names (decision 170),
-  # deleted with it, and still every Project's project-secrets, rendered
-  # from the encrypted store (decision 91). Cluster-wide, since Project namespaces are created at run
+  # rendered from the encrypted store and deleted with it. Cluster-wide, since Project namespaces are created at run
   # time; server-side apply needs create and patch. Also each Database's
   # `app` user Secrets (decision 156). Delete: the Secret of a
   # Postgres role taken from a removed Member (decision 143) and those of a
