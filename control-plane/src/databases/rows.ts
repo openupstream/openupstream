@@ -50,10 +50,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
     return rows.map((row) => {
         const callerRoles = roles.get(row.database_id);
         const ofDefinitions = definitionRoles.get(row.database_id);
-        // The mark that the Database has the cleanup function and `oup_admin` its password (decision 173).
-        const cleanup = row.cleanup ? [{ cleanup: true as const }] : [];
-        const databaseRoles =
-            callerRoles === undefined && ofDefinitions === undefined && cleanup.length === 0 ? undefined : [...(callerRoles ?? []), ...(ofDefinitions ?? []), ...cleanup];
+        const databaseRoles = callerRoles === undefined && ofDefinitions === undefined ? undefined : [...(callerRoles ?? []), ...(ofDefinitions ?? [])];
         return {
             project: {
                 id: row.project_id,
@@ -76,6 +73,8 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
             ...(row.restore_source_id !== null && row.restore_finished_at === null ? { restoring: true } : {}),
             ...(databaseRoles === undefined ? {} : { roles: databaseRoles }),
             ...(row.app_credentials ? { appCredentials: true } : {}),
+            // The Database has the cleanup function and `oup_admin` its password (decision 173).
+            ...(row.cleanup ? { cleanup: true } : {}),
             ...(customerDomain !== undefined && withRoles.has(row.project_id) ? { tunnelHostname: tunnelHostname(row.project_id, customerDomain) } : {}),
         };
     });

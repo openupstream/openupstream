@@ -343,16 +343,6 @@ export interface DefinitionRoleRow {
     readonly dropped?: true;
 }
 
-/**
- * In a Database's `roles`: the Database has what deleting a role takes
- * (decision 173), made at its creation, and the control plane holds the
- * password of the role it connects as. The operator then keeps the two
- * roles of the platform's in the Cluster.
- */
-export interface CleanupRoleRow {
-    readonly cleanup: true;
-}
-
 /** The role the control plane connects as to delete a deleted Service's or Job's role: it may call the cleanup function and nothing else. */
 export const ADMIN_ROLE = 'oup_admin';
 /** The role the cleanup function runs as: a member of the owner and of every Service's and Job's role, without a login. */
@@ -462,13 +452,21 @@ export interface DatabaseRow {
      * The roles in this Database, oldest first: the callers' own (decision
      * 126), then those of the Services and Jobs that name it (decision 173).
      */
-    readonly roles?: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[];
+    readonly roles?: readonly (DatabaseRoleRow | DefinitionRoleRow)[];
     /**
      * The control plane holds the `app` user's password and writes its
      * Secrets (decision 156): the Cluster then reads the verifier from
      * `databaseAppVerifierSecret`. Absent for a Database from before.
      */
     readonly appCredentials?: boolean;
+    /**
+     * The Database has what deleting a deleted Service's or Job's role
+     * takes (decision 173), made at its creation, and the control plane
+     * holds the password of the role it connects as: the operator then
+     * keeps the platform's two roles in the Cluster. Absent for a Database
+     * from before.
+     */
+    readonly cleanup?: boolean;
     /**
      * The Project's tunnel host (tunnelHostname), on every row of a Project
      * that has a role in any Database: the operator then runs the tunnel's

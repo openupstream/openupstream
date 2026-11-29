@@ -1024,7 +1024,13 @@ digest (#55).
   plane's pods to the Databases' pods on 5432. This is the one place
   where the control plane connects to a customer's Database. A Database
   from before the function (`databases.cleanup`) keeps such a role,
-  without a login.
+  without a login. The role's row is held while the function is called,
+  so a new definition of the name takes the role over either before, and
+  it is left alone, or after, without grants. What this does not cover: a
+  grant the owner makes to the role in the seconds between the function's
+  call and the Cluster's `DROP ROLE` (a migration that still names it)
+  keeps the role from being dropped, and it stays, without a login, with
+  that grant.
 - With `owner` the URL is the one every container got before: the user
   `app`, its password from the Database's `db-<id>-app` Secret (the
   control plane's, decision 156; CloudNativePG's for a Database from

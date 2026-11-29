@@ -30,7 +30,7 @@
  * Every step is idempotent and only recorded after it succeeded, so a failed
  * step is retried by the next pass.
  */
-import { backupPrefix, clusterName, databaseAppSecret, databaseAppVerifierSecret, poolerName, projectNamespace, readPoolerName } from '@openupstream/sdk';
+import { backupPrefix, clusterName, databaseAdminSecret, databaseAppSecret, databaseAppVerifierSecret, poolerName, projectNamespace, readPoolerName } from '@openupstream/sdk';
 import type pg from 'pg';
 import type { BackupStore } from './backups.js';
 import type { ObjectStorage } from './garage.js';
@@ -81,6 +81,8 @@ const runningObjects = (database: { id: string; projectId: string }): ObjectRef[
         // The `app` user's Secrets, which the control plane wrote (decision 156); gone already for a Database from before.
         { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppSecret(database) },
         { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAppVerifierSecret(database) },
+        // And `oup_admin`'s (decision 173), in a Database that has the cleanup function.
+        { apiVersion: 'v1', kind: 'Secret', namespace, name: databaseAdminSecret(database) },
     ];
 };
 

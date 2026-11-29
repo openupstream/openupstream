@@ -75,7 +75,7 @@ const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluste
     const restore = row.database.restoredFrom;
     const roles = row.roles ?? [];
     return restore === undefined || row.restoring !== true
-        ? databaseManifests(row.project, row.database, config, roles, live, row.appCredentials === true)
+        ? databaseManifests(row.project, row.database, config, roles, live, row.appCredentials === true, row.cleanup === true)
         : restoredDatabaseManifests(
               row.project,
               row.database,
@@ -84,6 +84,7 @@ const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluste
               roles,
               live,
               row.appCredentials === true,
+              row.cleanup === true,
           );
 };
 

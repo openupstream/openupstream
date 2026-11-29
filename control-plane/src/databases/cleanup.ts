@@ -20,11 +20,11 @@
  */
 import { ADMIN_ROLE, CLEANUP_FUNCTION, type Id, PLATFORM_SCHEMA, databaseAdminSecret, databasePrimaryHost, databaseRoleSecret, projectNamespace } from '@openupstream/sdk';
 import pg from 'pg';
+import { inTransaction } from '../db/transaction.js';
 import type { SecretManifest } from '../kube.js';
 import { type Result, err, ok } from '../result.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { type SecretStoreError, openProjectValue, sealProjectValue } from '../secrets/store.js';
-import { queueEnvSecretRemoval } from '../services/store.js';
 import { generatePassword } from './roles.js';
 
 /** Binds `oup_admin`'s sealed password to its Database, like a Secret's name. */
@@ -137,8 +137,11 @@ export const DROPPED_ROLE_KEPT = '1 day';
 /**
  * One pass over the roles that deleted Services and Jobs left in Databases
  * with the cleanup function: takes away each one's grants and marks it
- * dropped, with its Secret queued for removal. A role taken over meanwhile
- * by a new definition of its name is left alone.
+ * dropped, with its Secret queued for removal. The role's row is held
+ * while the function is called, so a new definition of its name either
+ * took the role over before, and it is left alone, or waits and takes it
+ * over after, without grants. After a failed call the other roles of that
+ * Database wait for the next pass.
  */
 export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string; name: string; database_id: string; project_id: string; admin_password: Buffer }>(
@@ -148,7 +151,11 @@ export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
            and d.deleted_at is null and d.cleanup and d.admin_password is not null and p.deleted_at is null
          order by r.created_at, r.id`,
     );
+    const unreachable = new Set<Id>();
     for (const row of rows) {
+        if (unreachable.has(row.database_id)) {
+            continue;
+        }
         if (!DEFINITION_ROLE.test(row.name)) {
             deps.log({ msg: 'cleanup: not a role of a Service or Job; left alone', role: row.name, database: row.database_id });
             continue;
@@ -158,17 +165,29 @@ export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
             deps.log({ msg: "cleanup: cannot open the admin role's password", database: row.database_id, error: password.error.kind });
             continue;
         }
-        const cleaned = await deps.runCleanup({ host: databasePrimaryHost({ id: row.database_id, projectId: row.project_id }), password: password.value, role: row.name });
-        if (!cleaned.ok) {
-            deps.log({ msg: 'cleanup: cannot take away the grants of a role; tried again', role: row.name, database: row.database_id, error: cleaned.error });
-            continue;
-        }
-        const dropped = await deps.pool.query('update definition_roles set dropped_at = now(), active = false where id = $1 and service_id is null and job_id is null and dropped_at is null', [
-            row.id,
-        ]);
-        if (dropped.rowCount === 1) {
-            await queueEnvSecretRemoval(deps.pool, row.project_id, databaseRoleSecret({ id: row.id }));
+        const call: CleanupCall = { host: databasePrimaryHost({ id: row.database_id, projectId: row.project_id }), password: password.value, role: row.name };
+        const outcome = await inTransaction<'dropped' | 'taken-over' | { readonly error: string }>(
+            deps.pool,
+            async (client) => {
+                const held = await client.query('select 1 from definition_roles where id = $1 and service_id is null and job_id is null and dropped_at is null for update', [row.id]);
+                if (held.rowCount !== 1) {
+                    return 'taken-over';
+                }
+                const cleaned = await deps.runCleanup(call);
+                if (!cleaned.ok) {
+                    return { error: cleaned.error };
+                }
+                await client.query('update definition_roles set dropped_at = now(), active = false where id = $1', [row.id]);
+                await client.query('insert into env_secret_removals (project_id, name) values ($1, $2) on conflict do nothing', [row.project_id, databaseRoleSecret({ id: row.id })]);
+                return 'dropped';
+            },
+            (result) => result === 'dropped',
+        );
+        if (outcome === 'dropped') {
             deps.log({ msg: 'cleanup: dropped the role of a deleted Service or Job', role: row.name, database: row.database_id });
+        } else if (outcome !== 'taken-over') {
+            unreachable.add(row.database_id);
+            deps.log({ msg: 'cleanup: cannot take away the grants of a role; tried again', role: row.name, database: row.database_id, error: outcome.error });
         }
     }
     await deps.pool.query(`delete from definition_roles where dropped_at < now() - $1::interval`, [DROPPED_ROLE_KEPT]);

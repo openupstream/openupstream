@@ -517,9 +517,8 @@ test("a Database with the cleanup function keeps the platform's two roles in its
         { id: '77777777-7777-4777-8777-777777777777', name: 'svc_api', login: true },
         { id: '88888888-8888-4888-8888-888888888888', name: 'job_nightly', login: false },
         { id: '99999999-9999-4999-8999-999999999999', name: 'svc_gone', login: false, dropped: true as const },
-        { cleanup: true as const },
     ];
-    const made = databaseManifests(project, database, config, roles);
+    const made = databaseManifests(project, database, config, roles, undefined, false, true);
     assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
     const managed = made.value.cluster.spec.managed?.roles ?? [];
     assert.deepEqual(managed.map((role) => [role.name, role.ensure]), [
@@ -538,4 +537,8 @@ test("a Database with the cleanup function keeps the platform's two roles in its
     const before = databaseManifests(project, database, config, roles.slice(0, 2));
     assert.ok(before.ok);
     assert.deepEqual(before.value.cluster.spec.managed?.roles?.map((role) => role.name), ['svc_api', 'job_nightly']);
+    // And with it but no role of anybody's yet: the two alone.
+    const alone = databaseManifests(project, database, config, [], undefined, false, true);
+    assert.ok(alone.ok);
+    assert.deepEqual(alone.value.cluster.spec.managed?.roles?.map((role) => [role.name, role.inRoles]), [['oup_admin', ['oup_connect']], ['oup_cleaner', ['app']]]);
 });

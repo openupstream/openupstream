@@ -25,7 +25,6 @@ import {
     ADMIN_ROLE,
     CLEANER_ROLE,
     CLEANUP_FUNCTION,
-    type CleanupRoleRow,
     CONNECT_GROUP_ROLE,
     type DatabaseRoleRow,
     type DefinitionRoleRow,
@@ -260,10 +259,10 @@ export const ROLE_GRANTS: Readonly<Record<DatabaseAccess, readonly string[]>> = 
 export const OWNER_CONNECTION_LIMIT = 5;
 
 /** The roles of a Cluster: the callers', the Services' and Jobs', and the platform's two where the Database has the cleanup function. */
-const managedRolesFor = (database: Pick<Database, 'id'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[]) => {
-    const own = roles.flatMap((role) => ('cleanup' in role ? [] : [role]));
-    return [...own.map(managedRoleFor), ...(own.length === roles.length ? [] : cleanupRoles(database, own))];
-};
+const managedRolesFor = (database: Pick<Database, 'id'>, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[], cleanup: boolean) => [
+    ...roles.map(managedRoleFor),
+    ...(cleanup ? cleanupRoles(database, roles) : []),
+];
 
 /** A Service's or Job's role is named by the control plane; anything else is not put into a Cluster. */
 const DEFINITION_ROLE_NAME = /^(svc|job)_[a-z0-9_]{1,59}$/;
@@ -419,7 +418,7 @@ export { clusterName, poolerName, readPoolerName } from '@openupstream/sdk';
  */
 const isSite = (value: string): value is Site => SITE_ID.test(value);
 
-const validate = (project: Project, database: Database, roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[]): DatabaseManifestError[] => {
+const validate = (project: Project, database: Database, roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[]): DatabaseManifestError[] => {
     const checks: [boolean, DatabaseManifestError][] = [
         [UUID.test(project.id), { kind: 'invalid-id', field: 'project.id', value: project.id }],
         [UUID.test(database.id), { kind: 'invalid-id', field: 'database.id', value: database.id }],
@@ -440,7 +439,7 @@ const validate = (project: Project, database: Database, roles: readonly (Databas
             { kind: 'invalid-storage', storageGb: database.storageGb },
         ],
         // A role's name and Secret are made of its id and level, so both must be what the control plane writes.
-        ...roles.flatMap((role) => ('cleanup' in role ? [] : [role])).map((role): [boolean, DatabaseManifestError] =>
+        ...roles.map((role): [boolean, DatabaseManifestError] =>
             'name' in role
                 ? [UUID.test(role.id) && DEFINITION_ROLE_NAME.test(role.name), { kind: 'invalid-role', id: role.id, access: role.name }]
                 : [UUID.test(role.id) && Object.hasOwn(ROLE_GRANTS, role.access), { kind: 'invalid-role', id: role.id, access: role.access }],
@@ -495,9 +494,10 @@ const clusterFor = (
     meta: ObjectMeta,
     database: Database,
     config: DatabaseConfig,
-    roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[],
     live: LiveCluster | undefined,
     appCredentials: boolean,
+    cleanup: boolean,
 ): ClusterManifest => ({
     apiVersion: 'postgresql.cnpg.io/v1',
     kind: 'Cluster',
@@ -555,7 +555,7 @@ const clusterFor = (
                 ...(appCredentials ? { secret: { name: databaseAppVerifierSecret(database) } } : {}),
             },
         },
-        ...(roles.length === 0 ? {} : { managed: { roles: managedRolesFor(database, roles) } }),
+        ...(roles.length === 0 && !cleanup ? {} : { managed: { roles: managedRolesFor(database, roles, cleanup) } }),
         plugins: [
             {
                 name: BARMAN_CLOUD_PLUGIN,
@@ -710,9 +710,10 @@ export function restoredDatabaseManifests(
     database: Database,
     config: DatabaseConfig,
     source: RestoreSource,
-    roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[] = [],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
     live?: LiveCluster,
     appCredentials = false,
+    cleanup = false,
 ): Result<DatabaseManifests, RestoreError[]> {
     const checks: [boolean, RestoreError][] = [
         [UUID.test(source.database.id), { kind: 'invalid-id', field: 'source.databaseId', value: source.database.id }],
@@ -727,7 +728,7 @@ export function restoredDatabaseManifests(
         ],
     ];
     const sourceErrors = checks.filter(([valid]) => !valid).map(([, error]) => error);
-    const result = databaseManifests(project, database, config, roles, live, appCredentials);
+    const result = databaseManifests(project, database, config, roles, live, appCredentials, cleanup);
     const errors = [...(result.ok ? [] : result.error), ...sourceErrors];
     if (!result.ok || errors.length > 0) {
         return err(errors);
@@ -765,15 +766,17 @@ export function restoredDatabaseManifests(
  * The Kubernetes objects that run `database` with the callers' `roles`, or
  * every reason it cannot run. `live` is its Cluster as it is now, absent
  * for a new one; with `appCredentials` the Cluster reads the `app` user's
- * password from the control plane's Secret (decision 156).
+ * password from the control plane's Secret (decision 156); with `cleanup`
+ * it keeps the platform's two roles (cleanupRoles).
  */
 export function databaseManifests(
     project: Project,
     database: Database,
     config: DatabaseConfig,
-    roles: readonly (DatabaseRoleRow | DefinitionRoleRow | CleanupRoleRow)[] = [],
+    roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
     live?: LiveCluster,
     appCredentials = false,
+    cleanup = false,
 ): Result<DatabaseManifests, DatabaseManifestError[]> {
     const errors = validate(project, database, roles);
     if (errors.length > 0) {
@@ -785,7 +788,7 @@ export function databaseManifests(
     const cluster = clusterName(database);
     return ok({
         objectStore: objectStoreFor(meta(cluster), config),
-        cluster: clusterFor(meta(cluster), database, config, roles, live, appCredentials),
+        cluster: clusterFor(meta(cluster), database, config, roles, live, appCredentials, cleanup),
         pooler: poolerFor(meta(poolerName(database)), cluster, config),
         ...(instancesFor(config.layout).database > 1 ? { readPooler: poolerFor(meta(readPoolerName(database)), cluster, config, 'ro') } : {}),
         scheduledBackup: scheduledBackupFor(meta(cluster), config),

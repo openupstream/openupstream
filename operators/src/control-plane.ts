@@ -36,9 +36,8 @@ const describe = (error: unknown): string =>
 /** A role in a Database's row: a caller's own (decision 126), or a Service's or Job's (decision 173). */
 const isRole = (role: unknown): boolean =>
     isObject(role) &&
-    // The mark that the Database has the cleanup function (decision 173) is no role of its own.
-    (role['cleanup'] === true ||
-        (typeof role['id'] === 'string' && (typeof role['access'] === 'string' || (typeof role['name'] === 'string' && typeof role['login'] === 'boolean'))));
+    typeof role['id'] === 'string' &&
+    (typeof role['access'] === 'string' || (typeof role['name'] === 'string' && typeof role['login'] === 'boolean'));
 
 /**
  * Only the shape: each entry has a project and a database object with ids,
