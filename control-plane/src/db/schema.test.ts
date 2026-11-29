@@ -464,3 +464,13 @@ describe('Migrations', () => {
         assert.equal((await migrate(db.url)).length, files.length);
     });
 });
+
+test('no two migrations share a timestamp, so none can sort ahead of one a cluster already ran', async () => {
+    // Two branches each added a migration at 1765100000000 (2026-11-29): the one merged second sorted first by
+    // name, and node-pg-migrate refuses a migration that precedes one already run, so the control plane did not
+    // start on the cluster that had the other. The pair below was applied together everywhere and stays.
+    const together = new Set(['1764900000000']);
+    const stamps = (await readdir(MIGRATIONS_DIR)).map((file) => file.split('_')[0] ?? '');
+    const twice = [...new Set(stamps.filter((stamp, at) => stamps.indexOf(stamp) !== at && !together.has(stamp)))];
+    assert.deepEqual(twice, [], 'give the newer migration a later timestamp');
+});
