@@ -174,7 +174,7 @@ test('pgvector is created in the application database, and the read and write ro
         'CREATE SCHEMA oup',
         'REVOKE ALL ON SCHEMA oup FROM PUBLIC',
         'GRANT USAGE ON SCHEMA oup TO oup_admin',
-        "CREATE FUNCTION oup.drop_owned(role_name text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$ BEGIN IF role_name !~ '^(svc|job)_[a-z0-9_]{1,59}$' THEN RAISE EXCEPTION 'not the role of a Service or Job: %', role_name; END IF; EXECUTE format('DROP OWNED BY %I', role_name); END $$",
+        "CREATE FUNCTION oup.drop_owned(role_name text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $fn$ BEGIN IF role_name !~ '^(svc|job)_[a-z0-9_]{1,59}$' THEN RAISE EXCEPTION 'not the role of a Service or Job: %', role_name; END IF; EXECUTE format('DROP OWNED BY %I', role_name); END $fn$",
         'ALTER FUNCTION oup.drop_owned(text) OWNER TO oup_cleaner',
         'REVOKE ALL ON FUNCTION oup.drop_owned(text) FROM PUBLIC',
         'GRANT EXECUTE ON FUNCTION oup.drop_owned(text) TO oup_admin',
@@ -510,6 +510,13 @@ test("a Service's or Job's own role is in the Cluster as a member of oup_connect
     // A name the control plane would not make is not put into a Cluster.
     const invalid = databaseManifests(project, database, config, [{ id: roles[0]?.id ?? '', name: 'app', login: true }]);
     assert.equal(invalid.ok, false);
+});
+
+test('no setup statement has what Kubernetes rewrites in a container argument', () => {
+    // CloudNativePG passes the statements as arguments of the bootstrap container: `$$` arrives as `$`, `$(NAME)` as a variable's value.
+    const statements = manifestsFor().cluster.spec.bootstrap?.initdb?.postInitApplicationSQL ?? [];
+    assert.ok(statements.length > 0);
+    assert.deepEqual(statements.filter((statement) => /\$\$|\$\(/.test(statement)), []);
 });
 
 test("a Database with the cleanup function keeps the platform's two roles in its Cluster; a dropped role is absent and no longer the cleaner's", () => {

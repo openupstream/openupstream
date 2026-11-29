@@ -177,6 +177,12 @@ export const GROUP_ROLES_SQL = [
  *   function and nothing else. The Cluster gives it its login and
  *   password.
  * Tried on the dev cluster, 2026-11-29.
+ *
+ * The function's body is quoted with `$fn$`, not `$$`: CloudNativePG hands
+ * these statements to the bootstrap container as arguments, where
+ * Kubernetes reads `$$` as an escaped `$` and `$(NAME)` as a variable, so
+ * `$$` reached Postgres as `$` and no new Database started (seen on the
+ * dev cluster, 2026-11-29).
  */
 export const CLEANUP_SQL = [
     `CREATE ROLE ${CLEANER_ROLE} NOLOGIN IN ROLE ${APP_DATABASE}`,
@@ -184,7 +190,7 @@ export const CLEANUP_SQL = [
     `CREATE SCHEMA ${PLATFORM_SCHEMA}`,
     `REVOKE ALL ON SCHEMA ${PLATFORM_SCHEMA} FROM PUBLIC`,
     `GRANT USAGE ON SCHEMA ${PLATFORM_SCHEMA} TO ${ADMIN_ROLE}`,
-    `CREATE FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(role_name text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$ BEGIN IF role_name !~ '^(svc|job)_[a-z0-9_]{1,59}$' THEN RAISE EXCEPTION 'not the role of a Service or Job: %', role_name; END IF; EXECUTE format('DROP OWNED BY %I', role_name); END $$`,
+    `CREATE FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(role_name text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $fn$ BEGIN IF role_name !~ '^(svc|job)_[a-z0-9_]{1,59}$' THEN RAISE EXCEPTION 'not the role of a Service or Job: %', role_name; END IF; EXECUTE format('DROP OWNED BY %I', role_name); END $fn$`,
     `ALTER FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(text) OWNER TO ${CLEANER_ROLE}`,
     `REVOKE ALL ON FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(text) FROM PUBLIC`,
     `GRANT EXECUTE ON FUNCTION ${PLATFORM_SCHEMA}.${CLEANUP_FUNCTION}(text) TO ${ADMIN_ROLE}`,
