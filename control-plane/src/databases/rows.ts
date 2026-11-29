@@ -54,7 +54,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                d.setup_at is not null as set_up, d.app_password is not null as app_credentials,
                s.restore_source_id as server_restore_source_id, s.restore_target_time as server_restore_target_time,
                s.restore_finished_at as server_restore_finished_at,
-               d.cleanup and exists (select 1 from databases f where f.id = d.server_id and f.cleanup and f.admin_password is not null) as cleanup
+               d.cleanup and s.cleanup and s.admin_password is not null as cleanup
         from databases d
         join postgres_servers s on s.id = d.server_id
         join projects p on p.id = d.project_id

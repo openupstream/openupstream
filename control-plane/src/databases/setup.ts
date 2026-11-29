@@ -65,13 +65,12 @@ const LOG_EVERY_MS = 60_000;
 /** One pass over the live Databases that wait for their setup. */
 export async function setupPass(deps: SetupDeps): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string; server_id: string; project_id: string; postgres_name: string; admin_password: Buffer }>(
-        `select d.id, d.server_id, d.project_id, d.postgres_name, f.admin_password
+        `select d.id, d.server_id, d.project_id, d.postgres_name, s.admin_password
          from databases d
          join postgres_servers s on s.id = d.server_id
-         join databases f on f.id = d.server_id
          join projects p on p.id = d.project_id
          where d.setup_at is null and d.deleted_at is null and s.deleted_at is null and p.deleted_at is null
-           and s.layout = 'databases' and d.postgres_name is not null and f.admin_password is not null
+           and s.layout = 'databases' and d.postgres_name is not null and s.admin_password is not null
          order by d.created_at, d.id`,
     );
     for (const row of rows) {

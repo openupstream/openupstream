@@ -634,7 +634,17 @@ digest (#55).
   the control plane's call of `oup.setup()` (it reads `provisioning`
   until then) and a `db-<id>-rw` Service to the server's primary. A
   server from before (layout `app`) holds its one Database, named `app`
-  inside, and takes no second. A restore restores a server (below).
+  inside, and takes no second. A restore restores a server (below). A
+  Database deleted from a server that lives on has its Postgres name
+  retired there until a control-plane pass (`databases/retired.ts`)
+  finds neither its database nor its roles in Postgres any more, a few
+  minutes later; then a new Database may take the name again. The
+  bootstrap database's owner stays while the server lives (CloudNativePG
+  sets its password at every promotion), its groups go; a new Database of
+  that name gets that owner back with the same password. A server keeps
+  its name when the Database it was named after is deleted: a create
+  that would name a new server so is refused (409) and names `server`
+  and `serverName` (`--server-name`).
 - One CloudNativePG `Cluster` per Database, two instances: the primary in the
   Database's Home site (the default Site unless chosen), a streaming
   standby in another compute Site; a new Database needs room in its Home
@@ -2772,7 +2782,8 @@ Decisions table once it is settled.
     Poolers, Secrets and `Database` resource removed by the cleanup; a
     server's `initdb_name`; a Service's or Job's role rows in two
     Databases of one server sharing one password; `oup_admin`'s password
-    on the server's founding Database row; the rows the operator reads
+    on the server (`postgres_servers.admin_password`, moved there from the
+    founding Database row; a new one was generated, no copy); the rows the operator reads
     carry their server. And in the operators: a server of the
     per-Database layout rendered from its rows together, one Cluster
     bootstrapped with its `initdb_name`, per Database its Poolers

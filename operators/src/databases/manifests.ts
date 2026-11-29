@@ -1027,6 +1027,15 @@ export function serverManifests(
     const added = members.filter((member) => member.database.postgresName !== undefined && member.database.postgresName !== server.initdbName);
     const groupRole = (name: string) => ({ name, comment: 'openupstream: a group role of a Database', ensure: 'present' as const, login: false, inherit: true, connectionLimit: -1 });
     const absent = (name: string) => ({ name, comment: 'openupstream: a role of a deleted Database', ensure: 'absent' as const });
+    // The bootstrap database's groups are managed too (adopted at first): so they can go with it and come back with
+    // a new Database of its name, whose owner is the bootstrap owner, which stays (see `retired`).
+    const ofBootstrap = members
+        .filter((member) => member.database.postgresName === server.initdbName)
+        .slice(0, 1)
+        .flatMap((member) => {
+            const names = postgresNamesOf(member.database);
+            return [groupRole(names.connect), groupRole(names.read), groupRole(names.write)];
+        });
     const ofAdded = added.flatMap((member) => {
         const names = postgresNamesOf(member.database);
         return [
@@ -1046,15 +1055,16 @@ export function serverManifests(
             },
         ];
     });
-    // Not the bootstrap's: CloudNativePG sets its owner's password from the Cluster's application Secret whenever an
-    // instance becomes primary, so that role stays while the server lives; only its database goes.
-    const retired = server.retiredPostgresNames.filter((postgresName) => postgresName !== server.initdbName).flatMap((postgresName) => {
+    // But the bootstrap's owner: CloudNativePG sets its password from the Cluster's application Secret whenever an
+    // instance becomes primary, so that role stays while the server lives; its database and groups go.
+    const retired = server.retiredPostgresNames.flatMap((postgresName) => {
         const names = postgresNamesOf({ postgresName });
-        return [absent(names.owner), absent(names.connect), absent(names.read), absent(names.write)];
+        return [...(postgresName === server.initdbName ? [] : [absent(names.owner)]), absent(names.connect), absent(names.read), absent(names.write)];
     });
     const allRoles = members.flatMap((member) => member.roles ?? []);
     const owners = members.map((member) => postgresNamesOf(member.database).owner);
     const managed = [
+        ...ofBootstrap,
         ...ofAdded,
         ...mergeRoles(members.flatMap((member) => (member.roles ?? []).map((role) => managedRoleFor(member.database, role)))),
         ...retired,

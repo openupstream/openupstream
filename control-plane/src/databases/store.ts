@@ -81,7 +81,10 @@ export async function getDatabase(pool: pg.Pool, projectId: string, id: string):
     return rows.map(toDatabase)[0];
 }
 
-export type CreateDatabaseError = { readonly kind: 'name-taken'; readonly name: string } | { readonly kind: 'held' };
+export type CreateDatabaseError =
+    | { readonly kind: 'name-taken'; readonly name: string }
+    | { readonly kind: 'server-name-taken'; readonly server: string; readonly databases: readonly string[] }
+    | { readonly kind: 'held' };
 
 /**
  * `input` is validated by the API; the schema enforces the same rules again.
@@ -98,6 +101,17 @@ export async function createDatabase(
     input: DatabaseInput & { readonly homeSite: Site },
     app?: { readonly id: string; readonly sealedPassword: Buffer },
 ): Promise<Result<Database, CreateDatabaseError>> {
+    // A server keeps its name when the Database it was named after is deleted (decision 189): say so, not that the Database exists.
+    const serverName = input.serverName ?? input.name;
+    const taken = await pool.query<{ databases: string[] }>(
+        `select coalesce(array_agg(d.name order by d.created_at) filter (where d.id is not null), '{}') as databases
+         from postgres_servers s left join databases d on d.server_id = s.id and d.deleted_at is null
+         where s.project_id = $1 and s.name = $2 and s.deleted_at is null group by s.id`,
+        [projectId, serverName],
+    );
+    if (taken.rows[0] !== undefined) {
+        return err({ kind: 'server-name-taken', server: serverName, databases: taken.rows[0].databases });
+    }
     const inserted = await unlessCodes<DatabaseRow, CreateDatabaseError>(
         inTransaction(
             pool,
@@ -105,16 +119,17 @@ export async function createDatabase(
                 // A new server has the per-Database layout; a restore has its source's, and its source's names.
                 const server = await client.query<{ id: string }>(
                     `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb,
-                                                   layout, initdb_name)
+                                                   layout, initdb_name, cleanup)
                      values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6, (select server_id from databases where id = $7), $8, coalesce($9, true), $10,
                              coalesce((select s.layout from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), 'databases'),
                              case when $7::uuid is null then $11
-                                  else (select s.initdb_name from databases d join postgres_servers s on s.id = d.server_id where d.id = $7) end)
+                                  else (select s.initdb_name from databases d join postgres_servers s on s.id = d.server_id where d.id = $7) end,
+                             coalesce((select s.cleanup from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), true))
                      returning id`,
                     [
                         app?.id ?? null,
                         projectId,
-                        input.name,
+                        serverName,
                         input.homeSite,
                         input.memoryMb,
                         input.storageGb,

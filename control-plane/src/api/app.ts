@@ -28,6 +28,7 @@ import {
     DATABASE_MIN_MEMORY_MB,
     DATABASE_NAME_MAX_LENGTH,
     DNS_LABEL,
+    postgresNameFor,
     HOSTNAME,
     JOB_LIMITS,
     PLATFORM,
@@ -100,7 +101,7 @@ import { type BucketRecord, createBucket, deleteBucket, getBucket, listBuckets }
 import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew } from '../databases/capacity.js';
 import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
-import { sealNewAppPassword } from '../databases/credentials.js';
+import { sealBootstrapOwnerPassword, sealNewAppPassword } from '../databases/credentials.js';
 import { addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer } from '../databases/store.js';
 import { databasesAt, deleteServer, getRestoreSourceServer, getServer, listServers, restoreServer } from '../databases/servers.js';
 import type { TxtLookup } from '../domains/dns.js';
@@ -280,6 +281,7 @@ const databaseInput = z.strictObject({
             targetTime: z.iso.datetime({ offset: true }).optional(),
         })
         .optional(),
+    serverName: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens').optional(),
 }).refine((input) => input.maxStorageGb == null || input.maxStorageGb >= input.storageGb, {
     message: 'at least storageGb',
     path: ['maxStorageGb'],
@@ -1301,9 +1303,18 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return held(c, holds);
         }
         const id = randomUUID();
-        const sealed = await sealNewAppPassword(pool, deps.kek, { id, projectId: project.id });
-        if (!sealed.ok) {
-            deps.log?.({ msg: "cannot seal a Database's owner password", project: project.id, error: sealed.error.kind });
+        // A Database of the server's bootstrap name, free again, has the bootstrap owner, which kept its password.
+        const bootstrap = await pool.query<{ id: string }>(
+            `select s.id from postgres_servers s where s.project_id = $1 and s.name = $2 and s.deleted_at is null and s.initdb_name = $3`,
+            [project.id, input.data.server, postgresNameFor(input.data.name)],
+        );
+        const bootstrapServer = bootstrap.rows[0]?.id;
+        const sealed =
+            bootstrapServer === undefined
+                ? await sealNewAppPassword(pool, deps.kek, { id, projectId: project.id })
+                : await sealBootstrapOwnerPassword(pool, deps.kek, project.id, bootstrapServer, id);
+        if (!sealed.ok || sealed.value === undefined) {
+            deps.log?.({ msg: "cannot seal a Database's owner password", project: project.id, error: sealed.ok ? 'no bootstrap password' : sealed.error.kind });
             return c.json({ error: 'cannot create the Database now' }, 503);
         }
         const added = await addDatabase(pool, project.id, input.data.server, input.data.name, { id, sealedPassword: sealed.value });
@@ -1346,7 +1357,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }
-        const { homeSite, restoreFrom, autoGrow, maxStorageGb, ...rest } = input.data;
+        const { homeSite, restoreFrom, autoGrow, maxStorageGb, serverName, ...rest } = input.data;
         // A held Account learns that first, not after the storage or backup checks.
         const holds = await holdsOf(pool, project.accountId);
         if (holds.length > 0) {
@@ -1402,6 +1413,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             homeSite: site.value.site,
             ...(autoGrow === undefined ? {} : { autoGrow }),
             ...(maxStorageGb === undefined ? {} : { maxStorageGb }),
+            ...(serverName === undefined ? {} : { serverName }),
             ...(restoreFrom === undefined
                 ? {}
                 : {
@@ -1416,7 +1428,14 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!created.ok) {
             return created.error.kind === 'held'
                 ? held(c, await holdsOf(pool, project.accountId))
-                : c.json({ error: `a Database named ${created.error.name} exists` }, 409);
+                : created.error.kind === 'server-name-taken'
+                  ? c.json(
+                        {
+                            error: `a Postgres server named ${created.error.server} exists${created.error.databases.length > 0 ? ` (with ${created.error.databases.join(', ')})` : ''}: add the Database to it with server: ${created.error.server}, or name the new server with serverName`,
+                        },
+                        409,
+                    )
+                  : c.json({ error: `a Database named ${created.error.name} exists` }, 409);
         }
         if (sealed.ok) {
             // Its Secrets at once, if the Project has its namespace; the secrets pass writes them otherwise.

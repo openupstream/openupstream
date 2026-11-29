@@ -261,9 +261,12 @@ Turned down:
 Decided while building step 2 (2026-11-29):
 
 - `oup_admin` is one role per server, so its password is one per server:
-  kept on the server's founding Database row (the one whose id is the
-  server's), which stays as long as the server, also once that Database
-  is deleted.
+  `postgres_servers.admin_password`, with `postgres_servers.cleanup`
+  (whether the server has the cleanup function). First kept on the
+  server's founding Database row, then moved to the server (decided with
+  the maintainer, 2026-11-29); the move generated a new password per
+  server rather than copying the old one, since only dev clusters ran
+  the earlier layout.
 - A Service's or Job's role rows stay one per definition and Database,
   each with its Secret; where a definition has rows in two Databases of
   one server, the second gets the first's password, so both Secrets hold
@@ -271,7 +274,23 @@ Decided while building step 2 (2026-11-29):
 - A server records its bootstrap database (`initdb_name`), which its
   Cluster names for good, and its deleted Databases' Postgres names
   (`retired_postgres_names`): the operator keeps their owner and groups
-  absent, and no new Database on that server may take such a name.
+  absent, and no new Database on that server may take such a name until
+  it is freed (below).
+- A retired name is free again once Postgres has neither its database
+  nor its roles (a control-plane pass asks as `oup_admin`), decided with
+  the maintainer on 2026-11-29: reusing a name is what users expect. The
+  bootstrap database's owner stays while the server lives, as
+  CloudNativePG sets its password at every promotion, and its groups are
+  managed roles (adopted at first) so they can go with it; a new
+  Database of that name gets the bootstrap owner back as its owner, with
+  its password copied from the server's founding row. Tried on
+  CloudNativePG 1.31.0-rc1 on a throwaway k3s: the bootstrap database
+  deleted, its groups dropped and its owner kept, then a new Database of
+  its name made with that owner, set up, the old table gone and the
+  other Database untouched.
+- `serverName` (`--server-name`) names the server a create makes; where
+  the name is taken by a server that lives on, the create is refused
+  with a 409 that names `server` and `serverName`, as section 2 planned.
 - Deleting a Database from a server that lives on drops its Postgres
   database (the CloudNativePG `Database` resource is removed, with the
   reclaim policy `delete`). The Members' and tokens' roles for it stay in

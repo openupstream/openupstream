@@ -277,7 +277,12 @@ app at the cost of one server. What they share: a heavy query in one
 slows the other, and a resize or failover is the server's. Resize the
 server with `oup pg server resize main --memory 1024`; list servers with
 `oup pg server list`. Deleting a Database drops its database and leaves
-the server running; its name can then not be used on that server again.
+the server running; its name is free again on that server a few minutes
+later, once the database and its roles are gone. A server keeps its
+name when the Database it was named after is deleted: to create that
+Database anew on a server of its own, name the server
+(`oup pg create main --server-name main-2`), or add it back to the old
+one (`--server main`).
 A server created before Databases could share one takes no second
 Database.
 

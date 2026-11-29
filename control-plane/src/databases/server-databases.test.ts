@@ -14,6 +14,7 @@ import { listDatabaseRows } from './rows.js';
 import { type SetupCall, setupPass } from './setup.js';
 import { addDatabase, createDatabase, deleteDatabase } from './store.js';
 import { databasesAt, restoreServer } from './servers.js';
+import { type LeftoversCall, retiredNamesPass } from './retired.js';
 
 const kek: KeyEncryptionKey = { id: 'kek-1', key: randomBytes(32) };
 let db: TestDatabase;
@@ -135,6 +136,8 @@ test("an added Database's row tells the operator the server's cleanup holds, fro
     const credentials = await projectAdminCredentials(db.pool, kek, projectId);
     assert.ok(credentials.ok);
     assert.equal(credentials.value.length, 1, 'one oup_admin per server');
+    const { rows } = await db.pool.query<{ has: boolean }>('select admin_password is not null as has from postgres_servers where id = $1', [auth.value.serverId]);
+    assert.equal(rows[0]?.has, true, "kept on the server's row");
     const row = (await listDatabaseRows(db.pool)).find((r) => r.database.id === auth.value.id);
     assert.equal(row?.cleanup, true);
 });
@@ -173,4 +176,34 @@ test('a restored server copies every Database the source held at the time, with 
     assert.deepEqual(rows[0]?.server?.restoringFrom, { serverId: main.serverId, targetTime: at.toISOString() });
     assert.deepEqual(rows[0]?.server?.retiredPostgresNames, [], "'gone' was alive then");
     assert.equal(rows[0]?.server?.initdbName, 'main');
+});
+
+test("a retired name is freed once Postgres has neither its database nor its roles; the bootstrap name's owner is not asked about", async () => {
+    const projectId = await newProject();
+    const main = await newServer(projectId);
+    assert.ok((await projectAdminCredentials(db.pool, kek, projectId)).ok);
+    const auth = await addDatabase(db.pool, projectId, 'main', 'auth');
+    assert.ok(auth.ok);
+    await db.pool.query('update databases set setup_at = now() where id = $1', [auth.value.id]);
+    assert.equal(await deleteDatabase(db.pool, projectId, main.id), true, 'the bootstrap database');
+    const extra = await addDatabase(db.pool, projectId, 'main', 'extra');
+    assert.ok(extra.ok);
+    assert.equal(await deleteDatabase(db.pool, projectId, extra.value.id), true);
+    const retired = async () => (await db.pool.query<{ r: string[] }>('select retired_postgres_names as r from postgres_servers where id = $1', [main.serverId])).rows[0]?.r;
+    assert.deepEqual(await retired(), ['main', 'extra']);
+
+    const calls: LeftoversCall[] = [];
+    const left = new Map([['main', 1], ['extra', 0]]);
+    await retiredNamesPass({ pool: db.pool, kek, log: () => undefined, readLeftovers: async (call) => (calls.push(call), ok(left.get(call.postgresName) ?? 0)) });
+    assert.deepEqual(
+        calls.map((call) => [call.database, call.postgresName, call.roles]),
+        [
+            ['auth', 'main', ['oup_connect_main', 'oup_read_main', 'oup_write_main']],
+            ['auth', 'extra', ['oup_owner_extra', 'oup_connect_extra', 'oup_read_extra', 'oup_write_extra']],
+        ],
+        'asked from a live database of the server; the bootstrap owner stays',
+    );
+    assert.deepEqual(await retired(), ['main'], "'main' still has its database");
+    const again = await addDatabase(db.pool, projectId, 'main', 'extra');
+    assert.ok(again.ok, 'the name is free again');
 });
