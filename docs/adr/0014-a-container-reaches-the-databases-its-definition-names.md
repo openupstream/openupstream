@@ -257,7 +257,9 @@ four things the design leaned on, and what they changed in it:
    create nor drop a table. A role granted two tables read neither of the
    others.
    - **Found: a new role cannot connect.** `CONNECT` on the database is
-     not `PUBLIC`'s (decision 126). So there is a third group role,
+     not `PUBLIC`'s: the database's access list gives it to `app` and to
+     `pg_read_all_data` and `pg_write_all_data`. So there is a third
+     group role,
      `oup_connect`, which holds `CONNECT` and which the platform puts
      every role of a Service or Job into.
    - **Found: CloudNativePG keeps the owner's grants and removes a
@@ -284,7 +286,7 @@ four things the design leaned on, and what they changed in it:
    Database again gets the grants its SQL gave that name before.
 3. **The Pooler with roles added later: works.** Two roles created by
    SQL after the Poolers had started signed in through them without a
-   reload; a wrong password was refused. Not measured: the cost in
+   reload; a wrong password did not get in. Not measured: the cost in
    server connections. The Poolers set no pool size, so PgBouncer's
    default of 20 per role applies in each of the two Pooler pods, against
    `max_connections` of 100: three busy roles could use it up, where the
