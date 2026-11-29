@@ -6,11 +6,35 @@ on:
   pull_request:
 
 jobs:
-  build:
+  # Build, typecheck and test run side by side as three jobs, so a pull
+  # request waits for the slowest of them, not for their sum. Each job
+  # installs for itself:
+  # - node_modules is cached under the lockfile's hash, and npm ci runs only
+  #   when that misses. Only main saves the cache (in the build job), pull
+  #   requests read it, as with the Rust cache below.
+  # - a pull request that touches only docs/ and the Markdown files at the
+  #   root skips the steps (the jobs still report success): no build or
+  #   test reads those files. A README inside a workspace is not among
+  #   them, the website builds its CLI reference from cli/README.md.
+  node:
+    name: ${{ matrix.task }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - task: build
+            run: npm run build
+          # Typecheck and test resolve @openupstream/sdk through its dist/.
+          - task: typecheck
+            run: npm run build -w sdk && npm run typecheck
+          - task: test
+            run: npm run build -w sdk && npm test
+            postgres: postgres:17-alpine
     services:
       postgres:
-        image: postgres:17-alpine
+        # Without an image the service does not start: only test needs it.
+        image: ${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -22,16 +46,48 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is checked out as its merge into the base branch:
+          # the first parent is the base, which the next step compares with.
+          fetch-depth: 2
+      - name: Does the change touch more than the docs?
+        id: code
+        env:
+          EVENT: ${{ github.event_name }}
+        # A git error counts as a change: better a build too many.
+        run: |
+          if [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- \
+            . ':(exclude)docs' ':(exclude,glob)*.md'
+          then
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.code.outputs.changed
         with:
           node-version-file: .nvmrc
-          cache: npm
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.code.outputs.changed
+        id: modules
+        with:
+          path: |
+            node_modules
+            */node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'package-lock.json') }}
       - run: npm ci
-      - run: npm run build
-      - run: npm run typecheck
-      - run: npm test
+        if: steps.code.outputs.changed && steps.modules.outputs.cache-hit != 'true'
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          steps.code.outputs.changed && steps.modules.outputs.cache-hit != 'true'
+          && matrix.task == 'build' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            node_modules
+            */node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+      - run: ${{ matrix.run }}
+        if: steps.code.outputs.changed
         env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+          TEST_DATABASE_URL: ${{ matrix.postgres && 'postgres://postgres:postgres@localhost:5432/postgres' || '' }}
 
   function-runner:
     # The Functions runner and its components are Rust (decision 159), built

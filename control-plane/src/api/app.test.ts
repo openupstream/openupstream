@@ -291,7 +291,7 @@ const call = async (method: string, path: string, subject?: string, body?: unkno
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
 
-/** What `GET /v1/projects` says a Project holds, for alice (decision 174). */
+/** What `GET /v1/projects` says a Project holds, for alice (decision 175). */
 const heldBy = async (projectId: string) =>
     ((await (await call('GET', '/v1/projects', 'alice')).json()) as Project[]).find((project) => project.id === projectId)?.resources;
 

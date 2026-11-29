@@ -21,7 +21,7 @@ const KINDS: readonly (readonly [keyof ProjectResources, string, string])[] = [
 
 /**
  * What a Project holds, in words: the kinds it has some of, counted
- * (decision 174). Undefined when the API did not say: an older control
+ * (decision 175). Undefined when the API did not say: an older control
  * plane, or a caller who reaches the Project through a grant alone.
  */
 export const resourcesLabel = (resources: ProjectResources | undefined): string | undefined => {

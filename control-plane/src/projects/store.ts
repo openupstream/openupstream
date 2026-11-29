@@ -39,7 +39,7 @@ interface ListedRow extends ProjectRow {
  * The live Projects of the Accounts in `accountIds`, and those in
  * `grantedIds`, which a caller reaches through a grant on one of their
  * Databases (decision 139). Each with its Resources counted per kind
- * (decision 174), except those reached through a grant alone.
+ * (decision 175), except those reached through a grant alone.
  */
 export async function listProjects(pool: pg.Pool, accountIds: readonly string[], grantedIds: readonly string[] = []): Promise<Project[]> {
     const { rows } = await pool.query<ListedRow>(
