@@ -11,6 +11,7 @@ for real, or before as a draft marked as such, which the first run fills in.
   itself).
 - [recover-control-plane.md](recover-control-plane.md): save the
   key-encryption key outside the cluster, and get the control plane's
-  Database and that key back after losing them (draft, not run yet).
+  Database and that key back after losing them (first run 2026-11-29,
+  a whole single-node cluster lost).
 
 Planned: bootstrap, add-node, rotate-secrets.

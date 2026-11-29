@@ -18,6 +18,7 @@ import {
     type DatabaseManifests,
     type ObjectStoreManifest,
     databaseManifests,
+    isRfc3339,
 } from './manifests.js';
 
 export interface PlatformRecovery {
@@ -39,8 +40,6 @@ export interface PlatformRecoveryManifests extends DatabaseManifests {
 }
 
 const CLUSTER_ID = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
-/** Date-time with an explicit offset; Postgres would read a bare time as server-local. */
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 const ORIGIN = 'origin';
 
 /** The name of the ObjectStore that reads the lost cluster's archive of a Database. */
@@ -57,7 +56,7 @@ export function platformRecoveryManifests(
         // Barman refuses to archive into a folder that is not empty, and the old one must stay as it is.
         [recovery.fromClusterId !== config.backup.prefix, { kind: 'recover-from-own-archive', clusterId: recovery.fromClusterId }],
         [
-            recovery.targetTime === undefined || (RFC3339.test(recovery.targetTime) && !Number.isNaN(Date.parse(recovery.targetTime))),
+            recovery.targetTime === undefined || isRfc3339(recovery.targetTime),
             { kind: 'invalid-target-time', value: recovery.targetTime ?? '' },
         ],
     ];
@@ -68,11 +67,13 @@ export function platformRecoveryManifests(
     }
     const { cluster, objectStore } = result.value;
     const name = cluster.metadata.name;
+    // Only read: without a retention policy, so nothing ever deletes from the lost cluster's folder.
+    const { retentionPolicy: _retention, ...readOnly } = objectStore.spec;
     const origin: ObjectStoreManifest = {
         ...objectStore,
         metadata: { ...objectStore.metadata, name: originStoreName(name) },
         spec: {
-            ...objectStore.spec,
+            ...readOnly,
             configuration: {
                 ...objectStore.spec.configuration,
                 destinationPath: `s3://${config.backup.bucket}/${recovery.fromClusterId}/${objectStore.metadata.namespace}`,

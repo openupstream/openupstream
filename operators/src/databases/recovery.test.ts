@@ -26,6 +26,8 @@ test('the Database keeps its id, reads the lost cluster’s folder and archives 
     assert.equal(origin.metadata.namespace, namespace);
     assert.equal(origin.spec.configuration.destinationPath, `s3://openupstream-backups/lost-cluster/${namespace}`);
     assert.deepEqual(origin.spec.configuration.s3Credentials, objectStore.spec.configuration.s3Credentials);
+    assert.equal(origin.spec.retentionPolicy, undefined, 'nothing is ever deleted from the lost cluster’s folder');
+    assert.equal(objectStore.spec.retentionPolicy, '30d');
     assert.equal(objectStore.metadata.name, name);
     assert.equal(objectStore.spec.configuration.destinationPath, `s3://openupstream-backups/new-cluster/${namespace}`);
 });
@@ -44,5 +46,5 @@ test('refused: the cluster’s own folder, an id that is none, a time without a 
     assert.deepEqual(kinds('new-cluster'), ['recover-from-own-archive']);
     assert.deepEqual(kinds('../other'), ['invalid-cluster-id']);
     assert.deepEqual(kinds('lost-cluster', '2026-11-29T13:47:00'), ['invalid-target-time']);
-    assert.deepEqual(kinds('lost-cluster', '2026-13-45T13:47:00Z'), ['invalid-target-time']);
+    assert.deepEqual(kinds('lost-cluster', '2026-02-30T13:47:00Z'), ['invalid-target-time']);
 });
