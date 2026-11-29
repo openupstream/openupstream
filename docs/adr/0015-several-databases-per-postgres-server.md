@@ -199,9 +199,34 @@ drop or replace `oup.setup()`; the owner's membership listed in
 revoked by a superuser `REVOKE` until the owner had granted it on; a
 second call was harmless; `oup.drop_owned` took away a Service role's
 table grants (its group memberships go with the role when it is
-dropped, and without `CONNECT` they reach nothing). Not tried on a
-cluster: CloudNativePG's own passes, the order of `template1` and the
-application database at bootstrap, and a restore.
+dropped, and without `CONNECT` they reach nothing).
+
+Tried on CloudNativePG 1.31.0-rc1 (2026-11-29), on a throwaway one-node
+k3s 1.33 in Docker with the Barman Cloud plugin 0.15.1 and an S3 store in
+the cluster, CloudNativePG doing every step that is declarative here:
+
+- At bootstrap `template1` is prepared before the application database
+  is created: the first Database had both functions from the start, so
+  it takes the same `oup.setup()` call as any later one.
+- A `Database` resource added `auth` to the running server with its
+  owner, pgvector and `CONNECT` for `oup_connect_auth` and `oup_admin`
+  only; it had both functions, owned as in `template1`.
+- `oup.setup()` turned the memberships CloudNativePG made from the
+  owner's `inRoles` into ADMIN ones; the access checks above gave the
+  same results; `oup_admin`'s call of `oup.drop_owned` took a role's
+  grants in `main` away.
+- Through ten reconcile passes of the managed roles, the owners kept
+  ADMIN and the Services' roles kept the memberships their owners had
+  granted. CloudNativePG tries to revoke each of the latter on every
+  pass, as with today's single Database: Postgres answers with a
+  `WARNING` (`has not been granted membership … by role "postgres"`) and
+  changes nothing, which is log noise per membership and pass.
+- A backup restored into a new Cluster had both Databases, a row written
+  after the backup, the functions in `template1`, and every membership
+  and grant, and the same access. CloudNativePG's `recovery` bootstrap
+  names `app` as its database and owner unless told otherwise and
+  creates both when they are missing, so a restore names one of the
+  source's Databases and its owner (section 5).
 
 Turned down:
 
@@ -245,7 +270,11 @@ Turned down:
   Database the source had at that time, as new Databases named
   `<source Database's name>-<new server's name>` (`main` restored as
   `before-bug` gives `main-before-bug`); inside, their Postgres names,
-  roles and grants are the source's. Before anything is created, the
+  roles and grants are the source's. The restored Cluster's `recovery`
+  bootstrap names the source's oldest Database and its owner
+  (`database: <name>`, `owner: oup_owner_<name>`); without them
+  CloudNativePG creates an `app` database and login role in every
+  restored server. Before anything is created, the
   restore is refused (409, naming them) when one of those names is
   longer than a Database name may be or is taken in the Project; a
   shorter or other `--name` does. Nothing in the API, `oup` or the
