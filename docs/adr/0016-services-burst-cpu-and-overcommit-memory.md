@@ -116,6 +116,17 @@ differ when the node has idle cores:
 The cost: a burst beyond 2× is throttled by the CFS quota, so a burst of
 threads can still stall at the end of its 100 ms period.
 
+Tried on a throwaway Hetzner dev cluster (2026-11-29, k3s 1.36, `cpx32`
+nodes with 4 vCPUs): three gVisor pods with a request of 250m spinning
+four busy loops each on one node used 0.51 cores with a limit of 500m,
+2.84 cores with no limit and 0.26 with a limit of 250m; gVisor showed
+`nproc` 2 for the first and the last (2 is its least) and 4 without a
+limit. Each sandbox with busybox held 22–23 MiB, with 2 or 4 CPUs alike,
+so the RuntimeClass overhead of 64 MiB holds (not measured on the
+16-thread servers). On the platform, a Job of 250m read 0.51 CPU in
+`oup usage`; Traefik's pods requested 100m and every PgBouncer 25m, which
+CloudNativePG merged into its own container.
+
 ### CPU billed as configured (decision 194, built)
 
 Services and Jobs are billed `cpu_hours`: their pods' CPU request times
@@ -134,6 +145,12 @@ deploy, follows one rule for CPU and memory, and gives customers a reason
 to right-size, which frees capacity. Fargate, Fly.io and GKE Autopilot
 bill by request or reservation; Railway bills use, which pays off for a
 platform that overcommits heavily, and openupstream reserves.
+
+On the same cluster the first metered hour held, per Resource, `cpu_hours`
+in the ratio of the requests to `memory_gb_hours` (two replicas of 500m
+and 256 MiB: 0.1 against 0.05; a Job run of 250m and 256 MiB for 339 s:
+0.0235 for both, although it used twice its CPU), no `cpu_seconds` event
+and no CPU event for a Database.
 
 ### Memory (decision 192, designed, not built)
 
@@ -189,12 +206,12 @@ billed for. Its request, what the scheduler counts, follows measured use:
   Customers who configured much CPU and use little pay more than before.
 - CPU billing still reads Prometheus (kube-state-metrics), as memory and
   egress do; a long Prometheus outage still loses revenue.
-- gVisor shows the sandbox twice its CPU, rounded up, as its cores, where
-  it showed its configured share; thread pools sized by the core count
-  grow accordingly, and so may gVisor's own Sentry: the RuntimeClass
-  overhead (64 MiB, `infra/gvisor/runtimeclass.yaml`) was measured with
-  pods limited to their configured CPU and is to be measured again before
-  this reaches production.
+- gVisor shows the sandbox twice its CPU, rounded up and at least 2, as
+  its cores, where it showed its configured share (also at least 2);
+  thread pools sized by the core count grow accordingly. gVisor's own
+  Sentry did not: a sandbox held 22–23 MiB with 2 or 4 CPUs on the dev
+  cluster, within the RuntimeClass overhead of 64 MiB; the 16-thread
+  servers are to be checked once ordered.
 - A limit above the request moves Services and Jobs from the Guaranteed to the
   Burstable QoS class, where Databases already are (decision 151). With
   memory request equal to limit they are not evicted before others under
