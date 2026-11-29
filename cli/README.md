@@ -127,7 +127,11 @@ oup site deploy dist --bucket my-site
   Databases and has their sizes, Home site and backups (decision 189). A
   Database comes with a server of its own of the same name; `resize`
   takes the flags of `oup pg resize` and resizes every Database on the
-  server; `delete` deletes the server with all its Databases.
+  server; `delete` deletes the server with all its Databases; `restore
+  <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage
+  <GB>] [--site …]` makes a new server as a copy of it at that time, with
+  every Database it held then, named `<name>-<new>`. A Database on a
+  server with others is restored this way only.
 - `oup pg proxy <name> [--access read|write|owner] [--port <n>]`: the
   Database on this machine while it runs (decision 126). It listens on
   `127.0.0.1:5432`, or `--port`, and prints the URL to give `psql`, a

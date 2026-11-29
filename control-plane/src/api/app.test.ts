@@ -1668,6 +1668,27 @@ describe('Several Databases on one Postgres server (decision 189, step 2)', () =
         assert.equal(again.status, 409);
         assert.match(((await again.json()) as { error: string }).error, /has, or had, a database named extra/);
     });
+
+    test('a server is restored into a new one with every Database it held; a Database of a shared server is not restored alone', async () => {
+        const restore = (body: unknown) => call('POST', `/v1/projects/${projectId}/postgres-servers`, 'alice', body);
+        const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+        assert.equal((await restore({ name: 'copy', restoreFrom: { serverId: main.serverId } })).status, 409, 'no backup yet');
+        recoveryWindows.set(`db-${main.serverId}`, { firstRecoverabilityPoint: minutesAgo(60), lastSuccessfulBackupTime: minutesAgo(60) });
+
+        const alone = await post({ name: 'main-alone', memoryMb: 256, storageGb: 2, restoreFrom: { databaseId: main.id } });
+        assert.equal(alone.status, 409);
+        assert.match(((await alone.json()) as { error: string }).error, /also held auth then; restore the server instead/);
+
+        assert.equal((await restore({ name: 'x'.repeat(60), restoreFrom: { serverId: main.serverId } })).status, 409, 'the copies\' names would be too long');
+        const restored = await restore({ name: 'copy', restoreFrom: { serverId: main.serverId } });
+        assert.equal(restored.status, 201);
+        const server = (await restored.json()) as PostgresServerDetails;
+        assert.deepEqual([server.state, server.memoryMb, server.storageGb, server.databases.map((database) => database.name)], ['provisioning', 512, 2, ['main-copy', 'auth-copy']]);
+        const copy = (await (await call('GET', `/v1/projects/${projectId}/databases/${server.databases[1]?.id}`, 'alice')).json()) as DatabaseDetails;
+        assert.deepEqual([copy.postgresName, copy.connection.user, copy.restoredFrom?.databaseId], ['auth', 'oup_owner_auth', (await (await call('GET', `/v1/projects/${projectId}/databases`, 'alice')).json() as DatabaseDetails[]).find((database) => database.name === 'auth')?.id]);
+        assert.equal((await restore({ name: 'copy', restoreFrom: { serverId: main.serverId } })).status, 409, 'its names are taken now');
+        recoveryWindows.delete(`db-${main.serverId}`);
+    });
 });
 
 describe('Database proxy: a caller\'s own role and the tunnel check', () => {

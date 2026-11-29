@@ -263,3 +263,26 @@ test("a row with app credentials names the verifier Secret; one being restored g
     assert.ok(restoring?.recovery !== undefined && restoring.initdb === undefined);
     assert.deepEqual(secretOf(planDatabases([{ project, database: restored, appCredentials: true }], config, credentials))?.initdb?.secret, { name: `db-${invoices.id}-app-scram` });
 });
+
+test("a restoring server of the per-Database layout replays its source server's archive, all its Databases together (decision 189)", () => {
+    const SOURCE = '9e9e9e9e-0000-4000-8000-000000000001';
+    const COPY = 'c0c0c0c0-0000-4000-8000-000000000001';
+    const server = { id: COPY, name: 'copy', layout: 'databases' as const, initdbName: 'main', retiredPostgresNames: [], restoringFrom: { serverId: SOURCE, targetTime: '2026-11-29T10:00:00Z' } };
+    const main = database(COPY, 'main-copy', { postgresName: 'main', serverId: COPY, restoredFrom: { databaseId: 'aaaaaaaa-0000-4000-8000-000000000001' } });
+    const auth = database('c1c1c1c1-0000-4000-8000-000000000001', 'auth-copy', { postgresName: 'auth', serverId: COPY, restoredFrom: { databaseId: 'bbbbbbbb-0000-4000-8000-000000000001' } });
+    const plan = planDatabases(
+        [
+            { project, database: main, server, restoring: true },
+            { project, database: auth, server, restoring: true },
+        ],
+        config,
+        credentials,
+    );
+    assert.deepEqual(plan.invalid, []);
+    const cluster = plan.databases.flat().find((object) => object.kind === 'Cluster') as unknown as {
+        spec: { bootstrap: unknown; externalClusters: { plugin: { parameters: unknown } }[] };
+    };
+    assert.deepEqual(cluster.spec.bootstrap, { recovery: { source: 'origin', database: 'main', owner: 'oup_owner_main', recoveryTarget: { targetTime: '2026-11-29T10:00:00Z' } } });
+    assert.deepEqual(cluster.spec.externalClusters[0]?.plugin.parameters, { barmanObjectName: `db-${SOURCE}`, serverName: `db-${SOURCE}` });
+    assert.equal(plan.databases.flat().filter((object) => object.kind === 'Cluster').length, 1, 'one Cluster for both');
+});

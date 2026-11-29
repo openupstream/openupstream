@@ -34,6 +34,9 @@ interface Row {
     initdb_name: string | null;
     retired_postgres_names: string[];
     set_up: boolean;
+    server_restore_source_id: string | null;
+    server_restore_target_time: Date | null;
+    server_restore_finished_at: Date | null;
 }
 
 /**
@@ -49,6 +52,8 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                d.created_at as database_created_at, d.restore_source_id, s.restore_target_time, s.restore_finished_at,
                d.postgres_name, d.server_id, s.name as server_name, s.layout, s.initdb_name, s.retired_postgres_names,
                d.setup_at is not null as set_up, d.app_password is not null as app_credentials,
+               s.restore_source_id as server_restore_source_id, s.restore_target_time as server_restore_target_time,
+               s.restore_finished_at as server_restore_finished_at,
                d.cleanup and exists (select 1 from databases f where f.id = d.server_id and f.cleanup and f.admin_password is not null) as cleanup
         from databases d
         join postgres_servers s on s.id = d.server_id
@@ -93,6 +98,14 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                 layout: row.layout,
                 ...(row.initdb_name === null ? {} : { initdbName: row.initdb_name }),
                 retiredPostgresNames: row.retired_postgres_names,
+                ...(row.server_restore_source_id !== null && row.server_restore_finished_at === null
+                    ? {
+                          restoringFrom: {
+                              serverId: row.server_restore_source_id,
+                              ...(row.server_restore_target_time === null ? {} : { targetTime: row.server_restore_target_time.toISOString() }),
+                          },
+                      }
+                    : {}),
             },
             ...(row.set_up ? { setUp: true } : {}),
         };

@@ -7,6 +7,9 @@
  * rows.
  */
 import type { PostgresServer, Site } from '@openupstream/sdk';
+import { inTransaction } from '../db/transaction.js';
+import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
+import { type Result, err, ok } from '../result.js';
 import type pg from 'pg';
 
 interface ServerRow {
@@ -62,4 +65,117 @@ export async function deleteServer(pool: pg.Pool, projectId: string, id: string)
         [id, projectId],
     );
     return rowCount === 1;
+}
+
+/** A server that can be restored from: in the Project, live or deleted (its row stays until its backups go). */
+export interface RestoreSourceServer {
+    readonly id: string;
+    readonly name: string;
+    readonly homeSite: Site;
+    readonly memoryMb: number;
+    readonly storageGb: number;
+    readonly deletedAt: Date | undefined;
+}
+
+export async function getRestoreSourceServer(pool: pg.Pool, projectId: string, id: string): Promise<RestoreSourceServer | undefined> {
+    const { rows } = await pool.query<{ id: string; name: string; home_site: Site; memory_mb: number; storage_gb: number; deleted_at: Date | null }>(
+        'select id, name, home_site, memory_mb, storage_gb, deleted_at from postgres_servers where id = $1 and project_id = $2',
+        [id, projectId],
+    );
+    return rows.map((row) => ({ id: row.id, name: row.name, homeSite: row.home_site, memoryMb: row.memory_mb, storageGb: row.storage_gb, deletedAt: row.deleted_at ?? undefined }))[0];
+}
+
+/** A Database of a server as it was at a time: created by then, not deleted by then. */
+export interface SourceDatabase {
+    readonly id: string;
+    readonly name: string;
+    readonly postgresName: string | null;
+}
+
+/** The Databases the server held at `at` (now when undefined), oldest first: what a restore of it brings back. */
+export async function databasesAt(pool: pg.Pool, serverId: string, at: Date | undefined): Promise<SourceDatabase[]> {
+    const { rows } = await pool.query<{ id: string; name: string; postgres_name: string | null }>(
+        `select id, name, postgres_name from databases
+         where server_id = $1 and created_at <= coalesce($2::timestamptz, now()) and (deleted_at is null or deleted_at > coalesce($2::timestamptz, now()))
+         order by created_at, id`,
+        [serverId, at ?? null],
+    );
+    return rows.map((row) => ({ id: row.id, name: row.name, postgresName: row.postgres_name }));
+}
+
+export interface ServerRestoreInput {
+    readonly name: string;
+    readonly source: string;
+    readonly targetTime?: string;
+    readonly homeSite: Site;
+    readonly memoryMb: number;
+    readonly storageGb: number;
+    readonly autoGrow?: boolean;
+    readonly maxStorageGb?: number | null;
+}
+
+export type ServerRestoreError = { readonly kind: 'name-taken'; readonly name: string } | { readonly kind: 'held' };
+
+/**
+ * A new server as a copy of `input.source` at its target time (decision
+ * 189, ADR-0015 section 5): the source's layout, bootstrap name and
+ * retired names, and a new Database for each it held then, named
+ * `<its name>-<the new server's name>`, with the source's Postgres name
+ * (its roles and grants inside are the source's) and a new owner password
+ * (`copies`, by the source Database's id), set up already. The first copy
+ * gets the server's id, which `oup_admin`'s password is kept under.
+ */
+export async function restoreServer(
+    pool: pg.Pool,
+    projectId: string,
+    input: ServerRestoreInput,
+    copies: readonly { readonly source: SourceDatabase; readonly id: string; readonly sealedPassword: Buffer | undefined }[],
+): Promise<Result<PostgresServer, ServerRestoreError>> {
+    const first = copies[0];
+    if (first === undefined) {
+        return err({ kind: 'name-taken', name: input.name });
+    }
+    const made = await unlessCodes<void, ServerRestoreError>(
+        inTransaction(
+            pool,
+            async (client) => {
+                await client.query(
+                    `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, auto_grow, max_storage_gb,
+                                                   restore_source_id, restore_target_time, layout, initdb_name, retired_postgres_names)
+                     select $1, $2, $3, $4, $5, $6, coalesce($7, true), $8, s.id, $10, s.layout, s.initdb_name,
+                            -- A Database deleted after the target time is in the copy, alive: its name is not retired there.
+                            array(select unnest(s.retired_postgres_names) except select unnest($11::text[]))
+                     from postgres_servers s where s.id = $9`,
+                    [
+                        first.id,
+                        projectId,
+                        input.name,
+                        input.homeSite,
+                        input.memoryMb,
+                        input.storageGb,
+                        input.autoGrow ?? null,
+                        input.maxStorageGb ?? null,
+                        input.source,
+                        input.targetTime ?? null,
+                        copies.flatMap((copy) => (copy.source.postgresName === null ? [] : [copy.source.postgresName])),
+                    ],
+                );
+                for (const copy of copies) {
+                    await client.query(
+                        // Each its own time, in the source's order, as Databases are listed by it.
+                        `insert into databases (id, project_id, name, server_id, restore_source_id, app_password, postgres_name, group_roles, cleanup, setup_at, created_at)
+                         select $1, $2, $3, $4, d.id, $5, d.postgres_name, d.group_roles, d.cleanup, now(), clock_timestamp() from databases d where d.id = $6`,
+                        [copy.id, projectId, `${copy.source.name}-${input.name}`, first.id, copy.sealedPassword ?? null, copy.source.id],
+                    );
+                }
+            },
+            () => true,
+        ),
+        { [UNIQUE_VIOLATION]: { kind: 'name-taken', name: input.name }, [ACCOUNT_HELD]: { kind: 'held' } },
+    );
+    if (!made.ok) {
+        return made;
+    }
+    const server = await getServer(pool, projectId, first.id);
+    return server === undefined ? err({ kind: 'name-taken', name: input.name }) : ok(server);
 }

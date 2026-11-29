@@ -474,6 +474,22 @@ export interface PostgresServerDetails extends PostgresServer {
     state: DatabaseState;
 }
 
+/**
+ * A new Postgres server as a copy of another of the Project at a target
+ * time (or the latest point its archive reaches): with every Database the
+ * source held then, each named `<its name>-<name>` (decision 189). Sizes
+ * and Site default to the source's.
+ */
+export interface PostgresServerRestoreInput {
+    name: string;
+    restoreFrom: { serverId: Id; targetTime?: Timestamp };
+    homeSite?: Site;
+    memoryMb?: number;
+    storageGb?: number;
+    autoGrow?: boolean;
+    maxStorageGb?: number | null;
+}
+
 /** A resize of a Postgres server: what DatabasePatch sets, now said of the server. */
 export type PostgresServerPatch = DatabasePatch;
 

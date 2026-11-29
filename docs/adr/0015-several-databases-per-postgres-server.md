@@ -3,8 +3,8 @@
 Date: 2026-11-29
 Status: accepted
 
-Designed on 2026-11-29 with the maintainer. Steps 1 and 2 built
-(2026-11-29); step 3 (restores of servers) and step 4 (ProjectMatch) not
+Designed on 2026-11-29 with the maintainer. Steps 1 to 3 built
+(2026-11-29); step 4 (ProjectMatch's install, in its own repository) not
 yet. Decision 189 in
 `ARCHITECTURE.md` indexes it. It changes what a Database is (decision 51's
 restore, 108, 154, 173 and the glossary), see "What it changes".
@@ -318,7 +318,14 @@ Decided while building step 2 (2026-11-29):
   shorter or other `--name` does. Nothing in the API, `oup` or the
   dashboard speaks of restoring a Database.
 - A deleted Database is restored by restoring its server to a time before
-  the delete. A deleted server's backups are kept for the retention
+  the delete.
+- Built so (2026-11-29): the copies keep their source's order; the first
+  gets the new server's id, under which `oup_admin`'s password is kept; the
+  server's retired names are the source's but those of Databases it brings
+  back (deleted after the target time). A restore of a Database
+  (`restoreFrom.databaseId`) stays for a server that held no other
+  Database at the target time, so restores of servers from before work as
+  they did. A deleted server's backups are kept for the retention
   window (decision 60), as a deleted Database's are today.
 
 ### 6. Servers and Databases from before
