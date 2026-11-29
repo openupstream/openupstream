@@ -205,9 +205,9 @@ export interface NamespaceCapacity {
     /**
      * The Project the namespace belongs to, with its Account; null for a
      * namespace of the platform, or of a Project whose row is gone.
-     * `deletedAt` is set for a deleted Project whose namespace the cleanup
-     * has not removed yet, which it does a few minutes after the delete
-     * (decision 188).
+     * `deletedAt` is set for a deleted Project, listed while it still has
+     * pods: the cleanup removes its namespace a few minutes after the
+     * delete (decision 188).
      */
     project: { id: Id; name: string; accountId: Id; accountName: string; deletedAt: Timestamp | null } | null;
     /** The platform's: its own Project or one of its namespaces. */
