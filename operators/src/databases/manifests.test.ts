@@ -638,6 +638,9 @@ test('a server of the per-Database layout is one Cluster with a Pooler pair, Dat
     const roles = cluster.spec.managed?.roles ?? [];
     const role = (name: string) => roles.find((candidate) => candidate.name === name);
     assert.deepEqual(roles.map((candidate) => [candidate.name, candidate.ensure]), [
+        ['oup_connect_orders', 'present'],
+        ['oup_read_orders', 'present'],
+        ['oup_write_orders', 'present'],
         ['oup_connect_auth', 'present'],
         ['oup_read_auth', 'present'],
         ['oup_write_auth', 'present'],
@@ -678,8 +681,29 @@ test('a server whose first Database was deleted keeps its bootstrap and is rende
     assert.equal(made.value.cluster.metadata.name, `db-${database.id}`);
     assert.equal(made.value.cluster.spec.bootstrap?.initdb?.database, 'orders');
     assert.deepEqual(made.value.databases.map((resource) => resource.spec.name), ['auth']);
-    assert.ok(
-        !(made.value.cluster.spec.managed?.roles ?? []).some((role) => role.name === 'oup_owner_orders'),
-        'the bootstrap owner stays: CloudNativePG sets its password at every promotion',
+    const roles = made.value.cluster.spec.managed?.roles ?? [];
+    assert.ok(!roles.some((role) => role.name === 'oup_owner_orders'), 'the bootstrap owner stays: CloudNativePG sets its password at every promotion');
+    assert.deepEqual(
+        roles.filter((role) => role.name.endsWith('_orders')).map((role) => [role.name, role.ensure]),
+        [
+            ['oup_connect_orders', 'absent'],
+            ['oup_read_orders', 'absent'],
+            ['oup_write_orders', 'absent'],
+        ],
+        'its groups go, with what was granted through them',
     );
+});
+
+test("a new Database with the bootstrap database's name, once that name is free again, gets the groups back and the bootstrap owner (decision 189)", () => {
+    const again = { ...database, id: 'b1b2c3d4-0000-4000-8000-000000000003', name: 'orders', postgresName: 'orders', serverId: database.id };
+    const made = serverManifests(project, { id: database.id, name: 'orders', initdbName: 'orders', retiredPostgresNames: [] }, [{ database: again, appCredentials: true }], config);
+    assert.ok(made.ok, JSON.stringify(!made.ok && made.error));
+    const roles = made.value.cluster.spec.managed?.roles ?? [];
+    assert.deepEqual(roles.filter((role) => role.name.endsWith('_orders')).map((role) => [role.name, role.ensure]), [
+        ['oup_connect_orders', 'present'],
+        ['oup_read_orders', 'present'],
+        ['oup_write_orders', 'present'],
+    ]);
+    assert.deepEqual(made.value.databases.map((resource) => [resource.spec.name, resource.spec.owner]), [['orders', 'oup_owner_orders']]);
+    assert.deepEqual(made.value.primaryAliases.map((alias) => alias.metadata.name), [`db-${again.id}-rw`]);
 });

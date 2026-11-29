@@ -62,6 +62,8 @@ import { type NodeLabels, sitesOf } from '../sites.js';
 import { createApi, tunnelProjectOf } from './app.js';
 import { type Authenticate, SESSION_TOKEN_TYPE, madauthAuthenticator, sessionVerifier } from './auth.js';
 import { insertDatabase } from '../testing/databases.js';
+import { projectAppCredentials } from '../databases/credentials.js';
+import { openProjectValue } from '../secrets/store.js';
 
 const ISSUER = 'https://openupstream.test';
 
@@ -1667,6 +1669,39 @@ describe('Several Databases on one Postgres server (decision 189, step 2)', () =
         const again = await post({ name: 'extra', server: 'main' });
         assert.equal(again.status, 409);
         assert.match(((await again.json()) as { error: string }).error, /has, or had, a database named extra/);
+    });
+
+    test("a name is free again once the old database is gone; the bootstrap name comes back with the bootstrap owner's password", async () => {
+        const project = (await (await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'name-reuse' })).json()) as Project;
+        const create = (body: unknown) => call('POST', `/v1/projects/${project.id}/databases`, 'alice', body);
+        const first = (await (await create({ name: 'main', memoryMb: 256, storageGb: 1 })).json()) as DatabaseDetails;
+        const other = (await (await create({ name: 'other', server: 'main' })).json()) as DatabaseDetails;
+        assert.ok(other.id);
+        assert.equal((await call('DELETE', `/v1/projects/${project.id}/databases/${first.id}`, 'alice')).status, 202);
+        const refused = await create({ name: 'main', server: 'main' });
+        assert.equal(refused.status, 409, 'not while the old database may still be there');
+        // What the retired-names pass does once Postgres has neither the database nor its groups.
+        await db.pool.query(`update postgres_servers set retired_postgres_names = array_remove(retired_postgres_names, 'main') where id = $1`, [first.serverId]);
+        const again = await create({ name: 'main', server: 'main' });
+        assert.equal(again.status, 201);
+        const reborn = (await again.json()) as DatabaseDetails;
+        assert.deepEqual([reborn.serverId, reborn.postgresName, reborn.connection.user], [first.serverId, 'main', 'oup_owner_main']);
+        const credentials = await projectAppCredentials(db.pool, domainDeps.kek, project.id);
+        assert.ok(credentials.ok);
+        const { rows } = await db.pool.query<{ app_password: Buffer }>('select app_password from databases where id = $1', [first.id]);
+        const bootstrap = await openProjectValue(db.pool, domainDeps.kek, project.id, `database-app/${first.id}`, rows[0]?.app_password as Buffer);
+        assert.ok(bootstrap.ok);
+        assert.equal(credentials.value.find((entry) => entry.databaseId === reborn.id)?.password, bootstrap.value, 'the owner kept its password');
+
+        // On a new server instead: its name would be the Database's, which the server that lives on still has.
+        assert.equal((await call('DELETE', `/v1/projects/${project.id}/databases/${reborn.id}`, 'alice')).status, 202);
+        const clash = await create({ name: 'main', memoryMb: 256, storageGb: 1 });
+        assert.equal(clash.status, 409);
+        assert.match(((await clash.json()) as { error: string }).error, /a Postgres server named main exists \(with other\): add the Database to it with server: main, or name the new server with serverName/);
+        const named = await create({ name: 'main', memoryMb: 256, storageGb: 1, serverName: 'main-2' });
+        assert.equal(named.status, 201);
+        const servers = (await (await call('GET', `/v1/projects/${project.id}/postgres-servers`, 'alice')).json()) as PostgresServer[];
+        assert.deepEqual(servers.map((server) => [server.name, server.databases.map((database) => database.name)]), [['main', ['other']], ['main-2', ['main']]]);
     });
 
     test('a server is restored into a new one with every Database it held; a Database of a shared server is not restored alone', async () => {

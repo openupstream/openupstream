@@ -113,7 +113,7 @@ test('creating a Database creates its server under its id and name; resizing siz
     assert.equal((await server(id))?.memory_mb, 1024);
 
     const taken = await createDatabase(db.pool, projectId, { name: 'main', homeSite: 'ovh-lim', memoryMb: 512, storageGb: 2 });
-    assert.deepEqual(taken, { ok: false, error: { kind: 'name-taken', name: 'main' } });
+    assert.deepEqual(taken, { ok: false, error: { kind: 'server-name-taken', server: 'main', databases: ['main'] } });
 
     assert.equal(await deleteDatabase(db.pool, projectId, id), true);
     assert.notEqual((await server(id))?.deleted_at, null);

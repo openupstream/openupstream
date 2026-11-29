@@ -121,7 +121,11 @@ oup site deploy dist --bucket my-site
 - `oup pg create <name> --server <server> [--no-wait]`: a new Database on
   an existing Postgres server of the Project, sharing its sizes and
   backups, with its own database, roles and Pooler (decision 189). Waits
-  until it is set up and ready.
+  until it is set up and ready. Without `--server`, `oup pg create`
+  creates a server named after the Database, or `--server-name <name>`;
+  a server keeps its name when the Database it was named after is
+  deleted. A deleted Database's name is free again on its server once
+  its database and roles are gone, a few minutes later.
 - `oup pg server list | show <name> | resize <name> … | delete <name>`:
   the Project's Postgres servers, the running Postgres that holds its
   Databases and has their sizes, Home site and backups (decision 189). A
