@@ -536,6 +536,8 @@ export interface RowServer {
     readonly initdbName?: string;
     /** The names of its deleted Databases, whose roles are kept absent. */
     readonly retiredPostgresNames: readonly string[];
+    /** The server it is a copy of, while that restore has not finished: its archive is read (ADR-0015 section 5). */
+    readonly restoringFrom?: { readonly serverId: Id; readonly targetTime?: string };
 }
 
 /**

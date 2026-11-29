@@ -102,7 +102,7 @@ import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
 import { sealNewAppPassword } from '../databases/credentials.js';
 import { addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer } from '../databases/store.js';
-import { deleteServer, getServer, listServers } from '../databases/servers.js';
+import { databasesAt, deleteServer, getRestoreSourceServer, getServer, listServers, restoreServer } from '../databases/servers.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
 import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
@@ -288,6 +288,29 @@ const databaseInput = z.strictObject({
     message: `at most ${DATABASE_NAME_MAX_LENGTH} characters, so its roles' names fit Postgres's 63`,
     path: ['name'],
 });
+
+/**
+ * A Postgres server restored from another of the Project (decision 189,
+ * ADR-0015 section 5): a new server with every Database the source held at
+ * the target time. Sizes and Site default to the source's.
+ */
+const serverRestoreInput = z
+    .strictObject({
+        name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
+        restoreFrom: z.strictObject({
+            serverId: z.string().regex(UUID),
+            targetTime: z.iso.datetime({ offset: true }).optional(),
+        }),
+        homeSite: siteId.optional(),
+        memoryMb: z.int().min(DATABASE_MIN_MEMORY_MB).optional(),
+        storageGb: z.int().min(1).optional(),
+        autoGrow: z.boolean().optional(),
+        maxStorageGb: z.int().min(1).nullable().optional(),
+    })
+    .refine((input) => input.maxStorageGb == null || input.storageGb === undefined || input.maxStorageGb >= input.storageGb, {
+        message: 'at least storageGb',
+        path: ['maxStorageGb'],
+    });
 
 /** A new Database on an existing Postgres server (decision 189): no sizes, Site or restore, which are the server's. */
 const databaseOnServerInput = z.strictObject({
@@ -1352,6 +1375,17 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             if (!checked.ok) {
                 return c.json({ error: restoreCheckMessage(source.id, checked.error) }, checked.error.kind === 'no-backup' ? 409 : 400);
             }
+            // A restore copies the whole server (decision 189): one that held other Databases then is restored as a server.
+            const others = (await databasesAt(pool, source.serverId, targetTime)).filter((database) => database.id !== source.id);
+            if (others.length > 0) {
+                return c.json(
+                    {
+                        error: `its Postgres server also held ${others.map((database) => database.name).join(', ')} then; restore the server instead (oup pg server restore)`,
+                        serverId: source.serverId,
+                    },
+                    409,
+                );
+            }
         }
         // The `app` user's password goes in with the row (decision 156). Without one the
         // Database still runs, with a password of CloudNativePG's as before.
@@ -1546,6 +1580,83 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         const updated = await getServer(pool, server.projectId, server.id);
         return updated === undefined ? c.json(notFound, 404) : c.json(await serverDetails(updated));
+    });
+
+    // Restores a server into a new one (decision 189, ADR-0015 section 5): the only way to create a server on its own.
+    app.post('/v1/projects/:projectId/postgres-servers', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const input = serverRestoreInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const holds = await holdsOf(pool, project.accountId);
+        if (holds.length > 0) {
+            return held(c, holds);
+        }
+        const source = await getRestoreSourceServer(pool, project.id, input.data.restoreFrom.serverId);
+        if (source === undefined) {
+            return c.json({ error: `no Postgres server ${input.data.restoreFrom.serverId} in this Project to restore from` }, 400);
+        }
+        const window = await kube.readRecoveryWindow(projectNamespace(project.id), clusterName(source));
+        if (!window.ok) {
+            deps.log?.({ msg: 'cannot read ObjectStore', server: source.id, error: window.error });
+            return c.json({ error: 'cannot check the backups now' }, 503);
+        }
+        const targetTime = input.data.restoreFrom.targetTime === undefined ? undefined : new Date(input.data.restoreFrom.targetTime);
+        const checked = checkRestore(source, window.value, targetTime, new Date());
+        if (!checked.ok) {
+            return c.json({ error: restoreCheckMessage(source.id, checked.error) }, checked.error.kind === 'no-backup' ? 409 : 400);
+        }
+        const heldThen = await databasesAt(pool, source.id, targetTime);
+        if (heldThen.length === 0) {
+            return c.json({ error: `${source.name} held no Database at that time` }, 400);
+        }
+        const tooLong = heldThen.map((database) => `${database.name}-${input.data.name}`).filter((name) => !DNS_LABEL.test(name));
+        if (tooLong.length > 0) {
+            return c.json({ error: `the restored Databases would be named ${tooLong.join(', ')}, longer than a name may be; choose a shorter server name` }, 409);
+        }
+        const site = await siteFor(c, input.data.homeSite ?? source.homeSite);
+        if (!site.ok) {
+            return site.error;
+        }
+        const sizes = { memoryMb: input.data.memoryMb ?? source.memoryMb, storageGb: input.data.storageGb ?? source.storageGb };
+        const room = await noRoom(sizes, { home: site.value.site, sites: site.value.sites });
+        if (room.value !== undefined) {
+            return insufficientStorage(c, room.value);
+        }
+        // Each copy gets an owner password of its own (decision 156), applied once its restore has finished.
+        const copies: { source: (typeof heldThen)[number]; id: string; sealedPassword: Buffer | undefined }[] = [];
+        for (const database of heldThen) {
+            const id = randomUUID();
+            const sealed = await sealNewAppPassword(pool, deps.kek, { id, projectId: project.id });
+            copies.push({ source: database, id, sealedPassword: sealed.ok ? sealed.value : undefined });
+        }
+        const restored = await restoreServer(
+            pool,
+            project.id,
+            {
+                name: input.data.name,
+                source: source.id,
+                ...(targetTime === undefined ? {} : { targetTime: targetTime.toISOString() }),
+                homeSite: site.value.site,
+                ...sizes,
+                ...(input.data.autoGrow === undefined ? {} : { autoGrow: input.data.autoGrow }),
+                ...(input.data.maxStorageGb === undefined ? {} : { maxStorageGb: input.data.maxStorageGb }),
+            },
+            copies,
+        );
+        if (!restored.ok) {
+            return restored.error.kind === 'held'
+                ? held(c, await holdsOf(pool, project.accountId))
+                : c.json({ error: `a Postgres server or Database of these names exists: ${input.data.name}, ${heldThen.map((database) => `${database.name}-${input.data.name}`).join(', ')}` }, 409);
+        }
+        syncSecrets(project.id);
+        c.header('location', `/v1/projects/${project.id}/postgres-servers/${restored.value.id}`);
+        const response: PostgresServerDetails = { ...restored.value, state: 'provisioning' };
+        return c.json(response, 201);
     });
 
     // Deletes the server with every Database on it; their backups are kept for the retention window.

@@ -93,7 +93,11 @@ const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluste
 const serverManifestsFor = (members: readonly DatabaseRow[], config: DatabaseConfig, live: LiveCluster | undefined) => {
     const head = members.find((member) => member.database.id === member.server?.id) ?? (members[0] as DatabaseRow);
     const server = head.server;
-    const restore = head.database.restoredFrom;
+    // The source server's archive (ADR-0015 section 5), else, from a control plane before, the source Database's.
+    const restore =
+        server?.restoringFrom !== undefined
+            ? { databaseId: server.restoringFrom.serverId, ...(server.restoringFrom.targetTime === undefined ? {} : { targetTime: server.restoringFrom.targetTime }) }
+            : head.database.restoredFrom;
     if (server === undefined || server.initdbName === undefined) {
         return err([{ kind: 'invalid-name' as const, field: 'database.postgresName' as const, value: '' }]);
     }
@@ -104,7 +108,9 @@ const serverManifestsFor = (members: readonly DatabaseRow[], config: DatabaseCon
         config,
         live,
         head.cleanup === true,
-        restore === undefined || head.restoring !== true ? undefined : { database: { id: restore.databaseId, projectId: head.project.id }, targetTime: restore.targetTime },
+        restore === undefined || (head.restoring !== true && server.restoringFrom === undefined)
+            ? undefined
+            : { database: { id: restore.databaseId, projectId: head.project.id }, targetTime: restore.targetTime },
     );
 };
 

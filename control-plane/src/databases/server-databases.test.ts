@@ -13,6 +13,7 @@ import { projectDefinitionRoles, syncDefinitionRoles } from './definition-roles.
 import { listDatabaseRows } from './rows.js';
 import { type SetupCall, setupPass } from './setup.js';
 import { addDatabase, createDatabase, deleteDatabase } from './store.js';
+import { databasesAt, restoreServer } from './servers.js';
 
 const kek: KeyEncryptionKey = { id: 'kek-1', key: randomBytes(32) };
 let db: TestDatabase;
@@ -136,4 +137,40 @@ test("an added Database's row tells the operator the server's cleanup holds, fro
     assert.equal(credentials.value.length, 1, 'one oup_admin per server');
     const row = (await listDatabaseRows(db.pool)).find((r) => r.database.id === auth.value.id);
     assert.equal(row?.cleanup, true);
+});
+
+test('a restored server copies every Database the source held at the time, with their Postgres names, and none of the names it brings back retired', async () => {
+    const projectId = await newProject();
+    const main = await newServer(projectId);
+    const auth = await addDatabase(db.pool, projectId, 'main', 'auth');
+    assert.ok(auth.ok);
+    const gone = await addDatabase(db.pool, projectId, 'main', 'gone');
+    assert.ok(gone.ok);
+    // Deleted after the time restored to: it is in the copy.
+    const at = new Date();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(await deleteDatabase(db.pool, projectId, gone.value.id), true);
+    const held = await databasesAt(db.pool, main.serverId, at);
+    assert.deepEqual(held.map((database) => database.name), ['main', 'auth', 'gone']);
+
+    const restored = await restoreServer(
+        db.pool,
+        projectId,
+        { name: 'copy', source: main.serverId, targetTime: at.toISOString(), homeSite: 'hetzner-fsn1', memoryMb: 512, storageGb: 2 },
+        held.map((source) => ({ source, id: randomUUID(), sealedPassword: undefined })),
+    );
+    assert.ok(restored.ok);
+    assert.deepEqual(restored.value.databases.map((database) => database.name), ['main-copy', 'auth-copy', 'gone-copy']);
+    const rows = (await listDatabaseRows(db.pool)).filter((row) => row.server?.id === restored.value.id);
+    assert.deepEqual(
+        rows.map((row) => [row.database.postgresName, row.database.restoredFrom?.databaseId, row.setUp, row.restoring]),
+        [
+            ['main', main.id, true, true],
+            ['auth', auth.value.id, true, true],
+            ['gone', gone.value.id, true, true],
+        ],
+    );
+    assert.deepEqual(rows[0]?.server?.restoringFrom, { serverId: main.serverId, targetTime: at.toISOString() });
+    assert.deepEqual(rows[0]?.server?.retiredPostgresNames, [], "'gone' was alive then");
+    assert.equal(rows[0]?.server?.initdbName, 'main');
 });

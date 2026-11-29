@@ -16,7 +16,7 @@
  *   oup pg restore <source> <name> [--time <RFC 3339>] …   a new Database as a copy of <source>
  *   oup pg resize <name> [--memory <MB>] [--storage <GB>]   storage only grows
  *   oup pg proxy <name> [--access read|write|owner] [--port <n>]   the Database on this machine
- *   oup pg server list | show <name> | resize <name> … | delete <name>   the Postgres servers (decision 189)
+ *   oup pg server list | show <name> | resize <name> … | delete <name> | restore <server> --name <new>   the Postgres servers (decision 189)
  *   oup service list | show <name> | delete <name>
  *   oup service deploy <name> --image <ref> [--port … | --no-port] …
  *   oup service logs <name> [--tail <n>] [-f] [--timestamps]
@@ -136,6 +136,7 @@ const USAGE = `usage:
   oup pg server show <name>
   oup pg server resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow]
   oup pg server delete <name>
+  oup pg server restore <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site <site>]
   oup service list
   oup service show <name>
   oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>] [--memory <MB>]
@@ -451,14 +452,18 @@ async function pgServer(args: string[]): Promise<void> {
             'no-max-storage': { type: 'boolean' },
             'auto-grow': { type: 'boolean' },
             'no-auto-grow': { type: 'boolean' },
+            name: { type: 'string' },
+            time: { type: 'string' },
+            site: { type: 'string' },
         },
     });
     const [name] = positionals;
-    if (verb === undefined || !['list', 'show', 'resize', 'delete'].includes(verb) || (verb !== 'list' && name === undefined)) {
+    if (verb === undefined || !['list', 'show', 'resize', 'delete', 'restore'].includes(verb) || (verb !== 'list' && name === undefined)) {
         return fail(USAGE);
     }
     const sizing = ['memory', 'storage', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'];
-    const stray = Object.keys(values).find((flag) => flag !== 'project' && (verb !== 'resize' || !sizing.includes(flag)));
+    const allowed = verb === 'resize' ? sizing : verb === 'restore' ? ['memory', 'storage', 'name', 'time', 'site', 'max-storage', 'no-auto-grow'] : [];
+    const stray = Object.keys(values).find((flag) => flag !== 'project' && !allowed.includes(flag));
     if (stray !== undefined) {
         return fail(`oup pg server ${verb} does not take --${stray}`);
     }
@@ -474,6 +479,33 @@ async function pgServer(args: string[]): Promise<void> {
         case 'show': {
             const shown = await client.getPostgresServer(project.id, found().id);
             return shown.ok ? console.log(JSON.stringify(shown.value, null, 2)) : fail(shown.error.message);
+        }
+        case 'restore': {
+            if (values.name === undefined) {
+                return fail('oup pg server restore needs --name, the new server\'s name');
+            }
+            if (values.site !== undefined && !isSite(values.site)) {
+                return fail('--site takes a Site id, as oup sites lists them');
+            }
+            const growth = growthSettings(values);
+            if (!growth.ok) {
+                return fail(growth.reason);
+            }
+            const memoryMb = count('memory', values.memory);
+            const storageGb = count('storage', values.storage);
+            const restored = await client.restorePostgresServer(project.id, {
+                name: values.name,
+                restoreFrom: { serverId: found().id, ...(values.time === undefined ? {} : { targetTime: values.time }) },
+                ...(memoryMb === undefined ? {} : { memoryMb }),
+                ...(storageGb === undefined ? {} : { storageGb }),
+                ...(values.site !== undefined && isSite(values.site) ? { homeSite: values.site } : {}),
+                ...growth.settings,
+            });
+            return restored.ok
+                ? console.log(
+                      `Restoring ${name} into ${restored.value.name}: ${restored.value.databases.map((database) => database.name).join(', ')} (${restored.value.memoryMb} MB, ${restored.value.storageGb} GB). oup pg list shows when they are ready.`,
+                  )
+                : fail(restored.error.message);
         }
         case 'delete': {
             const server = found();

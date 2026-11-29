@@ -28,6 +28,7 @@ import type {
     PostgresServer,
     PostgresServerDetails,
     PostgresServerPatch,
+    PostgresServerRestoreInput,
     DatabaseProxy,
     DatabaseProxyInput,
     Domain,
@@ -296,6 +297,11 @@ export class OpenUpstreamClient {
 
     getPostgresServer(projectId: Id, serverId: Id): Promise<ApiResult<PostgresServerDetails>> {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/postgres-servers/${encodeURIComponent(serverId)}`);
+    }
+
+    /** Restores a server into a new one with every Database it held at the target time (decision 189). */
+    restorePostgresServer(projectId: Id, input: PostgresServerRestoreInput): Promise<ApiResult<PostgresServerDetails>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/postgres-servers`, input);
     }
 
     /** Resizes the server: storage only grows; more memory without a restart. */

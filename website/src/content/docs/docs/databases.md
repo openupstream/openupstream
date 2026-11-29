@@ -238,6 +238,18 @@ oup pg restore main main-restored --time 2026-11-10T09:30:00Z
 - Point your application at the new Database, with its own
   `DATABASE_URL_<NAME>`, once it looks right.
 
+A backup is of a whole Postgres server. Where several Databases share
+one (below), restore the server: it becomes a new server with a copy of
+every Database it held at that time, each named
+`<name>-<the new server's name>`.
+
+```sh
+oup pg server restore main --name before-bug --time 2026-11-10T09:30:00Z
+```
+
+`oup pg restore` of a Database on such a server is refused, with that
+hint.
+
 Backups are kept in a third location that runs neither instance of the
 Database.
 
