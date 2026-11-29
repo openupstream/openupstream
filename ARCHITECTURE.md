@@ -1015,8 +1015,21 @@ digest (#55).
   may do is what the Database's owner granted it in SQL. While the
   definition exists but does not name the Database, the role stays
   without a login and keeps its grants; a deleted definition's role is
-  deleted (next). Until a definition's role has its
-  row, the operators leave the definition as it is. A Service or Job with
+  deleted (next). A Service or Job waits for its role (decision 186): the
+  rows the operators read name a role only once its Database has said it
+  is there with its login, and mark the definition `held` until then, so
+  the operators leave its objects as they are (a new one gets none), a
+  Job is `deploying` and starts no run, and a Service's pre-deploy run
+  does not start. A pass of the control plane, every second on one
+  replica, asks each Database that has such a role: Postgres itself, as
+  `oup_admin`, whether the role is in `pg_roles` and may log in; a
+  Database from before `oup_admin` through its Cluster's status, where
+  CloudNativePG lists the roles it has set a password for. A role waits
+  again from the moment its login is taken away, so also when its
+  Database is named again or a new definition takes over a dropped
+  role's name. A Database that cannot be asked is asked again; what runs
+  keeps running meanwhile. On the Incus cluster a new role was there
+  1 to 2 s after the deploy (2026-11-29). A Service or Job with
   a name longer than 59 characters cannot have a role of its own, nor can
   one in a Database from before the group roles (`databases.group_roles`):
   both are refused, and can name the Database with `owner`.
@@ -1040,8 +1053,9 @@ digest (#55).
   its Secret is removed, and its row goes a day later. A Database that
   cannot be reached is tried again; the role has no login meanwhile. The
   Databases operator applies `database-admin`, which admits the control
-  plane's pods to the Databases' pods on 5432. This is the one place
-  where the control plane connects to a customer's Database. A Database
+  plane's pods to the Databases' pods on 5432. The control plane
+  connects to a customer's Database for this and to ask whether a role
+  is there (above), both as `oup_admin`, and for nothing else. A Database
   from before the function (`databases.cleanup`) keeps such a role,
   without a login. The role's row is held while the function is called,
   so a new definition of the name takes the role over either before, and
@@ -1087,7 +1101,8 @@ digest (#55).
   Service's own objects as they are (a new one gets none), so nothing
   else rolls it either. A pass of the control plane, every 3 s on one
   replica, starts the run once the Job's CronJob carries its current
-  definition, as a One-off job named after the Service's deploy number,
+  definition and the Service's own roles are there in their Databases
+  (decision 186), so the run can grant them what the Service needs, as a One-off job named after the Service's deploy number,
   and reads its outcome: `succeeded` lets the rollout go; `failed` (also
   a run stopped before it finished) holds it until the next deploy. The
   API's states for it are `pre-deploy` and `pre-deploy-failed`, with the
@@ -1937,6 +1952,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 183 | The installation's admins see how full the nodes are and who fills them: `GET /v1/admin/capacity` (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes), shown on the dashboard's "Sites & nodes" page below the nodes. Per node its CPU and memory: allocatable, requested (what its pods that have not ended request, init containers and gVisor's overhead counted as the scheduler counts them) and used by the whole machine, its system and k3s included (node-exporter, joined to the node by `node_uname_info`), and what is left to request; the totals of the compute nodes and of all nodes; per compute Site the largest new Database by the room check's rules (decisions 110 and 151) on the Ready compute nodes (with a single compute Site, its node's room alone; disk not counted). Then every live customer Project, with or without pods, with its Account's name, and below them the platform's own Project and every other namespace with pods (monitoring, Garage, Kubernetes' own), each with its pods' requests and use (CPU from the CPU agent, or from cAdvisor for pods on the quorum-only nodes, where the agent does not run; memory as the pod cgroup's working set, as decision 124); memory used beyond a request is marked, a namespace that requests none is not. Requests from Kubernetes with the reads the control plane's ClusterRole already has (`list` on nodes and on pods cluster-wide), use from Prometheus; without it the figures used are null and the requests are still shown. SDK 0.11.0 adds `getCapacity` | a separate Grafana dashboard (history, but a port-forward and Project ids instead of names); both; only customer Projects in the table; a node's use as the sum of its pods; the Kubernetes metrics API (`kubectl top`) | the admins asked where the cluster's CPU and RAM go; one page in the dashboard needs neither `kubectl` nor Grafana, and Prometheus is the source the Projects' usage and the bill already use (decision 124). The platform's rows make the table add up to the nodes and show where the reserve goes (on the Incus dev cluster on 2026-11-29 monitoring requested 2.5 GB and used 5.1 GB, which the scheduler does not see); the whole machine's use shows how full a node really is, so it is more than its pods' sum, which the page says. Costs: the admins see every Account's and Project's name, which no admin route showed before; one more admin endpoint and five Prometheus queries per page load (every 30 s while it is in front) |
 | 184 | `main` takes pull requests only through GitHub's merge queue: a branch ruleset without bypass requires the queue (squash) and the CI workflow's four jobs, which run on `merge_group` for a pull request merged on top of `main` and of the ones queued before it. The Images workflow skips the queue's branches | CI on each pull request alone, as before; "require branches to be up to date", which makes every merge force the other open pull requests to update and run CI again; turning off node-pg-migrate's order check | two pull requests that each pass alone can break `main` together: on 2026-11-29 three merged within an hour with migrations at one timestamp, and the control plane did not start on the Incus cluster (PRs 162 and 163). A test for it existed after the first and did not stop the second, since each pull request's CI saw `main` as of its last push. Costs: one more CI run before each merge, and a test that fails at random removes a pull request from the queue |
 | 185 | Monitoring's memory requests are about what each container used at its peak (a day's maximum of its working set on the Incus dev cluster, 2026-11-29), and each container has a request (Alloy's config-reloader keeps the chart's 50 MiB): Prometheus 1536 MiB, limit 3 GiB (before 768 MiB and 1.5 GiB, with a peak of 1.49 GB at 285,000 series); Grafana 832 MiB and its two sidecars 112 MiB each; Alloy 384 MiB per node; Loki 320 MiB and its rules sidecar 112 MiB (its limit stays 1 GiB for the etcd on the non-compute Site's node); kube-state-metrics and the Prometheus operator 96 MiB, node-exporter 48 MiB, the config-reloaders 32 MiB; Alertmanager unchanged. Limits are twice the request | requests from the chart defaults (none for most); limits only; a VerticalPodAutoscaler | the capacity page (decision 183) showed monitoring requesting 2.5 GB and using 5.1 GB: the scheduler placed customers' pods into memory monitoring already held, and Prometheus was 50 MB from its OOM kill. A request at the measured peak makes the free room on the page and in the room check true; a VPA is one more component for one namespace. Costs: about 4 GB less to request on the Incus dev cluster's compute nodes (about 3.8 GB of monitoring requests on a single node), and the figures need measuring again as the series grow; CI has no Helm, so `infra/monitoring/values.test.mjs` checks the values files themselves, not the rendered pods |
+| 186 | A Service or Job waits until its role is there in the Database: a role is ready once the control plane's pass (every second) has asked the Database, Postgres itself as `oup_admin` (`pg_roles`, with a login), or the Cluster's status for a Database from before `oup_admin`. Until then the definition is `held`: the Services and Jobs operators leave its objects, a Job starts no run, and a pre-deploy run does not start. A Job's row leaves such a Database out, so no operator renders the owner's URL for it | each app waiting for its role itself, as the worker demo's `migrate` does; trusting CloudNativePG's status alone, which keeps a dropped role listed and shows a role with owner-granted memberships as never reconciled; a fixed delay | the control plane stores a role before CloudNativePG has created it (1 to 2 s since decision 178 wakes the Databases operator, longer when the Database is busy or down), and in that time a pod could not log in and a pre-deploy run could not grant the role anything. Costs: the control plane runs a second kind of statement in a customer's Database, a read of `pg_roles` as `oup_admin`; a pass every second, one query when nothing waits; a definition whose Database is down stays held |
 
 ## Open questions
 

@@ -42,6 +42,12 @@ export interface ClusterStatus {
     readonly phase?: string | undefined;
     /** The pod CloudNativePG runs the primary in (`status.currentPrimary`); undefined before it chose one. */
     readonly currentPrimary?: string | undefined;
+    /**
+     * The managed roles CloudNativePG has set a password for
+     * (`status.managedRolesStatus.passwordStatus`): they exist. A role
+     * stays listed after its login is taken away or it is dropped.
+     */
+    readonly rolesWithPassword?: readonly string[];
 }
 
 /**
@@ -367,6 +373,7 @@ interface ClusterObject {
         resizingPVC?: string[];
         phase?: string;
         currentPrimary?: string;
+        managedRolesStatus?: { passwordStatus?: Record<string, unknown> };
     };
 }
 
@@ -545,6 +552,7 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
                 resizingVolumes: cluster.status?.resizingPVC?.length ?? 0,
                 phase: cluster.status?.phase,
                 currentPrimary: cluster.status?.currentPrimary,
+                rolesWithPassword: Object.keys(cluster.status?.managedRolesStatus?.passwordStatus ?? {}),
             });
         },
         podsResizing: async (namespace, name, memoryMb) => {

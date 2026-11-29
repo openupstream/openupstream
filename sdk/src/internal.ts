@@ -285,9 +285,10 @@ export interface ServiceRow {
     readonly variables: Readonly<Record<string, string>>;
     readonly envVersion: string;
     /**
-     * Its rollout waits for its pre-deploy Job (decision 173): the Services
-     * operator leaves the Service's objects as they are, and creates none
-     * for a new one. Not part of the spec version.
+     * Its rollout waits for its pre-deploy Job or for a role of its own in
+     * a Database it names (decision 173): the Services operator leaves the
+     * Service's objects as they are, and creates none for a new one. Not
+     * part of the spec version.
      */
     readonly held?: boolean;
     /**
@@ -411,6 +412,12 @@ export interface JobRow {
     readonly site: Site;
     /** The Project's live Databases, oldest first: its runs get a DATABASE_URL for each (decision 97). */
     readonly databases: readonly RowDatabase[];
+    /**
+     * It waits for a role of its own in a Database it names (decision 173):
+     * the Jobs operator leaves the Job's objects as they are, and creates
+     * none for a new one. Not part of the spec version.
+     */
+    readonly held?: boolean;
     /** What its definition names for its runs (decision 170), as a ServiceRow's; a run reads the values when it starts, so there is no version. */
     readonly secrets: readonly string[];
     readonly variables: Readonly<Record<string, string>>;

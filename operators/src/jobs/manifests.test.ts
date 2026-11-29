@@ -234,3 +234,25 @@ test("only the Jobs that name a Database can connect to its pods, by a policy of
     const egress = policies.find((o) => o.metadata.name === 'job-egress')?.['spec'] as { egress: { to: unknown[] }[] };
     assert.ok(egress.egress.some((rule) => JSON.stringify(rule.to).includes('"DoesNotExist"')));
 });
+
+test('a Job that waits for its role in a Database keeps the CronJob it has, and a new one gets none (decision 173)', async () => {
+    const name = `job-${jobId}`;
+    const other = row({ id: '33333333-3333-4333-8333-333333333333', name: 'weekly' });
+    // It runs already: its CronJob is neither applied with the new definition nor pruned.
+    const running = fakeKube([{ apiVersion: 'batch/v1', kind: 'CronJob', namespace, name }]);
+    const report = await reconcileJobs(running.kube, [{ ...row(), held: true }, other], NODE_BLOCKS);
+    assert.deepEqual(running.removed, []);
+    assert.ok(!running.applied.includes(`CronJob ${name}`));
+    assert.ok(running.applied.includes('CronJob job-33333333-3333-4333-8333-333333333333'), 'the others go on');
+    assert.ok(running.applied.includes(`Namespace ${namespace}`), "and so does the Project's own");
+    assert.equal(report.failed.length, 0);
+    // A new one: no CronJob yet, so nothing can start a run of it. Once its role is there, it is applied.
+    const fresh = fakeKube([]);
+    await reconcileJobs(fresh.kube, [{ ...row(), held: true }], NODE_BLOCKS);
+    assert.ok(!fresh.applied.includes(`CronJob ${name}`));
+    await reconcileJobs(fresh.kube, [row()], NODE_BLOCKS);
+    assert.ok(fresh.applied.includes(`CronJob ${name}`));
+    // Whether it is held is not part of what the CronJob is compared with.
+    const waiting: JobRow = { ...row(), held: true };
+    assert.equal(jobSpecVersion(waiting), jobSpecVersion(row()));
+});

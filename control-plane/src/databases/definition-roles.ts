@@ -9,7 +9,9 @@
  * naming the Database again gives it back, with the grants it had. The
  * control plane writes its password into the Secret CloudNativePG and the
  * definition's pods read (secrets/render.ts), and the Databases operator
- * adds the role to the Cluster.
+ * adds the role to the Cluster. A role is `ready` once its Database has
+ * said it is there with its login (./readiness.ts), and not again from
+ * the moment its login is taken away.
  */
 import { randomUUID } from 'node:crypto';
 import { type DefinitionRoleRow, type Id, databaseRoleSecret, definitionRoleName } from '@openupstream/sdk';
@@ -58,14 +60,14 @@ export async function syncDefinitionRoles(
         // Waits for a cleanup of that role that is under way (./cleanup.ts), which holds its row.
         const made = await pool.query<{ id: string }>(
             `insert into definition_roles (id, database_id, ${column}, name, password) values ($1, $2, $3, $4, $5)
-             on conflict (database_id, name) do update set ${column} = excluded.${column}, active = true, dropped_at = null
+             on conflict (database_id, name) do update set ${column} = excluded.${column}, active = true, dropped_at = null, ready_at = null
              returning id`,
             [id, databaseId, definition.id, name, sealed.value],
         );
         // A role taken over keeps its id, and so its Secret's name: a removal queued when it was dropped is taken back.
         await pool.query('delete from env_secret_removals where project_id = $1 and name = $2', [projectId, databaseRoleSecret({ id: made.rows[0]?.id ?? id })]);
     }
-    await pool.query(`update definition_roles set active = false where ${column} = $1 and active and not (database_id = any ($2::uuid[]))`, [definition.id, [...own]]);
+    await pool.query(`update definition_roles set active = false, ready_at = null where ${column} = $1 and active and not (database_id = any ($2::uuid[]))`, [definition.id, [...own]]);
     return ok(undefined);
 }
 

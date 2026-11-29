@@ -14,9 +14,10 @@
  * removes it from the Cluster. A Database it cannot reach is tried again
  * by the next pass; the role cannot log in meanwhile.
  *
- * This is the one place where the control plane connects to a customer's
- * Database. It runs one statement there, with a role name of the form the
- * platform makes, which the function checks again.
+ * The control plane connects to a customer's Database for this and to ask
+ * whether a role is there (./readiness.ts), both as `oup_admin`. Here it
+ * runs one statement, with a role name of the form the platform makes,
+ * which the function checks again.
  */
 import { ADMIN_ROLE, CLEANUP_FUNCTION, type Id, PLATFORM_SCHEMA, databaseAdminSecret, databasePrimaryHost, databaseRoleSecret, projectNamespace } from '@openupstream/sdk';
 import pg from 'pg';
@@ -32,6 +33,10 @@ const sealedName = (databaseId: Id): string => `database-admin/${databaseId}`;
 
 /** A role the platform made for a Service or Job; the function in the Database checks the same. */
 const DEFINITION_ROLE = /^(svc|job)_[a-z0-9_]{1,59}$/;
+
+/** `oup_admin`'s password in a Database, opened from what its row holds sealed. */
+export const adminPasswordOf = (pool: pg.Pool, kek: KeyEncryptionKey, projectId: Id, databaseId: Id, sealed: Buffer): Promise<Result<string, SecretStoreError>> =>
+    openProjectValue(pool, kek, projectId, sealedName(databaseId), sealed);
 
 export interface AdminCredentials {
     readonly databaseId: Id;
@@ -59,7 +64,7 @@ export async function projectAdminCredentials(pool: pg.Pool, kek: KeyEncryptionK
     );
     const credentials: AdminCredentials[] = [];
     for (const row of rows) {
-        const password = await openProjectValue(pool, kek, projectId, sealedName(row.id), row.admin_password);
+        const password = await adminPasswordOf(pool, kek, projectId, row.id, row.admin_password);
         if (!password.ok) {
             return password;
         }
@@ -160,7 +165,7 @@ export async function definitionRolesPass(deps: CleanupDeps): Promise<void> {
             deps.log({ msg: 'cleanup: not a role of a Service or Job; left alone', role: row.name, database: row.database_id });
             continue;
         }
-        const password = await openProjectValue(deps.pool, deps.kek, row.project_id, sealedName(row.database_id), row.admin_password);
+        const password = await adminPasswordOf(deps.pool, deps.kek, row.project_id, row.database_id, row.admin_password);
         if (!password.ok) {
             deps.log({ msg: "cleanup: cannot open the admin role's password", database: row.database_id, error: password.error.kind });
             continue;

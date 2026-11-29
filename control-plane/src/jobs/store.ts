@@ -8,13 +8,13 @@
  * within one pass, and Kubernetes its runs with it, since they are the
  * CronJob's (decision 95).
  */
-import { type Job, type JobRow, type NamedDatabase, type Site, jobEnvSecret } from '@openupstream/sdk';
+import { type Job, type JobRow, type NamedDatabase, type Site, jobEnvSecret, jobSpecVersion } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { parseImageReference, pinnedImage } from '../registry.js';
 import { type Result, ok } from '../result.js';
-import { type NamedRow, type StoredDatabase, databasesOf, namedDatabasesSql, queueEnvSecretRemoval, rowDatabases, siteOf } from '../services/store.js';
+import { type NamedRow, type StoredDatabase, awaitsRole, databasesOf, namedDatabasesSql, queueEnvSecretRemoval, rowDatabases, siteOf } from '../services/store.js';
 
 interface Row {
     id: string;
@@ -299,11 +299,22 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
                 },
                 pinnedImage: pinnedImage(image.value, job.imageDigest),
                 site: row.site,
-                databases: rowDatabases(row.databases),
+                // Without a Database whose role is not ready: an operator gives a container the owner's URL for a
+                // Database without a role, and one from before `held` on a Job would render the CronJob with it.
+                databases: rowDatabases(row.databases.filter((database) => database.access !== 'own' || database.role !== null)),
                 secrets: row.secret_names,
                 variables: row.variables,
                 keyAccess: row.key_access,
+                // Only when set, so a Job that waits for nothing has the row it had.
+                ...(awaitsRole(row.databases) ? { held: true } : {}),
             },
         ];
     });
 }
+
+/**
+ * The spec version a Job's CronJob must carry before a run starts from it;
+ * none while there is no row or the Job waits for a role (`held`), so the
+ * Job is `deploying` and no run starts without that Database's URL.
+ */
+export const wantedJobVersion = (row: JobRow | undefined): string => (row === undefined || row.held === true ? '' : jobSpecVersion(row));
