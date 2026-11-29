@@ -122,7 +122,7 @@ test('a Project with a tunnel host gets its tunnel after its namespace and polic
             [
                 `Namespace/project-${project.id}`,
                 'NetworkPolicy/project-isolation',
-                'NetworkPolicy/database-metrics',
+                'NetworkPolicy/database-metrics', 'NetworkPolicy/database-admin',
                 'Secret/backup-s3',
                 'NetworkPolicy/database-tunnel-egress',
                 'Deployment/database-tunnel',
@@ -131,16 +131,16 @@ test('a Project with a tunnel host gets its tunnel after its namespace and polic
                 'Middleware/database-tunnel-auth',
                 'IngressRoute/database-tunnel',
             ],
-            [`Namespace/project-${other.id}`, 'NetworkPolicy/project-isolation', 'NetworkPolicy/database-metrics', 'Secret/backup-s3'],
+            [`Namespace/project-${other.id}`, 'NetworkPolicy/project-isolation', 'NetworkPolicy/database-metrics', 'NetworkPolicy/database-admin', 'Secret/backup-s3'],
         ],
     );
-    assert.ok(plan.projects[0]!.slice(4).every((object) => object.metadata.labels?.[COMPONENT_LABEL] === TUNNEL_COMPONENT));
-    assert.ok(plan.projects[0]!.slice(4).every((object) => object.metadata.namespace === `project-${project.id}`));
+    assert.ok(plan.projects[0]!.slice(5).every((object) => object.metadata.labels?.[COMPONENT_LABEL] === TUNNEL_COMPONENT));
+    assert.ok(plan.projects[0]!.slice(5).every((object) => object.metadata.namespace === `project-${project.id}`));
 });
 
 test('without tunnel settings the roles still reach the Cluster, but no tunnel is applied', () => {
     const plan = planDatabases([{ project, database: orders, roles, tunnelHostname: hostname }], config, credentials);
-    assert.equal(plan.projects[0]!.length, 4);
+    assert.equal(plan.projects[0]!.length, 5);
     const cluster = find(plan.databases[0]!, 'Cluster');
     assert.equal(cluster.spec.managed.roles.length, 3);
 });

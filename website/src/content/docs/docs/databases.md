@@ -78,6 +78,9 @@ A role exists once a deploy has named the Database, so a grant to
 `svc_api` fails before `api` was deployed for the first time. The role
 stays while the Service exists: take the Database off its list and the
 role can no longer log in, name it again and it has its grants back.
+Delete the Service and its role is deleted, with its grants and with
+anything the role itself owns, such as a table it created; a new Service
+of that name starts with a role that can connect and nothing else.
 
 ### As the owner
 

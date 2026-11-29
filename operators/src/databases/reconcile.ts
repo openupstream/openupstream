@@ -13,7 +13,7 @@
  */
 import { type DatabaseRow, type Project, clusterName } from '@openupstream/sdk';
 import { type Kube, type KubeError, type KubeObject, type ObjectRef, refOf } from '../kube.js';
-import { LABELS, MANAGED_BY, databaseMetricsPolicyFor, projectNamespace, projectObjectsFor } from '../kubernetes.js';
+import { LABELS, MANAGED_BY, databaseAdminPolicyFor, databaseMetricsPolicyFor, projectNamespace, projectObjectsFor } from '../kubernetes.js';
 import { type Result, err, ok } from '../result.js';
 import {
     BACKUP_CREDENTIAL_KEYS,
@@ -75,7 +75,7 @@ const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluste
     const restore = row.database.restoredFrom;
     const roles = row.roles ?? [];
     return restore === undefined || row.restoring !== true
-        ? databaseManifests(row.project, row.database, config, roles, live, row.appCredentials === true)
+        ? databaseManifests(row.project, row.database, config, roles, live, row.appCredentials === true, row.cleanup === true)
         : restoredDatabaseManifests(
               row.project,
               row.database,
@@ -84,6 +84,7 @@ const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluste
               roles,
               live,
               row.appCredentials === true,
+              row.cleanup === true,
           );
 };
 
@@ -120,6 +121,7 @@ export function planDatabases(
             return [
                 ...projectObjectsFor(project),
                 databaseMetricsPolicyFor(project.id),
+                databaseAdminPolicyFor(project.id),
                 backupSecretFor(project, config, backupCredentials),
                 ...(tunnel === undefined || hostname === undefined ? [] : tunnelObjects(project.id, hostname, tunnel)),
             ];

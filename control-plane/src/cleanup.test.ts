@@ -143,6 +143,7 @@ test('a deleted Database loses its running objects at once, keeps its backups un
         `Cluster ${namespace}/db-${databaseId}`,
         `Secret ${namespace}/db-${databaseId}-app`,
         `Secret ${namespace}/db-${databaseId}-app-scram`,
+        `Secret ${namespace}/db-${databaseId}-admin`,
     ];
     assert.deepEqual(removed, running);
     assert.deepEqual(prefixes, []);

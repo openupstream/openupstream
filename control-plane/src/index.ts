@@ -53,6 +53,7 @@ import { listDomainRoutings } from './routes/store.js';
 import { secretsPass } from './secrets/render.js';
 import { deployMetrics, deployTimesPass } from './services/deploy-times.js';
 import { preDeployPass } from './services/pre-deploy.js';
+import { definitionRolesPass, runCleanup } from './databases/cleanup.js';
 import { listServiceRows } from './services/store.js';
 import { listJobRows } from './jobs/store.js';
 import { createWaitlistSite } from './waitlist/site.js';
@@ -65,6 +66,7 @@ const CLEANUP_LOCK = 7_310_001;
 const SECRETS_LOCK = 7_310_002;
 const GROWTH_LOCK = 7_310_003;
 const PRE_DEPLOY_LOCK = 7_310_005;
+const ROLE_CLEANUP_LOCK = 7_310_006;
 /** How often a waiting pre-deploy run is looked at: a deploy waits for it, so far more often than the other passes. */
 const PRE_DEPLOY_INTERVAL_MS = 3_000;
 const METERING_LOCK = 7_310_004;
@@ -300,6 +302,7 @@ async function main(): Promise<void> {
     await Promise.all([
         runExclusively('cleanup', pool, CLEANUP_LOCK, () => cleanupPass(cleanupDeps), interval, stop.signal, log),
         runExclusively('secrets', pool, SECRETS_LOCK, () => secretsPass(secretsDeps), interval, stop.signal, log),
+        runExclusively('role cleanup', pool, ROLE_CLEANUP_LOCK, () => definitionRolesPass({ pool, kek: config.value.kek, runCleanup, log }), interval, stop.signal, log),
         runExclusively(
             'pre-deploy',
             pool,
