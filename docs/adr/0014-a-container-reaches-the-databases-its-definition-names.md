@@ -6,8 +6,8 @@ Status: proposed
 Designed on 2026-11-29 with the maintainer. Built: the pre-deploy Job
 (section 4), the group roles, the Databases a definition names with a
 role of its own (sections 1 and 2) and the network (section 3, from the
-customers' containers' side; see there) and the deletion of a deleted
-definition's roles. Not built: the dashboard's forms. Decision 173 in
+customers' containers' side; see there), the deletion of a deleted
+definition's roles and the dashboard's forms. Decision 173 in
 `ARCHITECTURE.md` indexes it. It settles Open question 36 and replaces
 decision 97's "every Service and Job gets every Database's URL".
 

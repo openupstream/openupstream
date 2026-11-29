@@ -246,6 +246,7 @@ code {
 .state.degraded,
 .state.down,
 .state.failed,
+.state.pre-deploy-failed,
 .state.restarting {
     color: var(--danger);
 }
@@ -584,4 +585,23 @@ nav.admin span {
 /* A choice inside a table row, e.g. a Member's role. */
 td select {
     padding: 0.125rem 0.375rem;
+}
+
+/* A Database a Service or Job may reach (components/named-databases.tsx). */
+.named-database {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.named-database small {
+    flex: 0 0 auto;
+}
+
+.named-database label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 0 0 auto;
 }
