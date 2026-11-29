@@ -26,11 +26,26 @@ export type NodeRoom = ReadonlyMap<string, number>;
  * the most a Database in that Home site could get now.
  */
 export function roomForNew(room: NodeRoom, siteOf: ReadonlyMap<string, Site>, home: Site, bytes: number): Result<void, { readonly largest: number }> {
-    const largestIn = (site: Site) => Math.max(0, ...[...room].filter(([node]) => siteOf.get(node) === site).map(([, free]) => free));
-    const others = [...new Set(siteOf.values())].filter((site) => site !== home);
-    const largest = Math.min(largestIn(home), Math.max(0, ...others.map(largestIn)));
+    const largest = largestWithStandby(room, siteOf, home);
     return bytes <= largest ? ok(undefined) : err({ largest });
 }
+
+const largestIn = (room: NodeRoom, siteOf: ReadonlyMap<string, Site>, site: Site): number =>
+    Math.max(0, ...[...room].filter(([node]) => siteOf.get(node) === site).map(([, free]) => free));
+
+const otherSites = (siteOf: ReadonlyMap<string, Site>, home: Site): Site[] => [...new Set(siteOf.values())].filter((site) => site !== home);
+
+/** The most a node in `home` and one node in another compute Site both have. */
+const largestWithStandby = (room: NodeRoom, siteOf: ReadonlyMap<string, Site>, home: Site): number =>
+    Math.min(largestIn(room, siteOf, home), Math.max(0, ...otherSites(siteOf, home).map((site) => largestIn(room, siteOf, site))));
+
+/**
+ * The most a new Database in `home` could get now, for the admins' view
+ * (decision 183): as `roomForNew` counts it, or, with no other compute Site
+ * (a single node, whose Databases have no standby), what `home` has.
+ */
+export const largestForNew = (room: NodeRoom, siteOf: ReadonlyMap<string, Site>, home: Site): number =>
+    otherSites(siteOf, home).length === 0 ? largestIn(room, siteOf, home) : largestWithStandby(room, siteOf, home);
 
 /** A grow needs the extra bytes on every node that holds one of the Database's instances. */
 export function roomForGrowth(room: NodeRoom, instanceNodes: readonly string[], extraBytes: number): Result<void, { readonly largest: number }> {

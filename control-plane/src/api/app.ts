@@ -106,6 +106,7 @@ import { type JobChanges, createJob, deleteJob, getJob, jobRegistryAuthName, lis
 import { byNewest, isRunOf, runManifest, runOf } from '../jobs/runs.js';
 import { isTimeZone, scheduleError } from '../jobs/schedule.js';
 import { type ClusterStatus, type ControlPlaneKube, jobStateOf, serviceStateOf, stateOf } from '../kube.js';
+import { capacityReport, measureCapacity } from '../capacity-report.js';
 import { PLATFORM_COMPONENTS, componentPods, instancePods, platformComponent, platformDatabase } from '../platform-report.js';
 import { openLogStream, siteOf } from '../logs/stream.js';
 import { type ReadSites, type Sites, chooseSite, described, nodesReport, siteReader } from '../sites.js';
@@ -113,7 +114,7 @@ import { MAX_DESCRIPTION_LENGTH, setSiteDescription, siteDescriptions } from '..
 import type { PrometheusQuery } from '../prometheus.js';
 import { measure, projectPods, projectUsage, usageOf } from '../usage/live.js';
 import { type RegistryDeps, type ResolveError, parseImageReference, resolveDigest } from '../registry.js';
-import { createProject, deleteProject, getProject, listProjects } from '../projects/store.js';
+import { createProject, deleteProject, getProject, listAllProjects, listProjects } from '../projects/store.js';
 import { type Result, err, ok } from '../result.js';
 import { createRoute, deleteRoute, listRoutes } from '../routes/store.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
@@ -808,6 +809,47 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         deps.log?.({ msg: 'the key-encryption key was confirmed as saved', kekId: deps.kek.id, subject: caller.subject });
         return c.json(await confirmKekSaved(pool, deps.kek, { subject: caller.subject, email: caller.email }));
+    });
+
+    /**
+     * How full the nodes are and which namespace fills them how much
+     * (decision 183): requests from Kubernetes, use from Prometheus, which
+     * may be missing; then the figures used are null.
+     */
+    app.get('/v1/admin/capacity', async (c) => {
+        const refused = notAdmin(c, 'see the capacity');
+        if (refused !== undefined) {
+            return refused;
+        }
+        const [sites, allocation, projects, descriptions, measurements] = await Promise.all([
+            readSites(),
+            kube.readAllocation(),
+            listAllProjects(pool),
+            siteDescriptions(pool),
+            deps.prometheus === undefined ? undefined : measureCapacity(deps.prometheus),
+        ]);
+        if (!sites.ok) {
+            deps.log?.({ msg: 'cannot read the Sites', error: sites.error });
+            return sitesDown(c);
+        }
+        if (!allocation.ok) {
+            deps.log?.({ msg: 'capacity: cannot read the nodes and pods', error: allocation.error });
+            return c.json({ error: 'cannot read the nodes and pods now' }, 503);
+        }
+        if (measurements !== undefined && !measurements.ok) {
+            deps.log?.({ msg: 'capacity: cannot ask Prometheus', error: measurements.error });
+        }
+        return c.json(
+            capacityReport({
+                measuredAt: new Date(),
+                allocation: allocation.value,
+                labels: sites.value.all,
+                projects,
+                platformProjectId: PLATFORM.project.id,
+                sites: described(sites.value.list, descriptions),
+                measurements: measurements?.ok === true ? measurements.value : undefined,
+            }),
+        );
     });
 
     /** Names a Site that has a node, compute or not, or removes its name with null (ADR-0009). */
