@@ -74,9 +74,17 @@ singleBinary:
   persistence:
     # Write-ahead log and the chunks not yet flushed; small.
     size: 5Gi
+  # Up to 256 MB at its peak (decision 184); the limit protects the etcd on
+  # the non-compute Site's node.
   resources:
-    requests: {cpu: 50m, memory: 256Mi}
+    requests: {cpu: 50m, memory: 320Mi}
     limits: {memory: 1Gi}
+
+# The rules sidecar beside each Loki, about 90 MB.
+sidecar:
+  resources:
+    requests: {cpu: 5m, memory: 112Mi}
+    limits: {memory: 224Mi}
 
 # The scalable modes' components, the caches and the self-tests: not used.
 read: {replicas: 0}

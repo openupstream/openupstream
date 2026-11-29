@@ -27,3 +27,10 @@ namespace: Prometheus picks up all of them, not only this release's. A
 new platform namespace goes into three lists that must stay equal: the
 workload alerts' (`defaultRules.appNamespacesTarget`), the certificate
 alerts' (`rules.yaml`) and Alloy's (`alloy-values.yaml`).
+
+Every container here has a memory request at about what it used at its
+peak, and most a limit of twice that (decision 184), so the scheduler counts
+what monitoring really holds. Check them again when the platform grows:
+the dashboard's "Sites & nodes" page marks a namespace that uses more than
+it requests, and Prometheus's need grows with its series
+(`prometheus_tsdb_head_series`).
