@@ -145,7 +145,8 @@ oup site deploy dist --bucket my-site
   millicores and 1. `--public` gives it a hostname of its own,
   `<name>-<random>` under the customer domain, with every path going to it
   (decision 182), and `oup` prints it; `--no-public` takes it away, and a
-  Service made public again gets a new one. A worker cannot be public. An existing one gets what differs, and flags left out
+  Service made public again gets a new one. A worker cannot be public.
+  When only `--public` or `--no-public` changes, nothing is deployed. An existing one gets what differs, and flags left out
   keep what it has. Either way the tag is resolved again, so every deploy
   runs what the tag points at now, pinned by digest. Then it waits until the
   Service is running (up to 5 minutes), unless `--no-wait`. The registry

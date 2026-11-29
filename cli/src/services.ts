@@ -75,8 +75,13 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
     const environment = environmentChange(existing, desired.environment ?? {});
     const preDeploy = desired.preDeployJobId === undefined || desired.preDeployJobId === existing.preDeployJobId ? {} : { preDeployJobId: desired.preDeployJobId };
     const publicity = desired.public === undefined || desired.public === (existing.publicHostname !== null) ? {} : { public: desired.public };
-    if (changed.length === 0 && Object.keys(environment).length === 0 && Object.keys(preDeploy).length === 0 && Object.keys(publicity).length === 0 && desired.image === existing.image && desired.registryAuth === undefined) {
+    const unchanged = changed.length === 0 && Object.keys(environment).length === 0 && Object.keys(preDeploy).length === 0 && desired.image === existing.image && desired.registryAuth === undefined;
+    if (unchanged && Object.keys(publicity).length === 0) {
         return { kind: 'redeploy', serviceId: existing.id };
+    }
+    if (unchanged) {
+        // Only public changes: no deploy, so the image stays out (decision 182).
+        return { kind: 'update', serviceId: existing.id, patch: publicity };
     }
     return {
         kind: 'update',

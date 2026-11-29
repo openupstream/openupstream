@@ -88,7 +88,12 @@ test('--public gives a new Service its own hostname, a worker cannot have one; o
     assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: existing.image, public: true }), {
         kind: 'update',
         serviceId: existing.id,
-        patch: { image: existing.image, public: true },
+        patch: { public: true },
+    }, 'public alone is no deploy');
+    assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: existing.image, replicas: 3, public: true }), {
+        kind: 'update',
+        serviceId: existing.id,
+        patch: { replicas: 3, image: existing.image, public: true },
     });
     const isPublic = { ...existing, publicHostname: 'api-a1b2c3d4.openupstream.app' };
     assert.deepEqual(planServiceDeploy(isPublic, { name: 'api', image: existing.image, public: true }), { kind: 'redeploy', serviceId: existing.id });
@@ -96,7 +101,7 @@ test('--public gives a new Service its own hostname, a worker cannot have one; o
     assert.deepEqual(planServiceDeploy(isPublic, { name: 'api', image: existing.image, public: false }), {
         kind: 'update',
         serviceId: existing.id,
-        patch: { image: existing.image, public: false },
+        patch: { public: false },
     });
 });
 
