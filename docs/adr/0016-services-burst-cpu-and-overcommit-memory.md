@@ -274,10 +274,10 @@ billed for. Its request, what the scheduler counts, follows measured use:
   must fit on one node, which overcommit makes tighter: that is when swap
   thrashes. Pods reach the other Site with their last deploy's request,
   not their full limit.
-- Swap holds customer data and Secrets, hence encryption; the CPU agent
-  needs a writable cgroup mount for the swap limits, a privilege it does
-  not have today. Platform pods with a request below their limit get swap
-  too.
+- Swap holds customer data and Secrets, hence encryption; the swap agent
+  needs a writable cgroup mount and root. Only gVisor pods swap (customers'
+  and the platform's own under gVisor, such as the Functions runner);
+  runc pods, Databases and the platform's other pods, never do.
 - A Service's request can be too low for up to a week, until a weekly peak
   has been seen; that only overcommits the node more than counted.
 - Customers keep paying for configured memory, so the gain from
