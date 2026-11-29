@@ -20,6 +20,7 @@ import {
     type Id,
     type Project,
     type RowDatabase,
+    clusterName,
     databaseAppSecret,
     databaseEnvSuffix,
     databaseRoleSecret,
@@ -350,11 +351,60 @@ export const INGRESS_NAMESPACE = 'traefik';
 export const INGRESS_POD_LABELS = { 'app.kubernetes.io/name': 'traefik' } as const;
 export const INGRESS_POD_PORTS = [8000, 8443] as const;
 
+/** CloudNativePG puts its Cluster's name on a Database's pods, its instances and both Poolers. */
+export const DATABASE_POD_LABEL = 'cnpg.io/cluster';
+/** Where Postgres and PgBouncer listen. */
+const POSTGRES_PORT = 5432;
+
+/**
+ * Lets the pods of the definitions that name a Database connect to it, and
+ * no other of the customer's containers (decision 173): the egress policy
+ * of their kind leaves the Databases' pods out, and this one adds the
+ * Database's own, on Postgres's port, for the pods whose `idLabel` is one
+ * of `ids`. The pods are chosen by the id they carry anyway, so a change
+ * of the list takes effect without a rollout, and at an update no pod is
+ * without the Database it reaches. One policy per Database and kind
+ * (`component`), by the operator of that kind.
+ */
+export const databaseEgressPolicy = (
+    projectId: Id,
+    name: string,
+    component: string,
+    labels: Readonly<Record<string, string>>,
+    database: { readonly id: Id },
+    idLabel: string,
+    ids: readonly Id[],
+) => ({
+    apiVersion: 'networking.k8s.io/v1',
+    kind: 'NetworkPolicy',
+    metadata: { name, namespace: namespaceOf(projectId), labels },
+    spec: {
+        podSelector: { matchLabels: { [COMPONENT_LABEL]: component }, matchExpressions: [{ key: idLabel, operator: 'In', values: [...ids].sort() }] },
+        policyTypes: ['Egress'],
+        egress: [{ to: [{ podSelector: { matchLabels: { [DATABASE_POD_LABEL]: clusterName(database) } } }], ports: [{ port: POSTGRES_PORT, protocol: 'TCP' }] }],
+    },
+});
+
+/**
+ * The Databases the definitions of one Project name, each with the ids of
+ * those that name it, in the order they first appear.
+ */
+export const namedBy = (definitions: readonly { readonly id: Id; readonly databases: readonly { readonly id: Id }[] }[]): { readonly id: Id; readonly ids: Id[] }[] => {
+    const byDatabase = new Map<Id, Id[]>();
+    for (const definition of definitions) {
+        for (const database of definition.databases) {
+            byDatabase.set(database.id, [...(byDatabase.get(database.id) ?? []), definition.id]);
+        }
+    }
+    return [...byDatabase].map(([id, ids]) => ({ id, ids }));
+};
+
 /**
  * Where the customer's containers of one kind (`component`, a Service's or
- * a Job's) may connect: DNS, their own namespace (their Databases' Poolers)
- * and the internet, but nothing else inside the cluster or in a private
- * network (decision 93). The internet includes the platform's own public
+ * a Job's) may connect: DNS, their own namespace but for its Databases'
+ * pods (those only the definitions that name a Database reach, through
+ * databaseEgressPolicy, decision 173) and the internet, but nothing else
+ * inside the cluster or in a private network (decision 93). The internet includes the platform's own public
  * hostnames (a Bucket's endpoint, a Project's Routes): through the node a
  * pod runs on, the hostPort rewrites such a connection to Traefik's pod
  * address before the policy sees it, so Traefik's pods are allowed by
@@ -385,7 +435,7 @@ export const customerEgressPolicy = (
                     { port: 53, protocol: 'TCP' },
                 ],
             },
-            { to: [{ podSelector: {} }] },
+            { to: [{ podSelector: { matchExpressions: [{ key: DATABASE_POD_LABEL, operator: 'DoesNotExist' }] } }] },
             {
                 to: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': INGRESS_NAMESPACE } }, podSelector: { matchLabels: { ...INGRESS_POD_LABELS } } }],
                 ports: INGRESS_POD_PORTS.map((port) => ({ port, protocol: 'TCP' })),

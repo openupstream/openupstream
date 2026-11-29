@@ -4,10 +4,10 @@ Date: 2026-11-29
 Status: proposed
 
 Designed on 2026-11-29 with the maintainer. Built: the pre-deploy Job
-(section 4), the group roles, and the Databases a definition names with
-a role of its own (sections 1 and 2). Not built: the NetworkPolicy
-(section 3), the deletion of a deleted definition's roles and the
-dashboard's forms. Decision 173 in
+(section 4), the group roles, the Databases a definition names with a
+role of its own (sections 1 and 2) and the network (section 3, from the
+customers' containers' side; see there). Not built: the deletion of a
+deleted definition's roles and the dashboard's forms. Decision 173 in
 `ARCHITECTURE.md` indexes it. It settles Open question 36 and replaces
 decision 97's "every Service and Job gets every Database's URL".
 
@@ -169,6 +169,21 @@ no project-wide option, as for Secrets.
   `project-isolation` (decision 89) lets every pod of the namespace reach
   every other today, and policies only add; so it stops covering the
   Databases' pods, which get their own.
+- **As built, the rule is on the other side**: on the egress of the
+  customer's containers, not on the ingress of the Database's pods. Their
+  egress policy (one per kind, applied by that kind's operator alone)
+  leaves the Databases' pods out of "their own namespace", and one policy
+  per Database and kind lets in the pods of the definitions that name it,
+  chosen by the Service or Job id they carry anyway. The reason is the
+  update: `project-isolation` is one object that all four operators
+  apply, so changing what it covers would leave a Database's pods with no
+  rule or the old one until each operator had its pass; an egress policy
+  is one operator's own, written after the Database's policies in the
+  same pass, and choosing pods by an id they have needs no rollout. The
+  effect is the same for every container that runs a customer's code.
+  What the ingress side would also have covered, and this does not: a
+  pod in the namespace that is neither a Service's nor a Job's. There is
+  one, the database tunnel, which has an egress policy of its own.
 - A pod's first second may be refused until the policy knows its address,
   as seen with the key API (decision 168). Clients retry a refused
   connection at start, which a Postgres client pool does.

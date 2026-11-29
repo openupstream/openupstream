@@ -218,3 +218,19 @@ test("a run gets the Job's Variables and the Kubernetes Secret of the Secrets it
     assert.deepEqual(named?.env?.[0], { name: 'SITES', value: 'a,b' });
     assert.equal(container({ secrets: [], variables: {} })?.envFrom, undefined);
 });
+
+test("only the Jobs that name a Database can connect to its pods, by a policy of their own kind (decision 173)", () => {
+    const main = { id: '44444444-4444-4444-8444-444444444444', name: 'main' };
+    const other = { ...row({ id: '77777777-7777-4777-8777-777777777777', name: 'cleanup' }) };
+    const policies = planJobs([{ ...row(), databases: [main] }, other], NODE_BLOCKS).filter((o) => o.kind === 'NetworkPolicy');
+    assert.deepEqual(policies.map((o) => o.metadata.name), ['project-isolation', `job-database-${main.id}`, 'job-egress']);
+    const spec = policies.find((o) => o.metadata.name === `job-database-${main.id}`)?.['spec'] as {
+        podSelector: { matchLabels: Record<string, string>; matchExpressions: { key: string; values: string[] }[] };
+        egress: unknown[];
+    };
+    assert.deepEqual(spec.podSelector.matchLabels, { 'openupstream.io/component': 'jobs' });
+    assert.deepEqual(spec.podSelector.matchExpressions, [{ key: 'openupstream.io/job-id', operator: 'In', values: [row().job.id] }]);
+    assert.deepEqual(spec.egress, [{ to: [{ podSelector: { matchLabels: { 'cnpg.io/cluster': `db-${main.id}` } } }], ports: [{ port: 5432, protocol: 'TCP' }] }]);
+    const egress = policies.find((o) => o.metadata.name === 'job-egress')?.['spec'] as { egress: { to: unknown[] }[] };
+    assert.ok(egress.egress.some((rule) => JSON.stringify(rule.to).includes('"DoesNotExist"')));
+});
