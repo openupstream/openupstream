@@ -21,9 +21,12 @@ const mib = (quantity) => {
     return match === null ? undefined : Number(match[1]) * MIB[match[2]];
 };
 
-/** The containers' resources by file and path, with the peak measured on the Incus dev cluster (2026-11-29), in MiB. */
+/**
+ * The containers' resources by file and path, with the peak measured on the Incus dev cluster (2026-11-29), in MiB.
+ * Prometheus's is after the series cut of decision 187, once its head had turned over.
+ */
 const CONTAINERS = [
-    ['kube-prometheus-stack-values.yaml', 'prometheus.prometheusSpec.resources', 1489],
+    ['kube-prometheus-stack-values.yaml', 'prometheus.prometheusSpec.resources', 1167],
     ['kube-prometheus-stack-values.yaml', 'alertmanager.alertmanagerSpec.resources', 50],
     ['kube-prometheus-stack-values.yaml', 'prometheusOperator.resources', 84],
     ['kube-prometheus-stack-values.yaml', 'prometheusOperator.prometheusConfigReloader.resources', 21],
