@@ -649,7 +649,7 @@ metering and for storage auto-grow (decision 124). Without `ALERT_EMAIL` it
 collects and evaluates but sends nothing, and the steps below are not
 needed. A dev cluster short of memory can run one Prometheus, no Loki and
 Alloy, or no Grafana (`PROMETHEUS_REPLICAS=1`, `PLATFORM_LOGS=off`,
-`GRAFANA=off`; decision 189, infra/dev-cluster/README.md); production keeps
+`GRAFANA=off`; decision 190, infra/dev-cluster/README.md); production keeps
 all of them. With it, alerts go by e-mail through
 SES; a dead man's switch at healthchecks.io notices when no alert can be
 sent at all.

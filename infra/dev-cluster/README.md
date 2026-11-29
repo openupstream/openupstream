@@ -289,7 +289,7 @@ It installs kube-prometheus-stack (Prometheus and Alertmanager twice, in
 two compute Sites, Grafana), the scrape targets and alert rules of
 `infra/monitoring`, and Loki with Alloy, Loki's data in a Garage bucket of
 its own. On a single node Prometheus, Alertmanager and Loki run once, Loki
-with one copy. A dev cluster short of memory can run less (decision 189):
+with one copy. A dev cluster short of memory can run less (decision 190):
 `PROMETHEUS_REPLICAS=1` runs one Prometheus instead of two (about 1.6 GB),
 `PLATFORM_LOGS=off` no Loki and Alloy (about 2.6 GB on three nodes; the
 platform's own logs are then kept nowhere, `kubectl logs` still works) and

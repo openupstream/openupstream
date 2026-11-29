@@ -36,7 +36,7 @@ test('free is what is left to request, never below zero; the requested share sta
 });
 
 test("the customers' rows apart from the platform's, each named by its Project or namespace, and added up", () => {
-    const shop = row('project-1', false, 50, { id: '1', name: 'shop', accountId: 'a', accountName: 'Acme' });
+    const shop = row('project-1', false, 50, { id: '1', name: 'shop', accountId: 'a', accountName: 'Acme', deletedAt: null });
     const monitoring = row('monitoring', true, 300);
     const gone = row('project-2', false, null);
     const { customers, platform } = byOwner([shop, gone, monitoring]);

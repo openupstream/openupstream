@@ -21,7 +21,7 @@
 # nothing is sent and none of the three is needed: the metrics are collected
 # and the rules evaluated, and the alerts show in Alertmanager only.
 #
-# A dev cluster may run less (decision 189), each recorded in the ConfigMap
+# A dev cluster may run less (decision 190), each recorded in the ConfigMap
 # monitoring-settings and kept by later runs unless set again:
 # PROMETHEUS_REPLICAS=1 runs one Prometheus instead of SITE_REPLICAS (and
 # deletes the volume of the one it stops), PLATFORM_LOGS=off runs no Loki

@@ -366,7 +366,7 @@ test('every install step refuses a branch on a cluster installed from main, befo
     }
 });
 
-test('monitoring.sh refuses settings it cannot run before it records or installs anything (decision 189)', () => {
+test('monitoring.sh refuses settings it cannot run before it records or installs anything (decision 190)', () => {
     const cluster = { CLUSTER_ID_STUB: '20261127-a1b2c3' };
     const cases = [
         [{ LAYOUT_STUB: 'multi-node', PROMETHEUS_REPLICAS: '3' }, /PROMETHEUS_REPLICAS must be 1 to 2/],

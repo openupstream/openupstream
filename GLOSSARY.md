@@ -59,14 +59,21 @@ Staging and production are separate Projects.
 _Avoid_: tenant, environment, resource group, namespace
 
 **Resource**:
-Anything billable that a Project contains: a Database, a Bucket, a
-Service or a Job. A Key is one too, though not billed yet.
+Anything billable that a Project contains: a Database (a Postgres server
+once decision 189 is built), a Bucket, a Service or a Job. A Key is one too, though not billed yet.
 
 ## Products
 
 **Database**:
-One Postgres instance owned by a Project, running in two Sites.
+One Postgres database owned by a Project, in a Postgres server. Until
+decision 189 is built, every Postgres server holds exactly one Database.
 _Avoid_: cluster, instance (both are implementation words)
+
+**Postgres server**:
+The running Postgres of a Project, in two Sites, holding one or more of
+its Databases; what is sized, backed up, restored and billed (decision
+189, designed).
+_Avoid_: cluster, instance
 
 **Bucket**:
 An S3-compatible container for objects, owned by a Project.

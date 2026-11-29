@@ -39,10 +39,11 @@ What it does now:
   full the nodes are (decision 183): each node's CPU and memory requested
   of its allocatable, used by the whole machine, and free, with the totals
   of the compute nodes and of all nodes, the largest new Database that fits
-  now per Home site, and every customer Project with its Account, then the
-  platform's namespaces, with what their pods request and use (memory used
-  beyond a request marked); asked again every 30 seconds while it is in
-  front
+  now per Home site, and every customer Project with its Account, a
+  deleted one with when it was deleted while something of it still runs
+  (decision 188), then the platform's namespaces, with what their pods
+  request and use (memory used beyond a request marked); asked again every
+  30 seconds while it is in front
 - for madAuth's admins, "Platform" (`/platform`, decision 164), read-only:
   the platform Account's Project, its Databases (control plane, madAuth,
   billing where it runs) with state, whether each failed over, and the

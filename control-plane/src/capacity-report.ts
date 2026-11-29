@@ -134,6 +134,8 @@ export function capacityReport(input: CapacityInput): CapacityReport {
         new Map<string, readonly Allocation['pods'][number][]>(),
     );
     const projectOf = new Map(input.projects.map((project) => [projectNamespace(project.id), project]));
+    // A deleted Project only while something of it still runs.
+    const listed = input.projects.filter((project) => project.deletedAt === null || podsIn.has(projectNamespace(project.id)));
     const namespaceOf = (namespace: string): NamespaceCapacity => {
         const pods = podsIn.get(namespace) ?? [];
         const project = projectOf.get(namespace);
@@ -141,18 +143,28 @@ export function capacityReport(input: CapacityInput): CapacityReport {
             values === undefined ? null : Math.round(pods.reduce((sum, pod) => sum + (values.get(podKey(namespace, pod.name)) ?? 0), 0) * scale);
         return {
             namespace,
-            project: project === undefined ? null : { id: project.id, name: project.name, accountId: project.accountId, accountName: project.accountName },
+            project:
+                project === undefined
+                    ? null
+                    : {
+                          id: project.id,
+                          name: project.name,
+                          accountId: project.accountId,
+                          accountName: project.accountName,
+                          deletedAt: project.deletedAt?.toISOString() ?? null,
+                      },
             platform: project === undefined ? !PROJECT_NAMESPACE.test(namespace) : project.id === input.platformProjectId,
             pods: pods.length,
             cpuMillicores: { requested: pods.reduce((sum, pod) => sum + pod.cpuMillicores, 0), used: used(measurements?.podCpuCores, 1000) },
             memoryBytes: { requested: pods.reduce((sum, pod) => sum + pod.memoryBytes, 0), used: used(measurements?.podMemoryBytes, 1) },
         };
     };
-    const names = [...new Set([...projectOf.keys(), ...podsIn.keys()])];
+    const names = [...new Set([...listed.map((project) => projectNamespace(project.id)), ...podsIn.keys()])];
     const label = (row: NamespaceCapacity) => (row.project === null ? row.namespace : `${row.project.accountName}\u0000${row.project.name}`);
-    // The customers' first, then the platform's; in each, Projects before namespaces without one.
+    // The customers' first, then the platform's; in each, live Projects, then deleted ones, then namespaces without one.
+    const rank = (row: NamespaceCapacity) => (row.project === null ? 2 : row.project.deletedAt === null ? 0 : 1);
     const order = (a: NamespaceCapacity, b: NamespaceCapacity) =>
-        Number(a.platform) - Number(b.platform) || Number(a.project === null) - Number(b.project === null) || label(a).localeCompare(label(b));
+        Number(a.platform) - Number(b.platform) || rank(a) - rank(b) || label(a).localeCompare(label(b));
     const namespaces = names.map(namespaceOf).sort(order);
 
     // What a Database instance could still take on each compute node that is Ready, and which Site it is in.
