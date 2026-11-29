@@ -2264,8 +2264,13 @@ Decisions table once it is settled.
     looks at every 3 s), and a deploy 7 to 16 s, a worker 12 to 13 s,
     one with a pre-deploy Job 14 to 17 s. What is left is mostly the
     readiness probe and a worker's 10 s, which decision 181 shortens: a
-    startup probe every second, a worker's wait 5 s. Still open: `maxSurge`
-    of the replica count, so a second replica starts with the first.
+    startup probe every second, a worker's wait 5 s. The same 17 deploys
+    with both (2026-11-29): Ready 0 to 2 s after the container started
+    (the kubelet runs the readiness probe as soon as the startup probe
+    passes), a deploy 4.5 to 9.4 s, a worker 7.8 to 8.8 s, one with a
+    pre-deploy Job 11.5 to 14.2 s. Still open: `maxSurge` of the replica
+    count, so a second replica starts with the first (2 to 3 s more now),
+    and the pre-deploy run itself (5 to 8 s for a 3 s command).
 
 39. **Writes the control plane's Database loses in a failover or a
     restore.** Replication and archiving are asynchronous (decision 4), so
