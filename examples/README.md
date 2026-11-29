@@ -100,39 +100,56 @@ BUCKET_ACCESS_KEY_ID=… BUCKET_SECRET_ACCESS_KEY=… npx tsx examples/spa-api/s
 A queue on the Project's Database, worked by a Service without a port and
 fed and cleaned up by Jobs (`ghcr.io/openupstream/example-worker`, decision
 102): step 4's Cron and One-off jobs and a worker Service (decision 98), on
-`SELECT … FOR UPDATE SKIP LOCKED` (decision 8). One image, three commands:
+`SELECT … FOR UPDATE SKIP LOCKED` (decision 8). It is also the example of
+a role per container (decision 173): only the `migrate` Job is the
+Database's owner, and it gives the worker and the other two Jobs the
+rights each needs on the table and no others. One image, four commands:
 
 | Command | Runs as | Does |
 | --- | --- | --- |
+| `node examples/dist/worker/migrate.js [<part>=<role>]…` | the worker's pre-deploy Job, as the Database's owner | creates the table and grants each named role its part's rights: `worker` select and update, `enqueue` select and insert, `cleanup` select and delete |
 | the image's own (`worker/server.js`) | a Service with `--no-port`, any number of replicas | takes the oldest open task no other replica holds, stores the SHA-256 of its payload and its hostname as the worker, in one transaction; polls every second when the queue is empty |
 | `node examples/dist/worker/enqueue.js [count]` | a One-off job | adds `count` tasks (1 to 10000, default 10) as a batch and waits until all are done, then exits 0 and logs the tasks done per worker |
 | `node examples/dist/worker/cleanup.js [hours]` | a Cron job | deletes the tasks done more than `hours` ago (default 24), as a TTL would |
 
 A task is taken and done in one transaction, so a worker stopped or
 crashing midway leaves it open for the next. The Pooler runs in transaction
-mode, which has no `LISTEN`, so the worker polls. It reads `DATABASE_URL`
-(decision 173) and creates its table on start, as do the Jobs. `WORK_MS`
+mode, which has no `LISTEN`, so the worker polls. Each reads
+`DATABASE_URL` (decision 173); none but `migrate` creates anything, so a
+worker started before the table exists logs and tries again. `WORK_MS`
 (default 100) is how long a task takes, so the share of each replica
 shows. On SIGTERM it finishes the task at hand and ends; while the
 database is away, at start too, it logs and retries every 2 s. `enqueue`
 waits until no task of its batch is open, so a `cleanup` meanwhile does
 not keep it waiting.
 
-On the platform, with a Database in the Project:
+On the platform, with a Database `main` in the Project:
 
 ```bash
-oup service deploy worker --image ghcr.io/openupstream/example-worker:main --no-port --replicas 2 --database main:owner
-oup job deploy enqueue --image ghcr.io/openupstream/example-worker:main --timeout 600 --database main:owner -- node examples/dist/worker/enqueue.js
-oup job deploy cleanup --image ghcr.io/openupstream/example-worker:main --schedule '0 3 * * *' --database main:owner -- node examples/dist/worker/cleanup.js
+oup job deploy migrate --image ghcr.io/openupstream/example-worker:main --database main:owner -- node examples/dist/worker/migrate.js worker=svc_worker enqueue=job_enqueue cleanup=job_cleanup
+oup job deploy enqueue --image ghcr.io/openupstream/example-worker:main --timeout 600 --database main -- node examples/dist/worker/enqueue.js
+oup job deploy cleanup --image ghcr.io/openupstream/example-worker:main --schedule '0 3 * * *' --database main -- node examples/dist/worker/cleanup.js
+oup service deploy worker --image ghcr.io/openupstream/example-worker:main --no-port --replicas 2 --database main --pre-deploy migrate
 oup job run enqueue -- 100
 ```
+
+`--database main` gives a container a Postgres role of its own, named
+after it (`svc_worker`, `job_enqueue`, `job_cleanup`), which can connect
+and nothing else. The worker's deploy runs `migrate` first and starts its
+replicas only once that succeeded, so they find the table and their
+rights. `migrate` waits up to a minute for a role it is to grant to,
+since a role appears a few seconds after the deploy that names the
+Database, and fails if one never does: deploy `enqueue` and `cleanup`
+before the worker, as above. A later change to what a role may do is a
+change to `migrate` and the next deploy of the worker.
 
 `oup job run enqueue -- 100` exits 0 once both replicas have done all 100
 tasks; without a worker, the Job's timeout fails the run.
 `oup job run cleanup -- 0` deletes every done task at once. Locally,
-against any Postgres:
+against any Postgres, as one user:
 
 ```bash
+DATABASE_URL=postgres://… npx tsx examples/worker/migrate.ts
 DATABASE_URL=postgres://… npx tsx examples/worker/server.ts
 DATABASE_URL=postgres://… npx tsx examples/worker/enqueue.ts 20
 ```

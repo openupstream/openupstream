@@ -74,6 +74,10 @@ oup job deploy migrate --image ghcr.io/acme/api:v3 --database main:owner -- node
 oup service deploy api --image ghcr.io/acme/api:v3 --database main --pre-deploy migrate
 ```
 
+The [worker demo](https://github.com/openupstream/openupstream/tree/main/examples#worker)
+is a running example: its `migrate` Job creates a table and grants a
+Service and two Jobs each the rights it needs on it.
+
 A role exists once a deploy has named the Database, so a grant to
 `svc_api` fails before `api` was deployed for the first time. The role
 stays while the Service exists: take the Database off its list and the

@@ -3,8 +3,9 @@
  * that takes tasks from a queue in its Project's Database with
  * `FOR UPDATE SKIP LOCKED` (decision 8), so any number of replicas share
  * the work and a task is done once. The image's default command; the
- * `enqueue` One-off job and the `cleanup` Cron job run the same image with
- * another command.
+ * `migrate`, `enqueue` and `cleanup` Jobs run the same image with another
+ * command. It connects with a role of its own, which may read and update
+ * tasks and nothing else (./migrate.ts).
  *
  * WORK_MS (default 100) is how long a task takes, so the share of each
  * replica shows.
@@ -17,7 +18,7 @@ import { type Task, digest, parseWhole, runWorker, sleep } from './tasks.js';
 
 const pool = poolFromEnv(2);
 if (pool === undefined) {
-    log({ msg: 'DATABASE_URL is not set: name a Database on the deploy (--database main:owner)' });
+    log({ msg: 'DATABASE_URL is not set: name a Database on the deploy (--database main)' });
     process.exit(1);
 }
 const workMs = parseWhole(process.env['WORK_MS'], 'WORK_MS', 100, 0, 60_000);
@@ -34,19 +35,15 @@ process.on('SIGTERM', () => {
     stop.abort();
 });
 
-// Started during a failover, it waits for the database rather than crashing.
-let queue = await postgresQueue(pool, worker).catch((error: unknown) => String(error));
-while (typeof queue === 'string' && !stop.signal.aborted) {
-    log({ msg: 'creating the table failed', error: queue });
-    await sleep(2000, stop.signal);
-    queue = await postgresQueue(pool, worker).catch((error: unknown) => String(error));
-}
+// The table is the `migrate` Job's to make (./migrate.ts). Started during a failover, or before that Job ran, the
+// loop below logs and tries again rather than crashing.
+const queue = postgresQueue(pool, worker);
 log({ msg: 'worker started', worker });
 const work = async (task: Task): Promise<string> => {
     log({ msg: 'task taken', id: task.id, worker });
     await sleep(workMs.value);
     return digest(task.payload);
 };
-const done = typeof queue === 'string' ? 0 : await runWorker(queue, work, { signal: stop.signal, idleMs: 1000, retryMs: 2000, log });
+const done = await runWorker(queue, work, { signal: stop.signal, idleMs: 1000, retryMs: 2000, log });
 log({ msg: 'worker stopped', done });
 await pool.end();

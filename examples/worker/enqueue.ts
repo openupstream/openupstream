@@ -17,11 +17,11 @@ if (!count.ok) {
 }
 const pool = poolFromEnv(2);
 if (pool === undefined) {
-    log({ msg: 'DATABASE_URL is not set: name a Database on the deploy (--database main:owner)' });
+    log({ msg: 'DATABASE_URL is not set: name a Database on the deploy (--database main)' });
     process.exit(1);
 }
 
-const queue = await postgresQueue(pool, 'enqueue');
+const queue = postgresQueue(pool, 'enqueue');
 const batch = await queue.enqueue(count.value);
 log({ msg: 'tasks enqueued', batch, count: count.value });
 const progress = await waitForBatch(queue, batch, count.value, { intervalMs: 1000, log });
