@@ -800,6 +800,7 @@ yet; correct them when they are.
   (e.g. `ssh root@<server> bash -s -- /dev/nvme0n1p3 /dev/nvme1n1p3
   <infra/swap/setup.sh`). It encrypts both with a new random key at every
   boot, uses them at the same priority, and turns on the kubelet's
-  swap setting (`NoSwap`; the swap agent gives customers' gVisor pods
+  swap setting (`NoSwap`, and an eviction threshold of 100 MiB available
+  memory, decision 204; the swap agent gives customers' gVisor pods
   their swap); it refuses a partition that is not empty. On a server where
   k3s already runs, it restarts k3s once.

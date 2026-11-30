@@ -430,7 +430,9 @@ operator has created it.
 Service's `memory_request_mb` to that peak × a margin that narrows with
 its history's age (none in the first hour, × 2, after a day × 1.5, after
 a week × 1.25), and resizes its running pods in place
-(`pods/resize`). Each change is logged (`memory sizing:`). Without
+(`pods/resize`). A raise the kubelet defers or finds infeasible (its node
+has no room) is written to the pod template at the next pass, which rolls
+the Service (decision 204). Each change is logged (`memory sizing:`). Without
 `PROMETHEUS_URL` it does not run, and every Service requests its limit.
 
 `src/databases/growth.ts` is storage auto-grow (decision 111): every
