@@ -62,21 +62,26 @@ in sites you choose. It comes in two layouts:
 | **Single node** | Trying it out and development. One machine holds one copy of everything: no failover, and losing the machine loses everything but the database backups. |
 | **Three sites** | Everything, failover included: the layout of the hosted service. Sites 1 and 2 run your databases and containers; site 3 only keeps quorum and a third copy of the objects. |
 
-Each machine is x86_64 with Debian or Ubuntu. Give each at least this for
-the platform alone, before you deploy anything of your own:
+Each machine is x86_64 with Debian or Ubuntu. The table says what the
+platform itself takes on it: the operating system, Kubernetes and
+openupstream's own services. Your databases, buckets and containers need
+memory and disk on top of that.
 
-| Machine | RAM | Disk |
+| Machine | RAM for the platform | Disk for the platform |
 | --- | --- | --- |
-| Single node | 8 to 12 GB | about 25 GB used after the install, operating system included |
-| Three sites, site 1 | 10 GiB | 60 GiB, and a 40 GiB volume for databases |
-| Three sites, site 2 | 10 GiB | 60 GiB, and a 40 GiB volume for databases |
-| Three sites, site 3 | 4 GiB | 60 GiB |
+| Single node, for testing (no log history, no Grafana) | about 6 GB | about 25 GB |
+| Single node | 8 to 12 GB | about 25 GB |
+| Three sites, site 1 and site 2, each | about 6 GiB; about 8 GiB with all of the monitoring | about 27 GiB, and about 17 GiB of the volume for databases |
+| Three sites, site 3 | about 2 GiB; about 3 GiB with all of the monitoring | about 4 GiB |
 
-These are the sizes we run it on, the defaults of our development cluster;
-we have not measured how much less works. With less memory, parts of the
-platform's monitoring can be switched off, which saves about 5 GB across
-the three sites. Run as three VMs on one machine, the three sites need a
-host with 28 GB of RAM. A site may have more than one machine.
+The three-site figures without all of the monitoring are measured on our
+test cluster (November 2026); the single node's testing figure and the
+ones with all of the monitoring are estimates from them. By default an
+install runs all of the monitoring: a second Prometheus, the platform's
+log history (Loki) and Grafana, which a test installation can
+[switch off](infra/dev-cluster/README.md). Prometheus keeps 15 days of
+metrics, so its disk use grows for the first two weeks, by up to 20 GiB
+on one machine. A site may have more than one machine.
 
 Both layouts also need:
 

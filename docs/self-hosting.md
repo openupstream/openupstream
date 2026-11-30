@@ -94,17 +94,29 @@ sections 4 to 6 (backups, DNS, e-mail, or `MAIL=log` instead of 6), and
 Kubernetes 1.33 or later: a Database gets more memory by an in-place pod
 resize (the scripts install k3s 1.36).
 
-What we have run them on, for the platform alone and not measured
-minimums; what your Databases, Buckets and containers use comes on top:
+What the platform itself takes on each machine (the operating system, k3s
+and our own components); what your Databases, Buckets and containers use
+comes on top:
 
 | Machine | RAM | Disk |
 | --- | --- | --- |
+| Single node with `PLATFORM_LOGS=off GRAFANA=off` | about 6 GB (estimated: the row below less their requests of about 1.9 GB) | about 25 GB |
 | Single node | about 8 to 12 GB | about 25 GB used after the install, operating system included (2026-11, one empty Database) |
-| Three Sites, each of the two compute nodes (the Incus defaults) | 10 GiB | 60 GiB, and a 40 GiB volume for Databases |
-| Three Sites, the third node (the Incus defaults) | 4 GiB | 60 GiB |
+| Three Sites, each compute node, with `PROMETHEUS_REPLICAS=1 PLATFORM_LOGS=off GRAFANA=off` | about 6 GiB | about 27 GiB of the root disk, and about 17 GiB of the volume group for Databases |
+| Three Sites, the third node, with the same settings | about 2 GiB | about 4 GiB |
 
-A host that runs all three as VMs needs 28 GB; the disks are allocated as
-used.
+The three-Site rows are measured on the Incus dev cluster (2026-11-30,
+two days after its install, one test app left out): the platform's pods
+requested 3.2 and 4.0 GiB on the compute nodes and used 1.3 and 2.2 GiB,
+and the operating system and k3s used about 2 GiB on each node outside
+any pod, which no request covers; the whole third node used 2.0 GiB. With
+everything `monitoring.sh` installs by default, add about 2 GiB on each
+compute node and 1 GiB on the third (decision 190's 4.2 GB, spread). The
+Incus dev cluster's VMs are larger than this, to leave room for
+workloads: 10 GiB on each compute node and 4 GiB on the third, 60 GiB of
+disk each and a 40 GiB volume on each compute node, 28 GB of RAM on a
+host that runs all three. Prometheus's volume (20 GiB, 15 days of
+metrics) was still filling when this was measured.
 
 The Sites are what the nodes say
 ([ADR-0007](adr/0007-sites-from-node-labels.md)). A Site id is
