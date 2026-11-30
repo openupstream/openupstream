@@ -72,7 +72,7 @@ spec:
             )
           labels: {owner: customer, severity: warning, resource_kind: service}
           annotations:
-            summary: "A replica of this Service keeps restarting: more than 3 times in 15 minutes"
+            summary: "A replica of this Service keeps restarting: several times in 15 minutes"
             fix: "Read its logs, the previous run's included: the process exits, or does not listen on its port within 5 minutes."
         - alert: ServiceDiskNearLimit
           # The pod's ephemeral storage as its kubelet counts it for eviction
