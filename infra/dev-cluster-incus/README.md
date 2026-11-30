@@ -33,7 +33,11 @@ the servers' NVMe does (decision 109).
 What differs from production and the Hetzner dev cluster:
 
 - **One machine.** Stopping a VM is a Site going dark; the host failing is
-  every Site at once. The VMs are about 0.1 ms apart, not 6 ms.
+  every Site at once. The VMs are about 0.1 ms apart, not 6 ms. They
+  also share the host's one disk: a VM swapping hard stalls the others'
+  I/O. In the memory-pressure test (2026-11-30, ADR-0020) a node past
+  memory and swap stalled the second compute VM with it, and etcd lost
+  quorum until both were restarted.
 - **Home network addresses.** Each VM has a NIC on the host's bridge and
   gets its address from the router. It's the node's InternalIP, with no
   ExternalIP, so `dns.sh` puts the private addresses into DNS. bunny.net
@@ -110,6 +114,11 @@ on a control plane that `main` does not have, and no session's deploy
 undoes another's. To try a branch, use a cluster of its own: the
 [Hetzner dev cluster](../dev-cluster-hetzner/README.md) or a
 [single node](../dev-cluster/README.md#a-single-node).
+
+A change to the nodes' setup (`infra/swap/setup.sh`, gVisor) reaches
+running VMs only through `./up.sh` again, also from `main`: its steps are
+idempotent, and the swap setup restarts k3s once when the kubelet's
+settings change.
 
 To update it, in a checkout of `main` that is installed and built
 (`npm ci && npm run build`), once the Images workflow of that commit is

@@ -76,14 +76,16 @@ async function service(memoryMb = 1024) {
 }
 
 /** A fake cluster: the Service's pods and their requests, which a resize changes. */
-function cluster(pods: Map<string, ServicePodMemory>) {
+function cluster(pods: Map<string, ServicePodMemory>, defer = false, only?: string) {
     const resized: { pod: string; mb: number }[] = [];
     const kube: PodResizeKube = {
-        servicePodMemory: async () => ok([...pods.values()]),
+        // Other tests' Services share the database; with `only`, they have no pods here.
+        servicePodMemory: async (_namespace, serviceId) => ok(only === undefined || serviceId === only ? [...pods.values()] : []),
         resizePodMemory: async (_namespace, pod, container, requestMb) => {
             assert.equal(container, 'app');
             resized.push({ pod, mb: requestMb });
-            pods.set(pod, { name: pod, requestBytes: requestMb * MiB });
+            const before = pods.get(pod)?.requestBytes ?? 0;
+            pods.set(pod, { name: pod, requestBytes: requestMb * MiB, resizeBlocked: defer && requestMb * MiB > before });
             return ok(undefined);
         },
     };
@@ -97,8 +99,8 @@ test('the pass lowers a Service after an hour and resizes its running pods in pl
     const { projectId, id } = await service();
     await db.pool.query(`update services set memory_sized_since = now() - interval '2 hours' where id = $1`, [id]);
     const pods = new Map([
-        ['svc-a', { name: 'svc-a', requestBytes: 1024 * MiB }],
-        ['svc-b', { name: 'svc-b', requestBytes: 1024 * MiB }],
+        ['svc-a', { name: 'svc-a', requestBytes: 1024 * MiB, resizeBlocked: false }],
+        ['svc-b', { name: 'svc-b', requestBytes: 1024 * MiB, resizeBlocked: false }],
     ]);
     const { kube, resized } = cluster(pods);
     const prometheus = async (query: string) => {
@@ -147,10 +149,60 @@ test('the pass lowers a Service after an hour and resizes its running pods in pl
     ], 'its pods back at the limit until it has an hour of history');
 });
 
+test('a raise its node has no room for is written to the template, which rolls the Service elsewhere (decision 204)', async () => {
+    const { projectId, id } = await service();
+    // Lowered to 100 MiB a day ago, and its template took that over at a deploy.
+    await db.pool.query(
+        `update services set memory_sized_since = now() - interval '2 hours', memory_request_mb = 100, template_memory_request_mb = 100 where id = $1`,
+        [id],
+    );
+    const pods = new Map([['svc-d', { name: 'svc-d', requestBytes: 100 * MiB, resizeBlocked: false }]]);
+    const { kube, resized } = cluster(pods, true, id);
+    const prometheus = async () => ok([{ labels: { pod: `svc-${id}-5c8b-d` }, value: 900 * MiB }]);
+    const row = () => listServiceRows(db.pool, 'hetzner-fsn1', projectId).then((all) => all.find((r) => r.service.id === id));
+
+    // The first pass raises the request to the limit and resizes in place; the kubelet defers it.
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    assert.deepEqual(resized, [{ pod: 'svc-d', mb: 1024 }]);
+    assert.equal((await row())?.memoryRequestMb, 100, 'the template waits for the kubelet once');
+
+    // The next pass sees the resize still deferred: the template takes the request, a rolling deploy.
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    assert.equal((await row())?.memoryRequestMb, undefined, 'at the limit');
+    assert.ok(logs.some((entry) => entry['msg'] === 'memory sizing: raise does not fit in place, rolling' && entry['service'] === id));
+    assert.equal(resized.length, 1, 'no second resize of the pod');
+});
+
+test('a deferred raise rolls also a Service whose template is still at its limit', async () => {
+    const { projectId, id } = await service();
+    // Lowered in place to 100 MiB, never deployed since: the template requests the limit.
+    await db.pool.query(`update services set memory_sized_since = now() - interval '2 hours', memory_request_mb = 100 where id = $1`, [id]);
+    const { kube } = cluster(new Map([['svc-f', { name: 'svc-f', requestBytes: 100 * MiB, resizeBlocked: false }]]), true, id);
+    const prometheus = async () => ok([{ labels: { pod: `svc-${id}-5c8b-f` }, value: 300 * MiB }]);
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    const rows = await listServiceRows(db.pool, 'hetzner-fsn1', projectId);
+    assert.equal(rows.find((r) => r.service.id === id)?.memoryRequestMb, 600, 'the template takes the raised request');
+});
+
+test('a resize the kubelet applies does not roll the Service', async () => {
+    const { projectId, id } = await service();
+    await db.pool.query(
+        `update services set memory_sized_since = now() - interval '2 hours', memory_request_mb = 100, template_memory_request_mb = 100 where id = $1`,
+        [id],
+    );
+    const { kube } = cluster(new Map([['svc-e', { name: 'svc-e', requestBytes: 100 * MiB, resizeBlocked: false }]]), false, id);
+    const prometheus = async () => ok([{ labels: { pod: `svc-${id}-5c8b-e` }, value: 300 * MiB }]);
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    const rows = await listServiceRows(db.pool, 'hetzner-fsn1', projectId);
+    assert.equal(rows.find((r) => r.service.id === id)?.memoryRequestMb, 100, 'raised to 600 in place; the template keeps 100 until a deploy');
+});
+
 test('without Prometheus nothing is changed', async () => {
     const { id } = await service();
     await db.pool.query(`update services set memory_sized_since = now() - interval '2 days', memory_request_mb = 400 where id = $1`, [id]);
-    const { kube, resized } = cluster(new Map([['svc-c', { name: 'svc-c', requestBytes: 400 * MiB }]]));
+    const { kube, resized } = cluster(new Map([['svc-c', { name: 'svc-c', requestBytes: 400 * MiB, resizeBlocked: false }]]));
     await sizingPass({ pool: db.pool, prometheus: async () => err('connection refused'), kube, log });
     const { rows } = await db.pool.query<{ memory_request_mb: number }>('select memory_request_mb from services where id = $1', [id]);
     assert.equal(rows[0]?.memory_request_mb, 400);

@@ -432,7 +432,7 @@ interface PodObject {
             /** What the container runs with now, which lags its spec during an in-place resize. */
             resources?: { limits?: Record<string, string> };
         }[];
-        conditions?: { type: string; status: string; lastTransitionTime?: Date | string }[];
+        conditions?: { type: string; status: string; reason?: string; lastTransitionTime?: Date | string }[];
     };
 }
 
@@ -899,6 +899,12 @@ export interface ServicePodMemory {
     readonly name: string;
     /** undefined when the container states no memory request. */
     readonly requestBytes: number | undefined;
+    /**
+     * The kubelet has not applied its last resize: `PodResizePending` with
+     * reason `Deferred` (its node has no room for it now) or `Infeasible`
+     * (never, on that node).
+     */
+    readonly resizeBlocked: boolean;
 }
 
 /** What the memory sizing pass (decision 193) needs of Kubernetes. */
@@ -1018,7 +1024,12 @@ export function podResizeKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIMEOU
                           .filter((pod) => pod.metadata.deletionTimestamp === undefined)
                           .map((pod) => {
                               const memory = pod.spec?.containers?.find((container) => container.name === SERVICE_CONTAINER)?.resources?.requests?.['memory'];
-                              return { name: pod.metadata.name, requestBytes: memory === undefined ? undefined : bytesOf(memory) };
+                              const pending = pod.status?.conditions?.find((condition) => condition.type === 'PodResizePending' && condition.status === 'True');
+                              return {
+                                  name: pod.metadata.name,
+                                  requestBytes: memory === undefined ? undefined : bytesOf(memory),
+                                  resizeBlocked: pending?.reason === 'Deferred' || pending?.reason === 'Infeasible',
+                              };
                           }),
                   )
                 : err(result.error.message);

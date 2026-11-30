@@ -16,7 +16,15 @@
  * `memory_request_mb`, and every running pod of the Service is resized in
  * place to it (`pods/resize`: a request is bookkeeping, no restart). The pod
  * template takes it over only at the Service's next deploy
- * (store.ts), so a sizing change never rolls a Service.
+ * (store.ts), so a sizing change does not roll a Service, with one
+ * exception (decision 204): a raise the kubelet cannot apply in place, as
+ * its node has no room by requests (`PodResizePending`, `Deferred` or
+ * `Infeasible`), is written to the template at the next pass, which rolls
+ * the Service onto nodes that have the room, as Kubernetes' Vertical Pod
+ * Autoscaler falls back from an in-place update to recreating the pod
+ * (`InPlaceOrRecreate`). Otherwise the pod would keep running far above a
+ * request its node never granted, and a replacement after an eviction or a
+ * kill would come back with the old request to the same node.
  *
  * The peak covers all its pods of the last 7 days, also those from before a
  * change of its configured memory: the history's age starts again then, so
@@ -113,8 +121,15 @@ export async function sizingPass(deps: SizingDeps): Promise<void> {
         return;
     }
     const byService = peaksByService(peaks.value);
-    const { rows } = await deps.pool.query<{ id: string; project_id: string; memory_mb: number; memory_request_mb: number | null; memory_sized_since: Date }>(
-        `select s.id, s.project_id, s.memory_mb, s.memory_request_mb, s.memory_sized_since
+    const { rows } = await deps.pool.query<{
+        id: string;
+        project_id: string;
+        memory_mb: number;
+        memory_request_mb: number | null;
+        template_memory_request_mb: number | null;
+        memory_sized_since: Date;
+    }>(
+        `select s.id, s.project_id, s.memory_mb, s.memory_request_mb, s.template_memory_request_mb, s.memory_sized_since
          from services s join projects p on p.id = s.project_id where p.deleted_at is null order by s.id`,
     );
     for (const row of rows) {
@@ -132,22 +147,41 @@ export async function sizingPass(deps: SizingDeps): Promise<void> {
             }
             deps.log({ msg: 'memory sizing: request changed', service: row.id, fromMb: row.memory_request_mb ?? row.memory_mb, toMb: next ?? row.memory_mb, peakBytes: byService.get(row.id) });
         }
-        await resizePods(deps, row.project_id, row.id, next ?? row.memory_mb);
+        const requestMb = next ?? row.memory_mb;
+        const blocked = await resizePods(deps, row.project_id, row.id, requestMb);
+        const templateMb = row.template_memory_request_mb ?? row.memory_mb;
+        // Only a raise is ever blocked; the template may still be at the limit when the pods were lowered in place.
+        if (blocked && row.template_memory_request_mb !== next) {
+            // Only while the request is still what was read: a deploy in between already took it over.
+            const rolled = await deps.pool.query(
+                'update services set template_memory_request_mb = memory_request_mb where id = $1 and memory_mb = $2 and memory_request_mb is not distinct from $3',
+                [row.id, row.memory_mb, next],
+            );
+            if ((rolled.rowCount ?? 0) > 0) {
+                deps.log({ msg: 'memory sizing: raise does not fit in place, rolling', service: row.id, fromMb: templateMb, toMb: requestMb });
+            }
+        }
     }
 }
 
-/** Every running pod of the Service whose request is not `requestMb`, resized in place. */
-async function resizePods(deps: SizingDeps, projectId: string, serviceId: string, requestMb: number): Promise<void> {
+/**
+ * Every running pod of the Service whose request is not `requestMb`, resized
+ * in place. True when a pod already asked for `requestMb` has not got it:
+ * its kubelet deferred the resize or cannot make it.
+ */
+async function resizePods(deps: SizingDeps, projectId: string, serviceId: string, requestMb: number): Promise<boolean> {
     const namespace = projectNamespace(projectId);
     const pods = await deps.kube.servicePodMemory(namespace, serviceId);
     if (!pods.ok) {
         deps.log({ msg: 'memory sizing: cannot list pods', service: serviceId, error: pods.error });
-        return;
+        return false;
     }
+    const blocked = pods.value.some((pod) => pod.resizeBlocked && pod.requestBytes === requestMb * MiB);
     for (const pod of pods.value.filter((p) => p.requestBytes !== requestMb * MiB)) {
         const resized = await deps.kube.resizePodMemory(namespace, pod.name, SERVICE_CONTAINER, requestMb);
         if (!resized.ok) {
             deps.log({ msg: 'memory sizing: cannot resize pod', service: serviceId, pod: pod.name, error: resized.error });
         }
     }
+    return blocked;
 }

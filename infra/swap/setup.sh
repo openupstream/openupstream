@@ -24,11 +24,29 @@
 # to resize a container it gave swap in place ("In-place resize of
 # containers with swap is not supported", Incus dev cluster, 2026-11-29),
 # and the memory sizing pass lowers requests in place.
+#
+# What keeps a node from running out of memory and swap together (decision
+# 204, after the Incus dev cluster froze in a test on 2026-11-30):
+# - The kubelet evicts at `memory.available<100Mi`, the Kubernetes default.
+#   k3s sets `evictionHard` for its disks only, and a kubelet given any
+#   threshold drops all its defaults, so it never evicted for memory and
+#   never reported MemoryPressure. k3s's disk thresholds are restated.
+# - kswapd starts earlier (`vm.min_free_kbytes` 1% of memory, at least
+#   128 MiB; `vm.watermark_scale_factor` 200, 2% between its watermarks),
+#   as Kubernetes' swap tuning guide advises, so the kernel swaps before
+#   processes stall in reclaim; the eviction threshold stays below
+#   min_free_kbytes, so pods get to swap before they are evicted.
+# - k3s (the kubelet, containerd, the node's etcd member) never swaps
+#   (`MemorySwapMax=0` on its unit), so it keeps answering when the node is
+#   short of memory.
+# - The swap agent stops the pod holding the most swap once memory and swap
+#   are nearly gone together (operators/src/swap-agent/guard.ts).
 set -euo pipefail
 
 SWAP_PRIORITY=10
 FILE=/var/lib/openupstream-swap
 KUBELET_DROPIN=/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-swap.conf
+SYSCTL_FILE=/etc/sysctl.d/90-openupstream-memory.conf
 
 [[ $# -ge 1 ]] || { echo "usage: setup.sh <partition>… | --file" >&2; exit 1; }
 
@@ -74,12 +92,34 @@ if [[ $changed == 1 ]]; then
 fi
 swapon --show
 
+kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+min_free=$((kib / 100 > 131072 ? kib / 100 : 131072))
+printf 'vm.min_free_kbytes = %s\nvm.watermark_scale_factor = 200\n' "$min_free" >"$SYSCTL_FILE"
+sysctl -q -p "$SYSCTL_FILE"
+
+# A drop-in for either unit the k3s installer may create (server, agent),
+# written before it exists; on a running k3s also applied at once.
+for unit in k3s k3s-agent; do
+  mkdir -p "/etc/systemd/system/$unit.service.d"
+  printf '[Service]\nMemorySwapMax=0\n' >"/etc/systemd/system/$unit.service.d/50-no-swap.conf"
+done
+systemctl daemon-reload
+for unit in k3s k3s-agent; do
+  if systemctl is-active --quiet "$unit"; then
+    systemctl set-property --runtime "$unit.service" MemorySwapMax=0
+  fi
+done
+
 mkdir -p "$(dirname "$KUBELET_DROPIN")"
 dropin='apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 failSwapOn: false
 memorySwap:
-  swapBehavior: NoSwap'
+  swapBehavior: NoSwap
+evictionHard:
+  memory.available: 100Mi
+  imagefs.available: 5%
+  nodefs.available: 5%'
 if [[ ! -f $KUBELET_DROPIN || $(cat "$KUBELET_DROPIN") != "$dropin" ]]; then
   printf '%s\n' "$dropin" >"$KUBELET_DROPIN"
   if systemctl is-active --quiet k3s; then

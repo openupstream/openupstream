@@ -259,6 +259,11 @@ Steps 3 and 4 on two compute VMs of 10 GB, from `main`, with swap files of
 - Giving every PgBouncer a CPU request (decision 194) changed the
   Poolers' pod template, and every Pooler's rollout hung: decision 197.
 
+A node under real memory pressure with a Database on it was tried on
+2026-11-30: swap carried a node at 84% used with full swap, and past
+memory and swap the node froze. Figures and what changed in
+[ADR-0020](0020-node-memory-under-pressure.md) (decision 204).
+
 ### CPU burst as a choice (decision 198, built)
 
 Revises decision 192's fixed 2×: each Service and Job has a CPU burst,
@@ -356,7 +361,9 @@ CPU, so it needs a higher price than a Service's.
   adds up to. CPU is not overcommitted.
 - Once memory is built: more Services fit on a node; a node can run out of
   memory in fact while it has room by requests, and then gets slow
-  (swap) before the kernel kills anything. During a Site outage all pods
+  (swap) before the kernel kills anything. Past memory and swap it froze
+  instead (Incus dev cluster, 2026-11-30); decision 204
+  ([ADR-0020](0020-node-memory-under-pressure.md)) stops a pod before then. During a Site outage all pods
   must fit on one node, which overcommit makes tighter: that is when swap
   thrashes. Pods reach the other Site with their last deploy's request,
   not their full limit.
