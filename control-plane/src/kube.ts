@@ -277,8 +277,9 @@ export interface ControlPlaneKube {
 
 /**
  * No Cluster yet, or no instance up: provisioning; a spec with other sizes
- * than the Database's (the operator has not applied a resize yet), or a
- * volume still growing: resizing; all instances up: ready; some: degraded. While CloudNativePG
+ * than the Database's (the operator has not applied a resize yet), a
+ * volume still growing, or a WAL archiver that does not match its tier
+ * yet (decision 201): resizing; all instances up: ready; some: degraded. While CloudNativePG
  * restarts the instances for a new memory size, its Ready condition is
  * false, so that reads as degraded.
  */
