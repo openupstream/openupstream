@@ -3020,10 +3020,20 @@ Decisions table once it is settled.
     memory alerts last until the Resource changes; the events pass,
     `resource_events`, `GET /v1/projects/{id}/events`, SDK 0.16.0's
     `listEvents`, `oup events` (0.10.0) and the dashboard's list under
-    the alerts. To try on the Incus dev cluster: a Job run out of memory
-    and a crashing Service recorded once each and kept after their pods
-    are gone, an eviction, and `ServiceOutOfMemory` lasting past an
-    hour.
+    the alerts. Tried on the Incus dev cluster from `main` (2026-11-30):
+    the migration applied and the pass recorded at once; in a throwaway
+    Project a Job run allocating 600 MB with 128 MB was one
+    `out_of_memory` event, a run writing 2.5 GB to its root filesystem
+    one `evicted` event with the kubelet's message (exceeds the total
+    limit of containers 2Gi), and a worker Service whose command exits
+    with 0 an `exited` event per restart (6 in its first three minutes,
+    the last ones at the crash loop's growing backoff), none from
+    deleting it; after the delete its
+    events stayed, without its name. `JobRunOutOfMemory` and
+    `ServiceRestarting` fired as before. Not provoked there:
+    `ServiceOutOfMemory` lasting past an hour (a Service runs its image's
+    own command, so it cannot be made to allocate); the dashboard's
+    events list was not looked at (`oup events` read the same route).
 
 ### After v1: ProjectMatch
 
