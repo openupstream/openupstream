@@ -90,33 +90,40 @@ oup site deploy dist --bucket my-site
 - `oup token delete <name>`: revokes the token at once and drops its
   Postgres roles. Changing tokens needs an owner with `oup login`; neither
   an API key nor a token can.
-- `oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--max-storage <GB> | --no-auto-grow] [--no-wait]`:
+- `oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--max-storage <GB> | --no-auto-grow] [--no-wait]`:
   a Database with its primary in the Site (default: the installation's
   default Site, see `oup sites`) and a standby in another one, 256 MB and
-  1 GB unless told otherwise. Its
+  1 GB unless told otherwise. `--tier development` (or `dev`), for tests
+  and staging, runs one instance in the Site with no standby and no
+  backups, at a lower price: it is down while its Site is, its data is
+  lost with its server, and its read URL does not answer (decision 201). Its
   storage grows by half once 90% full (decision 111), without a limit
   unless `--max-storage` sets one; `--no-auto-grow` leaves growing to
   `oup pg resize`. It waits
   until both instances are ready, unless `--no-wait`. A Service or Job
   that names it (`--database <name>`) gets its URL as `DATABASE_URL_<NAME>`.
-- `oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--no-wait]`:
+- `oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--tier …] [--no-wait]`:
   a new Database `<name>` that starts as a copy of `<source>` at `--time`
   (with its zone, e.g. `2026-11-10T09:30:00Z`), or at the latest point its
   backups reach without it (decision 108). `<source>` keeps running; point
   the application at the new Database (its own `DATABASE_URL_<NAME>`) once
-  it looks right. Size and Site default to the source's. A deleted Database
+  it looks right. Size and Site default to the source's, the tier to
+  production; `--tier development` makes a staging copy of production
+  data. A deleted Database
   is restored by its id, which `oup pg delete` prints, within the backup
   retention window, with `--storage`. The time must lie after the source's
   oldest base backup and at least 5 minutes in the past (WAL reaches the
   archive up to that late).
-- `oup pg resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]`:
+- `oup pg resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]`:
   storage only grows, online; more memory is given to the running
   instances without a restart, less memory restarts the two instances
   one after the other, the standby first (queries through the pooler wait
-  about 15 seconds). Waits
+  about 15 seconds). `--tier production` adds a standby in another Site
+  and starts backups; `--tier development` removes the standby and stops
+  backups, keeping those taken. Waits
   until the Database is ready again, unless `--no-wait`; a change of the
   growth settings alone takes effect at once.
-- `oup pg list` (with each Database's growth: `auto`, `auto ≤ 40 GB` or
+- `oup pg list` (with each Database's tier and growth: `auto`, `auto ≤ 40 GB` or
   `manual`), `oup pg show <name>` (JSON), `oup pg delete <name>`.
 - `oup pg create <name> --server <server> [--no-wait]`: a new Database on
   an existing Postgres server of the Project, sharing its sizes and
@@ -133,7 +140,7 @@ oup site deploy dist --bucket my-site
   takes the flags of `oup pg resize` and resizes every Database on the
   server; `delete` deletes the server with all its Databases; `restore
   <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage
-  <GB>] [--site …]` makes a new server as a copy of it at that time, with
+  <GB>] [--site …] [--tier …]` makes a new server as a copy of it at that time (of its tier unless `--tier`), with
   every Database it held then, named `<name>-<new>`. A Database on a
   server with others is restored this way only.
 - `oup pg proxy <name> [--access read|write|owner] [--port <n>]`: the

@@ -8,7 +8,7 @@
  * (src/cleanup.ts) removes the Kubernetes objects and, after the retention
  * window, the backups and the row.
  */
-import { type Database, type DatabaseInput, type DatabasePatch, type DatabaseRestore, type Site, postgresNameFor } from '@openupstream/sdk';
+import { DEFAULT_POSTGRES_TIER, type Database, type DatabaseInput, type DatabasePatch, type DatabaseRestore, type PostgresTier, type Site, postgresNameFor } from '@openupstream/sdk';
 import type pg from 'pg';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
@@ -23,6 +23,7 @@ interface DatabaseRow {
     storage_gb: number;
     auto_grow: boolean;
     max_storage_gb: number | null;
+    tier: PostgresTier;
     created_at: Date;
     restore_source_id: string | null;
     restore_target_time: Date | null;
@@ -53,6 +54,7 @@ const toDatabase = (row: DatabaseRow): Database => ({
     storageGb: row.storage_gb,
     autoGrow: row.auto_grow,
     maxStorageGb: row.max_storage_gb,
+    tier: row.tier,
     createdAt: row.created_at.toISOString(),
     ...restoreOf(row),
     ...(row.postgres_name === null ? {} : { postgresName: row.postgres_name }),
@@ -61,7 +63,7 @@ const toDatabase = (row: DatabaseRow): Database => ({
 
 /** Selects a DatabaseRow from `databases d join postgres_servers s`. */
 const COLUMNS =
-    'd.id, d.project_id, d.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, d.created_at, d.restore_source_id, s.restore_target_time, d.postgres_name, d.server_id';
+    'd.id, d.project_id, d.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.tier, d.created_at, d.restore_source_id, s.restore_target_time, d.postgres_name, d.server_id';
 
 const FROM = 'databases d join postgres_servers s on s.id = d.server_id';
 
@@ -119,12 +121,13 @@ export async function createDatabase(
                 // A new server has the per-Database layout; a restore has its source's, and its source's names.
                 const server = await client.query<{ id: string }>(
                     `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, restore_source_id, restore_target_time, auto_grow, max_storage_gb,
-                                                   layout, initdb_name, cleanup)
+                                                   layout, initdb_name, cleanup, tier)
                      values (coalesce($1, gen_random_uuid()), $2, $3, $4, $5, $6, (select server_id from databases where id = $7), $8, coalesce($9, true), $10,
                              coalesce((select s.layout from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), 'databases'),
                              case when $7::uuid is null then $11
                                   else (select s.initdb_name from databases d join postgres_servers s on s.id = d.server_id where d.id = $7) end,
-                             coalesce((select s.cleanup from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), true))
+                             coalesce((select s.cleanup from databases d join postgres_servers s on s.id = d.server_id where d.id = $7), true),
+                             $12)
                      returning id`,
                     [
                         app?.id ?? null,
@@ -138,6 +141,7 @@ export async function createDatabase(
                         input.autoGrow ?? null,
                         input.maxStorageGb ?? null,
                         postgresNameFor(input.name),
+                        input.tier ?? DEFAULT_POSTGRES_TIER,
                     ],
                 );
                 const serverId = (server.rows[0] as { id: string }).id;
@@ -239,9 +243,17 @@ export async function getRestoreSource(pool: pg.Pool, projectId: string, id: str
 }
 
 const SERVER_PATCH = `memory_mb = coalesce($3, s.memory_mb), storage_gb = coalesce($4, s.storage_gb),
-     auto_grow = coalesce($5, s.auto_grow), max_storage_gb = case when $6::boolean then $7::integer else s.max_storage_gb end`;
+     auto_grow = coalesce($5, s.auto_grow), max_storage_gb = case when $6::boolean then $7::integer else s.max_storage_gb end,
+     tier = coalesce($8, s.tier)`;
 
-const patchValues = (patch: DatabasePatch) => [patch.memoryMb ?? null, patch.storageGb ?? null, patch.autoGrow ?? null, 'maxStorageGb' in patch, patch.maxStorageGb ?? null];
+const patchValues = (patch: DatabasePatch) => [
+    patch.memoryMb ?? null,
+    patch.storageGb ?? null,
+    patch.autoGrow ?? null,
+    'maxStorageGb' in patch,
+    patch.maxStorageGb ?? null,
+    patch.tier ?? null,
+];
 
 /**
  * Sets what `patch` has on a live Postgres server; false when there is none.

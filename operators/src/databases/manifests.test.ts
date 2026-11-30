@@ -30,6 +30,7 @@ const database: Database = {
     projectId: project.id,
     name: 'orders',
     homeSite: 'hetzner-fsn1',
+    tier: 'production',
     memoryMb: 512,
     storageGb: 10,
     autoGrow: true,
@@ -276,6 +277,7 @@ test('each Database archives into its own folder, named by ids', () => {
 
 test('base backups are scheduled through the plugin, the first one at once', () => {
     const { cluster, scheduledBackup } = manifestsFor();
+    assert.ok(scheduledBackup !== undefined);
     assert.equal(scheduledBackup.kind, 'ScheduledBackup');
     assert.deepEqual(scheduledBackup.spec, {
         cluster: { name: cluster.metadata.name },
@@ -290,6 +292,7 @@ test('base backups are scheduled through the plugin, the first one at once', () 
 
 test("everything lives in the Project's namespace, named by ids, labelled with names", () => {
     const manifests = manifestsFor();
+    assert.ok(manifests.scheduledBackup !== undefined);
     const objects = [manifests.objectStore, manifests.cluster, manifests.pooler, manifests.scheduledBackup];
     for (const object of objects) {
         assert.equal(object.metadata.namespace, `project-${project.id}`);
@@ -309,6 +312,7 @@ test("everything lives in the Project's namespace, named by ids, labelled with n
 
 test('names stay within the Kubernetes and CloudNativePG limits', () => {
     const { cluster, pooler, scheduledBackup } = manifestsFor();
+    assert.ok(scheduledBackup !== undefined);
     assert.ok(cluster.metadata.name.length <= 50, 'CloudNativePG rejects longer Cluster names');
     assert.match(cluster.metadata.name, /^[a-z]([-a-z0-9]*[a-z0-9])?$/);
     assert.ok(pooler.metadata.name.length <= 63);
@@ -729,4 +733,25 @@ test("a new Database with the bootstrap database's name, once that name is free 
     ]);
     assert.deepEqual(made.value.databases.map((resource) => [resource.spec.name, resource.spec.owner]), [['orders', 'oup_owner_orders']]);
     assert.deepEqual(made.value.primaryAliases.map((alias) => alias.metadata.name), [`db-${again.id}-rw`]);
+});
+
+test('a development server has one instance and one PgBouncer in its Home site, no WAL archiving and no base backups (decision 201)', () => {
+    const production = manifestsFor();
+    const development = manifestsFor({ tier: 'development' });
+    assert.equal(development.cluster.spec.instances, 1);
+    assert.equal(development.cluster.spec.plugins, undefined);
+    assert.equal(development.scheduledBackup, undefined);
+    assert.equal(development.readPooler, undefined);
+    assert.equal(development.pooler.spec.instances, 1);
+    assert.deepEqual(development.pooler.spec.template?.spec?.affinity?.nodeAffinity?.preferredDuringSchedulingIgnoredDuringExecution, [
+        { weight: 100, preference: { matchExpressions: [{ key: ZONE_LABEL, operator: 'In', values: ['hetzner-fsn1'] }] } },
+    ]);
+    // Its ObjectStore stays, so backups from a time it was production can still be restored.
+    assert.deepEqual(development.objectStore, production.objectStore);
+    // Production keeps its standby, archiving, base backups and two PgBouncers, with no preferred Site for them.
+    assert.equal(production.cluster.spec.instances, 2);
+    assert.equal(production.cluster.spec.plugins?.[0]?.isWALArchiver, true);
+    assert.ok(production.scheduledBackup !== undefined);
+    assert.equal(production.pooler.spec.instances, 2);
+    assert.equal(production.pooler.spec.template?.spec?.affinity?.nodeAffinity?.preferredDuringSchedulingIgnoredDuringExecution, undefined);
 });

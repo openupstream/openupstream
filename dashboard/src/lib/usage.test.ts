@@ -37,6 +37,13 @@ test('a resize sends only what changes and never shrinks storage', () => {
     assert.equal(resizeOf(now, now), 'These are the sizes it has.');
 });
 
+test('a new tier alone is a change; the same tier is not (decision 201)', () => {
+    const now = { memoryMb: 512, storageGb: 10, tier: 'development' as const };
+    assert.deepEqual(resizeOf(now, { ...now, tier: 'production' }), { tier: 'production' });
+    assert.equal(resizeOf(now, { ...now }), 'These are the sizes it has.');
+    assert.deepEqual(resizeOf(now, { memoryMb: 1024, storageGb: 10, tier: 'development' }), { memoryMb: 1024 });
+});
+
 test("the variable with a Database's URL", () => {
     assert.equal(databaseUrlVariable('orders-eu'), 'DATABASE_URL_ORDERS_EU');
 });

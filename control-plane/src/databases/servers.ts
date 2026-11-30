@@ -6,7 +6,7 @@
  * Kubernetes objects and, after the retention window, the backups and the
  * rows.
  */
-import type { PostgresServer, Site } from '@openupstream/sdk';
+import type { PostgresServer, PostgresTier, Site } from '@openupstream/sdk';
 import { inTransaction } from '../db/transaction.js';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { type Result, err, ok } from '../result.js';
@@ -21,6 +21,7 @@ interface ServerRow {
     storage_gb: number;
     auto_grow: boolean;
     max_storage_gb: number | null;
+    tier: PostgresTier;
     created_at: Date;
     databases: { id: string; name: string }[];
 }
@@ -34,11 +35,12 @@ const toServer = (row: ServerRow): PostgresServer => ({
     storageGb: row.storage_gb,
     autoGrow: row.auto_grow,
     maxStorageGb: row.max_storage_gb,
+    tier: row.tier,
     createdAt: row.created_at.toISOString(),
     databases: row.databases,
 });
 
-const SELECT = `select s.id, s.project_id, s.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.created_at,
+const SELECT = `select s.id, s.project_id, s.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.tier, s.created_at,
        coalesce((select json_agg(json_build_object('id', d.id, 'name', d.name) order by d.created_at, d.id)
                  from databases d where d.server_id = s.id and d.deleted_at is null), '[]'::json) as databases
 from postgres_servers s`;
@@ -74,15 +76,24 @@ export interface RestoreSourceServer {
     readonly homeSite: Site;
     readonly memoryMb: number;
     readonly storageGb: number;
+    readonly tier: PostgresTier;
     readonly deletedAt: Date | undefined;
 }
 
 export async function getRestoreSourceServer(pool: pg.Pool, projectId: string, id: string): Promise<RestoreSourceServer | undefined> {
-    const { rows } = await pool.query<{ id: string; name: string; home_site: Site; memory_mb: number; storage_gb: number; deleted_at: Date | null }>(
-        'select id, name, home_site, memory_mb, storage_gb, deleted_at from postgres_servers where id = $1 and project_id = $2',
+    const { rows } = await pool.query<{ id: string; name: string; home_site: Site; memory_mb: number; storage_gb: number; tier: PostgresTier; deleted_at: Date | null }>(
+        'select id, name, home_site, memory_mb, storage_gb, tier, deleted_at from postgres_servers where id = $1 and project_id = $2',
         [id, projectId],
     );
-    return rows.map((row) => ({ id: row.id, name: row.name, homeSite: row.home_site, memoryMb: row.memory_mb, storageGb: row.storage_gb, deletedAt: row.deleted_at ?? undefined }))[0];
+    return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        homeSite: row.home_site,
+        memoryMb: row.memory_mb,
+        storageGb: row.storage_gb,
+        tier: row.tier,
+        deletedAt: row.deleted_at ?? undefined,
+    }))[0];
 }
 
 /** A Database of a server as it was at a time: created by then, not deleted by then. */
@@ -112,6 +123,7 @@ export interface ServerRestoreInput {
     readonly storageGb: number;
     readonly autoGrow?: boolean;
     readonly maxStorageGb?: number | null;
+    readonly tier: PostgresTier;
 }
 
 export type ServerRestoreError = { readonly kind: 'name-taken'; readonly name: string } | { readonly kind: 'held' };
@@ -141,10 +153,11 @@ export async function restoreServer(
             async (client) => {
                 await client.query(
                     `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, auto_grow, max_storage_gb,
-                                                   restore_source_id, restore_target_time, layout, initdb_name, cleanup, retired_postgres_names)
+                                                   restore_source_id, restore_target_time, layout, initdb_name, cleanup, retired_postgres_names, tier)
                      select $1, $2, $3, $4, $5, $6, coalesce($7, true), $8, s.id, $10, s.layout, s.initdb_name, s.cleanup,
                             -- A Database deleted after the target time is in the copy, alive: its name is not retired there.
-                            array(select unnest(s.retired_postgres_names) except select unnest($11::text[]))
+                            array(select unnest(s.retired_postgres_names) except select unnest($11::text[])),
+                            $12
                      from postgres_servers s where s.id = $9`,
                     [
                         first.id,
@@ -158,6 +171,7 @@ export async function restoreServer(
                         input.source,
                         input.targetTime ?? null,
                         copies.flatMap((copy) => (copy.source.postgresName === null ? [] : [copy.source.postgresName])),
+                        input.tier,
                     ],
                 );
                 for (const copy of copies) {

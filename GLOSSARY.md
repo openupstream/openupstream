@@ -70,10 +70,18 @@ roles of its own: what Services, Jobs and grants name.
 _Avoid_: cluster, instance (both are implementation words)
 
 **Postgres server**:
-The running Postgres of a Project, in two Sites, holding one or more of
-its Databases; what is sized, backed up, restored and billed (decision
-189). Created with its first Database, deleted with its last.
+The running Postgres of a Project, holding one or more of its Databases;
+what is sized, backed up, restored and billed (decision 189). Created
+with its first Database, deleted with its last. Its tier says what it is
+for.
 _Avoid_: cluster, instance
+
+**Tier**:
+What a Postgres server is for: production (a standby in a second Site,
+backups with point-in-time restore) or development (one instance in its
+Home site, no backups, a lower price; for tests and staging). Each has
+its own prices; a server can change its tier.
+_Avoid_: plan, class, environment
 
 **Bucket**:
 An S3-compatible container for objects, owned by a Project.

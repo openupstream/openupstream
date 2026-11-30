@@ -2,7 +2,7 @@
  * `oup pg`: Databases of the linked Project (ARCHITECTURE.md, "Postgres" and
  * "Backups"). Pure helpers; index.ts does the calls.
  */
-import { DATABASE_MIN_MEMORY_MB, type DatabaseDetails, type DatabaseInput, type PostgresServer, type Site, UUID } from '@openupstream/sdk';
+import { DATABASE_MIN_MEMORY_MB, type DatabaseDetails, type DatabaseInput, type PostgresServer, type PostgresTier, type Site, UUID } from '@openupstream/sdk';
 
 /** What `oup pg create` gives a Database for the flags left out. */
 export const DATABASE_DEFAULTS = { memoryMb: DATABASE_MIN_MEMORY_MB, storageGb: 1 } as const;
@@ -44,20 +44,32 @@ export function growthSettings(flags: GrowthFlags): { ok: true; settings: Pick<D
 }
 
 /** One line per Database: name, state, Home site, memory and storage, and what it was restored from. */
+/**
+ * The tier `--tier` names (decision 201): `production` or `development`,
+ * also `prod` and `dev`; undefined without the flag.
+ */
+export function tierFrom(flag: string | undefined): { ok: true; tier: PostgresTier | undefined } | { ok: false; reason: string } {
+    if (flag === undefined) {
+        return { ok: true, tier: undefined };
+    }
+    const tier = ({ production: 'production', prod: 'production', development: 'development', dev: 'development' } as const)[flag];
+    return tier === undefined ? { ok: false, reason: `--tier takes production or development, not ${flag}` } : { ok: true, tier };
+}
+
 export const formatDatabases = (databases: readonly DatabaseDetails[]): string[] =>
     databases.map((database) => {
         const restored =
             database.restoredFrom === undefined
                 ? ''
                 : `  restored from ${database.restoredFrom.databaseId}${database.restoredFrom.targetTime === undefined ? '' : ` at ${database.restoredFrom.targetTime}`}`;
-        return `${database.name.padEnd(24)} ${database.state.padEnd(12)} ${database.homeSite.padEnd(13)} ${String(database.memoryMb).padStart(6)} MB ${String(database.storageGb).padStart(4)} GB  ${growthOf(database).padEnd(14)}${restored}`;
+        return `${database.name.padEnd(24)} ${database.state.padEnd(12)} ${database.homeSite.padEnd(13)} ${database.tier.padEnd(11)} ${String(database.memoryMb).padStart(6)} MB ${String(database.storageGb).padStart(4)} GB  ${growthOf(database).padEnd(14)}${restored}`;
     });
 
-/** One line per Postgres server (decision 189): name, Home site, memory and storage, growth, and its Databases. */
+/** One line per Postgres server (decision 189): name, Home site, tier, memory and storage, growth, and its Databases. */
 export const formatServers = (servers: readonly PostgresServer[]): string[] =>
     servers.map(
         (server) =>
-            `${server.name.padEnd(24)} ${server.homeSite.padEnd(13)} ${String(server.memoryMb).padStart(6)} MB ${String(server.storageGb).padStart(4)} GB  ${growthOf(server).padEnd(14)}${server.databases.map((database) => database.name).join(', ')}`,
+            `${server.name.padEnd(24)} ${server.homeSite.padEnd(13)} ${server.tier.padEnd(11)} ${String(server.memoryMb).padStart(6)} MB ${String(server.storageGb).padStart(4)} GB  ${growthOf(server).padEnd(14)}${server.databases.map((database) => database.name).join(', ')}`,
     );
 
 export interface RestoreFlags {

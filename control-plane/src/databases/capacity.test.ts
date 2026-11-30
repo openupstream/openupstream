@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Site } from '@openupstream/sdk';
 import { bytesOf } from '../kube.js';
-import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew } from './capacity.js';
+import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew, roomForStandby } from './capacity.js';
 
 const siteOf = new Map<string, Site>([
     ['fsn-a', 'hetzner-fsn1'],
@@ -57,4 +57,16 @@ test("the CPU left on a node caps the memory a Database can take there: 250m per
     assert.equal(databaseMemoryRoom({ memoryBytes: 8 * GiB, cpuMillicores: 500 }), 2 * GiB, 'CPU binds');
     assert.equal(databaseMemoryRoom({ memoryBytes: 8 * GiB, cpuMillicores: 125 }), 512 * MiB, 'an eighth of a core');
     assert.equal(databaseMemoryRoom({ memoryBytes: 8 * GiB, cpuMillicores: -100 }), 0, 'an overcommitted node');
+});
+
+test('a development server needs room in its Home site only; becoming production, room for its standby outside it (decision 201)', () => {
+    const room = new Map([
+        ['fsn-a', 10 * GiB],
+        ['lim-a', 2 * GiB],
+    ]);
+    assert.equal(roomForNew(room, siteOf, 'hetzner-fsn1', 8 * GiB, false).ok, true);
+    assert.deepEqual(roomForNew(room, siteOf, 'hetzner-fsn1', 8 * GiB), { ok: false, error: { largest: 2 * GiB } }, 'production needs ovh-lim too');
+    assert.deepEqual(roomForNew(room, siteOf, 'ovh-lim', 3 * GiB, false), { ok: false, error: { largest: 2 * GiB } });
+    assert.equal(roomForStandby(room, siteOf, 'ovh-lim', 10 * GiB).ok, true);
+    assert.deepEqual(roomForStandby(room, siteOf, 'hetzner-fsn1', 3 * GiB), { ok: false, error: { largest: 2 * GiB } });
 });

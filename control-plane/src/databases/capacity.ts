@@ -21,12 +21,25 @@ export type NodeRoom = ReadonlyMap<string, number>;
 
 /**
  * A new Database (or a restore) needs `bytes` on a node in its Home site,
- * for the primary, and on a node in one other compute Site, for the standby
- * (ADR-0007). `siteOf` maps the compute nodes to their Site. The error is
- * the most a Database in that Home site could get now.
+ * for the primary, and, with a standby (a production server, decision
+ * 201), on a node in one other compute Site (ADR-0007). `siteOf` maps the
+ * compute nodes to their Site. The error is the most a Database in that
+ * Home site could get now.
  */
-export function roomForNew(room: NodeRoom, siteOf: ReadonlyMap<string, Site>, home: Site, bytes: number): Result<void, { readonly largest: number }> {
-    const largest = largestWithStandby(room, siteOf, home);
+export function roomForNew(
+    room: NodeRoom,
+    siteOf: ReadonlyMap<string, Site>,
+    home: Site,
+    bytes: number,
+    standby = true,
+): Result<void, { readonly largest: number }> {
+    const largest = standby ? largestWithStandby(room, siteOf, home) : largestIn(room, siteOf, home);
+    return bytes <= largest ? ok(undefined) : err({ largest });
+}
+
+/** A development server that becomes production needs `bytes` for its new standby on a node outside its Home site. */
+export function roomForStandby(room: NodeRoom, siteOf: ReadonlyMap<string, Site>, home: Site, bytes: number): Result<void, { readonly largest: number }> {
+    const largest = Math.max(0, ...otherSites(siteOf, home).map((site) => largestIn(room, siteOf, site)));
     return bytes <= largest ? ok(undefined) : err({ largest });
 }
 
