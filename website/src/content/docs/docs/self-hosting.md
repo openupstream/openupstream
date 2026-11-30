@@ -13,7 +13,7 @@ published under the same license.
 ## What it needs
 
 An installation is a single machine, for trying it out and development, or
-three or more machines in three Sites, with failover, as the hosted service
+three or more machines in three or more Sites, with failover, as the hosted service
 runs. Each machine is x86_64 with Debian or Ubuntu. The platform itself
 takes about this much on it; your Databases, Buckets and containers need
 memory and disk on top:
@@ -25,9 +25,11 @@ memory and disk on top:
 | Three Sites, each of the two compute Sites | about 6 GiB; about 8 GiB with all of the monitoring | about 27 GiB, and about 17 GiB of the volume for Databases |
 | Three Sites, the third Site | about 2 GiB; about 3 GiB with all of the monitoring | about 4 GiB |
 
-The repository's
-[README](https://github.com/openupstream/openupstream#self-hosting) says
-how these were measured and what else an installation needs: two domains
+An install runs all of the monitoring unless you
+[switch parts of it off](https://github.com/openupstream/openupstream/blob/main/infra/dev-cluster/README.md)
+(`PLATFORM_LOGS=off GRAFANA=off`). The repository's
+[README](https://github.com/openupstream/openupstream#self-hosting) has
+the current figures, says how they were measured and what else an installation needs: two domains
 on bunny.net DNS, an S3 bucket for backups and a way to send e-mail.
 
 ## Where to look
