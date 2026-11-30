@@ -35,10 +35,11 @@
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
  *   oup alerts [--json]   what only you can fix on the Project's Resources, firing now
+ *   oup events [--service <name> | --job <name>] [--limit <n>] [--json]   what happened to the Services and Jobs, 30 days
  *   oup site deploy <dir> --bucket <name> [--keep] [--force]
  *   oup version
  *
- * Database, service, job, secret, key, bucket, domain, route, usage and alerts commands act on the linked Project; `--project`
+ * Database, service, job, secret, key, bucket, domain, route, usage, alerts and events commands act on the linked Project; `--project`
  * or `OUP_PROJECT` names another.
  *
  * `OUP_API_KEY` (a madAuth API key or an Account token) replaces `oup login`, e.g. in CI, with
@@ -106,6 +107,7 @@ import { formatSecrets, secretSetMessage } from './secrets.js';
 import { waitUntil } from './wait.js';
 import { formatUsage } from './usage.js';
 import { formatAlerts } from './alerts.js';
+import { formatEvents } from './events.js';
 import { formatSites } from './sites.js';
 import { CLI_VERSION } from './version.js';
 
@@ -194,11 +196,12 @@ const USAGE = `usage:
                <address> is <hostname>/<path>, or /<path> alone for the Project's default Domain
   oup usage [--instances] [--json]
   oup alerts [--json]
+  oup events [--service <name> | --job <name>] [--limit <n>] [--json]
   oup sites                                   (the compute Sites, for --site)
   oup site deploy <dir> --bucket <name> [--keep] [--force]
   oup version
 
-Database, service, job, secret, key, bucket, domain, route, usage and alerts commands take --project <name|id>; without
+Database, service, job, secret, key, bucket, domain, route, usage, alerts and events commands take --project <name|id>; without
 it, the Project linked to this directory (oup link) or OUP_PROJECT.
 
 pg create gives a Database 256 MB and 1 GB unless told otherwise. pg restore
@@ -1821,6 +1824,36 @@ async function alerts(args: string[]): Promise<void> {
     console.log(values.json === true ? JSON.stringify(read.value, null, 2) : formatAlerts(read.value, project.name).join('\n'));
 }
 
+/** `oup events`: what happened to the linked Project's Services and Jobs in the last 30 days, newest first (decision 203). */
+async function events(args: string[]): Promise<void> {
+    const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: { project: { type: 'string' }, service: { type: 'string' }, job: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' } },
+    });
+    const limit = values.limit === undefined ? undefined : Number(values.limit);
+    if (positionals.length > 0 || (values.service !== undefined && values.job !== undefined) || (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 500))) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const resourceId = await (async (): Promise<string | undefined> => {
+        if (values.service !== undefined) {
+            const list = await client.listServices(project.id);
+            return list.ok ? (list.value.find((service) => service.name === values.service)?.id ?? fail(`No Service ${values.service} in ${project.name}.`)) : fail(list.error.message);
+        }
+        if (values.job !== undefined) {
+            const list = await client.listJobs(project.id);
+            return list.ok ? (list.value.find((job) => job.name === values.job)?.id ?? fail(`No Job ${values.job} in ${project.name}.`)) : fail(list.error.message);
+        }
+        return undefined;
+    })();
+    const read = await client.listEvents(project.id, { ...(limit === undefined ? {} : { limit }), ...(resourceId === undefined ? {} : { resourceId }) });
+    if (!read.ok) {
+        return fail(read.error.message);
+    }
+    console.log(values.json === true ? JSON.stringify(read.value, null, 2) : formatEvents(read.value, project.name).join('\n'));
+}
+
 async function usage(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({
         args,
@@ -1925,6 +1958,8 @@ const run = async (): Promise<void> => {
             return usage(rest);
         case 'alerts':
             return alerts(rest);
+        case 'events':
+            return events(rest);
         case 'sites':
             return sites(rest);
         case 'site':

@@ -25,6 +25,7 @@ import {
     type PlatformReport,
     type Project,
     type ProjectAlerts,
+    type ResourceEvent,
     type ProjectUsage,
     type Route,
     type Key,
@@ -3319,6 +3320,32 @@ describe("Customer alerts: what only the customer can fix, firing now (decision 
         prometheusAlerts = async () => err('connect ECONNREFUSED');
         const body = (await (await call('GET', `/v1/projects/${projectId}/alerts`, 'alice')).json()) as ProjectAlerts;
         assert.deepEqual([body.available, body.alerts], [false, []]);
+    });
+
+    test("what happened to the Project's Services and Jobs, newest first, with a gone Resource unnamed (decision 203)", async () => {
+        const gone = '23c8c43b-9eed-4b43-acc1-5174ee058c46';
+        const insert = (kind: string, exitCode: number | null, happenedAt: string, uid: string) =>
+            db.pool.query(
+                `insert into resource_events (project_id, resource_kind, resource_id, instance, kind, exit_code, happened_at, pod_uid, container)
+                 values ($1, 'service', $2, 'a-b', $3, $4, $5, $6, 'app')`,
+                [projectId, gone, kind, exitCode, happenedAt, uid],
+            );
+        await insert('out_of_memory', 128, '2026-11-30T14:00:00Z', '11111111-1111-4111-8111-111111111111');
+        await insert('crashed', 1, '2026-11-30T15:00:00Z', '22222222-2222-4222-8222-222222222222');
+        const response = await call('GET', `/v1/projects/${projectId}/events?limit=10`, 'alice');
+        assert.equal(response.status, 200);
+        const events = (await response.json()) as ResourceEvent[];
+        assert.deepEqual(
+            events.map((event) => [event.kind, event.resource.name, event.happenedAt, event.summary]),
+            [
+                ['crashed', null, '2026-11-30T15:00:00.000Z', "The replica's process exited with code 1 and was restarted."],
+                ['out_of_memory', null, '2026-11-30T14:00:00.000Z', 'The replica ran out of memory and was stopped, then restarted.'],
+            ],
+        );
+        assert.equal(((await (await call('GET', `/v1/projects/${projectId}/events?limit=1`, 'alice')).json()) as ResourceEvent[]).length, 1);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/events?limit=0`, 'alice')).status, 400);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/events?resource=nope`, 'alice')).status, 400);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/events`, 'bob')).status, 404);
     });
 });
 

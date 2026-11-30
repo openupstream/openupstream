@@ -11,6 +11,7 @@ import {
     type Project,
     type PostgresTier,
     type ProjectAlerts,
+    type ResourceEvent,
     type ProjectUsage,
     type ResourceKind,
     type ResourceUsage,
@@ -65,9 +66,14 @@ type Loaded = {
     readonly usage: ProjectUsage | undefined;
     /** The customer alerts firing now (decision 199); undefined when the API could not say. */
     readonly alerts: ProjectAlerts | undefined;
+    /** What happened to the Services and Jobs, the newest 50 of 30 days (decision 203); undefined when the API could not say. */
+    readonly events: readonly ResourceEvent[] | undefined;
     /** The compute Sites, for the Site selects; empty when the API could not say (then a new Database gets the default Site). */
     readonly sites: readonly SiteInfo[];
 };
+
+/** How many events the Alerts section shows, newest first; `oup events` reads further. */
+const EVENTS_SHOWN = 50;
 
 /** How often the page asks again while it is in front. */
 const REFRESH_MS = 10_000;
@@ -99,6 +105,7 @@ const loadGranted = async (client: OpenUpstreamClient, project: Project): Promis
             routes: {},
             usage: undefined,
             alerts: undefined,
+            events: undefined,
             sites: [],
         },
     };
@@ -109,7 +116,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (reached.ok && accounts.ok && accounts.value.find((account) => account.id === reached.value.accountId)?.role === null) {
         return loadGranted(client, reached.value);
     }
-    const [project, databases, servers, services, jobs, secrets, keys, buckets, domains, usage, sites, alerts] = await Promise.all([
+    const [project, databases, servers, services, jobs, secrets, keys, buckets, domains, usage, sites, alerts, events] = await Promise.all([
         client.getProject(id),
         client.listDatabases(id),
         client.listPostgresServers(id),
@@ -122,6 +129,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
         client.getUsage(id),
         client.listSites(),
         client.listAlerts(id),
+        client.listEvents(id, { limit: EVENTS_SHOWN }),
     ]);
     if (!project.ok) {
         return project;
@@ -173,6 +181,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
                   usage: usage.ok ? usage.value : undefined,
                   // A control plane from before decision 199 answers 404: shown as not readable.
                   alerts: alerts.ok ? alerts.value : undefined,
+                  events: events.ok ? events.value : undefined,
                   sites: sites.ok ? sites.value : [],
               },
           };
@@ -241,7 +250,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     if (loaded.granted !== undefined) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
-    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains, routes, usage, alerts, sites } = loaded;
+    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains, routes, usage, alerts, events, sites } = loaded;
     const secretNames = secrets.map((secret) => secret.name);
     const databaseNames = databases.map((database) => database.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
@@ -299,7 +308,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             return undefined;
                         }}
                     />
-                    <AlertsSection hidden={section !== 'alerts'} alerts={alerts} />
+                    <AlertsSection hidden={section !== 'alerts'} alerts={alerts} events={events} />
                     <Section
                         hidden={section !== 'databases'}
                         title="Databases"

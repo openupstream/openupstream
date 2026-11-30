@@ -8,7 +8,7 @@
  * The API surface is defined here first and implemented in control-plane/.
  */
 
-export const SDK_VERSION = '0.15.0';
+export const SDK_VERSION = '0.16.0';
 
 export * from './model.js';
 export * from './internal.js';
@@ -56,6 +56,7 @@ import type {
     Project,
     ProjectInput,
     ProjectAlerts,
+    ResourceEvent,
     ProjectUsage,
     Route,
     RouteInput,
@@ -263,6 +264,15 @@ export class OpenUpstreamClient {
     /** What every Resource of the Project uses now, with its instances. */
     getUsage(projectId: Id): Promise<ApiResult<ProjectUsage>> {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/usage`);
+    }
+
+    /** What happened to the Project's Services and Jobs in the last 30 days, newest first (decision 203); `resourceId` for one of them. */
+    listEvents(projectId: Id, options: { readonly limit?: number; readonly resourceId?: Id } = {}): Promise<ApiResult<ResourceEvent[]>> {
+        const query = new URLSearchParams({
+            ...(options.limit === undefined ? {} : { limit: String(options.limit) }),
+            ...(options.resourceId === undefined ? {} : { resource: options.resourceId }),
+        }).toString();
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/events${query === '' ? '' : `?${query}`}`);
     }
 
     /** The Project's customer alerts firing now (decision 199). */

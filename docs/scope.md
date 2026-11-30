@@ -131,8 +131,9 @@ ranges, and an e-mail to the owners before a token expires.
   shows a fixed set of alerts on its own Resources (decision 199: a
   Service or a Job run out of memory, a Service near its memory or
   restarting, a Service or a run near its disk, a Postgres server whose
-  storage will not grow), but you define no alerts of your own, nothing
-  is mailed and nothing is kept once an alert stops firing.
+  storage will not grow), and what happened to your Services and Jobs
+  (a stop for memory, a crash, an eviction) for 30 days (decision 203),
+  but you define no alerts of your own and nothing is mailed.
 - **Building images.** Bring a built image from any registry; we do not build
   from source or host a registry.
 - **Scale-to-zero databases.** A cold start of 5–15 s on the first query is a

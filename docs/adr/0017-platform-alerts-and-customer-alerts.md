@@ -3,6 +3,12 @@
 Date: 2026-11-30
 Status: accepted
 
+Since [ADR-0019](0019-resource-events.md) (decision 203) the
+out-of-memory alerts last until the Resource changes instead of an hour
+or the run pod's 24 hours, and what happened to a Service or a Job is
+kept 30 days as events: "nothing kept once an alert clears" below no
+longer holds.
+
 Designed on 2026-11-30 with the maintainer. Decision 199 in
 `ARCHITECTURE.md` indexes it and Build order 15 builds it: steps 1
 (measuring what a gVisor pod reports), 2 (the Service and Job alerts,

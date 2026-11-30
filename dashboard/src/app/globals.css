@@ -656,3 +656,8 @@ td select {
 .alert p {
     margin: 0.375rem 0 0;
 }
+
+/* What happened to a Project's Services and Jobs (decision 203), below its alerts. */
+.events td {
+    vertical-align: top;
+}
