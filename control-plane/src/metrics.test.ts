@@ -19,3 +19,8 @@ test('/metrics appends the further metrics after the Site checks', async () => {
     const seen = await createMetricsApp(async () => err('forbidden'), () => 'openupstream_more 1\n').request('/metrics');
     assert.match(await seen.text(), /\nopenupstream_more 1\n$/);
 });
+
+test('/metrics waits for further metrics that are read asynchronously', async () => {
+    const seen = await createMetricsApp(async () => err('forbidden'), async () => 'openupstream_later 1\n').request('/metrics');
+    assert.match(await seen.text(), /\nopenupstream_later 1\n$/);
+});

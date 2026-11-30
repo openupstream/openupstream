@@ -25,7 +25,7 @@ import { removeUser } from './accounts/members.js';
 import { getAccountRecord, liftHold, placeHold } from './accounts/store.js';
 import { s3BackupStore } from './backups.js';
 import { cleanupPass } from './cleanup.js';
-import { growthPass } from './databases/growth.js';
+import { growthBlockedMetrics, growthPass, readGrowthSettings } from './databases/growth.js';
 import { forgetDroppedRoles, revokeApiKey } from './databases/roles.js';
 import { prometheusAlertsClient, prometheusClient } from './prometheus.js';
 import { meteringPass } from './usage/meter.js';
@@ -227,7 +227,17 @@ async function main(): Promise<void> {
     });
     const server = serve({ fetch: api.fetch, port: config.value.port });
     const deploys = deployMetrics();
-    const metrics = serve({ fetch: createMetricsApp(sites, deploys.render).fetch, port: config.value.metricsPort });
+    // Only where storage grows by itself: elsewhere nothing grows, which is the installation's doing, not the customer's.
+    const growsByItself = config.value.prometheusUrl !== undefined && config.value.databaseVolumes !== 'shared';
+    const moreMetrics = async (): Promise<string> =>
+        deploys.render() +
+        (growsByItself
+            ? await readGrowthSettings(pool).then(growthBlockedMetrics, (error: unknown) => {
+                  log({ msg: 'metrics: cannot read the servers\' growth settings', error: String(error) });
+                  return '';
+              })
+            : '');
+    const metrics = serve({ fetch: createMetricsApp(sites, moreMetrics).fetch, port: config.value.metricsPort });
 
     const { waitlist } = config.value;
     const waitlistServer =

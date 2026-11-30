@@ -125,8 +125,8 @@ ranges, and an e-mail to the owners before a token expires.
   We run Loki/Grafana for our own components, not for yours. Your Project
   shows a fixed set of alerts on its own Resources (decision 199: a
   Service or a Job run out of memory, a Service near its memory or
-  restarting; designed, not built yet: a Service out of disk, a Postgres
-  server whose storage will not grow), but you define no alerts of your
+  restarting, a Postgres server whose storage will not grow; designed,
+  not built yet: a Service out of disk), but you define no alerts of your
   own, nothing is mailed and nothing is kept once an alert stops firing.
 - **Building images.** Bring a built image from any registry; we do not build
   from source or host a registry.

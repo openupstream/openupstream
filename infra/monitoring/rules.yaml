@@ -67,20 +67,29 @@ spec:
             description: Every archive attempt in the last 15 minutes failed; backups and point-in-time restore fall behind.
         - alert: DatabaseVolumeFull
           # Storage grows by itself at 90% (decision 111), so a volume past
-          # 95% for long has not: auto-grow is off, at the customer's
-          # maximum, the Account is held, or the node has no room. At 100%
-          # Postgres stops writing. Also fires for a runaway writer that
-          # auto-grow keeps up with until the node is full.
+          # 95% for long has not: the node has no room, or the growth pass
+          # does not run. At 100% Postgres stops writing. Also fires for a
+          # runaway writer that auto-grow keeps up with until the node is
+          # full. A customer's server whose growth the customer stopped
+          # (auto-grow off, at its maximum, the Account held) is theirs,
+          # PostgresServerStorageAtMaximum in customer-rules.yaml, and left
+          # out here; the platform Project's own servers never are. Without
+          # the control plane's metric, every full volume is ours again.
           expr: |
             max by (namespace, persistentvolumeclaim) (
-              kubelet_volume_stats_used_bytes{namespace=~"project-.*", persistentvolumeclaim=~"db-.*"}
-              / kubelet_volume_stats_capacity_bytes{namespace=~"project-.*", persistentvolumeclaim=~"db-.*"}
-            ) > 0.95
+              label_replace(
+                kubelet_volume_stats_used_bytes{namespace=~"project-.*", persistentvolumeclaim=~"db-.*"}
+                / kubelet_volume_stats_capacity_bytes{namespace=~"project-.*", persistentvolumeclaim=~"db-.*"},
+                "cluster", "$1", "persistentvolumeclaim", "(db-[0-9a-f-]{36})-[0-9]+"
+              ) > 0.95
+              unless on (namespace, cluster)
+              max by (namespace, cluster) (openupstream_postgres_server_storage_growth_blocked{namespace!="project-00000000-0000-4000-8000-000000000002"})
+            )
           for: 10m
           labels: {owner: platform, severity: warning}
           annotations:
             summary: Database volume {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is {{ $value | humanizePercentage }} full
-            description: It did not grow by itself; check its auto-grow setting and maximum, the Account's Holds and the node's free space (the control plane logs `growth:`).
+            description: It did not grow by itself; check the node's free space and that the growth pass runs (the control plane logs `growth:`).
         - alert: DatabaseVolumeResizeFailed
           # A grow the API or the growth pass accepted that TopoLVM could not
           # carry out (two requests took the same room): the PVC asks for
