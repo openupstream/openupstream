@@ -227,6 +227,8 @@ alerts the customer defines, are later decisions.
   long as few alerts fire across the installation.
 - A file a Service writes to `/tmp` costs memory, not disk, under
   gVisor; the alerts' fix text says so.
+- Tried end to end on the Incus dev cluster (2026-11-30, Build order 15
+  in `ARCHITECTURE.md` has what was and was not provoked).
 - `docs/scope.md` no longer says "no alerting" outright: the customer
   gets fixed alerts on their own Resources, still no alerting product
   (no rules of their own, no notification channels, no history).
