@@ -11,7 +11,10 @@ import {
     type LiveCluster,
     databaseConfigProblem,
     databaseManifests,
+    PLUGIN_SIDECAR,
+    archivesWal,
     liveClusterOf,
+    podsRunPlugin,
     restoredDatabaseManifests,
     serverManifests,
     sharedBuffersMbFor,
@@ -472,7 +475,7 @@ test('shared_buffers stays through a grow and follows the memory when less of it
 test('what a Cluster asks for now is read from the form the manifests write', () => {
     const { cluster } = manifestsFor({ memoryMb: 1024 });
     assert.deepEqual(liveClusterOf(cluster), { memoryMb: 1024, sharedBuffersMb: 256 });
-    assert.deepEqual(liveClusterOf({ spec: { resources: { limits: { memory: '1Gi' } }, postgresql: { parameters: { shared_buffers: '1GB' } } } }), { archiving: false }, 'other units: absent; no archiver: not archiving');
+    assert.deepEqual(liveClusterOf({ spec: { resources: { limits: { memory: '1Gi' } }, postgresql: { parameters: { shared_buffers: '1GB' } } } }), {}, 'other units: absent');
     assert.deepEqual(liveClusterOf({}), {});
 });
 
@@ -756,24 +759,23 @@ test('a development server has one instance and one PgBouncer in its Home site, 
     assert.equal(production.pooler.spec.template?.spec?.affinity?.nodeAffinity?.preferredDuringSchedulingIgnoredDuringExecution, undefined);
 });
 
-test('the ScheduledBackup waits until the Cluster archives through the plugin, all instances healthy, so its first backup finds the plugin', () => {
-    const archiver = { spec: { plugins: [{ name: BARMAN_CLOUD_PLUGIN, isWALArchiver: true }] } };
-    const status = (archiving: 'True' | 'False', phase = 'Cluster in healthy state', ready = 2) => ({
-        ...archiver,
-        status: { instances: 2, readyInstances: ready, phase, conditions: [{ type: 'ContinuousArchiving', status: archiving }] },
+test('the ScheduledBackup waits until every instance pod runs the plugin, so its first backup finds it (Incus, 2026-11-30)', () => {
+    const pod = (sidecar: boolean, ready: boolean) => ({
+        spec: { initContainers: [{ name: 'bootstrap-controller' }, ...(sidecar ? [{ name: PLUGIN_SIDECAR }] : [])], containers: [{ name: 'postgres' }] },
+        status: { conditions: [{ type: 'Ready', status: ready ? 'True' : 'False' }] },
     });
-    assert.equal(liveClusterOf({ spec: {} }).archiving, false, 'a development server just made production');
-    assert.equal(liveClusterOf(status('False')).archiving, false);
-    assert.equal(liveClusterOf(status('True', 'Waiting for the instances to become active')).archiving, false);
-    assert.equal(liveClusterOf(status('True', 'Cluster in healthy state', 1)).archiving, false);
-    assert.equal(liveClusterOf(status('True')).archiving, true);
-    assert.equal(liveClusterOf(archiver).archiving, undefined, 'no status: cannot tell');
+    assert.equal(podsRunPlugin([pod(true, true), pod(true, true)], 2), true);
+    assert.equal(podsRunPlugin([pod(true, true), pod(false, true)], 2), false, 'a pod from before the plugin');
+    assert.equal(podsRunPlugin([pod(true, true), pod(true, false)], 2), false, 'restarting');
+    assert.equal(podsRunPlugin([pod(true, true)], 2), false, 'the standby not there yet');
+    assert.equal(archivesWal({ spec: { plugins: [{ name: BARMAN_CLOUD_PLUGIN, isWALArchiver: true }] } }), true);
+    assert.equal(archivesWal({ spec: {} }), false);
     const manifests = (live: LiveCluster | undefined) => {
         const result = databaseManifests(project, database, config, [], live);
         assert.ok(result.ok);
         return result.value;
     };
-    assert.equal(manifests({ archiving: false }).scheduledBackup, undefined);
-    assert.ok(manifests({ archiving: true }).scheduledBackup !== undefined);
+    assert.equal(manifests({ backupReady: false }).scheduledBackup, undefined);
+    assert.ok(manifests({ backupReady: true }).scheduledBackup !== undefined);
     assert.ok(manifests(undefined).scheduledBackup !== undefined, 'a new server: at once, as before');
 });

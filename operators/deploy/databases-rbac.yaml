@@ -46,10 +46,12 @@ rules:
     resources: [poolers, scheduledbackups]
     verbs: [delete]
   # The restart guard (src/databases/pause.ts) reads a primary's pod to see
-  # when it serves again, and resumes the Pooler it paused.
+  # when it serves again, and resumes the Pooler it paused. A production
+  # Cluster without its ScheduledBackup gets one once its instance pods run
+  # the Barman Cloud plugin (src/databases/reconcile.ts), hence list.
   - apiGroups: [""]
     resources: [pods]
-    verbs: [get]
+    verbs: [get, list]
   - apiGroups: [barmancloud.cnpg.io]
     resources: [objectstores]
     verbs: [create, patch]

@@ -21,9 +21,11 @@ import {
     type DatabaseManifests,
     type LiveCluster,
     type RestoreError,
+    archivesWal,
     databaseManifests,
     isDevelopment,
     liveClusterOf,
+    podsRunPlugin,
     restoredDatabaseManifests,
     serverManifests,
 } from './manifests.js';
@@ -297,17 +299,36 @@ export async function reconcileDatabases(
     const clusters = await kube.listObjects('postgresql.cnpg.io/v1', 'Cluster', `${LABELS.managedBy}=${MANAGED_BY}`);
     // A retired name's roles are dropped only once its database is (serverManifests); not knowing, they wait.
     const databaseResources = await kube.listObjects('postgresql.cnpg.io/v1', 'Database', `${LABELS.managedBy}=${MANAGED_BY}`);
+    // A production Cluster without its ScheduledBackup gets one only once its pods run the plugin (LiveCluster.backupReady).
+    const scheduled = await kube.list('postgresql.cnpg.io/v1', 'ScheduledBackup', `${LABELS.managedBy}=${MANAGED_BY}`);
+    const hasSchedule = new Set(scheduled.ok ? scheduled.value.map((ref) => liveClusterKey(ref.namespace ?? '', ref.name)) : []);
+    const backupReadyOf = async (cluster: KubeObject): Promise<boolean | undefined> => {
+        const key = liveClusterKey(cluster.metadata.namespace ?? '', cluster.metadata.name);
+        if (!scheduled.ok || hasSchedule.has(key)) {
+            return scheduled.ok ? true : undefined;
+        }
+        if (!archivesWal(cluster)) {
+            return false;
+        }
+        const pods = await kube.listObjects('v1', 'Pod', `cnpg.io/cluster=${cluster.metadata.name},cnpg.io/podRole=instance`);
+        const instances = (cluster as { readonly spec?: { readonly instances?: number } }).spec?.instances ?? 1;
+        return pods.ok ? podsRunPlugin(pods.value.filter((pod) => pod.metadata.namespace === cluster.metadata.namespace), instances) : undefined;
+    };
     const live = new Map(
-        (clusters.ok ? clusters.value : []).map((cluster) => {
-            const namespace = cluster.metadata.namespace ?? '';
-            return [
-                liveClusterKey(namespace, cluster.metadata.name),
-                {
-                    ...liveClusterOf(cluster),
-                    ...(databaseResources.ok ? { databaseNames: databaseNamesOf(databaseResources.value, namespace, cluster.metadata.name) } : {}),
-                },
-            ];
-        }),
+        await Promise.all(
+            (clusters.ok ? clusters.value : []).map(async (cluster) => {
+                const namespace = cluster.metadata.namespace ?? '';
+                const backupReady = await backupReadyOf(cluster);
+                return [
+                    liveClusterKey(namespace, cluster.metadata.name),
+                    {
+                        ...liveClusterOf(cluster),
+                        ...(databaseResources.ok ? { databaseNames: databaseNamesOf(databaseResources.value, namespace, cluster.metadata.name) } : {}),
+                        ...(backupReady === undefined ? {} : { backupReady }),
+                    },
+                ] as const;
+            }),
+        ),
     );
     const plan = planDatabases(rows, config, credentials.value, options.tunnel, live);
     const dryRun = options.dryRun ?? false;
