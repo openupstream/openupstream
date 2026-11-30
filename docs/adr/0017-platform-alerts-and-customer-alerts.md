@@ -6,8 +6,8 @@ Status: accepted
 Designed on 2026-11-30 with the maintainer. Decision 199 in
 `ARCHITECTURE.md` indexes it and Build order 15 builds it: steps 1
 (measuring what a gVisor pod reports), 2 (the Service and Job alerts,
-the API and `oup alerts`) and 3 (a Postgres server's storage that will
-not grow) are built. It narrows the line "Logs and alerting as a product" in
+the API and `oup alerts`), 3 (a Postgres server's storage that will
+not grow) and 4 (disk, through the CPU agent) are built. It narrows the line "Logs and alerting as a product" in
 `docs/scope.md`: still nothing a customer defines and nothing sent, but
 the Project shows a fixed set of alerts on its own Resources.
 
@@ -98,7 +98,8 @@ Fixed, the same for everyone, not configurable:
 | `ServiceMemoryNearLimit` | A Service's pod's working set is above 90% of its pod's memory limit for 15 minutes, both read at the pod's cgroup with gVisor's overhead | Give it more memory before it is stopped |
 | `ServiceRestarting` | A Service's container restarted more than 3 times in 15 minutes, unless its last stop was `OOMKilled` (then it is `ServiceOutOfMemory`'s) | Read its logs, the previous run's included |
 | `JobRunOutOfMemory` | A Job run's container was stopped for its memory limit; it fires while the run's pod is kept (24 hours, `FINISHED_RUN_TTL_SECONDS`) | Give the Job more memory, or have a run hold less at once |
-| `ServiceDiskNearLimit` | A Service's or Job's pod uses more than 80% of its 2 GiB of `ephemeral-storage` (decision 121) for 10 minutes, read by the CPU agent from its node's kubelet (see "Measured") | Keep files in a Bucket or Database, log less; at 2 GiB the pod is evicted and replaced by an empty one |
+| `ServiceDiskNearLimit` | A Service's pod uses more than 80% of its 2 GiB of `ephemeral-storage` (decision 121) for 10 minutes, read by the CPU agent from its node's kubelet (see "Measured"), against kube-state-metrics' limit | Keep files in a Bucket or Database, log less; at 2 GiB the pod is evicted and replaced by an empty one |
+| `JobRunDiskNearLimit` | The same for a run's pod, for 2 minutes, as runs are often short | The same; at 2 GiB the run is stopped and fails |
 | `PostgresServerStorageAtMaximum` | A Postgres server's fullest volume is above 90% and its storage will not grow: at its `maxStorageGb`, `autoGrow: false`, or the Account has a Hold | Raise the maximum, turn auto-grow on, settle the Hold, or delete data; at 100% Postgres stops writing |
 
 `PostgresServerStorageAtMaximum` needs to know why growth stopped,
