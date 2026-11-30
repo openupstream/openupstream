@@ -4,8 +4,9 @@ Date: 2026-11-30
 Status: accepted
 
 Designed on 2026-11-30 with the maintainer. Decision 199 in
-`ARCHITECTURE.md` indexes it and Build order 15 builds it; nothing is
-built yet. It narrows the line "Logs and alerting as a product" in
+`ARCHITECTURE.md` indexes it and Build order 15 builds it: steps 1
+(measuring what a gVisor pod reports) and 2 (the Service and Job alerts,
+the API and `oup alerts`) are built. It narrows the line "Logs and alerting as a product" in
 `docs/scope.md`: still nothing a customer defines and nothing sent, but
 the Project shows a fixed set of alerts on its own Resources.
 
@@ -92,10 +93,11 @@ Fixed, the same for everyone, not configurable:
 
 | Alert | Fires when | Fix it names |
 | --- | --- | --- |
-| `ServiceOutOfMemory` | A Service's or Job's pod was OOM-killed at its memory limit in the last 15 minutes | Give it more memory, or find what holds it |
-| `ServiceMemoryNearLimit` | A Service's pod's working set (gVisor's sandbox included, as the sizing pass reads it) is above 90% of its memory limit for 15 minutes | Give it more memory before it is killed |
-| `ServiceDiskNearLimit` | A Service's or Job's pod uses more than 80% of its 2 GiB of `ephemeral-storage` (decision 121: writable layer, logs and emptyDirs, as the kubelet counts it for eviction) for 10 minutes | Keep files in a Bucket or Database, log less; at 2 GiB the pod is evicted |
-| `ServiceRestarting` | A Service's container restarted more than 3 times in 15 minutes, unless `ServiceOutOfMemory` fires for the same pod (`unless on (namespace, pod)`), so a container killed for its memory even once in that window is reported as that | Read its logs (the previous container's) |
+| `ServiceOutOfMemory` | A Service's container was stopped for its memory limit (`OOMKilled`) in the last hour | Give it more memory, or find what holds it; files in `/tmp` count as memory |
+| `ServiceMemoryNearLimit` | A Service's pod's working set is above 90% of its pod's memory limit for 15 minutes, both read at the pod's cgroup with gVisor's overhead | Give it more memory before it is stopped |
+| `ServiceRestarting` | A Service's container restarted more than 3 times in 15 minutes, unless its last stop was `OOMKilled` (then it is `ServiceOutOfMemory`'s) | Read its logs, the previous run's included |
+| `JobRunOutOfMemory` | A Job run's container was stopped for its memory limit; it fires while the run's pod is kept (24 hours, `FINISHED_RUN_TTL_SECONDS`) | Give the Job more memory, or have a run hold less at once |
+| `ServiceDiskNearLimit` | A Service's or Job's pod uses more than 80% of its 2 GiB of `ephemeral-storage` (decision 121) for 10 minutes, read by the CPU agent from its node's kubelet (see "Measured") | Keep files in a Bucket or Database, log less; at 2 GiB the pod is evicted and replaced by an empty one |
 | `PostgresServerStorageAtMaximum` | A Postgres server's fullest volume is above 90% and its storage will not grow: at its `maxStorageGb`, `autoGrow: false`, or the Account has a Hold | Raise the maximum, turn auto-grow on, settle the Hold, or delete data; at 100% Postgres stops writing |
 
 `PostgresServerStorageAtMaximum` needs to know why growth stopped,
@@ -107,12 +109,43 @@ those servers' volumes, so a volume at 95% is the customer's when they
 stopped its growth and ours otherwise. The alert is one per server, shown
 on the server's card, not once per Database on it (decision 196).
 
-The metrics the Service rules read must exist for gVisor pods before the
-rules are written: memory is read at the pod's cgroup (decision 193's
-sizing pass does the same), and whether kube-state-metrics reports
-`OOMKilled` when the host's cgroup kills a gVisor sandbox, or only exit
-code 137, is checked first; with only the exit code the rule matches
-that.
+Each rule names its Resource itself: `resource_kind` as a rule label,
+`resource_id` taken from the pod's name (`svc-<id>-…`, `job-<id>-…`) or
+the Cluster's (`db-<id>`) with `label_replace`, so an alert still names
+the Resource once its pod is gone, and the control plane needs no list of
+pods to place it.
+
+### Measured on the Incus dev cluster (2026-11-30)
+
+Build order 15 step 1, with throwaway gVisor pods in a namespace of
+their own and the cluster's Prometheus:
+
+- Memory: cAdvisor reports a gVisor pod's memory on the pod's cgroup
+  only; the app container's own `container_memory_working_set_bytes`
+  reads 0. The pod's cgroup limit is the container's limit plus the
+  RuntimeClass's overhead (1 GiB configured: 1088 MiB), so the rules
+  compare the pod's working set with the pod's limit.
+- Out of memory: a pod allocating 300 MB with a 128 MiB limit was
+  reported by kube-state-metrics with reason `OOMKilled` (exit code 128)
+  in `kube_pod_container_status_last_terminated_reason`, with a
+  timestamp in `..._last_terminated_timestamp`; with `restartPolicy:
+  Never`, as a Job run's pod, in `kube_pod_container_status_terminated_reason`.
+  The host's cgroup counted no OOM kill (`memory.events` stayed 0): gVisor
+  stops the process inside the sandbox at the container's limit. A kill
+  for the node's memory would kill the whole sandbox from the host and
+  is not reported as `OOMKilled`, which keeps the two owners apart.
+- Disk: a pod that wrote 300 MB to its root filesystem with a 100 MiB
+  `ephemeral-storage` limit was evicted within a minute, as decision 121
+  found. The same 300 MB written to `/tmp` was not: gVisor mounts `/tmp`
+  as a tmpfs inside the sandbox, so it counted as memory (the pod's
+  working set went to 340 MB) and the kubelet saw 36 KiB of disk.
+- Prometheus has no metric for a gVisor pod's disk use: cAdvisor's
+  `container_fs_usage_bytes` is missing for them, and the kubelet's
+  stats summary, which the eviction reads, is not scraped. The CPU agent,
+  already on every compute node, reads that summary from its own node's
+  kubelet (`/stats/summary`, which needs `get` on `nodes/stats`, not the
+  `nodes/proxy` that reaches every pod) and serves each pod's
+  `openupstream_pod_ephemeral_storage_used_bytes` and its limit.
 
 Not customer alerts, although they concern a customer's Resource:
 
@@ -126,18 +159,20 @@ Not customer alerts, although they concern a customer's Resource:
 
 ### Where the customer sees them
 
-- `GET /v1/projects/{id}/alerts`: the control plane reads
-  `ALERTS{alertstate="firing", owner="customer", namespace=<the
-  Project's>}` from the platform's Prometheus (`PROMETHEUS_URL`, as the
-  usage route does), maps each `pod` to its Resource through the pods it
-  lists for usage (decision 124) and each `cluster` to its Postgres
-  server, and returns `{name, resource: {kind,
-  id, name}, severity, summary, fix, since}`, `since` from
-  `ALERTS_FOR_STATE`. A pod that is gone leaves the Resource empty. Who
-  may read the Project's usage may read its alerts; a Member with grants
-  only sees those of the Postgres servers of the Databases granted. Without Prometheus the route
-  answers `{alerts: [], available: false}`. The SDK gets `listAlerts`,
-  the CLI `oup alerts [--json]`.
+- `GET /v1/projects/{id}/alerts`: the control plane reads the firing
+  alerts from the platform's Prometheus's alerts API (`/api/v1/alerts`
+  at `PROMETHEUS_URL`, as the usage route queries it), keeps those with
+  `owner="customer"` in the Project's namespace, and returns
+  `{checkedAt, available, alerts: [{name, resource: {kind, id, name},
+  instance, severity, summary, fix, since}]}`, newest first. The alerts
+  API, not the `ALERTS` series: only it has the rendered annotations
+  (`summary`, `fix`) and when each began (`activeAt`). `name` is null
+  for a Resource that is gone, `instance` the instance's name as the
+  usage shows it. Who may read the Project's usage may read its alerts
+  (Members with a role; a Member with grants only reads neither). Without
+  Prometheus, or when it does not answer, `available` is false and the
+  list empty. The SDK gets `listAlerts` (0.14.0), the CLI `oup alerts
+  [--json]`.
 - The dashboard's Project page gets an "Alerts" section, after
   "Overview", with the number firing in the menu; the Overview names
   them and a Resource's row is marked while one of its alerts fires. It
@@ -154,24 +189,26 @@ alerts the customer defines, are later decisions.
 - Rules live in two files, and every new rule needs an owner. A rule
   that should be split by cause and is not wakes the wrong party.
 - Customer alerts exist only while they fire: no history, nothing kept
-  after they resolve. `ServiceOutOfMemory` disappears 15 minutes after
-  the last kill; the instance's restart count stays. A customer who does
-  not open the Project misses it.
+  after they resolve. `ServiceOutOfMemory` disappears an hour after the
+  last kill, `JobRunOutOfMemory` with the run's pod after 24 hours; the
+  instance's restart count stays. A customer who does not open the
+  Project misses them.
 - They depend on Prometheus, as usage, metering and auto-grow already
   do: none on an install without it, and none while a dev cluster's
   only Prometheus (decision 190) is in a dark Site.
-- Prometheus evaluates the customer rules for every container of every
+- Prometheus evaluates the customer rules for every pod of every
   Project. The series of `ALERTS` grow with what fires, not with the
-  number of containers; the per-container metrics the rules read are
-  mostly scraped already (`container_memory_working_set_bytes`,
-  `container_spec_memory_limit_bytes`, kube-state-metrics' restart and
-  last-terminated reason). The pod's `ephemeral-storage` use is the
-  kubelet's (its stats summary), which Prometheus does not scrape today;
-  if no scraped metric matches it for gVisor pods, the rule falls back to
-  the eviction itself (`kube_pod_status_reason{reason="Evicted"}`), which
-  warns after the fact.
-- The control plane serves one more metric and one more route, each
-  with a Prometheus query per page load (every 30 s while in front).
+  number of pods; the memory, restart and termination series the rules
+  read were scraped already. The disk rule needs the CPU agent to read
+  its node's kubelet every 30 s and two series per pod more, and the
+  agent `get` on `nodes/stats`, which shows every pod's resource use on
+  the node but not their logs or a way into them.
+- The control plane serves one more metric and one more route; the route
+  reads Prometheus's whole list of active alerts on every call (every
+  30 s while the page is in front) and filters it, which stays small as
+  long as few alerts fire across the installation.
+- A file a Service writes to `/tmp` costs memory, not disk, under
+  gVisor; the alerts' fix text says so.
 - `docs/scope.md` no longer says "no alerting" outright: the customer
   gets fixed alerts on their own Resources, still no alerting product
   (no rules of their own, no notification channels, no history).

@@ -1,0 +1,43 @@
+---
+title: Alerts
+description: What only you can fix on your Project's Resources, such as a Service running out of memory, and what to change.
+---
+
+openupstream watches your Project's Resources for problems that only you
+can fix: a Service given too little memory, a Service that keeps
+crashing. Each one shows as an alert in the Project, with what to change.
+Problems on the platform's side (a node, a Site, a Database that should
+be up) are ours: we are alerted and fix them, and you see no alert for
+them.
+
+```sh
+oup alerts
+oup alerts --json
+```
+
+```
+WARNING  ServiceOutOfMemory  Service api, instance 6856855659-swlxn  since 2026-11-30 14:05 UTC
+    A replica of this Service ran out of memory and was restarted
+    Fix: Give the Service more memory, or find what holds it. ...
+```
+
+## The alerts
+
+| Alert | When | What to do |
+| --- | --- | --- |
+| `ServiceOutOfMemory` | A replica was stopped for using all its memory, in the last hour | Give the Service more memory (`oup service deploy <name> --image <ref> --memory <MB>`, or in the dashboard), or find what holds it |
+| `ServiceMemoryNearLimit` | A replica has used over 90% of its memory for 15 minutes | Give it more memory before it runs out |
+| `ServiceRestarting` | A replica restarted more than 3 times in 15 minutes | Read its logs (`oup service logs <name>`); lines marked `previous` are from before the crash |
+| `JobRunOutOfMemory` | A run was stopped for using all its memory; shown for 24 hours | Give the Job more memory, or have a run hold less at once |
+
+Files a Service or Job writes to `/tmp` are kept in its memory, so they
+count against its memory too. Keep data you need in a Database or a
+Bucket.
+
+## What alerts are not
+
+- Nothing is sent: no mail, no webhook. Look in the Project, or run
+  `oup alerts` from your own monitoring.
+- The list is fixed; you cannot add alerts of your own.
+- An alert shows only while its condition holds. Nothing is kept once it
+  clears.

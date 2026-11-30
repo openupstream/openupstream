@@ -24,6 +24,7 @@ import {
     type KeyEncryptionKeyTask,
     type PlatformReport,
     type Project,
+    type ProjectAlerts,
     type ProjectUsage,
     type Route,
     type Key,
@@ -53,7 +54,7 @@ import { seedPlatform } from '../platform.js';
 import { listJobRows } from '../jobs/store.js';
 import { parseKeyEncryptionKey } from '../secrets/envelope.js';
 import { kekTask } from '../secrets/kek-task.js';
-import type { PrometheusQuery } from '../prometheus.js';
+import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
 import { err, ok } from '../result.js';
 import { cpuQuery, diskQuery, memoryQuery } from '../usage/live.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
@@ -91,6 +92,8 @@ const txt = new Map<string, string[]>();
 let dnsDown = false;
 /** What the fake Prometheus answers, per query. */
 let prometheusAnswers: PrometheusQuery = async () => ok([]);
+/** What the fake Prometheus's alerts API answers. */
+let prometheusAlerts: PrometheusAlerts = async () => ok([]);
 const domainDeps = {
     customerDomain: 'openupstream.test',
     platformDomain: 'platform.test',
@@ -288,6 +291,7 @@ before(async () => {
         cookieSessions: sessionVerifier({ issuer: ISSUER, keys: jwks }),
         logStream: { pollMs: 20, maxMs: 2_000 },
         prometheus: (query) => prometheusAnswers(query),
+        prometheusAlerts: () => prometheusAlerts(),
         databaseVolumes: 'shared',
         // Read on every request, so a test can change the nodes.
         sites: async () => (nodesDown ? err('connection refused') : ok(sitesOf(nodeLabels))),
@@ -3239,6 +3243,62 @@ describe("Usage: what a Project's Resources use now", () => {
         } finally {
             kubeDown = false;
         }
+    });
+});
+
+describe("Customer alerts: what only the customer can fix, firing now (decision 199)", () => {
+    let projectId: string;
+    let serverId: string;
+
+    before(async () => {
+        const response = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'alerts-tests' });
+        projectId = ((await response.json()) as Project).id;
+        const created = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'main', memoryMb: 512, storageGb: 10 });
+        serverId = ((await created.json()) as DatabaseDetails).serverId;
+    });
+    after(() => {
+        prometheusAlerts = async () => ok([]);
+    });
+
+    test("the Project's own firing customer alerts with their Resource's name, for Members only", async () => {
+        prometheusAlerts = async () =>
+            ok([
+                {
+                    labels: { alertname: 'PostgresServerStorageAtMaximum', owner: 'customer', severity: 'warning', namespace: `project-${projectId}`, resource_kind: 'postgres_server', resource_id: serverId },
+                    annotations: { summary: 'Storage is 93% full and will not grow', fix: 'Raise its maximum' },
+                    state: 'firing',
+                    activeAt: '2026-11-30T14:00:00Z',
+                },
+                {
+                    labels: { alertname: 'NodeMemoryAbove80Percent', owner: 'platform', severity: 'warning', namespace: `project-${projectId}`, resource_kind: 'postgres_server', resource_id: serverId },
+                    annotations: {},
+                    state: 'firing',
+                    activeAt: '2026-11-30T14:00:00Z',
+                },
+            ]);
+        const response = await call('GET', `/v1/projects/${projectId}/alerts`, 'alice');
+        assert.equal(response.status, 200);
+        const body = (await response.json()) as ProjectAlerts;
+        assert.equal(body.available, true);
+        assert.deepEqual(body.alerts, [
+            {
+                name: 'PostgresServerStorageAtMaximum',
+                resource: { kind: 'postgres_server', id: serverId, name: 'main' },
+                instance: null,
+                severity: 'warning',
+                summary: 'Storage is 93% full and will not grow',
+                fix: 'Raise its maximum',
+                since: '2026-11-30T14:00:00.000Z',
+            },
+        ]);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/alerts`, 'bob')).status, 404);
+        assert.equal((await call('GET', `/v1/projects/${projectId}/alerts`)).status, 401);
+    });
+
+    test('Prometheus down: not available, rather than all well', async () => {
+        prometheusAlerts = async () => err('connect ECONNREFUSED');
+        const body = (await (await call('GET', `/v1/projects/${projectId}/alerts`, 'alice')).json()) as ProjectAlerts;
+        assert.deepEqual([body.available, body.alerts], [false, []]);
     });
 });
 

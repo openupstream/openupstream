@@ -133,6 +133,11 @@ alertmanager:
       repeat_interval: 12h
       receiver: email
       routes:
+        # Customer alerts (customer-rules.yaml, decision 199) are the
+        # customer's to fix and shown in their Project, never mailed to us.
+        # First, so no later route catches one.
+        - receiver: "null"
+          matchers: ['owner = "customer"']
         # Always firing: pinged to healthchecks.io every minute, which mails
         # when the pings stop, i.e. when the cluster or the alerting is down.
         - receiver: dead-mans-switch

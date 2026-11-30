@@ -8,7 +8,7 @@
  * The API surface is defined here first and implemented in control-plane/.
  */
 
-export const SDK_VERSION = '0.13.0';
+export const SDK_VERSION = '0.14.0';
 
 export * from './model.js';
 export * from './internal.js';
@@ -55,6 +55,7 @@ import type {
     MemberPatch,
     Project,
     ProjectInput,
+    ProjectAlerts,
     ProjectUsage,
     Route,
     RouteInput,
@@ -262,6 +263,11 @@ export class OpenUpstreamClient {
     /** What every Resource of the Project uses now, with its instances. */
     getUsage(projectId: Id): Promise<ApiResult<ProjectUsage>> {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/usage`);
+    }
+
+    /** The Project's customer alerts firing now (decision 199). */
+    listAlerts(projectId: Id): Promise<ApiResult<ProjectAlerts>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/alerts`);
     }
 
     listDatabases(projectId: Id): Promise<ApiResult<DatabaseDetails[]>> {

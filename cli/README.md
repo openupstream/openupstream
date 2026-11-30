@@ -316,6 +316,12 @@ oup site deploy dist --bucket my-site
   every running copy below its Resource, with its Site, its state and its
   restarts; `--json` prints what the API answers. This is the use right
   now, not what is billed.
+- `oup alerts [--json]`: the Project's customer alerts firing now: what
+  only you can fix on its Resources (a Service or a Job run out of memory,
+  a Service near its memory or restarting, a Postgres server whose storage
+  will not grow), each with the Resource, since when, what happened and
+  what to change. Nothing is kept once an alert clears, and nothing is
+  mailed; the dashboard's Project page shows the same under "Alerts".
 - `oup sites`: the compute Sites, where Databases, Services and Jobs run:
   each Site's id (what `--site` takes), `default` for the one used when
   `--site` is left out, and its name, as the installation's admins set it.
