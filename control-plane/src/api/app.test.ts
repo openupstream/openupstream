@@ -2471,6 +2471,27 @@ describe('Services', () => {
         assert.equal(service.state, 'deploying');
     });
 
+    test('the CPU burst defaults to 2×, takes 1, 2 or 4, reaches the row and changes its spec only when not 2× (decision 198)', async () => {
+        assert.equal(service.cpuBurst, 2);
+        assert.equal((await call('POST', path(), 'alice', { ...input, name: 'burst3', cpuBurst: 3 })).status, 400);
+        const created = await call('POST', path(), 'alice', { ...input, name: 'steady', cpuBurst: 1 });
+        assert.equal(created.status, 201);
+        const steady = (await created.json()) as ServiceDetails;
+        assert.equal(steady.cpuBurst, 1);
+        const rowOf = async (id: string) => (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === id);
+        const before = await rowOf(steady.id);
+        assert.equal(before?.service.cpuBurst, 1);
+        const patched = await call('PATCH', path(`/${steady.id}`), 'alice', { cpuBurst: 4 });
+        assert.equal(patched.status, 200);
+        assert.equal(((await patched.json()) as ServiceDetails).cpuBurst, 4);
+        const after = await rowOf(steady.id);
+        assert.ok(before !== undefined && after !== undefined);
+        assert.notEqual(serviceSpecVersion(after), serviceSpecVersion(before));
+        assert.equal(serviceSpecVersion({ ...after, service: { ...after.service, cpuBurst: 2 } }).includes('burst'), false);
+        assert.equal((await call('PATCH', path(`/${steady.id}`), 'alice', { cpuBurst: 0 })).status, 400);
+        assert.equal((await call('DELETE', path(`/${steady.id}`), 'alice')).status, 202);
+    });
+
     test("the state is read from the Deployment, and is deploying until it carries the row's current spec", async () => {
         const stateNow = async () => ((await (await call('GET', path(`/${service.id}`), 'alice')).json()) as ServiceDetails).state;
         const row = (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === service.id);
@@ -2781,6 +2802,17 @@ describe('Jobs', () => {
         assert.equal(job.registryAuth, false);
         assert.equal(job.state, 'deploying');
         assert.equal((await call('POST', path(), 'alice', input)).status, 409);
+    });
+
+    test('the CPU burst defaults to 2× and takes 1, 2 or 4, on creation and in a change (decision 198)', async () => {
+        assert.equal(job.cpuBurst, 2);
+        assert.equal((await call('POST', path(), 'alice', { ...input, name: 'burst8', cpuBurst: 8 })).status, 400);
+        const patched = await call('PATCH', path(`/${job.id}`), 'alice', { cpuBurst: 4 });
+        assert.equal(patched.status, 200);
+        assert.equal(((await patched.json()) as JobDetails).cpuBurst, 4);
+        const row = (await listJobRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.job.id === job.id);
+        assert.equal(row?.job.cpuBurst, 4);
+        assert.equal((await call('PATCH', path(`/${job.id}`), 'alice', { cpuBurst: 2 })).status, 200);
     });
 
     test("ready once the CronJob carries the row's current spec, deploying while it carries an older one", async () => {

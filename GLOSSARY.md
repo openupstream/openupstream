@@ -93,6 +93,13 @@ A customer container image that runs to completion, with its command,
 resources and timeout. A Cron job or the source of One-off jobs, or both.
 _Avoid_: task, function
 
+**CPU burst**:
+How far a Service or Job may use idle CPU of its server beyond the CPU it
+configured: not at all (1×), up to twice it (2×, the default) or up to
+four times it (4×). The configured CPU is guaranteed whatever the choice;
+each choice has its own price per CPU-hour.
+_Avoid_: CPU credits, boost, shared CPU
+
 **Cron job**:
 A Job with a schedule: it is started at the times the schedule names.
 

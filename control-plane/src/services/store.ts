@@ -14,7 +14,7 @@
  * serves like any other. It goes with the Service, or when the Service is
  * made private again.
  */
-import { type DefinitionDatabaseAccess, type NamedDatabase, type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
+import { type CpuBurst, type DefinitionDatabaseAccess, type NamedDatabase, type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
@@ -32,6 +32,7 @@ interface Row {
     replicas: number;
     memory_mb: number;
     cpu_millicores: number;
+    cpu_burst: CpuBurst;
     port: number | null;
     home_site: Site | null;
     has_registry_auth: boolean;
@@ -68,7 +69,7 @@ export interface StoredDatabase {
 /** The columns toService reads, of the table aliased `t` when given. */
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}replicas, ${t}memory_mb,
-     ${t}cpu_millicores, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
+     ${t}cpu_millicores, ${t}cpu_burst, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
      ${t}variables, ${namedDatabasesSql(t === '' ? 'services' : t.slice(0, -1))} as named_databases, ${t}pre_deploy_job_id, ${t}pre_deploy_state, ${t}pre_deploy_run,
      (select d.hostname from domains d where d.service_id = ${t === '' ? 'services.' : t}id) as public_hostname, ${t}created_at`;
 const COLUMNS = columns();
@@ -83,6 +84,7 @@ const toService = (row: Row): Service => ({
     replicas: row.replicas,
     memoryMb: row.memory_mb,
     cpuMillicores: row.cpu_millicores,
+    cpuBurst: row.cpu_burst,
     port: row.port,
     homeSite: row.home_site,
     registryAuth: row.has_registry_auth,
@@ -126,6 +128,7 @@ export interface ServiceRecord {
     readonly replicas: number;
     readonly memoryMb: number;
     readonly cpuMillicores: number;
+    readonly cpuBurst: CpuBurst;
     /** null: a worker, which serves no HTTP. */
     readonly port: number | null;
     readonly homeSite: Site | null;
@@ -192,9 +195,9 @@ async function insertService(
         client.query<Row>(
             `with created as (
                  insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
-                                       secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases)
+                                       secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases, cpu_burst)
                  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')},
-                         $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end, $15)
+                         $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end, $15, $17)
                  returning ${COLUMNS}, pre_deploy_seq
              ), deploy as (${recordDeploySql('created', '$16')})
              select * from created`,
@@ -215,6 +218,7 @@ async function insertService(
                 record.preDeployJobId ?? null,
                 JSON.stringify(record.databases ?? []),
                 requestedAt ?? null,
+                record.cpuBurst,
             ],
         ),
         {
@@ -245,6 +249,7 @@ export interface ServiceChanges {
     readonly replicas?: number | undefined;
     readonly memoryMb?: number | undefined;
     readonly cpuMillicores?: number | undefined;
+    readonly cpuBurst?: CpuBurst | undefined;
     readonly port?: number | null | undefined;
     readonly homeSite?: Site | null | undefined;
     readonly registryAuth?: Buffer | null | undefined;
@@ -270,6 +275,7 @@ const COLUMN_OF: Record<ColumnChange, string> = {
     replicas: 'replicas',
     memoryMb: 'memory_mb',
     cpuMillicores: 'cpu_millicores',
+    cpuBurst: 'cpu_burst',
     port: 'port',
     homeSite: 'home_site',
     registryAuth: 'registry_auth',
@@ -537,6 +543,7 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                     replicas: service.replicas,
                     memoryMb: service.memoryMb,
                     cpuMillicores: service.cpuMillicores,
+                    cpuBurst: service.cpuBurst,
                     port: service.port,
                 },
                 pinnedImage: pinnedImage(image.value, service.imageDigest),

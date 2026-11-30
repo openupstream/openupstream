@@ -3,7 +3,7 @@
 Date: 2026-11-30
 Status: accepted
 
-Designed on 2026-11-30 with the maintainer. Decision 198 in
+Designed on 2026-11-30 with the maintainer. Decision 199 in
 `ARCHITECTURE.md` indexes it and Build order 15 builds it; nothing is
 built yet. It narrows the line "Logs and alerting as a product" in
 `docs/scope.md`: still nothing a customer defines and nothing sent, but

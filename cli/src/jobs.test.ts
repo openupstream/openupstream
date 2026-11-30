@@ -15,6 +15,7 @@ const existing: JobDetails = {
     args: null,
     memoryMb: 256,
     cpuMillicores: 250,
+    cpuBurst: 2,
     timeoutSeconds: 3600,
     schedule: '0 3 * * *',
     timeZone: 'Europe/Berlin',
@@ -61,6 +62,17 @@ test('the same flags deploy the tag again; a difference becomes a change that re
         kind: 'update',
         jobId: existing.id,
         patch: { image: existing.image, registryAuth: auth },
+    });
+});
+
+test('--cpu-burst goes to a new Job only when given, and to an existing one only when it differs (decision 198)', () => {
+    const created = planJobDeploy(undefined, { name: 'once', image: 'nginx', cpuBurst: 1 });
+    assert.ok(created.kind === 'create' && created.input.cpuBurst === 1);
+    assert.deepEqual(planJobDeploy(existing, { name: 'nightly', image: existing.image, cpuBurst: 2 }), { kind: 'redeploy', jobId: existing.id });
+    assert.deepEqual(planJobDeploy(existing, { name: 'nightly', image: existing.image, cpuBurst: 4 }), {
+        kind: 'update',
+        jobId: existing.id,
+        patch: { cpuBurst: 4, image: existing.image },
     });
 });
 

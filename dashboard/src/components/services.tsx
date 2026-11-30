@@ -2,7 +2,19 @@
 
 import { type NamedDatabase, type ResourceUsage, type ServiceDetails, type ServiceInput, type ServicePatch } from '@openupstream/sdk';
 import { type FormEvent, type ReactNode, useState } from 'react';
-import { NEW_SERVICE, type ServiceFields, type ServiceWanted, fieldsOf, serviceInput, serviceNameProblem, servicePatch, serviceWanted, shortDigest } from '../lib/services';
+import {
+    CPU_BURST_CHOICES,
+    NEW_SERVICE,
+    type ServiceFields,
+    type ServiceWanted,
+    burstLabel,
+    fieldsOf,
+    serviceInput,
+    serviceNameProblem,
+    servicePatch,
+    serviceWanted,
+    shortDigest,
+} from '../lib/services';
 import { Logs } from './logs';
 import { SiteName, SiteOptions } from './sites';
 import { type Environment, type EnvironmentFields as EnvironmentState, NO_ENVIRONMENT, environmentFieldsOf, environmentInput, environmentPatch, environmentSummary, environmentWanted, withEnvironment } from '../lib/environment';
@@ -63,7 +75,7 @@ export function ServiceCard(props: {
             <small>
                 <code>{service.image}</code> at <code>{shortDigest(service.imageDigest)}</code>, deployed {new Date(service.deployedAt).toLocaleString()}
                 <br />
-                {service.replicas} {service.replicas === 1 ? 'replica' : 'replicas'}, {service.memoryMb} MB memory and {service.cpuMillicores} millicores each,{' '}
+                {service.replicas} {service.replicas === 1 ? 'replica' : 'replicas'}, {service.memoryMb} MB memory and {service.cpuMillicores} millicores each ({burstLabel(service.cpuBurst)}),{' '}
                 {service.port === null ? 'a worker without a port' : `port ${service.port}`}
                 {service.homeSite !== null && (
                     <>
@@ -260,6 +272,16 @@ function FieldsForm(props: {
             <label>
                 CPU (millicores)
                 <input value={fields.cpuMillicores} inputMode="numeric" onChange={set('cpuMillicores')} />
+            </label>
+            <label>
+                CPU burst (into idle cores)
+                <select value={fields.cpuBurst} onChange={set('cpuBurst')}>
+                    {CPU_BURST_CHOICES.map((choice) => (
+                        <option key={choice.value} value={String(choice.value)}>
+                            {choice.label}
+                        </option>
+                    ))}
+                </select>
             </label>
             <label>
                 Site of a single replica

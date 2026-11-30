@@ -39,6 +39,7 @@ async function setup(serviceName = 'api') {
         replicas: 1,
         memoryMb: 256,
         cpuMillicores: 250,
+        cpuBurst: 2 as const,
         port: 8080,
         homeSite: null,
         registryAuth: null,

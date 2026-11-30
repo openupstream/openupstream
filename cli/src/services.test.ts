@@ -14,6 +14,7 @@ const existing: ServiceDetails = {
     replicas: 2,
     memoryMb: 256,
     cpuMillicores: 250,
+    cpuBurst: 2,
     port: 8080,
     homeSite: null,
     registryAuth: false,
@@ -66,6 +67,19 @@ test('a change sends only what differs, always with the image, so the tag is res
         kind: 'update',
         serviceId: existing.id,
         patch: { image: 'ghcr.io/acme/api:v1', registryAuth: auth },
+    });
+});
+
+test('--cpu-burst goes to a new Service only when given, and to an existing one only when it differs (decision 198)', () => {
+    const created = planServiceDeploy(undefined, { name: 'api', image: 'nginx', port: 80, cpuBurst: 4 });
+    assert.ok(created.kind === 'create' && created.input.cpuBurst === 4);
+    const defaulted = planServiceDeploy(undefined, { name: 'api', image: 'nginx', port: 80 });
+    assert.ok(defaulted.kind === 'create' && !('cpuBurst' in defaulted.input), "left out, the API's default");
+    assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: 'ghcr.io/acme/api:v1', cpuBurst: 2 }), { kind: 'redeploy', serviceId: existing.id });
+    assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: 'ghcr.io/acme/api:v1', cpuBurst: 1 }), {
+        kind: 'update',
+        serviceId: existing.id,
+        patch: { cpuBurst: 1, image: 'ghcr.io/acme/api:v1' },
     });
 });
 

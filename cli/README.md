@@ -153,7 +153,7 @@ oup site deploy dist --bucket my-site
   `OUP_API_KEY` (an API key needs `openupstream:write`), the key or the
   Account token gets roles of its own.
 - `oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>]
-  [--memory <MB>] [--cpu <millicores>] [--site <site>]
+  [--memory <MB>] [--cpu <millicores>] [--cpu-burst 1|2|4] [--site <site>]
   [--registry-user <user> --registry-password-stdin] [--no-wait]
   [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]…
   [--no-secrets] [--no-env] [--add-secret <NAME>]… [--remove-secret <NAME>]…
@@ -161,7 +161,9 @@ oup site deploy dist --bucket my-site
   the Service to what the flags say (ARCHITECTURE.md, decision 94). A new
   one needs `--port`, or `--no-port` for a worker that serves no HTTP
   (decision 98), which also removes an existing Service's port; memory, CPU and replicas default to 256 MB, 250
-  millicores and 1. `--public` gives it a hostname of its own,
+  millicores and 1. `--cpu-burst` is how far it may use idle cores beyond
+  its CPU: 1 (never), 2 (the default) or 4 times it, each at its own price
+  per CPU-hour (decision 198). `--public` gives it a hostname of its own,
   `<name>-<random>` under the customer domain, with every path going to it
   (decision 182), and `oup` prints it; `--no-public` takes it away, and a
   Service made public again gets a new one. A worker cannot be public.
@@ -220,7 +222,7 @@ oup site deploy dist --bucket my-site
   was replaced is gone.
 - `oup job deploy <name> --image <ref> [--schedule <cron> | --no-schedule]
   [--time-zone <IANA name>] [--timeout <seconds>] [--memory <MB>]
-  [--cpu <millicores>] [--site <site>] [--registry-user <user>
+  [--cpu <millicores>] [--cpu-burst 1|2|4] [--site <site>] [--registry-user <user>
   --registry-password-stdin] [--no-wait] [--no-command | -- <command>
   <arg>…]`, and the flags for its environment as for a Service: brings the
   Job to what the flags say, as `oup service deploy` does for a Service
@@ -229,7 +231,7 @@ oup site deploy dist --bucket my-site
   creation), and `--no-command` goes back to the image's. A flag another
   verb takes is refused, not ignored. A Job with `--schedule` is a Cron job; `--no-schedule` makes it
   run only when started. Memory and CPU default to 256 MB and 250
-  millicores, the timeout to an hour. Then it waits until the Job is ready
+  millicores, the CPU burst to 2, the timeout to an hour. Then it waits until the Job is ready
   to run (up to 2 minutes), unless `--no-wait`.
 - `oup job run <name> [--env NAME=value]… [--no-wait] [-- <arg>…]`: starts a
   One-off job, with the args after `--` instead of the Job's and the
