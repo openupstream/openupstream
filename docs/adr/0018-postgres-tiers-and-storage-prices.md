@@ -148,7 +148,8 @@ From `main` (#203, #206, #207), in a Project of its own, deleted after:
   development server CloudNativePG reports archiving as working while
   its archive command uploads nothing. And `oup` printed ready before
   the operator applied a new tier, as the state compared only sizes
-  (#207). After both, a second promotion's first base backup completed.
+  (#207). With #206 deployed, a second promotion's first base backup
+  completed.
 - The 15:00 UTC hour billed the server, development by then, as
   `postgres_dev_memory_gb_hours` 0.18 (256 MB for the 43 minutes it
   existed) and `postgres_dev_storage_gb_hours` 0.72; the platform's and
