@@ -29,7 +29,7 @@ import { request } from 'node:https';
 import { join } from 'node:path';
 import { CoreV1Api, KubeConfig } from '@kubernetes/client-node';
 import { type Totals, endMissing, expire, isPopulated, metricsText, name, observe, podUidOf, usageOf } from './totals.js';
-import { type PodDisk, diskMetricsText, disksOf } from './disk.js';
+import { type PodDisk, diskMetricsText, disksOf, parseSummary } from './disk.js';
 
 const log = (entry: Record<string, unknown>): void => console.log(JSON.stringify({ time: new Date().toISOString(), ...entry }));
 
@@ -166,9 +166,10 @@ async function kubelet(path: string): Promise<unknown> {
         const req = request({ host: hostIp, port: 10250, path, ca, headers: { authorization: `Bearer ${token.trim()}` }, timeout: 10_000 }, (res) => {
             const chunks: Buffer[] = [];
             res.on('data', (chunk: Buffer) => chunks.push(chunk));
-            res.on('end', () =>
-                res.statusCode === 200 ? resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown) : reject(new Error(`kubelet answered ${res.statusCode}`)),
-            );
+            res.on('end', () => {
+                const summary = res.statusCode === 200 ? parseSummary(Buffer.concat(chunks).toString('utf8')) : undefined;
+                return summary === undefined ? reject(new Error(res.statusCode === 200 ? 'kubelet answered no JSON' : `kubelet answered ${res.statusCode}`)) : resolve(summary);
+            });
         });
         req.on('timeout', () => req.destroy(new Error('kubelet did not answer in 10 s')));
         req.on('error', reject);

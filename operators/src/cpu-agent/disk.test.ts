@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { diskMetricsText, disksOf } from './disk.js';
+import { diskMetricsText, disksOf, parseSummary } from './disk.js';
 
 test("each pod's ephemeral storage from the kubelet's summary; pods without it are left out", () => {
     const summary = {
@@ -21,4 +21,9 @@ test('served as a gauge per pod', () => {
     assert.match(text, /^# TYPE openupstream_pod_ephemeral_storage_used_bytes gauge$/m);
     assert.match(text, /^openupstream_pod_ephemeral_storage_used_bytes\{namespace="project-p",pod="svc-a-1"\} 36864$/m);
     assert.ok(text.endsWith('\n'));
+});
+
+test('a body that is not JSON is undefined, not a throw', () => {
+    assert.equal(parseSummary('{"pods": ['), undefined);
+    assert.deepEqual(parseSummary('{"pods": []}'), { pods: [] });
 });

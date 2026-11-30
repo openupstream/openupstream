@@ -23,6 +23,19 @@ interface Summary {
     }[];
 }
 
+/**
+ * The kubelet's answer as JSON, or undefined for a body that is not (cut
+ * short while the kubelet restarts): never a throw, which in a response's
+ * event handler would end the whole agent, its CPU counting included.
+ */
+export const parseSummary = (body: string): unknown => {
+    try {
+        return JSON.parse(body) as unknown;
+    } catch {
+        return undefined;
+    }
+};
+
 /** The pods in a stats summary that report their disk use. */
 export const disksOf = (summary: unknown): PodDisk[] =>
     ((summary as Summary | null)?.pods ?? []).flatMap((pod): PodDisk[] => {
