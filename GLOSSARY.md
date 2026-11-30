@@ -186,7 +186,9 @@ One datacenter location of one hosting provider that the platform runs in,
 treated as a single failure domain. A compute Site runs Databases, Services
 and Jobs; the other Sites (the third Site in production) have only
 quorum-only nodes. Which Sites exist is the installation's.
-_Avoid_: region, zone, datacenter
+_Avoid_: region, zone, datacenter for a single Site. "Multi-region" may
+describe an installation whose Sites are in different regions, as the
+hosted service's are.
 
 **Home site**:
 The Site where a Database's primary runs when nothing has failed.

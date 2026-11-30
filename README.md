@@ -8,9 +8,10 @@ containers behind one routing table, with a dashboard, an API and a CLI
 (`oup`). There are two ways to use it:
 
 - **Hosted by us, in the EU.** [openupstream.com](https://openupstream.com)
-  is run from Germany, in three sites at three hosting providers. Your data
-  stays in the EU, and losing any one site or provider does not stop your
-  databases or buckets. You pay for what you configure, per CPU-hour and
+  is multi-region: it runs in three sites in three regions of Germany
+  (Falkenstein, the Frankfurt region and Nuremberg), at three hosting
+  providers. Your data stays in the EU, and losing any one site or
+  provider does not stop your databases or buckets. You pay for what you configure, per CPU-hour and
   GB-hour, not per plan.
 - **Self-hosted, anywhere.** The whole platform is in this repository, and
   the hosted service runs this code. Install it on your own servers, in
