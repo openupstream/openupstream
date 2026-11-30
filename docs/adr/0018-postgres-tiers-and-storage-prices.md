@@ -124,6 +124,38 @@ uses more than half of the free volume group of any Site's compute
 server, whichever comes first. Hetzner Object Storage stays the backup
 target only (decision 27).
 
+### Tried on the Incus dev cluster (2026-11-30)
+
+From `main` (#203, #206, #207), in a Project of its own, deleted after:
+
+- The migration gave every existing server `production`; their
+  ScheduledBackups took the weekly schedule and their ObjectStores 14
+  days, and no pod restarted.
+- `oup pg create e2e --tier dev`: a Cluster of one instance with no
+  plugin, one PgBouncer in the Home site, an ObjectStore, no
+  ScheduledBackup and no read Pooler.
+- To production: a standby in the other Site, the archiver, two
+  PgBouncers of each type, a ScheduledBackup; `oup` waited 41 s
+  (resizing, degraded, ready). Back to development: one instance, the
+  read Pooler and the ScheduledBackup deleted, the ObjectStore kept,
+  15 s with a short restart of the primary.
+- Two faults, fixed: the ScheduledBackup created with the archiver took
+  its immediate base backup while the pods restarted and failed
+  ("requested plugin is not available"), the next a week away; the
+  operator now creates it once every instance pod runs the plugin's
+  sidecar (#206). The Cluster's `ContinuousArchiving` condition could
+  not tell: it stayed True after the archiver was removed, and on a
+  development server CloudNativePG reports archiving as working while
+  its archive command uploads nothing. And `oup` printed ready before
+  the operator applied a new tier, as the state compared only sizes
+  (#207). After both, a second promotion's first base backup completed.
+- The 15:00 UTC hour billed the server, development by then, as
+  `postgres_dev_memory_gb_hours` 0.18 (256 MB for the 43 minutes it
+  existed) and `postgres_dev_storage_gb_hours` 0.72; the platform's and
+  ProjectMatch's servers in `postgres_memory_gb_hours` and
+  `postgres_storage_gb_hours`. The hour's minutes as production were
+  billed as development, by the tier at metering time, as decided.
+
 ## Consequences
 
 - Every Postgres price covers its cost about 3.7× (production memory),
