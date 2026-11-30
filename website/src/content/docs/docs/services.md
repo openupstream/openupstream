@@ -26,7 +26,7 @@ leave out keep what the Service has.
 | `--replicas <n>` | 1 | How many containers run. |
 | `--memory <MB>` | 256 | Memory of each replica. |
 | `--cpu <millicores>` | 250 | CPU guaranteed to and billed for each replica. |
-| `--cpu-burst 1\|2\|4` | 2 | How far each replica may use idle cores beyond its CPU: never, up to twice or up to four times it. Each has its own price per CPU-hour. |
+| `--cpu-burst 1\|2\|4` | 2 | How far each replica may use idle cores beyond its CPU: never, up to twice or up to four times it. Your configured CPU is billed per hour at the price of the burst you choose; what a replica uses beyond it is not counted. |
 | `--site <site>` | | Where a single replica runs, one of `oup sites`. |
 | `--no-wait` | | Return before the Service is running. |
 

@@ -96,8 +96,9 @@ _Avoid_: task, function
 **CPU burst**:
 How far a Service or Job may use idle CPU of its server beyond the CPU it
 configured: not at all (1×), up to twice it (2×, the default) or up to
-four times it (4×). The configured CPU is guaranteed whatever the choice;
-each choice has its own price per CPU-hour.
+four times it (4×). The configured CPU is guaranteed whatever the choice
+and is what is billed, per hour, at a price for each choice; what is used
+beyond it is not counted.
 _Avoid_: CPU credits, boost, shared CPU
 
 **Cron job**:
