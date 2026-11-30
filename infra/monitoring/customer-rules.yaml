@@ -26,20 +26,23 @@ spec:
     - name: customer-services
       rules:
         - alert: ServiceOutOfMemory
-          # A container of a Service's pod stopped for its memory limit in
-          # the last hour. A kill because the node ran out is the platform's
-          # (NodeMemoryAbove80Percent); under gVisor that kills the whole
-          # sandbox from the host and is not reported as OOMKilled.
+          # A running replica whose last stop was for its memory limit. It
+          # lasts until the Service changes (decision 203): a deploy, the
+          # code fix, or a memory change replaces the pods, and with them
+          # what Kubernetes keeps of their last stop. A stop for another
+          # reason since also ends it (ServiceRestarting's then). Every stop
+          # stays in the Project's events for 30 days. A kill because the
+          # node ran out is the platform's (NodeMemoryAbove80Percent); under
+          # gVisor that kills the whole sandbox from the host and is not
+          # reported as OOMKilled.
           expr: |
             label_replace(
-              max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"svc-.*", reason="OOMKilled"})
-              and on (namespace, pod)
-              max by (namespace, pod) (time() - kube_pod_container_status_last_terminated_timestamp{namespace=~"project-.*", pod=~"svc-.*"} < 3600),
+              max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"svc-.*", reason="OOMKilled"}),
               "resource_id", "$1", "pod", "svc-([0-9a-f-]{36})-.*"
             )
           labels: {owner: customer, severity: warning, resource_kind: service}
           annotations:
-            summary: "A replica of this Service ran out of memory and was restarted"
+            summary: "A replica of this Service ran out of memory and was restarted; this shows until the Service is changed"
             fix: "Give the Service more memory, or find what holds it. Files it writes to /tmp are held in memory too: keep them in a Bucket or Database."
         - alert: ServiceMemoryNearLimit
           # The pod's working set against its cgroup's limit, both with
@@ -95,13 +98,27 @@ spec:
     - name: customer-jobs
       rules:
         - alert: JobRunOutOfMemory
-          # A run's pod stays 24 hours after it ends (FINISHED_RUN_TTL_SECONDS
-          # in operators/src/jobs/manifests.ts), and so does this alert. One
-          # per Job, however many of its kept runs (up to 3) were stopped.
+          # The Job's newest run that is still kept was stopped for its
+          # memory: it lasts until a later run ends otherwise (decision 203).
+          # A run's pod is kept 24 hours (FINISHED_RUN_TTL_SECONDS in
+          # operators/src/jobs/manifests.ts), so a Job run less often than
+          # daily loses it then; the run stays in the Project's events for
+          # 30 days.
           expr: |
             max by (namespace, resource_id) (
               label_replace(
-                kube_pod_container_status_terminated_reason{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"job-.*", reason="OOMKilled"},
+                kube_pod_created{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"job-.*"}
+                * on (namespace, pod) group_left ()
+                max by (namespace, pod) (kube_pod_container_status_terminated_reason{namespace=~"project-.*", pod=~"job-.*", reason="OOMKilled"}),
+                "resource_id", "$1", "pod", "job-([0-9a-f-]{36})-.*"
+              )
+            )
+            == on (namespace, resource_id) group_left ()
+            max by (namespace, resource_id) (
+              label_replace(
+                kube_pod_created{namespace=~"project-.*", pod=~"job-.*"}
+                * on (namespace, pod) group_left ()
+                max by (namespace, pod) (kube_pod_status_phase{namespace=~"project-.*", pod=~"job-.*", phase=~"Succeeded|Failed"} == 1),
                 "resource_id", "$1", "pod", "job-([0-9a-f-]{36})-.*"
               )
             )

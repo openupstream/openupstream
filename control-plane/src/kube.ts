@@ -909,6 +909,100 @@ export interface PodResizeKube {
     resizePodMemory(namespace: string, pod: string, container: string, requestMb: number): Promise<Result<void, string>>;
 }
 
+/** A container's end as Kubernetes recorded it in the pod's status. */
+export interface ContainerStop {
+    readonly reason: string | undefined;
+    readonly exitCode: number | undefined;
+    readonly message: string | undefined;
+    readonly finishedAt: Date;
+}
+
+/** A pod of a Project's Resource, as far as what happened to it goes (decision 203). */
+export interface ResourcePod {
+    readonly namespace: string;
+    readonly name: string;
+    readonly uid: string;
+    readonly projectId: string;
+    /** Being deleted: a deploy or a scale-down stopping it, not something that happened to it. */
+    readonly terminating: boolean;
+    /** The pod's own reason and message: `Evicted` and why. */
+    readonly reason: string | undefined;
+    readonly message: string | undefined;
+    /**
+     * When its Ready condition last changed (for an evicted pod: when the
+     * kubelet stopped it), else its creation; what an eviction is dated by,
+     * as the pod's status has no end time of its own.
+     */
+    readonly endedAt: Date | undefined;
+    readonly containers: readonly {
+        readonly name: string;
+        /** The container's current state, when it ended (a run's container, or one waiting to restart). */
+        readonly terminated: ContainerStop | undefined;
+        /** Its previous run's end, kept after a restart. */
+        readonly lastTerminated: ContainerStop | undefined;
+    }[];
+}
+
+interface TerminatedObject {
+    reason?: string;
+    exitCode?: number;
+    message?: string;
+    finishedAt?: Date | string;
+}
+
+const stopOf = (terminated: TerminatedObject | undefined): ContainerStop | undefined =>
+    terminated?.finishedAt === undefined
+        ? undefined
+        : { reason: terminated.reason, exitCode: terminated.exitCode, message: terminated.message, finishedAt: new Date(terminated.finishedAt) };
+
+/** Lists every pod of every Project's Resources, by the label each carries, for the events pass (decision 203). */
+export function resourcePodsLister(config: KubeConfig, { timeoutMs = KUBE_CALL_TIMEOUT_MS } = {}): () => Promise<Result<ResourcePod[], string>> {
+    const api = KubernetesObjectApi.makeApiClient(config);
+    return async () => {
+        const result = await within(
+            api.list<{
+                metadata: { name: string; namespace?: string; uid?: string; labels?: Record<string, string>; creationTimestamp?: Date; deletionTimestamp?: Date };
+                status?: {
+                    reason?: string;
+                    message?: string;
+                    conditions?: { type: string; lastTransitionTime?: Date | string }[];
+                    containerStatuses?: { name: string; state?: { terminated?: TerminatedObject }; lastState?: { terminated?: TerminatedObject } }[];
+                };
+            }>('v1', 'Pod', undefined, undefined, undefined, undefined, undefined, 'openupstream.io/project-id'),
+            timeoutMs,
+        );
+        if (!result.ok) {
+            return err(result.error.message);
+        }
+        return ok(
+            result.value.items.flatMap((pod): ResourcePod[] => {
+                const projectId = pod.metadata.labels?.['openupstream.io/project-id'];
+                if (pod.metadata.namespace === undefined || pod.metadata.uid === undefined || projectId === undefined) {
+                    return [];
+                }
+                const ready = pod.status?.conditions?.find((condition) => condition.type === 'Ready')?.lastTransitionTime;
+                return [
+                    {
+                        namespace: pod.metadata.namespace,
+                        name: pod.metadata.name,
+                        uid: pod.metadata.uid,
+                        projectId,
+                        terminating: pod.metadata.deletionTimestamp !== undefined,
+                        reason: pod.status?.reason,
+                        message: pod.status?.message,
+                        endedAt: ready !== undefined ? new Date(ready) : pod.metadata.creationTimestamp === undefined ? undefined : new Date(pod.metadata.creationTimestamp),
+                        containers: (pod.status?.containerStatuses ?? []).map((container) => ({
+                            name: container.name,
+                            terminated: stopOf(container.state?.terminated),
+                            lastTerminated: stopOf(container.lastState?.terminated),
+                        })),
+                    },
+                ];
+            }),
+        );
+    };
+}
+
 export function podResizeKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIMEOUT_MS } = {}): PodResizeKube {
     const api = KubernetesObjectApi.makeApiClient(config);
     const core = config.makeApiClient(CoreV1Api);

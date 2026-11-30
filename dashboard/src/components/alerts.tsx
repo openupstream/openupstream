@@ -1,14 +1,23 @@
 'use client';
 
-import type { ProjectAlerts } from '@openupstream/sdk';
+import type { ProjectAlerts, ResourceEvent } from '@openupstream/sdk';
 import { alertTitle, resourceLabel, resourceSection } from '../lib/alerts';
 
 /**
  * The Project's customer alerts (decision 199): what only its Members can fix
  * on its Resources, firing now, each with its Resource, since when, what
- * happened and what to change. Nothing is kept once one clears.
+ * happened and what to change; below them what happened to its Services and
+ * Jobs in the last 30 days (decision 203), which stays after an alert clears.
  */
-export function AlertsSection({ hidden, alerts }: { readonly hidden: boolean; readonly alerts: ProjectAlerts | undefined }) {
+export function AlertsSection({
+    hidden,
+    alerts,
+    events,
+}: {
+    readonly hidden: boolean;
+    readonly alerts: ProjectAlerts | undefined;
+    readonly events: readonly ResourceEvent[] | undefined;
+}) {
     return (
         <section hidden={hidden}>
             <div className="section-head">
@@ -47,6 +56,43 @@ export function AlertsSection({ hidden, alerts }: { readonly hidden: boolean; re
                         );
                     })}
                 </ul>
+            )}
+            <h3>What happened in the last 30 days</h3>
+            {events === undefined ? (
+                <p className="notice">What happened cannot be read right now.</p>
+            ) : events.length === 0 ? (
+                <p>
+                    <small>Nothing: no replica or run of this Project stopped unexpectedly.</small>
+                </p>
+            ) : (
+                <table className="events">
+                    <tbody>
+                        {events.map((event) => (
+                            <tr key={event.id}>
+                                <td>
+                                    <small>{new Date(event.happenedAt).toLocaleString()}</small>
+                                </td>
+                                <td>
+                                    {event.resource.name === null ? (
+                                        resourceLabel(event)
+                                    ) : (
+                                        <a href={`#${event.resource.kind === 'service' ? 'services' : 'jobs'}`}>{resourceLabel(event)}</a>
+                                    )}
+                                    <small> {event.instance}</small>
+                                </td>
+                                <td>
+                                    {event.summary}
+                                    {event.message !== null && (
+                                        <>
+                                            <br />
+                                            <small>{event.message}</small>
+                                        </>
+                                    )}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
             )}
         </section>
     );

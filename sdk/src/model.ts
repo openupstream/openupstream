@@ -1474,6 +1474,30 @@ export interface CustomerAlert {
     since: Timestamp;
 }
 
+/**
+ * What happened to a Service or a Job (decision 203, ADR-0019): a stop of
+ * one of its containers or an eviction, kept 30 days.
+ * - `out_of_memory`: stopped at its memory limit
+ * - `crashed`: exited with a code other than 0 (a Service restarted, a run failed)
+ * - `exited`: a Service's process exited with 0, and was restarted
+ * - `evicted`: removed, e.g. above its 2 GiB of disk; `message` says why
+ * A newer API may send other kinds, so `kind` is a string.
+ */
+export interface ResourceEvent {
+    id: string;
+    happenedAt: Timestamp;
+    /** `name` null: the Resource is deleted. */
+    resource: { kind: 'service' | 'job'; id: Id; name: string | null };
+    /** The instance, as `Instance.name` in the usage: a replica, or a run. */
+    instance: string;
+    kind: string;
+    exitCode: number | null;
+    /** What happened, in a sentence. */
+    summary: string;
+    /** Kubernetes' own words, e.g. the kubelet's for an eviction; null when it gave none. */
+    message: string | null;
+}
+
 export interface ProjectAlerts {
     checkedAt: Timestamp;
     /** false: the installation has no Prometheus, or it did not answer; then `alerts` is empty without meaning all is well. */

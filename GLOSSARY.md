@@ -236,6 +236,12 @@ Hold or their code: a Service out of memory, a Postgres server whose
 storage will not grow. Shown in the Project, never mailed to the operators.
 _Avoid_: user alert, workload alert, notification
 
+**Event**:
+Something that happened to a Service or a Job: a replica or a run stopped
+for its memory, crashed, exited or was evicted. Kept 30 days, also after
+the alert about it has cleared.
+_Avoid_: incident, log entry, Kubernetes event
+
 ## Billing
 
 **Usage event**:

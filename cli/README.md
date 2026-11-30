@@ -327,8 +327,16 @@ oup site deploy dist --bucket my-site
   only you can fix on its Resources (a Service or a Job run out of memory,
   a Service near its memory or restarting, a Postgres server whose storage
   will not grow), each with the Resource, since when, what happened and
-  what to change. Nothing is kept once an alert clears, and nothing is
-  mailed; the dashboard's Project page shows the same under "Alerts".
+  what to change. An out-of-memory alert stays until the Service or Job
+  changes; nothing is mailed; the dashboard's Project page shows the same
+  under "Alerts".
+- `oup events [--service <name> | --job <name>] [--limit <n>] [--json]`:
+  what happened to the Project's Services and Jobs in the last 30 days,
+  newest first (100 unless `--limit`, at most 500): each replica or run
+  that stopped for its memory, crashed, exited (a Service's process) or
+  was evicted, with the time, the instance, what happened and
+  Kubernetes' message. Kept after the alert clears and after the
+  Resource is deleted.
 - `oup sites`: the compute Sites, where Databases, Services and Jobs run:
   each Site's id (what `--site` takes), `default` for the one used when
   `--site` is left out, and its name, as the installation's admins set it.

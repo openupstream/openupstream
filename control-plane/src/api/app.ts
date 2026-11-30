@@ -48,6 +48,7 @@ import {
     type Bucket,
     type BucketDetails,
     type ProjectAlerts,
+    type ResourceEvent,
     type Member,
     type Database,
     type PostgresServer,
@@ -123,6 +124,7 @@ import { type ReadSites, type Sites, chooseSite, described, nodesReport, siteRea
 import { MAX_DESCRIPTION_LENGTH, setSiteDescription, siteDescriptions } from '../site-descriptions.js';
 import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
 import { customerAlerts, resourceKey } from '../alerts/live.js';
+import { eventSummary, listEvents } from '../events/store.js';
 import { measure, projectPods, projectUsage, usageOf } from '../usage/live.js';
 import { type RegistryDeps, type ResolveError, parseImageReference, resolveDigest } from '../registry.js';
 import { createProject, deleteProject, getProject, listAllProjects, listProjects } from '../projects/store.js';
@@ -359,6 +361,12 @@ const keyInput = z.strictObject({
 });
 
 const keyGrantInput = z.strictObject({ access: z.enum(KEY_ACCESS) });
+/** `GET …/events`: how many (100 unless set, at most 500) and of which Resource. */
+const eventsQuery = z.object({
+    limit: z.string().regex(/^\d{1,3}$/, 'a whole number').transform(Number).pipe(z.number().min(1).max(500)).optional(),
+    resource: z.string().regex(UUID, "a Service's or Job's id").optional(),
+});
+
 const keyCallsQuery = z.object({
     limit: z.string().regex(/^\d{1,4}$/, 'a whole number').transform(Number).pipe(z.number().min(1).max(KEY_CALL_LIMITS.maxListed)).optional(),
     before: z.string().regex(/^\d{1,18}$/, "a call's id").optional(),
@@ -2877,6 +2885,33 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const bucketBytes = new Map(sizes.flatMap(([id, size]) => (size.ok ? [[id, size.value] as const] : [])));
         const measured = measurements?.ok === true ? measurements.value : undefined;
         return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ servers, services, jobs, buckets }, pods.value, sites, measured, bucketBytes)));
+    });
+
+    app.get('/v1/projects/:projectId/events', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const query = eventsQuery.safeParse({ limit: c.req.query('limit'), resource: c.req.query('resource') });
+        if (!query.success) {
+            return c.json(invalid(query.error.issues), 400);
+        }
+        const [events, services, jobs] = await Promise.all([listEvents(pool, project.id, query.data.limit ?? 100, query.data.resource), listServices(pool, project.id), listJobs(pool, project.id)]);
+        const names = new Map([...services.map((service) => [`service/${service.id}`, service.name] as const), ...jobs.map((job) => [`job/${job.id}`, job.name] as const)]);
+        return c.json(
+            events.map(
+                (event): ResourceEvent => ({
+                    id: event.id,
+                    happenedAt: event.happenedAt.toISOString(),
+                    resource: { kind: event.resourceKind, id: event.resourceId, name: names.get(`${event.resourceKind}/${event.resourceId}`) ?? null },
+                    instance: event.instance,
+                    kind: event.kind,
+                    exitCode: event.exitCode,
+                    summary: eventSummary(event),
+                    message: event.message,
+                }),
+            ),
+        );
     });
 
     app.get('/v1/projects/:projectId/alerts', async (c) => {

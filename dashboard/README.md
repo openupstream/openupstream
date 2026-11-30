@@ -72,7 +72,9 @@ What it does now:
     menu's count turns red while one fires, the Overview opens with a
     notice naming the Resources, and each of their rows carries a link
     to the section. Says so when the alerts cannot be read, rather than
-    showing none.
+    showing none. Below them, what happened in the last 30 days (decision
+    203): the newest 50 events from `/events`, each with its time,
+    Resource and instance, what happened and Kubernetes' message.
   - Databases: a card per Postgres server (decision 196) with its sizes,
     Site, usage and resize, and its Databases inside, each with its state,
     connection details and delete; create a Database with a server of its
