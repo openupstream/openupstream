@@ -33,7 +33,7 @@ export default defineConfig({
         cliReferencePage,
         starlight({
             title: 'openupstream',
-            description: 'Open source cloud infrastructure, hosted in the EU: Postgres, object storage, static sites and containers.',
+            description: 'Open source cloud infrastructure, hosted in the EU or self-hosted on your servers: Postgres, object storage, static sites and containers.',
             social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/openupstream/openupstream' }],
             editLink: { baseUrl: 'https://github.com/openupstream/openupstream/edit/main/website/' },
             // The waitlist, its privacy notice and the Impressum are the control plane's pages on the same host (ARCHITECTURE.md, decision 132).

@@ -5,16 +5,39 @@ description: openupstream is open source under the AGPL. Where to find what you 
 
 The whole platform is in
 [one repository](https://github.com/openupstream/openupstream) under the
-AGPL-3.0. The hosted service runs exactly this code. You can run it
-yourself, change it and offer it as a service; your changes then have to be
+AGPL-3.0. The hosted service runs this code. You can run it yourself, on
+servers in any country and at any provider, change it and offer it as a
+service; your changes then have to be
 published under the same license.
+
+## What it needs
+
+An installation is a single machine, for trying it out and development, or
+three or more machines in three or more Sites, with failover, as the hosted service
+runs. Each machine is x86_64 with Debian or Ubuntu. The platform itself
+takes about this much on it; your Databases, Buckets and containers need
+memory and disk on top:
+
+| Machine | RAM for the platform | Disk for the platform |
+| --- | --- | --- |
+| Single node, for testing (no log history, no Grafana) | about 6 GB | about 10 GB, growing to about 30 GB |
+| Single node | about 8 GB | about 10 GB, growing to about 30 GB |
+| Three Sites, each of the two compute Sites | about 6 GiB; about 8 GiB with all of the monitoring | about 27 GiB, and about 17 GiB of the volume for Databases |
+| Three Sites, the third Site | about 2 GiB; about 3 GiB with all of the monitoring | about 4 GiB |
+
+An install runs all of the monitoring unless you
+[switch parts of it off](https://github.com/openupstream/openupstream/blob/main/infra/dev-cluster/README.md)
+(`PLATFORM_LOGS=off GRAFANA=off`). The repository's
+[README](https://github.com/openupstream/openupstream#self-hosting) has
+the current figures, says how they were measured and what else an installation needs: two domains
+on bunny.net DNS, an S3 bucket for backups and a way to send e-mail.
 
 ## Where to look
 
 - [Self-hosting](https://github.com/openupstream/openupstream/blob/main/docs/self-hosting.md):
   the tools, accounts, credentials and domains the platform needs.
 - [Dev cluster](https://github.com/openupstream/openupstream/blob/main/infra/dev-cluster/README.md):
-  installs the platform for development, on three cloud VMs or on a single
+  installs the platform, on machines in three or more Sites or on a single
   machine of your own.
 - [Architecture](https://github.com/openupstream/openupstream/blob/main/ARCHITECTURE.md):
   how it is built, and the reasoning behind each decision.
