@@ -34,10 +34,11 @@
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
+ *   oup alerts [--json]   what only you can fix on the Project's Resources, firing now
  *   oup site deploy <dir> --bucket <name> [--keep] [--force]
  *   oup version
  *
- * Database, service, job, secret, key, bucket, domain, route and usage commands act on the linked Project; `--project`
+ * Database, service, job, secret, key, bucket, domain, route, usage and alerts commands act on the linked Project; `--project`
  * or `OUP_PROJECT` names another.
  *
  * `OUP_API_KEY` (a madAuth API key or an Account token) replaces `oup login`, e.g. in CI, with
@@ -104,6 +105,7 @@ import { type DesiredEnvironment, ENVIRONMENT_FLAGS, ENVIRONMENT_OPTIONS, type E
 import { formatSecrets, secretSetMessage } from './secrets.js';
 import { waitUntil } from './wait.js';
 import { formatUsage } from './usage.js';
+import { formatAlerts } from './alerts.js';
 import { formatSites } from './sites.js';
 import { CLI_VERSION } from './version.js';
 
@@ -191,11 +193,12 @@ const USAGE = `usage:
   oup route delete <address>
                <address> is <hostname>/<path>, or /<path> alone for the Project's default Domain
   oup usage [--instances] [--json]
+  oup alerts [--json]
   oup sites                                   (the compute Sites, for --site)
   oup site deploy <dir> --bucket <name> [--keep] [--force]
   oup version
 
-Database, service, job, secret, key, bucket, domain, route and usage commands take --project <name|id>; without
+Database, service, job, secret, key, bucket, domain, route, usage and alerts commands take --project <name|id>; without
 it, the Project linked to this directory (oup link) or OUP_PROJECT.
 
 pg create gives a Database 256 MB and 1 GB unless told otherwise. pg restore
@@ -1781,6 +1784,20 @@ async function memberGrant(verb: 'grant' | 'revoke', email: string, level: strin
         : fail(granted.error.message);
 }
 
+/** `oup alerts`: the linked Project's customer alerts firing now, each with its fix (decision 199). */
+async function alerts(args: string[]): Promise<void> {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: { type: 'string' }, json: { type: 'boolean' } } });
+    if (positionals.length > 0) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const read = await client.listAlerts(project.id);
+    if (!read.ok) {
+        return fail(read.error.message);
+    }
+    console.log(values.json === true ? JSON.stringify(read.value, null, 2) : formatAlerts(read.value, project.name).join('\n'));
+}
+
 async function usage(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({
         args,
@@ -1883,6 +1900,8 @@ const run = async (): Promise<void> => {
             return route(rest);
         case 'usage':
             return usage(rest);
+        case 'alerts':
+            return alerts(rest);
         case 'sites':
             return sites(rest);
         case 'site':

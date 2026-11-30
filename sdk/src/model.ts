@@ -1426,6 +1426,35 @@ export interface ProjectUsage {
 }
 
 /**
+ * A customer alert (ARCHITECTURE.md, decision 199, ADR-0017): a condition on
+ * one of the Project's Resources that only the customer can fix, firing now.
+ * The set is fixed (`ServiceOutOfMemory`, `ServiceMemoryNearLimit`,
+ * `ServiceRestarting`, `JobRunOutOfMemory`, `PostgresServerStorageAtMaximum`);
+ * a newer API may send others, so `name` is a string.
+ */
+export interface CustomerAlert {
+    name: string;
+    /** `name` null: the Resource is gone, the alert has not cleared yet. */
+    resource: { kind: ResourceKind; id: Id; name: string | null };
+    /** The instance it fired on, as `Instance.name` in the usage; null: the whole Resource. */
+    instance: string | null;
+    severity: 'warning' | 'critical';
+    /** What happened, in a sentence. */
+    summary: string;
+    /** What to change to fix it. */
+    fix: string;
+    /** Since when its condition holds. */
+    since: Timestamp;
+}
+
+export interface ProjectAlerts {
+    checkedAt: Timestamp;
+    /** false: the installation has no Prometheus, or it did not answer; then `alerts` is empty without meaning all is well. */
+    available: boolean;
+    alerts: CustomerAlert[];
+}
+
+/**
  * `cpu_seconds`: measured CPU, billed until decision 195; `cpu_hours`:
  * configured CPU × hours of pods that burst 2×, until decision 198;
  * `cpu_hours_1x`, `_2x`, `_4x`: configured CPU × hours since, one unit per

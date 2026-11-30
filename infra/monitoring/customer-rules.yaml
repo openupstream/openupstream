@@ -1,0 +1,92 @@
+# Customer alerts (ARCHITECTURE.md, "Observability and customer logs";
+# decision 199, ADR-0017): conditions only the customer can fix, on their
+# own Resources. Every rule carries owner: customer, so Alertmanager sends
+# it nowhere (kube-prometheus-stack-values.yaml); the control plane reads the
+# firing ones from Prometheus's ALERTS and shows them in the Project
+# (GET /v1/projects/{id}/alerts). Each names its Resource: resource_kind as a
+# rule label, resource_id from the pod's name (svc-<id>-…, job-<id>-…), so an
+# alert still names it once the pod is gone. summary and fix are shown to the
+# customer as written: their words, no kubectl, no node names.
+#
+# Customer Projects only: project-* without the platform Project's namespace.
+# Services and Jobs run under gVisor, measured on the Incus dev cluster
+# (2026-11-30): their memory is on the pod's cgroup (the app container's own
+# series read 0), gVisor's sentry stops the process at the container's limit
+# with reason OOMKilled (exit code 128, no OOM kill on the host's cgroup), and
+# files written to the container's filesystem are held in the sandbox's
+# memory, so they count against the memory limit, not ephemeral storage.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: openupstream-customer
+  namespace: monitoring
+spec:
+  groups:
+    - name: customer-services
+      rules:
+        - alert: ServiceOutOfMemory
+          # A container of a Service's pod stopped for its memory limit in
+          # the last hour. A kill because the node ran out is the platform's
+          # (NodeMemoryAbove80Percent); under gVisor that kills the whole
+          # sandbox from the host and is not reported as OOMKilled.
+          expr: |
+            label_replace(
+              max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"svc-.*", reason="OOMKilled"})
+              and on (namespace, pod)
+              max by (namespace, pod) (time() - kube_pod_container_status_last_terminated_timestamp{namespace=~"project-.*", pod=~"svc-.*"} < 3600),
+              "resource_id", "$1", "pod", "svc-([0-9a-f-]{36})-.*"
+            )
+          labels: {owner: customer, severity: warning, resource_kind: service}
+          annotations:
+            summary: "A replica of this Service ran out of memory and was restarted"
+            fix: "Give the Service more memory, or find what holds it. Files the Service writes to its own filesystem count as memory too: keep them in a Bucket or Database."
+        - alert: ServiceMemoryNearLimit
+          # The pod's working set against its cgroup's limit, both with
+          # gVisor's overhead. The stop comes later: the pod also has swap up
+          # to its limit less its request (decision 193), so a 256 MiB pod
+          # held 376 MB before it was stopped (Incus dev cluster,
+          # 2026-11-30). Here it starts swapping, and slows down.
+          expr: |
+            label_replace(
+              max by (namespace, pod) (container_memory_working_set_bytes{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"svc-.*", container="", image=""})
+              / max by (namespace, pod) (container_spec_memory_limit_bytes{namespace=~"project-.*", pod=~"svc-.*", container="", image=""} > 0)
+              > 0.9,
+              "resource_id", "$1", "pod", "svc-([0-9a-f-]{36})-.*"
+            )
+          for: 15m
+          labels: {owner: customer, severity: warning, resource_kind: service}
+          annotations:
+            summary: "A replica of this Service uses {{ $value | humanizePercentage }} of its memory"
+            fix: "Give the Service more memory before it runs out and is restarted, or find what holds it. Files written to its own filesystem count as memory."
+        - alert: ServiceRestarting
+          # Restarts for any other reason: a crash, a failed startup probe.
+          # One killed for its memory in the last hour is ServiceOutOfMemory's.
+          expr: |
+            label_replace(
+              max by (namespace, pod) (increase(kube_pod_container_status_restarts_total{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"svc-.*"}[15m]))
+              > 3
+              unless on (namespace, pod)
+              max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{namespace=~"project-.*", pod=~"svc-.*", reason="OOMKilled"}),
+              "resource_id", "$1", "pod", "svc-([0-9a-f-]{36})-.*"
+            )
+          labels: {owner: customer, severity: warning, resource_kind: service}
+          annotations:
+            summary: "A replica of this Service restarted {{ $value | printf \"%.0f\" }} times in 15 minutes"
+            fix: "Read its logs, the previous run's included: the process exits, or does not listen on its port within 5 minutes."
+    - name: customer-jobs
+      rules:
+        - alert: JobRunOutOfMemory
+          # A run's pod stays 24 hours after it ends (FINISHED_RUN_TTL_SECONDS
+          # in operators/src/jobs/manifests.ts), and so does this alert. One
+          # per Job, however many of its kept runs (up to 3) were stopped.
+          expr: |
+            max by (namespace, resource_id) (
+              label_replace(
+                kube_pod_container_status_terminated_reason{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"job-.*", reason="OOMKilled"},
+                "resource_id", "$1", "pod", "job-([0-9a-f-]{36})-.*"
+              )
+            )
+          labels: {owner: customer, severity: warning, resource_kind: job}
+          annotations:
+            summary: "A run of this Job ran out of memory and failed"
+            fix: "Give the Job more memory, or have a run hold less at once. Files a run writes to its own filesystem count as memory too."

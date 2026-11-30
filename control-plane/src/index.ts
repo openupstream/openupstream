@@ -27,7 +27,7 @@ import { s3BackupStore } from './backups.js';
 import { cleanupPass } from './cleanup.js';
 import { growthPass } from './databases/growth.js';
 import { forgetDroppedRoles, revokeApiKey } from './databases/roles.js';
-import { prometheusClient } from './prometheus.js';
+import { prometheusAlertsClient, prometheusClient } from './prometheus.js';
 import { meteringPass } from './usage/meter.js';
 import { accountUsage } from './usage/store.js';
 import { configFrom } from './config.js';
@@ -205,7 +205,12 @@ async function main(): Promise<void> {
         registry: registryDeps(),
         customerDomain: config.value.customerDomain,
         platformDomain: config.value.platformDomain,
-        ...(config.value.prometheusUrl === undefined ? {} : { prometheus: prometheusClient(config.value.prometheusUrl, fetch, USAGE_PROMETHEUS_TIMEOUT_MS) }),
+        ...(config.value.prometheusUrl === undefined
+            ? {}
+            : {
+                  prometheus: prometheusClient(config.value.prometheusUrl, fetch, USAGE_PROMETHEUS_TIMEOUT_MS),
+                  prometheusAlerts: prometheusAlertsClient(config.value.prometheusUrl, fetch, USAGE_PROMETHEUS_TIMEOUT_MS),
+              }),
         databaseVolumes: config.value.databaseVolumes,
         ...(config.value.waitlist === undefined ? {} : { waitlistDomain: new URL(config.value.waitlist.url).hostname }),
         ...(config.value.websiteProjectId === undefined ? {} : { websiteProjectId: config.value.websiteProjectId }),
