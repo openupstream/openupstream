@@ -73,6 +73,24 @@ spec:
           annotations:
             summary: "A replica of this Service restarted {{ $value | printf \"%.0f\" }} times in 15 minutes"
             fix: "Read its logs, the previous run's included: the process exits, or does not listen on its port within 5 minutes."
+        - alert: ServiceDiskNearLimit
+          # The pod's ephemeral storage as its kubelet counts it for eviction
+          # (decision 121: root filesystem, logs, emptyDirs), which the CPU
+          # agent reads from its node's kubelet (operators/src/cpu-agent/
+          # disk.ts), against the pod's limit (2 GiB). At the limit the
+          # kubelet evicts the pod and a new, empty one replaces it.
+          expr: |
+            label_replace(
+              max by (namespace, pod) (openupstream_pod_ephemeral_storage_used_bytes{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"svc-.*"})
+              / on (namespace, pod) sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=~"project-.*", pod=~"svc-.*", resource="ephemeral_storage"})
+              > 0.8,
+              "resource_id", "$1", "pod", "svc-([0-9a-f-]{36})-.*"
+            )
+          for: 10m
+          labels: {owner: customer, severity: warning, resource_kind: service}
+          annotations:
+            summary: "A replica of this Service uses {{ $value | humanizePercentage }} of its 2 GiB of disk"
+            fix: "Keep files in a Bucket or Database, and log less. At 2 GiB the replica is replaced by a new one, and what it wrote to its own filesystem is gone."
     - name: customer-jobs
       rules:
         - alert: JobRunOutOfMemory
@@ -90,6 +108,21 @@ spec:
           annotations:
             summary: "A run of this Job ran out of memory and failed"
             fix: "Give the Job more memory, or have a run hold less at once. Files a run writes to its own filesystem count as memory too."
+        - alert: JobRunDiskNearLimit
+          # As ServiceDiskNearLimit, for a run: at the limit the run is
+          # stopped and fails.
+          expr: |
+            label_replace(
+              max by (namespace, pod) (openupstream_pod_ephemeral_storage_used_bytes{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"job-.*"})
+              / on (namespace, pod) sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=~"project-.*", pod=~"job-.*", resource="ephemeral_storage"})
+              > 0.8,
+              "resource_id", "$1", "pod", "job-([0-9a-f-]{36})-.*"
+            )
+          for: 2m
+          labels: {owner: customer, severity: warning, resource_kind: job}
+          annotations:
+            summary: "A run of this Job uses {{ $value | humanizePercentage }} of its 2 GiB of disk"
+            fix: "Keep files in a Bucket or Database, and log less. At 2 GiB the run is stopped and fails."
     - name: customer-postgres
       rules:
         - alert: PostgresServerStorageAtMaximum

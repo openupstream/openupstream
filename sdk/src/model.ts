@@ -1455,7 +1455,8 @@ export interface ProjectUsage {
  * A customer alert (ARCHITECTURE.md, decision 199, ADR-0017): a condition on
  * one of the Project's Resources that only the customer can fix, firing now.
  * The set is fixed (`ServiceOutOfMemory`, `ServiceMemoryNearLimit`,
- * `ServiceRestarting`, `JobRunOutOfMemory`, `PostgresServerStorageAtMaximum`);
+ * `ServiceRestarting`, `ServiceDiskNearLimit`, `JobRunOutOfMemory`,
+ * `JobRunDiskNearLimit`, `PostgresServerStorageAtMaximum`);
  * a newer API may send others, so `name` is a string.
  */
 export interface CustomerAlert {

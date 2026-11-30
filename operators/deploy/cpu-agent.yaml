@@ -6,7 +6,10 @@
 #
 # It reads /sys/fs/cgroup read-only as an unprivileged user (cpu.stat and
 # cgroup.events are world-readable) and lists the pods on its own node, for
-# their names.
+# their names. Every 30 s it reads its node's kubelet stats summary for each
+# pod's disk use (decision 199): `get` on nodes/stats, which shows the pods'
+# resource use but neither their logs nor a way into them (the kubelet maps
+# only /stats to it; /pods, /logs, /exec and the rest need nodes/proxy).
 #
 # A second container, the swap agent (decision 193), writes each gVisor
 # pod's swap limit to its pod cgroup's memory.swap.max: the only swap a
@@ -30,6 +33,9 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
+  - apiGroups: [""]
+    resources: [nodes/stats]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -72,6 +78,8 @@ spec:
             - name: NODE_NAME
               valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
             - {name: CGROUP_ROOT, value: /host/cgroup/kubepods.slice}
+            - name: HOST_IP
+              valueFrom: {fieldRef: {fieldPath: status.hostIP}}
           ports:
             - {name: metrics, containerPort: 9101}
           readinessProbe:

@@ -89,6 +89,10 @@ Traefik already implements is configured, not reimplemented.
   cgroup on the node, read every second and when its last process exits,
   served on :9101/metrics as `openupstream_pod_cpu_usage_seconds_total` and
   kept 15 minutes after the pod ended. `totals.ts` is the pure bookkeeping.
+  Every 30 s it also reads its node's kubelet stats summary (`get` on
+  `nodes/stats`, at `HOST_IP`:10250 with the cluster's CA) and serves each
+  pod's disk use as `openupstream_pod_ephemeral_storage_used_bytes`, for
+  the customer alerts on disk (decision 199, `disk.ts`).
 - `src/bandwidth-agent/`: the bandwidth agent (ARCHITECTURE.md, decision
   122), another entry point (`node operators/dist/bandwidth-agent/main.js`,
   a DaemonSet in `deploy/bandwidth-agent.yaml`, on the node's network as

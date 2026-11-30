@@ -10,6 +10,7 @@ import {
     type OpenUpstreamClient,
     type Project,
     type PostgresTier,
+    type ProjectAlerts,
     type ProjectUsage,
     type ResourceKind,
     type ResourceUsage,
@@ -35,6 +36,8 @@ import { ServiceCard, ServiceForm } from './services';
 import { SiteName, SiteOptions, SitesContext, useSites } from './sites';
 import { Usage } from './usage';
 import { defaultSiteOf } from '../lib/sites';
+import { alertCounts, alertsLabel, resourceLabel } from '../lib/alerts';
+import { AlertsSection } from './alerts';
 
 /**
  * The Project, its Databases, Services, Jobs, Secrets (names only), Buckets
@@ -60,6 +63,8 @@ type Loaded = {
     readonly domains: readonly Domain[];
     readonly routes: Readonly<Record<string, readonly Route[]>>;
     readonly usage: ProjectUsage | undefined;
+    /** The customer alerts firing now (decision 199); undefined when the API could not say. */
+    readonly alerts: ProjectAlerts | undefined;
     /** The compute Sites, for the Site selects; empty when the API could not say (then a new Database gets the default Site). */
     readonly sites: readonly SiteInfo[];
 };
@@ -93,6 +98,7 @@ const loadGranted = async (client: OpenUpstreamClient, project: Project): Promis
             domains: [],
             routes: {},
             usage: undefined,
+            alerts: undefined,
             sites: [],
         },
     };
@@ -103,7 +109,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (reached.ok && accounts.ok && accounts.value.find((account) => account.id === reached.value.accountId)?.role === null) {
         return loadGranted(client, reached.value);
     }
-    const [project, databases, servers, services, jobs, secrets, keys, buckets, domains, usage, sites] = await Promise.all([
+    const [project, databases, servers, services, jobs, secrets, keys, buckets, domains, usage, sites, alerts] = await Promise.all([
         client.getProject(id),
         client.listDatabases(id),
         client.listPostgresServers(id),
@@ -115,6 +121,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
         client.listDomains(id),
         client.getUsage(id),
         client.listSites(),
+        client.listAlerts(id),
     ]);
     if (!project.ok) {
         return project;
@@ -164,6 +171,8 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
                   domains: domains.value,
                   routes: Object.fromEntries(domains.value.map((domain, index) => [domain.id, routes[index]?.ok ? routes[index].value : []])),
                   usage: usage.ok ? usage.value : undefined,
+                  // A control plane from before decision 199 answers 404: shown as not readable.
+                  alerts: alerts.ok ? alerts.value : undefined,
                   sites: sites.ok ? sites.value : [],
               },
           };
@@ -232,7 +241,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     if (loaded.granted !== undefined) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
-    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains, routes, usage, sites } = loaded;
+    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains, routes, usage, alerts, sites } = loaded;
     const secretNames = secrets.map((secret) => secret.name);
     const databaseNames = databases.map((database) => database.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
@@ -240,7 +249,9 @@ export function ProjectPage({ id }: { readonly id: string }) {
     const allRoutes = Object.values(routes).flat();
     const usageOf = (kind: ResourceKind, resourceId: string): ResourceUsage | undefined =>
         usage?.resources.find((resource) => resource.kind === kind && resource.id === resourceId);
+    const firing = alerts?.alerts.length ?? 0;
     const counts: SectionCounts = {
+        alerts: firing,
         databases: databases.length,
         services: services.length,
         jobs: jobs.length,
@@ -267,7 +278,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                     {SECTIONS.map(({ id: sectionId, label }) => (
                         <a key={sectionId} href={`#${sectionId}`} aria-current={sectionId === section ? 'page' : undefined}>
                             {label}
-                            {sectionId !== 'overview' && <small>{counts[sectionId]}</small>}
+                            {sectionId !== 'overview' && <small className={sectionId === 'alerts' && firing > 0 ? 'firing' : undefined}>{counts[sectionId]}</small>}
                         </a>
                     ))}
                 </nav>
@@ -288,6 +299,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             return undefined;
                         }}
                     />
+                    <AlertsSection hidden={section !== 'alerts'} alerts={alerts} />
                     <Section
                         hidden={section !== 'databases'}
                         title="Databases"
@@ -506,8 +518,9 @@ function Overview({
     readonly defaultHostname: string | undefined;
     readonly onDelete: () => Promise<string | undefined>;
 }) {
-    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains } = loaded;
+    const { project, databases, serverNames, services, jobs, secrets, keys, buckets, domains, alerts } = loaded;
     const [refusal, setRefusal] = useState<string | undefined>(undefined);
+    const firing = alertCounts(alerts?.alerts ?? []);
     const [deleting, setDeleting] = useState(false);
     const empty = [databases, services, jobs, secrets, keys, buckets].every((list) => list.length === 0);
     return (
@@ -518,6 +531,11 @@ function Overview({
                     <a href={`https://${defaultHostname}`} rel="noreferrer">
                         {defaultHostname}
                     </a>
+                </p>
+            )}
+            {(alerts?.alerts.length ?? 0) > 0 && (
+                <p className="notice firing">
+                    <a href="#alerts">{alertsLabel(alerts?.alerts.length ?? 0)}</a> on this Project&apos;s Resources need you: {[...new Set(alerts?.alerts.map(resourceLabel))].join(', ')}.
                 </p>
             )}
             {empty && (
@@ -533,6 +551,7 @@ function Overview({
                         id: database.id,
                         name: database.name,
                         state: database.state,
+                        alerts: firing.get(`postgres_server/${server.id}`),
                         // The sizes are the server's: a shared server says so instead of showing them once per Database.
                         detail: server.databases.length === 1 ? `${database.memoryMb} MB memory, ${database.storageGb} GB storage` : `on the Postgres server ${server.name} with ${server.databases.length - 1} more`,
                     })),
@@ -545,10 +564,11 @@ function Overview({
                     id: service.id,
                     name: service.name,
                     state: service.state,
+                    alerts: firing.get(`service/${service.id}`),
                     detail: `${service.image}, ${service.replicas} ${service.replicas === 1 ? 'replica' : 'replicas'}${service.port === null ? ', a worker' : ''}`,
                 }))}
             />
-            <Kind section="jobs" title="Jobs" rows={jobs.map((job) => ({ id: job.id, name: job.name, state: job.state, detail: scheduleLabel(job) }))} />
+            <Kind section="jobs" title="Jobs" rows={jobs.map((job) => ({ id: job.id, name: job.name, state: job.state, alerts: firing.get(`job/${job.id}`), detail: scheduleLabel(job) }))} />
             <Kind section="secrets" title="Secrets" rows={secrets.map((secret) => ({ id: secret.id, name: secret.name, detail: `set ${new Date(secret.updatedAt).toLocaleDateString()}` }))} />
             <Kind section="keys" title="Keys" rows={keys.map((key) => ({ id: key.id, name: key.name, state: key.state, detail: `version ${key.version}` }))} />
             <Kind section="buckets" title="Buckets" rows={buckets.map((bucket) => ({ id: bucket.id, name: bucket.name, detail: `created ${new Date(bucket.createdAt).toLocaleDateString()}` }))} />
@@ -591,7 +611,7 @@ function Overview({
 function Kind(props: {
     readonly section: SectionId;
     readonly title: string;
-    readonly rows: readonly { readonly id: string; readonly name: string; readonly state?: string; readonly detail: string }[];
+    readonly rows: readonly { readonly id: string; readonly name: string; readonly state?: string; readonly alerts?: number | undefined; readonly detail: string }[];
 }) {
     return props.rows.length === 0 ? null : (
         <>
@@ -605,6 +625,11 @@ function Kind(props: {
                             <strong>{row.name}</strong>
                             <small>{row.detail}</small>
                         </span>
+                        {row.alerts !== undefined && (
+                            <a className="state firing" href="#alerts">
+                                {alertsLabel(row.alerts)}
+                            </a>
+                        )}
                         {row.state !== undefined && <span className={`state ${row.state}`}>{row.state}</span>}
                     </li>
                 ))}

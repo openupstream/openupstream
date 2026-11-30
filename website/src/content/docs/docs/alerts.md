@@ -10,6 +10,10 @@ Problems on the platform's side (a node, a Site, a Database that should
 be up) are ours: we are alerted and fix them, and you see no alert for
 them.
 
+In the dashboard, open the Project: its menu counts the alerts under
+"Alerts", in red while any fires, and the Overview names the Resources
+they are about. From the command line:
+
 ```sh
 oup alerts
 oup alerts --json
@@ -29,6 +33,8 @@ WARNING  ServiceOutOfMemory  Service api, instance 6856855659-swlxn  since 2026-
 | `ServiceMemoryNearLimit` | A replica has used over 90% of its memory for 15 minutes | Give it more memory before it runs out |
 | `ServiceRestarting` | A replica restarted more than 3 times in 15 minutes | Read its logs (`oup service logs <name>`); lines marked `previous` are from before the crash |
 | `JobRunOutOfMemory` | A run was stopped for using all its memory; shown for 24 hours | Give the Job more memory, or have a run hold less at once |
+| `ServiceDiskNearLimit` | A replica has used over 80% of its 2 GiB of disk (its own filesystem and its logs) for 10 minutes | Keep files in a Bucket or Database, and log less. At 2 GiB the replica is replaced by a new one, and what it wrote is gone |
+| `JobRunDiskNearLimit` | A run has used over 80% of its 2 GiB of disk | The same; at 2 GiB the run is stopped and fails |
 | `PostgresServerStorageAtMaximum` | A Postgres server's storage is over 90% full and will not grow by itself: it is at the maximum you set, automatic growth is off, or the Account is on hold | Raise the maximum, turn automatic growth on, or settle the hold; or give it more storage yourself, or delete data. At 100% Postgres stops writing |
 
 Files a Service or Job writes to `/tmp` are kept in its memory, so they
