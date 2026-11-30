@@ -93,6 +93,14 @@ sections 4 to 6 (backups, DNS, e-mail, or `MAIL=log` instead of 6), and
 Kubernetes 1.33 or later: a Database gets more memory by an in-place pod
 resize (the scripts install k3s 1.36).
 
+What we have run them on, not measured minimums; what your Databases,
+Buckets and containers use comes on top:
+
+| Layout | RAM | Disk |
+| --- | --- | --- |
+| Single node | about 8 to 12 GB for the platform alone | about 25 GB used after the install, operating system included (2026-11, one empty Database) |
+| Three Sites (the Incus defaults) | 24 GiB: 10 GiB on each of the two compute nodes, 4 GiB on the third; 28 GB on a host that runs all three as VMs | 260 GiB: 60 GiB on each node and a 40 GiB volume for Databases on each compute node, allocated as used |
+
 The Sites are what the nodes say
 ([ADR-0007](adr/0007-sites-from-node-labels.md)). A Site id is
 permanent (node labels, every Database, Service and Job row and Garage's
