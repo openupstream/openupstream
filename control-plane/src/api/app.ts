@@ -31,6 +31,8 @@ import {
     postgresNameFor,
     HOSTNAME,
     JOB_LIMITS,
+    CPU_BURSTS,
+    DEFAULT_CPU_BURST,
     PLATFORM,
     LOG_LIMITS,
     PATH_PREFIX,
@@ -370,6 +372,7 @@ const serviceFields = {
     replicas: z.int().min(1).max(SERVICE_LIMITS.maxReplicas),
     memoryMb: z.int().min(SERVICE_LIMITS.minMemoryMb).max(SERVICE_LIMITS.maxMemoryMb),
     cpuMillicores: z.int().min(SERVICE_LIMITS.minCpuMillicores).max(SERVICE_LIMITS.maxCpuMillicores),
+    cpuBurst: z.literal(CPU_BURSTS),
 };
 
 /** What a definition names for its containers (decision 170); what the lists may hold is checked by environmentProblem. */
@@ -388,6 +391,7 @@ const serviceInput = z.strictObject({
     ...serviceFields,
     port: serviceFields.port.optional(),
     replicas: serviceFields.replicas.optional(),
+    cpuBurst: serviceFields.cpuBurst.optional(),
     homeSite: siteId.optional(),
     registryAuth: registryAuthInput.optional(),
     ...environmentFields,
@@ -401,6 +405,7 @@ const servicePatch = z.strictObject({
     replicas: serviceFields.replicas.optional(),
     memoryMb: serviceFields.memoryMb.optional(),
     cpuMillicores: serviceFields.cpuMillicores.optional(),
+    cpuBurst: serviceFields.cpuBurst.optional(),
     homeSite: siteId.nullable().optional(),
     registryAuth: registryAuthInput.nullable().optional(),
     ...environmentFields,
@@ -420,6 +425,7 @@ const jobFields = {
     args: argList,
     memoryMb: z.int().min(JOB_LIMITS.minMemoryMb).max(JOB_LIMITS.maxMemoryMb),
     cpuMillicores: z.int().min(JOB_LIMITS.minCpuMillicores).max(JOB_LIMITS.maxCpuMillicores),
+    cpuBurst: serviceFields.cpuBurst,
     timeoutSeconds: z.int().min(1).max(JOB_LIMITS.maxTimeoutSeconds),
     schedule: z
         .string()
@@ -441,6 +447,7 @@ const jobInput = z.strictObject({
     args: jobFields.args.optional(),
     memoryMb: jobFields.memoryMb,
     cpuMillicores: jobFields.cpuMillicores,
+    cpuBurst: jobFields.cpuBurst.optional(),
     timeoutSeconds: jobFields.timeoutSeconds.optional(),
     schedule: jobFields.schedule.optional(),
     timeZone: jobFields.timeZone.optional(),
@@ -455,6 +462,7 @@ const jobPatch = z.strictObject({
     args: jobFields.args.nullable().optional(),
     memoryMb: jobFields.memoryMb.optional(),
     cpuMillicores: jobFields.cpuMillicores.optional(),
+    cpuBurst: jobFields.cpuBurst.optional(),
     timeoutSeconds: jobFields.timeoutSeconds.optional(),
     schedule: jobFields.schedule.nullable().optional(),
     timeZone: jobFields.timeZone.nullable().optional(),
@@ -2552,6 +2560,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 imageDigest: digest.value,
                 port: rest.port ?? null,
                 replicas: replicas ?? 1,
+                cpuBurst: rest.cpuBurst ?? DEFAULT_CPU_BURST,
                 homeSite: homeSite ?? null,
                 registryAuth: sealed?.value ?? null,
                 publicHostname: isPublic === true ? defaultHostname(rest.name, deps.customerDomain) : undefined,
@@ -2889,6 +2898,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 id,
                 imageDigest: digest.value,
                 timeoutSeconds: timeoutSeconds ?? JOB_LIMITS.defaultTimeoutSeconds,
+                cpuBurst: rest.cpuBurst ?? DEFAULT_CPU_BURST,
                 homeSite: homeSite ?? null,
                 registryAuth: sealed?.value ?? null,
             }),

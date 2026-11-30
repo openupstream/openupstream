@@ -42,7 +42,8 @@ Bring a container image from any registry and run it in one of three ways:
 ## Billing
 
 By memory (GB-hours of the configured size), CPU (CPU-hours of the
-configured CPU; bursts up to twice it are free) and egress (GB sent to the
+configured CPU, at a price for each CPU burst: none, up to 2× or up to 4×;
+what a container bursts is not counted) and egress (GB sent to the
 internet).
 
 ## How to use it

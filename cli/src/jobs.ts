@@ -8,7 +8,7 @@
  * Flags left out keep what the Job has; on creation they take the defaults
  * below.
  */
-import type { Job, JobDetails, JobInput, JobPatch, JobRun, RegistryAuth, Site } from '@openupstream/sdk';
+import type { CpuBurst, Job, JobDetails, JobInput, JobPatch, JobRun, RegistryAuth, Site } from '@openupstream/sdk';
 import { DEFAULTS as SERVICE_DEFAULTS } from './services.js';
 import { type DesiredEnvironment, ENVIRONMENT_FLAGS, environmentChange } from './environment.js';
 import { type Result, err, ok } from './result.js';
@@ -31,6 +31,8 @@ export interface DesiredJob {
     readonly registryAuth?: RegistryAuth;
     /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
     readonly environment?: DesiredEnvironment;
+    /** How far its runs may use idle CPU beyond cpuMillicores (decision 198); left out: as it is, or the API's default on creation. */
+    readonly cpuBurst?: CpuBurst;
 }
 
 export type JobDeployPlan =
@@ -50,6 +52,7 @@ export function planJobDeploy(existing: Job | undefined, desired: DesiredJob): J
                 image,
                 memoryMb: settings.memoryMb ?? DEFAULTS.memoryMb,
                 cpuMillicores: settings.cpuMillicores ?? DEFAULTS.cpuMillicores,
+                ...(settings.cpuBurst === undefined ? {} : { cpuBurst: settings.cpuBurst }),
                 ...(settings.command === undefined || settings.command === null ? {} : { command: [...settings.command] }),
                 ...(settings.timeoutSeconds === undefined ? {} : { timeoutSeconds: settings.timeoutSeconds }),
                 ...(schedule === undefined || schedule === null ? {} : { schedule }),

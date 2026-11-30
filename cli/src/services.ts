@@ -9,7 +9,7 @@
  * at now. Flags left out keep what the Service has; on creation they take
  * the defaults below, and it names no Secret and has no Variable.
  */
-import type { RegistryAuth, ServiceDetails, ServiceInput, ServicePatch, ServiceState, Site } from '@openupstream/sdk';
+import type { CpuBurst, RegistryAuth, ServiceDetails, ServiceInput, ServicePatch, ServiceState, Site } from '@openupstream/sdk';
 import { type DesiredEnvironment, environmentChange } from './environment.js';
 import { waitUntil } from './wait.js';
 
@@ -24,6 +24,8 @@ export interface DesiredService {
     readonly replicas?: number;
     readonly memoryMb?: number;
     readonly cpuMillicores?: number;
+    /** How far it may use idle CPU beyond cpuMillicores (decision 198); left out: as it is, or the API's default on creation. */
+    readonly cpuBurst?: CpuBurst;
     readonly homeSite?: Site;
     readonly registryAuth?: RegistryAuth;
     /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
@@ -57,6 +59,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
                 replicas: desired.replicas ?? DEFAULTS.replicas,
                 memoryMb: desired.memoryMb ?? DEFAULTS.memoryMb,
                 cpuMillicores: desired.cpuMillicores ?? DEFAULTS.cpuMillicores,
+                ...(desired.cpuBurst === undefined ? {} : { cpuBurst: desired.cpuBurst }),
                 ...(desired.homeSite === undefined ? {} : { homeSite: desired.homeSite }),
                 ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
                 ...desired.environment,
@@ -70,6 +73,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
         replicas: desired.replicas,
         memoryMb: desired.memoryMb,
         cpuMillicores: desired.cpuMillicores,
+        cpuBurst: desired.cpuBurst,
         homeSite: desired.homeSite,
     }) as [keyof ServicePatch, number | Site | null | undefined][]).filter(([key, value]) => value !== undefined && existing[key as keyof ServiceDetails] !== value);
     const environment = environmentChange(existing, desired.environment ?? {});

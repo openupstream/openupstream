@@ -52,6 +52,8 @@ import { parseArgs } from 'node:util';
 import { S3Client } from '@aws-sdk/client-s3';
 import {
     SITE_ID,
+    CPU_BURSTS,
+    type CpuBurst,
     DEFAULT_API_URL,
     type Account,
     type ApiResult,
@@ -141,7 +143,7 @@ const USAGE = `usage:
   oup service list
   oup service show <name>
   oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>] [--memory <MB>]
-                     [--cpu <millicores>] [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
+                     [--cpu <millicores>] [--cpu-burst 1|2|4] [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
                      [--database <name>[:owner]]… [--no-databases] [--add-database <name>[:owner]]… [--remove-database <name>]…
@@ -151,7 +153,7 @@ const USAGE = `usage:
   oup job list
   oup job show <name>
   oup job deploy <name> --image <ref> [--schedule <cron> | --no-schedule] [--time-zone <IANA name>]
-                 [--timeout <seconds>] [--memory <MB>] [--cpu <millicores>] [--site <site>]
+                 [--timeout <seconds>] [--memory <MB>] [--cpu <millicores>] [--cpu-burst 1|2|4] [--site <site>]
                  [--registry-user <user> --registry-password-stdin] [--no-wait] [--no-command | -- <command> <arg>…]
                  [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                  [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
@@ -419,6 +421,15 @@ const count = (flag: string, value: string | undefined): number | undefined => {
     }
     const n = Number(value);
     return Number.isInteger(n) && n > 0 ? n : fail(`--${flag} must be a positive whole number, not ${value}`);
+};
+
+/** `--cpu-burst`: 1, 2 or 4 (decision 198), with or without an `x`. */
+const cpuBurstFrom = (value: string | undefined): CpuBurst | undefined => {
+    if (value === undefined) {
+        return undefined;
+    }
+    const burst = CPU_BURSTS.find((each) => `${each}` === value.replace(/x$/i, ''));
+    return burst ?? fail(`--cpu-burst takes ${CPU_BURSTS.join(', ')} (times the configured CPU), not ${value}`);
 };
 
 /** A Site id's form; whether the Site exists, the API says (oup sites lists them). */
@@ -766,6 +777,7 @@ async function service(args: string[]): Promise<void> {
             replicas: { type: 'string' },
             memory: { type: 'string' },
             cpu: { type: 'string' },
+            'cpu-burst': { type: 'string' },
             site: { type: 'string' },
             'registry-user': { type: 'string' },
             'registry-password-stdin': { type: 'boolean' },
@@ -830,7 +842,7 @@ async function serviceDeploy(
     client: OpenUpstreamClient,
     project: Project,
     existing: Parameters<typeof planServiceDeploy>[0],
-    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; public?: boolean; 'no-public'?: boolean; replicas?: string; memory?: string; cpu?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
+    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; public?: boolean; 'no-public'?: boolean; replicas?: string; memory?: string; cpu?: string; 'cpu-burst'?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
 ): Promise<void> {
     if (flags.image === undefined) {
         return fail('oup service deploy needs --image');
@@ -864,6 +876,7 @@ async function serviceDeploy(
     const replicas = count('replicas', flags.replicas);
     const memoryMb = count('memory', flags.memory);
     const cpuMillicores = count('cpu', flags.cpu);
+    const cpuBurst = cpuBurstFrom(flags['cpu-burst']);
     const desired: DesiredService = {
         name: flags.name,
         image: flags.image,
@@ -871,6 +884,7 @@ async function serviceDeploy(
         ...(replicas === undefined ? {} : { replicas }),
         ...(memoryMb === undefined ? {} : { memoryMb }),
         ...(cpuMillicores === undefined ? {} : { cpuMillicores }),
+        ...(cpuBurst === undefined ? {} : { cpuBurst }),
         ...(flags.site === undefined || !isSite(flags.site) ? {} : { homeSite: flags.site }),
         ...(registryAuth === undefined ? {} : { registryAuth }),
         environment,
@@ -997,6 +1011,7 @@ async function job(args: string[]): Promise<void> {
             timeout: { type: 'string' },
             memory: { type: 'string' },
             cpu: { type: 'string' },
+            'cpu-burst': { type: 'string' },
             site: { type: 'string' },
             'no-command': { type: 'boolean' },
             ...ENVIRONMENT_OPTIONS,
@@ -1092,6 +1107,7 @@ async function jobDeploy(
         timeout?: string;
         memory?: string;
         cpu?: string;
+        'cpu-burst'?: string;
         site?: string;
         'no-command'?: boolean;
         'registry-user'?: string;
@@ -1119,6 +1135,7 @@ async function jobDeploy(
     const timeoutSeconds = count('timeout', flags.timeout);
     const memoryMb = count('memory', flags.memory);
     const cpuMillicores = count('cpu', flags.cpu);
+    const cpuBurst = cpuBurstFrom(flags['cpu-burst']);
     const schedule = flags['no-schedule'] === true ? null : flags.schedule;
     const desired: DesiredJob = {
         name: flags.name,
@@ -1127,6 +1144,7 @@ async function jobDeploy(
         ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
         ...(memoryMb === undefined ? {} : { memoryMb }),
         ...(cpuMillicores === undefined ? {} : { cpuMillicores }),
+        ...(cpuBurst === undefined ? {} : { cpuBurst }),
         ...(schedule === undefined ? {} : { schedule }),
         ...(flags['time-zone'] === undefined ? {} : { timeZone: flags['time-zone'] }),
         ...(flags.site === undefined || !isSite(flags.site) ? {} : { homeSite: flags.site }),

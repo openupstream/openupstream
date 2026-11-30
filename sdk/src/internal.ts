@@ -5,6 +5,7 @@
  * callers authenticate with their Kubernetes ServiceAccount token.
  */
 import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, Id, Job, Member, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
+import { DEFAULT_CPU_BURST } from './model.js';
 
 /**
  * Kubernetes names, by id (ARCHITECTURE.md, decision 42): the operators
@@ -263,7 +264,7 @@ export interface AccountRecord extends Account {
 /** One Service as the Services operator needs it. */
 export interface ServiceRow {
     readonly project: Project;
-    readonly service: Pick<Service, 'id' | 'name' | 'image' | 'imageDigest' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'port'>;
+    readonly service: Pick<Service, 'id' | 'name' | 'image' | 'imageDigest' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'cpuBurst' | 'port'>;
     /** What the Deployment runs: `<registry>/<repository>@<digest>`. */
     readonly pinnedImage: string;
     /** Where a single replica runs: the Service's homeSite, else the Project's oldest Database's, else the default Site. */
@@ -439,6 +440,8 @@ export const serviceSpecVersion = (
         ...(row.keyAccess === true ? ['keys'] : []),
         // Only when set, so a Service whose request is its limit keeps the version it had.
         ...(row.memoryRequestMb === undefined ? [] : [`request:${row.memoryRequestMb}`]),
+        // Only when not the default, so a Service that bursts 2× keeps the version it had.
+        ...(row.service.cpuBurst === DEFAULT_CPU_BURST ? [] : [`burst:${row.service.cpuBurst}`]),
     ].join('|');
 
 /** One Job as the Jobs operator needs it. */
@@ -446,7 +449,7 @@ export interface JobRow {
     readonly project: Project;
     readonly job: Pick<
         Job,
-        'id' | 'name' | 'image' | 'imageDigest' | 'command' | 'args' | 'memoryMb' | 'cpuMillicores' | 'timeoutSeconds' | 'schedule' | 'timeZone'
+        'id' | 'name' | 'image' | 'imageDigest' | 'command' | 'args' | 'memoryMb' | 'cpuMillicores' | 'cpuBurst' | 'timeoutSeconds' | 'schedule' | 'timeZone'
     >;
     /** What its runs start: `<registry>/<repository>@<digest>`. */
     readonly pinnedImage: string;
@@ -489,6 +492,8 @@ export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' 
         // Only when set, as in serviceSpecVersion.
         ...(row.keyAccess === true ? ['keys'] : []),
         { secrets: row.secrets, variables: sortedEntries(row.variables) },
+        // Only when not the default, as in serviceSpecVersion.
+        ...(row.job.cpuBurst === DEFAULT_CPU_BURST ? [] : [{ burst: row.job.cpuBurst }]),
     ]);
 
 export interface DatabaseRow {

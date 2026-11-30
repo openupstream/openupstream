@@ -8,7 +8,7 @@
  * within one pass, and Kubernetes its runs with it, since they are the
  * CronJob's (decision 95).
  */
-import { type Job, type JobRow, type NamedDatabase, type Site, jobEnvSecret, jobSpecVersion } from '@openupstream/sdk';
+import { type CpuBurst, type Job, type JobRow, type NamedDatabase, type Site, jobEnvSecret, jobSpecVersion } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
@@ -27,6 +27,7 @@ interface Row {
     args: string[] | null;
     memory_mb: number;
     cpu_millicores: number;
+    cpu_burst: CpuBurst;
     timeout_seconds: number;
     schedule: string | null;
     time_zone: string | null;
@@ -41,7 +42,7 @@ interface Row {
 /** The columns toJob reads, of the table aliased `t` when given. */
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}command, ${t}args, ${t}memory_mb,
-     ${t}cpu_millicores, ${t}timeout_seconds, ${t}schedule, ${t}time_zone, ${t}home_site,
+     ${t}cpu_millicores, ${t}cpu_burst, ${t}timeout_seconds, ${t}schedule, ${t}time_zone, ${t}home_site,
      ${t}registry_auth is not null as has_registry_auth, ${t}secret_names, ${t}variables,
      ${namedDatabasesSql(t === '' ? 'jobs' : t.slice(0, -1))} as named_databases, ${t}created_at`;
 const COLUMNS = columns();
@@ -57,6 +58,7 @@ const toJob = (row: Row): Job => ({
     args: row.args,
     memoryMb: row.memory_mb,
     cpuMillicores: row.cpu_millicores,
+    cpuBurst: row.cpu_burst,
     timeoutSeconds: row.timeout_seconds,
     schedule: row.schedule,
     timeZone: row.time_zone,
@@ -103,6 +105,7 @@ export interface JobRecord {
     readonly args: readonly string[] | null;
     readonly memoryMb: number;
     readonly cpuMillicores: number;
+    readonly cpuBurst: CpuBurst;
     readonly timeoutSeconds: number;
     readonly schedule: string | null;
     readonly timeZone: string | null;
@@ -124,8 +127,8 @@ export async function createJob(pool: pg.Pool, projectId: string, record: JobRec
     const inserted = await unlessCodes<pg.QueryResult<Row>, CreateJobError>(
         pool.query<Row>(
             `insert into jobs (id, project_id, name, image, image_digest, command, args, memory_mb, cpu_millicores,
-                               timeout_seconds, schedule, time_zone, home_site, registry_auth, secret_names, variables, env_version, databases)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ${envVersionSql('$2::uuid', '$15::text[]')}, $17) returning ${COLUMNS}`,
+                               timeout_seconds, schedule, time_zone, home_site, registry_auth, secret_names, variables, env_version, databases, cpu_burst)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ${envVersionSql('$2::uuid', '$15::text[]')}, $17, $18) returning ${COLUMNS}`,
             [
                 record.id,
                 projectId,
@@ -144,6 +147,7 @@ export async function createJob(pool: pg.Pool, projectId: string, record: JobRec
                 [...(record.secrets ?? [])],
                 JSON.stringify(record.variables ?? {}),
                 JSON.stringify(record.databases ?? []),
+                record.cpuBurst,
             ],
         ),
         {
@@ -166,6 +170,7 @@ export interface JobChanges {
     readonly args?: readonly string[] | null | undefined;
     readonly memoryMb?: number | undefined;
     readonly cpuMillicores?: number | undefined;
+    readonly cpuBurst?: CpuBurst | undefined;
     readonly timeoutSeconds?: number | undefined;
     readonly schedule?: string | null | undefined;
     readonly timeZone?: string | null | undefined;
@@ -184,6 +189,7 @@ const COLUMN_OF: Record<keyof JobChanges, string> = {
     args: 'args',
     memoryMb: 'memory_mb',
     cpuMillicores: 'cpu_millicores',
+    cpuBurst: 'cpu_burst',
     timeoutSeconds: 'timeout_seconds',
     schedule: 'schedule',
     timeZone: 'time_zone',
@@ -293,6 +299,7 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
                     args: job.args,
                     memoryMb: job.memoryMb,
                     cpuMillicores: job.cpuMillicores,
+                    cpuBurst: job.cpuBurst,
                     timeoutSeconds: job.timeoutSeconds,
                     schedule: job.schedule,
                     timeZone: job.timeZone,

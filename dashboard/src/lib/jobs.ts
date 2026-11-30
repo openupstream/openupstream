@@ -1,4 +1,5 @@
-import { DNS_LABEL, SITE_ID, JOB_LIMITS, type Job, type JobInput, type JobPatch, type JobRun, type Site } from '@openupstream/sdk';
+import { DEFAULT_CPU_BURST, DNS_LABEL, SITE_ID, JOB_LIMITS, type CpuBurst, type Job, type JobInput, type JobPatch, type JobRun, type Site } from '@openupstream/sdk';
+import { cpuBurstOf } from './services';
 import { whole, within } from './usage';
 
 /** What a Job form holds, as typed. `schedule` empty: started only by hand; `timeZone` empty: UTC; `homeSite` empty: wherever the Project's data is. */
@@ -9,6 +10,7 @@ export interface JobFields {
     readonly timeoutSeconds: string;
     readonly memoryMb: string;
     readonly cpuMillicores: string;
+    readonly cpuBurst: string;
     readonly homeSite: string;
 }
 
@@ -20,6 +22,7 @@ export interface JobWanted {
     readonly timeoutSeconds: number;
     readonly memoryMb: number;
     readonly cpuMillicores: number;
+    readonly cpuBurst: CpuBurst;
     readonly homeSite: Site | null;
 }
 
@@ -30,6 +33,7 @@ export const NEW_JOB: JobFields = {
     timeoutSeconds: String(JOB_LIMITS.defaultTimeoutSeconds),
     memoryMb: '256',
     cpuMillicores: '250',
+    cpuBurst: String(DEFAULT_CPU_BURST),
     homeSite: '',
 };
 
@@ -40,6 +44,7 @@ export const jobFieldsOf = (job: JobWanted): JobFields => ({
     timeoutSeconds: String(job.timeoutSeconds),
     memoryMb: String(job.memoryMb),
     cpuMillicores: String(job.cpuMillicores),
+    cpuBurst: String(job.cpuBurst),
     homeSite: job.homeSite ?? '',
 });
 
@@ -51,6 +56,7 @@ export const jobWanted = (fields: JobFields): JobWanted | string => {
     const timeoutSeconds = whole(fields.timeoutSeconds);
     const memoryMb = whole(fields.memoryMb);
     const cpuMillicores = whole(fields.cpuMillicores);
+    const cpuBurst = cpuBurstOf(fields.cpuBurst);
     const homeSite = fields.homeSite === '' ? null : SITE_ID.test(fields.homeSite) ? fields.homeSite : undefined;
     return image === '' || /\s/.test(image)
         ? 'Enter the image, e.g. ghcr.io/acme/report:v3.'
@@ -64,9 +70,11 @@ export const jobWanted = (fields: JobFields): JobWanted | string => {
                 ? `Memory is a whole number of MB from ${JOB_LIMITS.minMemoryMb} to ${JOB_LIMITS.maxMemoryMb}.`
                 : !within(cpuMillicores, JOB_LIMITS.minCpuMillicores, JOB_LIMITS.maxCpuMillicores)
                   ? `CPU is a whole number of millicores from ${JOB_LIMITS.minCpuMillicores} to ${JOB_LIMITS.maxCpuMillicores} (1000 is one CPU).`
-                  : homeSite === undefined
-                    ? 'Choose a Site from the list.'
-                    : { image, schedule, timeZone, timeoutSeconds, memoryMb, cpuMillicores, homeSite };
+                  : cpuBurst === undefined
+                    ? 'Choose a CPU burst from the list.'
+                    : homeSite === undefined
+                      ? 'Choose a Site from the list.'
+                      : { image, schedule, timeZone, timeoutSeconds, memoryMb, cpuMillicores, cpuBurst, homeSite };
 };
 
 /** What is wrong with a new Job's name; undefined when nothing is. */
@@ -85,6 +93,7 @@ export const jobInput = (name: string, wanted: JobWanted): JobInput => ({
     image: wanted.image,
     memoryMb: wanted.memoryMb,
     cpuMillicores: wanted.cpuMillicores,
+    cpuBurst: wanted.cpuBurst,
     timeoutSeconds: wanted.timeoutSeconds,
     ...(wanted.schedule === null ? {} : { schedule: wanted.schedule }),
     ...(wanted.timeZone === null ? {} : { timeZone: wanted.timeZone }),
@@ -100,6 +109,7 @@ export const jobPatch = (job: JobWanted, wanted: JobWanted): JobPatch | string =
         ...(wanted.timeoutSeconds === job.timeoutSeconds ? {} : { timeoutSeconds: wanted.timeoutSeconds }),
         ...(wanted.memoryMb === job.memoryMb ? {} : { memoryMb: wanted.memoryMb }),
         ...(wanted.cpuMillicores === job.cpuMillicores ? {} : { cpuMillicores: wanted.cpuMillicores }),
+        ...(wanted.cpuBurst === job.cpuBurst ? {} : { cpuBurst: wanted.cpuBurst }),
         ...(wanted.homeSite === job.homeSite ? {} : { homeSite: wanted.homeSite }),
     };
     return Object.keys(patch).length === 0 ? 'Nothing is changed. To run what the tag points at from now on, use Redeploy.' : patch;

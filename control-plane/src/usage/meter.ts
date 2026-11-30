@@ -3,13 +3,15 @@
  * completed hour becomes usage events, one per Resource and unit, which the
  * billing service rates once a month.
  *
- * - `cpu_hours`: the configured CPU, as Services' and Jobs' pods request it,
- *   in cores × hours (decision 195): each running Service pod for the
- *   minutes it ran, each Job run for exactly the seconds it ran. What a pod
- *   bursts beyond its request (up to twice it, decision 192) is not billed.
- *   A Database's CPU follows its memory (decision 151) and is in the price
- *   of its memory, so it has no CPU event. Until decision 195 the unit was
- *   `cpu_seconds`, the CPU used, from the CPU agent.
+ * - `cpu_hours_1x`, `cpu_hours_2x`, `cpu_hours_4x`: the configured CPU, as
+ *   Services' and Jobs' pods request it, in cores × hours (decision 195):
+ *   each running Service pod for the minutes it ran, each Job run for
+ *   exactly the seconds it ran. One unit per CPU burst (decision 198), each
+ *   with its own price; a pod's burst is its CPU limit over its request.
+ *   What a pod bursts beyond its request is not billed. A Database's CPU
+ *   follows its memory (decision 151) and is in the price of its memory, so
+ *   it has no CPU event. Until decision 195 the unit was `cpu_seconds`, the
+ *   CPU used, from the CPU agent.
  * - `memory_gb_hours`: the configured size. A Database's from its row, once
  *   (its standby is in the price), for the part of the hour it existed; a
  *   Service's and Job's from Prometheus, each running pod's memory limit
@@ -29,7 +31,7 @@
  *
  * `eventsForHour` is pure; `meteringPass` reads, decides and writes.
  */
-import { type ResourceKind, type UsageUnit, UUID } from '@openupstream/sdk';
+import { CPU_BURSTS, type CpuBurst, DEFAULT_CPU_BURST, type ResourceKind, type UsageUnit, UUID } from '@openupstream/sdk';
 import type pg from 'pg';
 import type { ObjectStorage } from '../garage.js';
 import type { PrometheusQuery, PrometheusSample } from '../prometheus.js';
@@ -74,11 +76,15 @@ export interface JobRun {
     readonly memoryBytes: number;
     /** Its CPU request in cores; 0 when kube-state-metrics has none. */
     readonly cpuCores: number;
+    /** Its CPU limit over its request (decision 198); undefined when not known. */
+    readonly cpuBurst?: number | undefined;
 }
 
 export interface HourFigures {
     /** CPU requested by running Service pods, in core-minutes, per (namespace, pod). */
     readonly cpu: readonly PrometheusSample[];
+    /** Each Service pod's CPU limit over its request (decision 198), per (namespace, pod); absent: not known. */
+    readonly cpuBurst?: readonly PrometheusSample[];
     /** Memory limits of running Service pods, in byte-minutes, per (namespace, pod). */
     readonly memory: readonly PrometheusSample[];
     /** Job runs that overlapped the hour: their memory and CPU for exactly the time they ran (a run lasts seconds, too short to sample). */
@@ -113,6 +119,21 @@ export const shareOfHour = (start: Date, createdAt: Date, deletedAt: Date | unde
 
 const round = (quantity: number): number => Math.round(quantity * 1e6) / 1e6;
 
+const CPU_UNIT: Readonly<Record<CpuBurst, UsageUnit>> = { 1: 'cpu_hours_1x', 2: 'cpu_hours_2x', 4: 'cpu_hours_4x' };
+
+/**
+ * The unit a pod's CPU is billed in, from its CPU limit over its request:
+ * the nearest CPU burst (the ratio of whole millicores is exact), the
+ * default when it is not known.
+ */
+export const cpuUnitOf = (ratio: number | undefined): UsageUnit => {
+    if (ratio === undefined || !Number.isFinite(ratio)) {
+        return CPU_UNIT[DEFAULT_CPU_BURST];
+    }
+    const nearest = CPU_BURSTS.reduce((best, burst) => (Math.abs(burst - ratio) < Math.abs(best - ratio) ? burst : best));
+    return CPU_UNIT[nearest];
+};
+
 export function eventsForHour(start: Date, figures: HourFigures): { readonly events: UsageEventInput[]; readonly unattributed: number } {
     const sums = new Map<string, { projectId: string; kind: ResourceKind; resourceId: string; unit: UsageUnit; quantity: number }>();
     let unattributed = 0;
@@ -124,8 +145,9 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
         const seen = sums.get(key);
         sums.set(key, { projectId, kind, resourceId, unit, quantity: (seen?.quantity ?? 0) + quantity });
     };
-    const fromPods = (samples: readonly PrometheusSample[], unit: UsageUnit, scale: number) => {
+    const fromPods = (samples: readonly PrometheusSample[], unitOf: UsageUnit | ((sample: PrometheusSample) => UsageUnit), scale: number) => {
         for (const sample of samples) {
+            const unit = typeof unitOf === 'string' ? unitOf : unitOf(sample);
             const projectId = NAMESPACE.exec(sample.labels['namespace'] ?? '')?.[1];
             const pod = POD.exec(sample.labels['pod'] ?? '');
             const kind = KIND_OF_PREFIX[pod?.[1] ?? ''];
@@ -136,15 +158,17 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
             add(projectId, kind, pod[2], unit, sample.value * scale);
         }
     };
-    // Core-minutes to core-hours.
-    fromPods(figures.cpu, 'cpu_hours', 1 / 60);
+    // Core-minutes to core-hours, in the unit of each pod's CPU burst.
+    const podKey = (sample: PrometheusSample) => `${sample.labels['namespace'] ?? ''}/${sample.labels['pod'] ?? ''}`;
+    const bursts = new Map((figures.cpuBurst ?? []).map((sample) => [podKey(sample), sample.value]));
+    fromPods(figures.cpu, (sample) => cpuUnitOf(bursts.get(podKey(sample))), 1 / 60);
     // Byte-minutes to GB-hours.
     fromPods(figures.memory, 'memory_gb_hours', 1 / 60 / GiB);
     for (const run of figures.jobRuns) {
         const share = shareOfHour(start, run.start, run.end);
         const labels = { namespace: run.namespace, pod: run.pod };
         fromPods([{ labels, value: run.memoryBytes * share }], 'memory_gb_hours', 1 / GiB);
-        fromPods([{ labels, value: run.cpuCores * share }], 'cpu_hours', 1);
+        fromPods([{ labels, value: run.cpuCores * share }], cpuUnitOf(run.cpuBurst), 1);
     }
     for (const sample of figures.egress) {
         const service = TRAEFIK_SERVICE.exec(sample.labels['service'] ?? '');
@@ -184,8 +208,12 @@ const serviceMinutes = (metric: 'requests' | 'limits', resource: 'memory' | 'cpu
     `sum by (namespace, pod) (sum_over_time((sum by (namespace, pod) (kube_pod_container_resource_${metric}{${PROJECTS}, resource="${resource}", pod=~"svc-.*"}) * on (namespace, pod) (max by (namespace, pod) (kube_pod_status_phase{${PROJECTS}, phase="Running"}) == 1))[1h:1m]))`;
 /** Byte-minutes of Service pods' memory limits while Running: the configured memory (decision 193). */
 export const MEMORY_QUERY = serviceMinutes('limits', 'memory');
-/** Core-minutes of CPU requested by Service pods while Running (decision 195): the configured CPU, not what they used nor their limit of twice it. */
+/** Core-minutes of CPU requested by Service pods while Running (decision 195): the configured CPU, not what they used nor their limit. */
 export const CPU_QUERY = serviceMinutes('requests', 'cpu');
+const cpuOf = (metric: 'requests' | 'limits', pods: string) => `sum by (namespace, pod) (kube_pod_container_resource_${metric}{${PROJECTS}, resource="cpu", pod=~"${pods}"})`;
+/** Each pod's CPU limit over its request in the hour (decision 198): its CPU burst, which names the unit its CPU is billed in. */
+const cpuBurstQuery = (pods: string) => `max by (namespace, pod) (max_over_time((${cpuOf('limits', pods)} / ${cpuOf('requests', pods)})[1h:1m]))`;
+export const CPU_BURST_QUERY = cpuBurstQuery('svc-.*');
 const JOB_PODS = `${PROJECTS}, pod=~"job-.*"`;
 /** Job runs seen in the hour: start (epoch seconds), completion, last seen, memory limit and CPU request. */
 export const JOB_START_QUERY = `max by (namespace, pod) (max_over_time(kube_pod_start_time{${JOB_PODS}}[1h]))`;
@@ -193,6 +221,7 @@ export const JOB_COMPLETION_QUERY = `max by (namespace, pod) (max_over_time(kube
 export const JOB_LAST_SEEN_QUERY = `max by (namespace, pod) (max_over_time(timestamp(kube_pod_start_time{${JOB_PODS}})[1h:30s]))`;
 export const JOB_MEMORY_QUERY = `sum by (namespace, pod) (max_over_time(kube_pod_container_resource_limits{${JOB_PODS}, resource="memory"}[1h]))`;
 export const JOB_CPU_QUERY = `sum by (namespace, pod) (max_over_time(kube_pod_container_resource_requests{${JOB_PODS}, resource="cpu"}[1h]))`;
+export const JOB_CPU_BURST_QUERY = cpuBurstQuery('job-.*');
 
 /** Job runs from the five queries' answers; a run needs at least a start and a memory limit. */
 export function jobRunsOf(
@@ -201,10 +230,11 @@ export function jobRunsOf(
     lastSeen: readonly PrometheusSample[],
     memory: readonly PrometheusSample[],
     cpu: readonly PrometheusSample[] = [],
+    cpuBurst: readonly PrometheusSample[] = [],
 ): JobRun[] {
     const key = (sample: PrometheusSample) => `${sample.labels['namespace'] ?? ''}/${sample.labels['pod'] ?? ''}`;
     const byKey = (samples: readonly PrometheusSample[]) => new Map(samples.map((sample) => [key(sample), sample.value]));
-    const [completion, seen, bytes, cores] = [byKey(completions), byKey(lastSeen), byKey(memory), byKey(cpu)];
+    const [completion, seen, bytes, cores, bursts] = [byKey(completions), byKey(lastSeen), byKey(memory), byKey(cpu), byKey(cpuBurst)];
     return starts.flatMap((sample): JobRun[] => {
         const end = completion.get(key(sample)) ?? seen.get(key(sample));
         const memoryBytes = bytes.get(key(sample));
@@ -218,6 +248,7 @@ export function jobRunsOf(
                       end: new Date(end * 1000),
                       memoryBytes,
                       cpuCores: cores.get(key(sample)) ?? 0,
+                      cpuBurst: bursts.get(key(sample)),
                   },
               ];
     });
@@ -315,11 +346,21 @@ async function meterHour(
 ): Promise<Result<{ events: number; unattributed: number }, string>> {
     const end = new Date(start.getTime() + HOUR_MS);
     const answers = await Promise.all(
-        [CPU_QUERY, MEMORY_QUERY, EGRESS_QUERY, COVERAGE_QUERY, JOB_START_QUERY, JOB_COMPLETION_QUERY, JOB_LAST_SEEN_QUERY, JOB_MEMORY_QUERY, JOB_CPU_QUERY].map(
-            (query) => deps.prometheus(query, end),
-        ),
+        [
+            CPU_QUERY,
+            MEMORY_QUERY,
+            EGRESS_QUERY,
+            COVERAGE_QUERY,
+            JOB_START_QUERY,
+            JOB_COMPLETION_QUERY,
+            JOB_LAST_SEEN_QUERY,
+            JOB_MEMORY_QUERY,
+            JOB_CPU_QUERY,
+            CPU_BURST_QUERY,
+            JOB_CPU_BURST_QUERY,
+        ].map((query) => deps.prometheus(query, end)),
     );
-    const [cpu, memory, egress, coverage, jobStarts, jobCompletions, jobLastSeen, jobMemory, jobCpu] = answers;
+    const [cpu, memory, egress, coverage, jobStarts, jobCompletions, jobLastSeen, jobMemory, jobCpu, cpuBurst, jobCpuBurst] = answers;
     const failed = answers.find((result) => !result.ok);
     if (failed !== undefined && !failed.ok) {
         return err(`Prometheus: ${failed.error}`);
@@ -351,6 +392,7 @@ async function meterHour(
     const projects = await deps.pool.query<{ id: string; account_id: string }>('select id, account_id from projects');
     const { events, unattributed } = eventsForHour(start, {
         cpu: cpu?.ok ? cpu.value : [],
+        cpuBurst: cpuBurst?.ok ? cpuBurst.value : [],
         memory: memory?.ok ? memory.value : [],
         egress: egress?.ok ? egress.value : [],
         jobRuns: jobRunsOf(
@@ -359,6 +401,7 @@ async function meterHour(
             jobLastSeen?.ok ? jobLastSeen.value : [],
             jobMemory?.ok ? jobMemory.value : [],
             jobCpu?.ok ? jobCpu.value : [],
+            jobCpuBurst?.ok ? jobCpuBurst.value : [],
         ),
         databases: databases.rows.map((row) => ({
             id: row.id,

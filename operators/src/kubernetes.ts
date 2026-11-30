@@ -13,9 +13,11 @@ import {
     KEYS_TOKEN_FILE_ENV,
     KEYS_TOKEN_SECONDS,
     KEYS_URL_ENV,
+    DEFAULT_CPU_BURST,
     PLATFORM,
     QUORUM_ONLY_TAINT as QUORUM_ONLY_TAINT_KEY,
     ZONE_LABEL,
+    type CpuBurst,
     type DatabaseConnection,
     type Id,
     type Project,
@@ -296,28 +298,25 @@ export const POD_DISK_LIMIT = '2Gi';
 export const POD_DISK_REQUEST = '100Mi';
 
 /**
- * How far a Service's or Job's container may burst beyond its configured
- * CPU into idle cores (decision 192): its CPU limit is this many times the
- * configured CPU. It caps a runaway loop's reach on a node, keeps speed
- * between 1× and 2× of what a customer tried, and gVisor shows the
- * container that many CPUs (rounded up), so runtimes size their thread
- * pools to it.
+ * A customer container's requests and limits (decisions 93, 192, 193, 195
+ * and 198): the configured CPU and memory are billed as configured, the CPU
+ * is reserved, memory is the limit and reserved in full unless a smaller
+ * request is given (a Service's measured one), and the disk is limited.
+ *
+ * The CPU limit is the configured CPU times its CPU burst (1, 2 or 4): the
+ * container is guaranteed its configured CPU when the node is busy and uses
+ * idle cores up to the limit. The cap keeps a runaway loop's reach on a
+ * node bounded, and gVisor shows the container its limit as its CPU count
+ * (rounded up), so runtimes size their thread pools to it. A row without
+ * one (a control plane from before decision 198) bursts 2×, as before.
  */
-export const CPU_BURST_FACTOR = 2;
-
-/**
- * A customer container's requests and limits (decisions 93, 192, 193 and
- * 195): the configured CPU and memory are billed as configured, the CPU is
- * reserved, memory is the limit and reserved in full unless a smaller
- * request is given (a Service's measured one), and the disk is limited. The CPU limit is
- * CPU_BURST_FACTOR times the configured CPU: the container is guaranteed
- * its configured CPU when the node is busy and uses idle cores up to the
- * limit, at no charge.
- */
-export const customerResources = (size: { readonly cpuMillicores: number; readonly memoryMb: number }, memoryRequestMb?: number) => ({
+export const customerResources = (
+    size: { readonly cpuMillicores: number; readonly memoryMb: number; readonly cpuBurst?: CpuBurst },
+    memoryRequestMb?: number,
+) => ({
     // A Service's memory request follows its measured use (decision 193): below the limit once the sizing pass lowered it.
     requests: { cpu: `${size.cpuMillicores}m`, memory: `${Math.min(memoryRequestMb ?? size.memoryMb, size.memoryMb)}Mi`, 'ephemeral-storage': POD_DISK_REQUEST },
-    limits: { cpu: `${size.cpuMillicores * CPU_BURST_FACTOR}m`, memory: `${size.memoryMb}Mi`, 'ephemeral-storage': POD_DISK_LIMIT },
+    limits: { cpu: `${size.cpuMillicores * (size.cpuBurst ?? DEFAULT_CPU_BURST)}m`, memory: `${size.memoryMb}Mi`, 'ephemeral-storage': POD_DISK_LIMIT },
 });
 
 /**

@@ -13,7 +13,7 @@ This page describes how usage is counted.
 | Unit | What is counted |
 | --- | --- |
 | Memory, in GB-hours | The memory you configured, for as long as the Resource exists or runs. |
-| CPU, in CPU-hours | The CPU you configured for a Service or Job, for as long as its containers run. A container may use up to twice that when the server has idle cores, at no charge. |
+| CPU, in CPU-hours | The CPU you configured for a Service or Job, for as long as its containers run. Its CPU burst sets how far a container may use idle cores of its server beyond that: not at all, up to twice or up to four times it. Each choice has its own price per CPU-hour; what a container uses beyond its CPU is not counted. |
 | Storage, in GB-hours | A Database's configured storage; what a Bucket holds. |
 | Egress, in GB | Bytes sent to the internet in HTTP responses, for your Domains and Buckets. |
 
