@@ -66,6 +66,13 @@ What it does now:
   kind. A form for a new Resource opens behind its button, by itself
   while there is none yet; a Resource's instances are behind a line that
   counts them per state.
+  - Alerts (decision 199), right after the Overview: the customer alerts
+    firing now from `/alerts`, each with its Resource (a link to its
+    section), instance, since when, what happened and what to do; the
+    menu's count turns red while one fires, the Overview opens with a
+    notice naming the Resources, and each of their rows carries a link
+    to the section. Says so when the alerts cannot be read, rather than
+    showing none.
   - Databases: a card per Postgres server (decision 196) with its sizes,
     Site, usage and resize, and its Databases inside, each with its state,
     connection details and delete; create a Database with a server of its
