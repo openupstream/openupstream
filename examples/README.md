@@ -230,7 +230,10 @@ itself can. Unset, it fills until it is stopped for its memory and is
 restarted (`ServiceOutOfMemory`, and an `out_of_memory` event per stop);
 `HOG_MB` fills that many MB and holds them (`ServiceMemoryNearLimit` when
 near the Service's memory). `HOG_STEP_MB` and `HOG_INTERVAL_MS` set the
-pace.
+pace. `HOG_OOM_UNTIL` (a time): a process started before it fills without
+end, one started after it holds `HOG_MB` (or nothing), so the Service is
+stopped for its memory a few times and then runs, which shows the alert
+staying until the Service changes.
 
 ```bash
 oup service deploy hog --image ghcr.io/openupstream/example-memory-hog:main --no-port --memory 128
