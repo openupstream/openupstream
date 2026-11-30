@@ -17,6 +17,7 @@ import {
     SPEC_VERSION_ANNOTATION,
     ZONE_LABEL,
     type DatabaseState,
+    type PostgresTier,
     type JobState,
     type ServiceState,
 } from '@openupstream/sdk';
@@ -40,6 +41,8 @@ export interface ClusterStatus {
     readonly storageGb?: number | undefined;
     /** Volumes CloudNativePG is still growing (`status.resizingPVC`). */
     readonly resizingVolumes?: number;
+    /** Whether its spec archives WAL through the Barman Cloud plugin, as a production server's does (decision 201). */
+    readonly archivesWal?: boolean;
     /** CloudNativePG's phase, e.g. `Cluster in healthy state` or DISK_FULL_PHASE. */
     readonly phase?: string | undefined;
     /** The pod CloudNativePG runs the primary in (`status.currentPrimary`); undefined before it chose one. */
@@ -274,17 +277,23 @@ export interface ControlPlaneKube {
 
 /**
  * No Cluster yet, or no instance up: provisioning; a spec with other sizes
- * than the Database's (the operator has not applied a resize yet), or a
- * volume still growing: resizing; all instances up: ready; some: degraded. While CloudNativePG
+ * than the Database's (the operator has not applied a resize yet), a
+ * volume still growing, or a WAL archiver that does not match its tier
+ * yet (decision 201): resizing; all instances up: ready; some: degraded. While CloudNativePG
  * restarts the instances for a new memory size, its Ready condition is
  * false, so that reads as degraded.
  */
-export const stateOf = (status: ClusterStatus | undefined, wanted?: { readonly memoryMb: number; readonly storageGb: number }): DatabaseState => {
+export const stateOf = (
+    status: ClusterStatus | undefined,
+    wanted?: { readonly memoryMb: number; readonly storageGb: number; readonly tier?: PostgresTier },
+): DatabaseState => {
     if (status === undefined || status.readyInstances === 0) {
         return 'provisioning';
     }
     const differs = (applied: number | undefined, asked: number | undefined) => applied !== undefined && asked !== undefined && applied !== asked;
-    if (differs(status.memoryMb, wanted?.memoryMb) || differs(status.storageGb, wanted?.storageGb) || (status.resizingVolumes ?? 0) > 0) {
+    // A new tier (decision 201) is applied once the archiver comes or goes with it.
+    const tierPending = wanted?.tier !== undefined && status.archivesWal !== undefined && status.archivesWal !== (wanted.tier === 'production');
+    if (differs(status.memoryMb, wanted?.memoryMb) || differs(status.storageGb, wanted?.storageGb) || (status.resizingVolumes ?? 0) > 0 || tierPending) {
         return 'resizing';
     }
     return status.ready && status.readyInstances >= status.instances ? 'ready' : 'degraded';
@@ -368,7 +377,7 @@ interface ClusterObject {
     apiVersion: string;
     kind: string;
     metadata: { name: string; namespace: string };
-    spec?: { instances?: number; resources?: { limits?: { memory?: string } }; storage?: { size?: string } };
+    spec?: { instances?: number; resources?: { limits?: { memory?: string } }; storage?: { size?: string }; plugins?: { isWALArchiver?: boolean }[] };
     status?: {
         readyInstances?: number;
         conditions?: { type: string; status: string }[];
@@ -552,6 +561,7 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
                 memoryMb: quantityIn(cluster.spec?.resources?.limits?.memory, 'Mi'),
                 storageGb: quantityIn(cluster.spec?.storage?.size, 'Gi'),
                 resizingVolumes: cluster.status?.resizingPVC?.length ?? 0,
+                archivesWal: (cluster.spec?.plugins ?? []).some((plugin) => plugin.isWALArchiver === true),
                 phase: cluster.status?.phase,
                 currentPrimary: cluster.status?.currentPrimary,
                 rolesWithPassword: Object.keys(cluster.status?.managedRolesStatus?.passwordStatus ?? {}),
