@@ -90,3 +90,33 @@ spec:
           annotations:
             summary: "A run of this Job ran out of memory and failed"
             fix: "Give the Job more memory, or have a run hold less at once. Files a run writes to its own filesystem count as memory too."
+    - name: customer-postgres
+      rules:
+        - alert: PostgresServerStorageAtMaximum
+          # Storage grows by itself at 90% (decision 111) unless the customer
+          # stopped it: auto-grow off, at its maximum, or the Account held.
+          # The control plane says which from the rows
+          # (openupstream_postgres_server_storage_growth_blocked, on every
+          # scrape, from both replicas). Its fullest volume (db-<id>-<n>)
+          # against that, one alert per server; DatabaseVolumeFull in
+          # rules.yaml leaves these out.
+          expr: |
+            label_replace(
+              (
+                max by (namespace, cluster) (
+                  label_replace(
+                    kubelet_volume_stats_used_bytes{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", persistentvolumeclaim=~"db-.*"}
+                    / kubelet_volume_stats_capacity_bytes{namespace=~"project-.*", persistentvolumeclaim=~"db-.*"},
+                    "cluster", "$1", "persistentvolumeclaim", "(db-[0-9a-f-]{36})-[0-9]+"
+                  )
+                ) > 0.9
+              )
+              * on (namespace, cluster) group_left (reason)
+              max by (namespace, cluster, reason) (openupstream_postgres_server_storage_growth_blocked),
+              "resource_id", "$1", "cluster", "db-([0-9a-f-]{36})"
+            )
+          for: 10m
+          labels: {owner: customer, severity: warning, resource_kind: postgres_server}
+          annotations:
+            summary: "This Postgres server's storage is {{ $value | humanizePercentage }} full and will not grow by itself"
+            fix: "{{ if eq $labels.reason \"maximum\" }}It is at the maximum you set: raise the maximum{{ else if eq $labels.reason \"auto-grow-off\" }}Automatic growth is off: turn it on{{ else }}The Account is on hold, so nothing grows: settle what is due{{ end }}, give it more storage yourself, or delete data. At 100% Postgres stops writing."

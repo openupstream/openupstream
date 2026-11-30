@@ -5,7 +5,7 @@ import { err, ok } from '../result.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { GiB } from './capacity.js';
 import { type PrometheusSample, prometheusClient } from '../prometheus.js';
-import { type GrowthRow, CAPACITY_QUERY, USED_QUERY, growthPass, planGrowth, usageOf } from './growth.js';
+import { type GrowthRow, type GrowthSettings, CAPACITY_QUERY, USED_QUERY, growthBlocked, growthBlockedMetrics, growthPass, planGrowth, readGrowthSettings, usageOf } from './growth.js';
 import { insertDatabase } from '../testing/databases.js';
 
 const row = (overrides: Partial<GrowthRow> = {}): GrowthRow => ({
@@ -162,5 +162,53 @@ describe('growthPass', () => {
         await growthPass({ pool: db.pool, kube: kube(50), prometheus: async () => err('connect ECONNREFUSED'), log: (entry) => logs.push(entry) });
         assert.equal(await sizeOf(heldOne), 10);
         assert.ok(logs.some((entry) => entry['msg'] === 'growth: cannot ask Prometheus'));
+    });
+});
+
+describe('growthBlocked: why storage will not grow, when it is the customer\'s doing (decision 199)', () => {
+    const server = (overrides: Partial<GrowthSettings> = {}): GrowthSettings => ({
+        id: '39e5c70a-253c-4967-bcb0-148c69bf33b6',
+        projectId: '8b941c47-018a-4de6-92b6-95d8b6a85022',
+        storageGb: 10,
+        autoGrow: true,
+        maxStorageGb: null,
+        held: false,
+        ...overrides,
+    });
+
+    test('auto-grow off, then at its maximum, then held; otherwise it grows', () => {
+        assert.equal(growthBlocked(server()), undefined);
+        assert.equal(growthBlocked(server({ maxStorageGb: 20 })), undefined);
+        assert.equal(growthBlocked(server({ maxStorageGb: 10 })), 'maximum');
+        assert.equal(growthBlocked(server({ held: true })), 'hold');
+        assert.equal(growthBlocked(server({ autoGrow: false, maxStorageGb: 10, held: true })), 'auto-grow-off');
+    });
+
+    test('one series per blocked server, named by its namespace and Cluster', () => {
+        const text = growthBlockedMetrics([server(), server({ id: 'a4b0c1d2-0000-4000-8000-000000000001', held: true })]);
+        assert.match(text, /^# TYPE openupstream_postgres_server_storage_growth_blocked gauge$/m);
+        assert.deepEqual(
+            text.split('\n').filter((line) => line.startsWith('openupstream_')),
+            ['openupstream_postgres_server_storage_growth_blocked{namespace="project-8b941c47-018a-4de6-92b6-95d8b6a85022",cluster="db-a4b0c1d2-0000-4000-8000-000000000001",reason="hold"} 1'],
+        );
+        assert.ok(text.endsWith('\n'));
+    });
+
+    describe('readGrowthSettings', () => {
+        let db: TestDatabase;
+        before(async () => {
+            db = await createTestDatabase();
+        });
+        after(async () => db.close());
+
+        test("live servers' settings, with their Account's Hold", async () => {
+            const accountId = (await db.pool.query<{ id: string }>(`insert into accounts (name) values ('Held') returning id`)).rows[0]?.id ?? '';
+            const projectId = (await db.pool.query<{ id: string }>(`insert into projects (account_id, name) values ($1, 'shop') returning id`, [accountId])).rows[0]?.id ?? '';
+            const id = await insertDatabase(db.pool, { projectId, name: 'main', storageGb: 10, autoGrow: true, maxStorageGb: 10 });
+            const gone = await insertDatabase(db.pool, { projectId, name: 'gone', storageGb: 10 });
+            await db.pool.query('update postgres_servers set deleted_at = now() where id = $1', [gone]);
+            await db.pool.query(`insert into account_holds (account_id, reason) values ($1, 'unpaid')`, [accountId]);
+            assert.deepEqual(await readGrowthSettings(db.pool), [{ id, projectId, storageGb: 10, autoGrow: true, maxStorageGb: 10, held: true }]);
+        });
     });
 });

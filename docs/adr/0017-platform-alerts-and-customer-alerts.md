@@ -5,8 +5,9 @@ Status: accepted
 
 Designed on 2026-11-30 with the maintainer. Decision 199 in
 `ARCHITECTURE.md` indexes it and Build order 15 builds it: steps 1
-(measuring what a gVisor pod reports) and 2 (the Service and Job alerts,
-the API and `oup alerts`) are built. It narrows the line "Logs and alerting as a product" in
+(measuring what a gVisor pod reports), 2 (the Service and Job alerts,
+the API and `oup alerts`) and 3 (a Postgres server's storage that will
+not grow) are built. It narrows the line "Logs and alerting as a product" in
 `docs/scope.md`: still nothing a customer defines and nothing sent, but
 the Project shows a fixed set of alerts on its own Resources.
 
@@ -101,13 +102,22 @@ Fixed, the same for everyone, not configurable:
 | `PostgresServerStorageAtMaximum` | A Postgres server's fullest volume is above 90% and its storage will not grow: at its `maxStorageGb`, `autoGrow: false`, or the Account has a Hold | Raise the maximum, turn auto-grow on, settle the Hold, or delete data; at 100% Postgres stops writing |
 
 `PostgresServerStorageAtMaximum` needs to know why growth stopped,
-which only the control plane knows: its growth pass (decision 111)
-serves `openupstream_postgres_server_storage_growth_blocked{namespace,
-cluster, reason="maximum|auto-grow-off|hold"}` (`cluster` is the
-server's CloudNativePG Cluster), and `DatabaseVolumeFull` leaves out
+which only the control plane knows: on every scrape of its metrics port
+it reads the live servers' rows and serves
+`openupstream_postgres_server_storage_growth_blocked{namespace,
+cluster, reason="auto-grow-off|maximum|hold"}` for each whose storage
+will not grow for a reason of the customer's (`cluster` is the server's
+CloudNativePG Cluster). Read from the rows, not set by the growth pass,
+which runs on one replica behind a lock: both replicas answer the same,
+and nothing stays behind when the lock moves. Only where storage grows by
+itself (Prometheus, and volumes of their own); elsewhere nothing grows,
+which is the installation's doing. `DatabaseVolumeFull` leaves out
 those servers' volumes, so a volume at 95% is the customer's when they
-stopped its growth and ours otherwise. The alert is one per server, shown
-on the server's card, not once per Database on it (decision 196).
+stopped its growth and ours otherwise; the platform Project's own servers
+are always ours, and without the control plane's metric every full volume
+is ours again. The alert is one per server, shown on the server's card,
+not once per Database on it (decision 196), and its fix names the
+reason.
 
 Each rule names its Resource itself: `resource_kind` as a rule label,
 `resource_id` taken from the pod's name (`svc-<id>-…`, `job-<id>-…`) or

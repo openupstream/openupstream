@@ -93,7 +93,10 @@ spec:
 ---
 # The control plane's Site checks (ADR-0008): one series per problem with
 # the nodes' Site labels, for the alerts of the group `sites`. Both
-# replicas report the same; the alerts take the max.
+# replicas report the same; the alerts take the max. Also why a customer's
+# Postgres server's storage will not grow (decision 199), labelled with that
+# server's namespace: honorLabels keeps it, where Prometheus would otherwise
+# move it to exported_namespace and put the control plane's own there.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -106,3 +109,4 @@ spec:
   podMetricsEndpoints:
     - port: metrics
       interval: 60s
+      honorLabels: true

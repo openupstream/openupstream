@@ -200,3 +200,56 @@ async function fitting(kube: ControlPlaneKube, row: GrowthRow, wantedGb: number)
     const extraGb = Math.floor(room.error.largest / GiB);
     return extraGb >= 1 ? ok(row.storageGb + extraGb) : err(`${Math.floor(room.error.largest / GiB)} GB free`);
 }
+
+/**
+ * Why a Postgres server's storage will not grow by itself, when the reason
+ * is the customer's (decision 199): auto-grow turned off, at its maximum, or
+ * the Account held. A server that would grow has none.
+ */
+export type GrowthBlocked = 'auto-grow-off' | 'maximum' | 'hold';
+
+export interface GrowthSettings {
+    readonly id: string;
+    readonly projectId: string;
+    readonly storageGb: number;
+    readonly autoGrow: boolean;
+    readonly maxStorageGb: number | null;
+    readonly held: boolean;
+}
+
+/** The first reason that applies, in the order the customer would undo them; undefined: it would grow. */
+export const growthBlocked = (server: GrowthSettings): GrowthBlocked | undefined =>
+    !server.autoGrow ? 'auto-grow-off' : server.maxStorageGb !== null && server.maxStorageGb <= server.storageGb ? 'maximum' : server.held ? 'hold' : undefined;
+
+/**
+ * `openupstream_postgres_server_storage_growth_blocked{namespace, cluster,
+ * reason} 1` for every live server whose storage will not grow for a reason
+ * of the customer's, read from the rows on every scrape, so each replica
+ * answers the same. `PostgresServerStorageAtMaximum` (customer-rules.yaml)
+ * joins it to the volumes' use, and `DatabaseVolumeFull` leaves those out.
+ */
+export function growthBlockedMetrics(servers: readonly GrowthSettings[]): string {
+    const lines = servers.flatMap((server) => {
+        const reason = growthBlocked(server);
+        return reason === undefined
+            ? []
+            : [`openupstream_postgres_server_storage_growth_blocked{namespace="${projectNamespace(server.projectId)}",cluster="${clusterName(server)}",reason="${reason}"} 1`];
+    });
+    return [
+        '# HELP openupstream_postgres_server_storage_growth_blocked A Postgres server whose storage will not grow by itself, for a reason of the customer\'s.',
+        '# TYPE openupstream_postgres_server_storage_growth_blocked gauge',
+        ...lines,
+        '',
+    ].join('\n');
+}
+
+/** Every live server's growth settings, for `growthBlockedMetrics`. */
+export async function readGrowthSettings(pool: pg.Pool): Promise<GrowthSettings[]> {
+    const { rows } = await pool.query<{ id: string; project_id: string; storage_gb: number; auto_grow: boolean; max_storage_gb: number | null; held: boolean }>(
+        `select s.id, s.project_id, s.storage_gb, s.auto_grow, s.max_storage_gb,
+                exists (select 1 from account_holds h where h.account_id = p.account_id) as held
+         from postgres_servers s join projects p on p.id = s.project_id
+         where s.deleted_at is null`,
+    );
+    return rows.map((row) => ({ id: row.id, projectId: row.project_id, storageGb: row.storage_gb, autoGrow: row.auto_grow, maxStorageGb: row.max_storage_gb, held: row.held }));
+}
