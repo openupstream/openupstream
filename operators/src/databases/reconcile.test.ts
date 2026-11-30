@@ -24,6 +24,7 @@ const database = (id: string, name: string, overrides: Partial<Database> = {}): 
     storageGb: 10,
     autoGrow: true,
     maxStorageGb: null,
+    tier: 'production',
     createdAt: '2026-10-17T00:00:00Z',
     ...overrides,
 });
@@ -115,7 +116,7 @@ test('an invalid row is reported and applies nothing, the others still apply', (
 });
 
 test('no rows: nothing to apply', () => {
-    assert.deepEqual(planDatabases([], config, credentials), { projects: [], databases: [], invalid: [] });
+    assert.deepEqual(planDatabases([], config, credentials), { projects: [], databases: [], invalid: [], unwanted: [] });
 });
 
 /** Records what the reconcile pass sends; fails applies for the given kinds. */
@@ -305,4 +306,42 @@ test("reconcile drops a retired name's roles once no Database resource names its
     assert.deepEqual(await retiredRoles(ok([resource('main'), resource('auth')])), [], 'CloudNativePG has not dropped the database yet');
     assert.deepEqual(await retiredRoles(err({ status: 403, message: 'forbidden' })), [], 'not known');
     assert.deepEqual(await retiredRoles(ok([resource('main')])), ['oup_owner_auth', 'oup_connect_auth', 'oup_read_auth', 'oup_write_auth']);
+});
+
+test("a development server's ScheduledBackup and Poolers to a standby are deleted where they exist, nothing else (decision 201)", async () => {
+    const development: DatabaseRow = { project, database: { ...orders, tier: 'development' }, server: { id: orders.id, name: 'orders', layout: 'app', retiredPostgresNames: [], tier: 'development' } };
+    const plan = planDatabases([development, { project, database: invoices }], config, credentials);
+    assert.deepEqual(plan.databases.map(kinds), [
+        ['ObjectStore', 'Cluster', 'Pooler'],
+        ['ObjectStore', 'Cluster', 'Pooler', 'Pooler', 'ScheduledBackup'],
+    ]);
+    assert.deepEqual(
+        plan.unwanted.map((ref) => `${ref.kind}/${ref.name}`),
+        [`ScheduledBackup/db-${orders.id}`, `Pooler/db-${orders.id}-pooler-ro`],
+    );
+    const { kube } = fakeKube(credentials);
+    const removed: string[] = [];
+    const existing = (kind: string, name: string) => ({ apiVersion: 'postgresql.cnpg.io/v1', kind, namespace, name });
+    const result = await reconcileDatabases(
+        {
+            ...kube,
+            list: async (_apiVersion, kind) =>
+                ok(
+                    kind === 'ScheduledBackup'
+                        ? [existing(kind, `db-${orders.id}`), existing(kind, `db-${invoices.id}`)]
+                        : [existing(kind, `db-${orders.id}-pooler`), existing(kind, `db-${invoices.id}-pooler-ro`)],
+                ),
+            remove: async (ref) => {
+                removed.push(`${ref.kind}/${ref.name}`);
+                return ok(undefined);
+            },
+        },
+        [development, { project, database: invoices }],
+        config,
+        options,
+    );
+    assert.ok(result.ok);
+    // Only the development server's ScheduledBackup existed of what it must not have; the production one's stay.
+    assert.deepEqual(removed, [`ScheduledBackup/db-${orders.id}`]);
+    assert.deepEqual(result.value.removed.map((ref) => ref.name), [`db-${orders.id}`]);
 });

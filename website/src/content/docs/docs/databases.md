@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: Create a Postgres Database, connect to it from Services and Jobs, resize it, let its storage grow, and restore it to a point in time.
+description: Create a Postgres Database for production or development, connect to it from Services and Jobs, resize it, let its storage grow, and restore it to a point in time.
 ---
 
 A Database is one Postgres instance with a primary in its Home site and a
@@ -18,12 +18,33 @@ oup pg create main --memory 512 --storage 10
 | `--memory <MB>` | 256 | Memory of each instance. It also sets the CPU each instance is guaranteed: a quarter core per GB. 256 MB is the smallest. |
 | `--storage <GB>` | 1 | Size of each instance's volume. |
 | `--site <site>` | the default Site | The Home site, one of `oup sites`. The standby runs in another one. |
+| `--tier production\|development` | production | What the server is for; see below. |
 | `--max-storage <GB>` | none | How far storage may grow by itself. |
 | `--no-auto-grow` | | Storage only changes when you resize it. |
 | `--no-wait` | | Return before the instances are ready. |
 
 A create is refused when the Sites lack the room for the size you asked
 for, instead of leaving a Database that never starts.
+
+### Production or development
+
+| | Production | Development |
+| --- | --- | --- |
+| Instances | a primary in the Home site, a standby in another Site | one, in the Home site |
+| When a Site fails | the standby takes over | down until its Site is back |
+| Backups | continuous, point-in-time restore of the last 14 days | none: its data is lost with its server |
+| Price | production prices | lower prices |
+
+A development server is for tests, e2e runs and staging. To give one a
+copy of production data, restore a production Database into it:
+
+```sh
+oup pg restore main main-staging --tier development
+```
+
+`oup pg resize <name> --tier production` adds a standby and starts
+backups; `--tier development` removes them, keeping the backups taken so
+far.
 
 ## Connect
 
@@ -234,7 +255,9 @@ oup pg restore main main-restored --time 2026-11-10T09:30:00Z
 - The time has to lie after the source's oldest backup and at least 5
   minutes in the past.
 - A deleted Database is restored by its id, which `oup pg delete` prints,
-  within the backup retention window of a few weeks.
+  within the backup retention window of 14 days.
+- A development server has no backups of its own: it can be restored only
+  to a time it was production.
 - Point your application at the new Database, with its own
   `DATABASE_URL_<NAME>`, once it looks right.
 

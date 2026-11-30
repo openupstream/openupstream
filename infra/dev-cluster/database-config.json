@@ -4,7 +4,7 @@
   "backup": {
     "bucket": "openupstream-pg-backup",
     "credentialsSecret": "backup-s3",
-    "retention": "7d",
-    "schedule": "0 0 3 * * *"
+    "retention": "14d",
+    "schedule": "0 0 3 * * 0"
   }
 }

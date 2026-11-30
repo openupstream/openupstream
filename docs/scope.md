@@ -30,8 +30,11 @@ deletes it all.
    resizable (more memory without a restart), a guaranteed CPU share
    that follows the memory (a quarter core per GB, no CPU limit), storage growing by itself as it fills (unless the customer
    turns that off or sets a maximum), backups and point-in-time
-   recovery into a new Database (also of a deleted one, within the backup
-   retention window), pgvector enabled. Minor versions are updated for you;
+   recovery of the last 14 days into a new Database (also of a deleted
+   one, within that window), pgvector enabled. A development server
+   (decision 201), for tests and staging, runs one instance in its Home
+   site with no standby and no backups, at a lower price; it can be
+   switched to production and back. Minor versions are updated for you;
    the major version is shown and changes only when you ask (minutes of
    downtime), or after notice before it reaches end of life. Several
    Databases of a Project may share one Postgres server (decision 189),
@@ -84,9 +87,11 @@ deletes it all.
 
 Billed by memory GB-h (configured limit), CPU-hours of Services and Jobs
 (configured CPU, at a price for each CPU burst: 1×, 2× or 4×; what a
-pod uses beyond it is not counted; a
-Database's CPU is in its memory price), storage GB-h and
-egress GB (HTTP responses served to the internet). Copies in other Sites are
+pod uses beyond it is not counted), storage GB-h and egress GB (HTTP
+responses served to the internet). A Postgres server's memory and
+storage have prices of their own, for production and for development
+servers (decisions 200 and 201): its standby, CPU and backups are in
+them. Copies in other Sites are
 included in the unit price, not billed separately.
 
 Anyone can sign up; a payment method (card, PayPal or SEPA direct debit) is needed

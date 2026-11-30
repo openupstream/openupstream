@@ -24,6 +24,7 @@ const database = (id: string, owner: Project = project): Database => ({
     storageGb: 10,
     autoGrow: true,
     maxStorageGb: null,
+    tier: 'production',
     createdAt: '2026-10-17T00:00:00Z',
 });
 const orders = database('5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44');

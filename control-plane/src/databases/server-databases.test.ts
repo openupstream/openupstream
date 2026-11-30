@@ -159,7 +159,7 @@ test('a restored server copies every Database the source held at the time, with 
     const restored = await restoreServer(
         db.pool,
         projectId,
-        { name: 'copy', source: main.serverId, targetTime: at.toISOString(), homeSite: 'hetzner-fsn1', memoryMb: 512, storageGb: 2 },
+        { name: 'copy', source: main.serverId, targetTime: at.toISOString(), homeSite: 'hetzner-fsn1', memoryMb: 512, storageGb: 2, tier: 'production' },
         held.map((source) => ({ source, id: randomUUID(), sealedPassword: undefined })),
     );
     assert.ok(restored.ok);

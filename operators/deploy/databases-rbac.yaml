@@ -38,8 +38,13 @@ rules:
     resources: [clusters, poolers, scheduledbackups, databases]
     verbs: [create, patch]
   - apiGroups: [postgresql.cnpg.io]
-    resources: [clusters, poolers, databases]
+    resources: [clusters, poolers, databases, scheduledbackups]
     verbs: [list]
+  # A development server has no ScheduledBackup and no Pooler to a standby
+  # (decision 201): those left from a time it was production are deleted.
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [poolers, scheduledbackups]
+    verbs: [delete]
   # The restart guard (src/databases/pause.ts) reads a primary's pod to see
   # when it serves again, and resumes the Pooler it paused.
   - apiGroups: [""]

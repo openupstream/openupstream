@@ -9,8 +9,10 @@ Traefik already implements is configured, not reimplemented.
 ## Layout
 
 - `src/databases/manifests.ts`: a Database → its CloudNativePG `Cluster`,
-  PgBouncer `Pooler`, Barman Cloud `ObjectStore` and `ScheduledBackup`, and a
-  restored Database (a row with `restoring`) → the same with a Cluster that
+  PgBouncer `Pooler`, Barman Cloud `ObjectStore` and `ScheduledBackup` (a
+  development server, decision 201: one instance and Pooler, no archiving
+  and no ScheduledBackup; `reconcile.ts` deletes those left from
+  production), and a restored Database (a row with `restoring`) → the same with a Cluster that
   bootstraps from another Database's backups, until the restore is
   recorded as finished. The Cluster carries the callers' own roles
   (`managed.roles`, decision 126) with the grants of their level and the

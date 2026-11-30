@@ -93,7 +93,7 @@ import {
     strayFlag,
 } from './jobs.js';
 import { formatLogEntry, parseTail } from './logs.js';
-import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore } from './databases.js';
+import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore, tierFrom } from './databases.js';
 import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunning } from './services.js';
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
@@ -128,18 +128,18 @@ const USAGE = `usage:
   oup token delete <name> [--account <name|id>]
   oup pg list
   oup pg show <name>
-  oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--max-storage <GB> | --no-auto-grow] [--no-wait]
+  oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg create <name> --server <server> [--no-wait]
   oup pg create <name> --server-name <new server> … (names the server created with it)
-  oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--max-storage <GB> | --no-auto-grow] [--no-wait]
-  oup pg resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]
+  oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--tier …] [--max-storage <GB> | --no-auto-grow] [--no-wait]
+  oup pg resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]
   oup pg delete <name>
   oup pg proxy <name> [--access read|write|owner] [--port <n>]
   oup pg server list
   oup pg server show <name>
-  oup pg server resize <name> [--memory <MB>] [--storage <GB>] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow]
+  oup pg server resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow]
   oup pg server delete <name>
-  oup pg server restore <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site <site>]
+  oup pg server restore <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development]
   oup service list
   oup service show <name>
   oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>] [--memory <MB>]
@@ -205,6 +205,11 @@ Site default to the source's. A deleted Database can be restored by its id
 (oup pg delete prints it) within the backup retention window, with --storage.
 Storage grows by itself by half once 90% full, without a limit unless
 --max-storage sets one; --no-auto-grow leaves it to pg resize.
+--tier development (for tests and staging) runs one instance in the Home
+site with no standby and no backups, at a lower price: it is down while its
+Site is, and its data is lost with its server. The default, production,
+has a standby in another Site and point-in-time backups. Changing the tier
+with pg resize adds or removes the standby.
 pg resize grows the storage online; a new memory size restarts the
 instances one after the other (writes pause for seconds).
 pg proxy reaches the Database from this machine while it runs: it listens on
@@ -440,9 +445,9 @@ const PG_FLAGS = {
     list: [],
     show: [],
     delete: [],
-    create: ['memory', 'storage', 'site', 'no-wait', 'max-storage', 'no-auto-grow', 'server', 'server-name'],
-    restore: ['memory', 'storage', 'site', 'no-wait', 'time', 'max-storage', 'no-auto-grow'],
-    resize: ['memory', 'storage', 'no-wait', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'],
+    create: ['memory', 'storage', 'site', 'tier', 'no-wait', 'max-storage', 'no-auto-grow', 'server', 'server-name'],
+    restore: ['memory', 'storage', 'site', 'tier', 'no-wait', 'time', 'max-storage', 'no-auto-grow'],
+    resize: ['memory', 'storage', 'tier', 'no-wait', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'],
     proxy: ['access', 'port'],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -467,17 +472,22 @@ async function pgServer(args: string[]): Promise<void> {
             name: { type: 'string' },
             time: { type: 'string' },
             site: { type: 'string' },
+            tier: { type: 'string' },
         },
     });
     const [name] = positionals;
     if (verb === undefined || !['list', 'show', 'resize', 'delete', 'restore'].includes(verb) || (verb !== 'list' && name === undefined)) {
         return fail(USAGE);
     }
-    const sizing = ['memory', 'storage', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'];
-    const allowed = verb === 'resize' ? sizing : verb === 'restore' ? ['memory', 'storage', 'name', 'time', 'site', 'max-storage', 'no-auto-grow'] : [];
+    const sizing = ['memory', 'storage', 'tier', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'];
+    const allowed = verb === 'resize' ? sizing : verb === 'restore' ? ['memory', 'storage', 'name', 'time', 'site', 'tier', 'max-storage', 'no-auto-grow'] : [];
     const stray = Object.keys(values).find((flag) => flag !== 'project' && !allowed.includes(flag));
     if (stray !== undefined) {
         return fail(`oup pg server ${verb} does not take --${stray}`);
+    }
+    const tier = tierFrom(values.tier);
+    if (!tier.ok) {
+        return fail(tier.reason);
     }
     const { client, project } = await inProject(values.project);
     const servers = await client.listPostgresServers(project.id);
@@ -511,11 +521,12 @@ async function pgServer(args: string[]): Promise<void> {
                 ...(memoryMb === undefined ? {} : { memoryMb }),
                 ...(storageGb === undefined ? {} : { storageGb }),
                 ...(values.site !== undefined && isSite(values.site) ? { homeSite: values.site } : {}),
+                ...(tier.tier === undefined ? {} : { tier: tier.tier }),
                 ...growth.settings,
             });
             return restored.ok
                 ? console.log(
-                      `Restoring ${name} into ${restored.value.name}: ${restored.value.databases.map((database) => database.name).join(', ')} (${restored.value.memoryMb} MB, ${restored.value.storageGb} GB). oup pg list shows when they are ready.`,
+                      `Restoring ${name} into ${restored.value.name}: ${restored.value.databases.map((database) => database.name).join(', ')} (${restored.value.tier}, ${restored.value.memoryMb} MB, ${restored.value.storageGb} GB). oup pg list shows when they are ready.`,
                   )
                 : fail(restored.error.message);
         }
@@ -534,16 +545,19 @@ async function pgServer(args: string[]): Promise<void> {
             if (!growth.ok) {
                 return fail(growth.reason);
             }
-            if (memoryMb === undefined && storageGb === undefined && Object.keys(growth.settings).length === 0) {
-                return fail('oup pg server resize needs --memory, --storage, --max-storage, --no-max-storage, --auto-grow or --no-auto-grow');
+            if (memoryMb === undefined && storageGb === undefined && tier.tier === undefined && Object.keys(growth.settings).length === 0) {
+                return fail('oup pg server resize needs --memory, --storage, --tier, --max-storage, --no-max-storage, --auto-grow or --no-auto-grow');
             }
             const resized = await client.updatePostgresServer(project.id, server.id, {
                 ...(memoryMb === undefined ? {} : { memoryMb }),
                 ...(storageGb === undefined ? {} : { storageGb }),
+                ...(tier.tier === undefined ? {} : { tier: tier.tier }),
                 ...growth.settings,
             });
             return resized.ok
-                ? console.log(`${name}: ${server.memoryMb} → ${resized.value.memoryMb} MB, ${server.storageGb} → ${resized.value.storageGb} GB, storage grows ${growthOf(resized.value)}`)
+                ? console.log(
+                      `${name}: ${server.tier === resized.value.tier ? resized.value.tier : `${server.tier} → ${resized.value.tier}`}, ${server.memoryMb} → ${resized.value.memoryMb} MB, ${server.storageGb} → ${resized.value.storageGb} GB, storage grows ${growthOf(resized.value)}`,
+                  )
                 : fail(resized.error.message);
         }
     }
@@ -572,6 +586,7 @@ async function pg(args: string[]): Promise<void> {
             port: { type: 'string' },
             server: { type: 'string' },
             'server-name': { type: 'string' },
+            tier: { type: 'string' },
         },
     });
     if (verb === undefined || !Object.hasOwn(PG_FLAGS, verb)) {
@@ -596,6 +611,11 @@ async function pg(args: string[]): Promise<void> {
     if (!growth.ok) {
         return fail(growth.reason);
     }
+    const tier = tierFrom(values.tier);
+    if (!tier.ok) {
+        return fail(tier.reason);
+    }
+    const tierInput = tier.tier === undefined ? {} : { tier: tier.tier };
     const { client, project } = await inProject(values.project);
     const databases = await client.listDatabases(project.id);
     if (!databases.ok) {
@@ -622,22 +642,24 @@ async function pg(args: string[]): Promise<void> {
             return pgProxy(client, project, found(), values.access, values.port);
         case 'resize': {
             const database = found();
-            if (memoryMb === undefined && storageGb === undefined && Object.keys(growth.settings).length === 0) {
-                return fail('oup pg resize needs --memory, --storage, --max-storage, --no-max-storage, --auto-grow or --no-auto-grow');
+            if (memoryMb === undefined && storageGb === undefined && tier.tier === undefined && Object.keys(growth.settings).length === 0) {
+                return fail('oup pg resize needs --memory, --storage, --tier, --max-storage, --no-max-storage, --auto-grow or --no-auto-grow');
             }
             const resized = await client.updateDatabase(project.id, database.id, {
                 ...(memoryMb === undefined ? {} : { memoryMb }),
                 ...(storageGb === undefined ? {} : { storageGb }),
+                ...tierInput,
                 ...growth.settings,
             });
             if (!resized.ok) {
                 return fail(resized.error.message);
             }
+            const tierChange = database.tier === resized.value.tier ? resized.value.tier : `${database.tier} → ${resized.value.tier}`;
             console.log(
-                `${name}: ${database.memoryMb} → ${resized.value.memoryMb} MB, ${database.storageGb} → ${resized.value.storageGb} GB, storage grows ${growthOf(resized.value)}`,
+                `${name}: ${tierChange}, ${database.memoryMb} → ${resized.value.memoryMb} MB, ${database.storageGb} → ${resized.value.storageGb} GB, storage grows ${growthOf(resized.value)}`,
             );
             // Only the growth settings changed: nothing to wait for.
-            if (values['no-wait'] === true || (memoryMb === undefined && storageGb === undefined)) {
+            if (values['no-wait'] === true || (memoryMb === undefined && storageGb === undefined && database.tier === resized.value.tier)) {
                 return;
             }
             return waitReady(client, project.id, database.id, name as string);
@@ -645,7 +667,7 @@ async function pg(args: string[]): Promise<void> {
         case 'create':
             if (values.server !== undefined) {
                 // On an existing server (decision 189): its sizes and Site are the server's.
-                const sizing = ['memory', 'storage', 'site', 'max-storage', 'no-auto-grow', 'server-name'].find((flag) => flag in values);
+                const sizing = ['memory', 'storage', 'site', 'tier', 'max-storage', 'no-auto-grow', 'server-name'].find((flag) => flag in values);
                 if (sizing !== undefined) {
                     return fail(`--${sizing} is the server's: oup pg server resize ${values.server} …`);
                 }
@@ -681,12 +703,13 @@ async function pg(args: string[]): Promise<void> {
             if (!planned.ok) {
                 return fail(planned.reason);
             }
-            const created = await client.createDatabase(project.id, { ...planned.input, ...growth.settings });
+            const created = await client.createDatabase(project.id, { ...planned.input, ...tierInput, ...growth.settings });
             if (!created.ok) {
                 return fail(created.error.message);
             }
             const { name: createdName, memoryMb: mb, storageGb: gb, homeSite: site, id } = created.value;
-            console.log(`${verb === 'create' ? 'Created' : 'Restoring into'} ${createdName}: ${mb} MB, ${gb} GB (grows ${growthOf(created.value)}), primary in ${site}`);
+            const placement = created.value.tier === 'development' ? `development, one instance in ${site}, no backups` : `primary in ${site}`;
+            console.log(`${verb === 'create' ? 'Created' : 'Restoring into'} ${createdName}: ${mb} MB, ${gb} GB (grows ${growthOf(created.value)}), ${placement}`);
             if (values['no-wait'] === true) {
                 return;
             }

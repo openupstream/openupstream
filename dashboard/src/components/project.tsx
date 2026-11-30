@@ -9,6 +9,7 @@ import {
     type Key,
     type OpenUpstreamClient,
     type Project,
+    type PostgresTier,
     type ProjectUsage,
     type ResourceKind,
     type ResourceUsage,
@@ -20,7 +21,7 @@ import {
 } from '@openupstream/sdk';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api, refused } from '../lib/session';
-import { databaseNameProblem, databaseSizes, databaseUrlVariable, groupByServer, resizeOf } from '../lib/usage';
+import { TIER_CHOICES, databaseNameProblem, databaseSizes, databaseUrlVariable, groupByServer, placementOf, resizeOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
 import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
@@ -622,13 +623,14 @@ function PostgresServerCard(props: {
     /** Its Databases, at least one: a server is deleted with its last. */
     readonly databases: readonly DatabaseDetails[];
     readonly usage: ResourceUsage | undefined;
-    readonly onResize: (patch: { memoryMb?: number; storageGb?: number }) => Promise<string | undefined>;
+    readonly onResize: (patch: { memoryMb?: number; storageGb?: number; tier?: PostgresTier }) => Promise<string | undefined>;
     readonly onDelete: (database: DatabaseDetails) => Promise<string | undefined>;
 }) {
     const { name, databases, usage } = props;
     const [resizing, setResizing] = useState(false);
     // The server's sizes and Site, which each of its Databases shows the same.
     const sizes = databases[0];
+    const [tier, setTier] = useState<PostgresTier>(sizes?.tier ?? 'production');
     if (sizes === undefined) {
         return null;
     }
@@ -646,7 +648,7 @@ function PostgresServerCard(props: {
             </div>
             <small>
                 {sizes.memoryMb} MB memory, {sizes.storageGb} GB storage
-                {sizes.autoGrow ? (sizes.maxStorageGb === null ? ', grows by itself' : `, grows by itself up to ${sizes.maxStorageGb} GB`) : ''}, primary in <SiteName id={sizes.homeSite} />
+                {sizes.autoGrow ? (sizes.maxStorageGb === null ? ', grows by itself' : `, grows by itself up to ${sizes.maxStorageGb} GB`) : ''}, {placementOf(sizes)} <SiteName id={sizes.homeSite} />
                 {databases.length > 1 ? `; shared by its ${databases.length} Databases` : ''}
             </small>
             {resizing && (
@@ -654,9 +656,10 @@ function PostgresServerCard(props: {
                     memoryMb={String(sizes.memoryMb)}
                     storageGb={String(sizes.storageGb)}
                     submit="Resize"
-                    note="A new memory size restarts the instances one after the other; writes pause for seconds in every Database on the server. Storage only grows."
+                    resetOn={tier}
+                    note="A new memory size restarts the instances one after the other; writes pause for seconds in every Database on the server. Storage only grows. Production adds a standby in another Site and starts backups; development removes the standby and stops backups."
                     onSubmit={async (wanted) => {
-                        const patch = resizeOf(sizes, wanted);
+                        const patch = resizeOf(sizes, { ...wanted, tier });
                         if (typeof patch === 'string') {
                             return patch;
                         }
@@ -666,7 +669,9 @@ function PostgresServerCard(props: {
                         }
                         return refusal;
                     }}
-                />
+                >
+                    <TierField tier={tier} onChange={setTier} />
+                </SizesForm>
             )}
             {usage !== undefined && <Usage usage={usage} />}
             <ul className="server-databases">
@@ -740,9 +745,10 @@ function DatabaseRow(props: {
 
 function DatabaseForm(props: {
     readonly existing: readonly DatabaseDetails[];
-    readonly onCreate: (input: { name: string; memoryMb: number; storageGb: number; homeSite?: string }) => Promise<string | undefined>;
+    readonly onCreate: (input: { name: string; memoryMb: number; storageGb: number; homeSite?: string; tier: PostgresTier }) => Promise<string | undefined>;
 }) {
     const [name, setName] = useState('');
+    const [tier, setTier] = useState<PostgresTier>('production');
     // Empty: the default Site, until one is picked.
     const [picked, setPicked] = useState('');
     const homeSite = picked === '' ? defaultSiteOf(useSites()) : picked;
@@ -753,14 +759,14 @@ function DatabaseForm(props: {
                 memoryMb="512"
                 storageGb="10"
                 submit="Create Database"
-                resetOn={`${name} ${homeSite}`}
+                resetOn={`${name} ${homeSite} ${tier}`}
                 onSubmit={async (sizes) => {
                     const trimmed = name.trim();
                     const found = trimmed === '' ? 'Enter a name.' : databaseNameProblem(trimmed, props.existing);
                     if (found !== undefined) {
                         return found;
                     }
-                    const refusal = await props.onCreate({ name: trimmed, ...sizes, ...(homeSite === '' ? {} : { homeSite }) });
+                    const refusal = await props.onCreate({ name: trimmed, ...sizes, ...(homeSite === '' ? {} : { homeSite }), tier });
                     if (refusal === undefined) {
                         setName('');
                     }
@@ -777,8 +783,25 @@ function DatabaseForm(props: {
                         {homeSite === '' ? <option value="">The default Site</option> : <SiteOptions current={homeSite} />}
                     </select>
                 </label>
+                <TierField tier={tier} onChange={setTier} />
             </SizesForm>
         </>
+    );
+}
+
+/** A Postgres server's tier (decision 201): production or development. */
+function TierField(props: { readonly tier: PostgresTier; readonly onChange: (tier: PostgresTier) => void }) {
+    return (
+        <label>
+            Tier
+            <select value={props.tier} onChange={(event) => props.onChange(TIER_CHOICES.find((choice) => choice.tier === event.target.value)?.tier ?? props.tier)}>
+                {TIER_CHOICES.map((choice) => (
+                    <option key={choice.tier} value={choice.tier}>
+                        {choice.label}
+                    </option>
+                ))}
+            </select>
+        </label>
     );
 }
 

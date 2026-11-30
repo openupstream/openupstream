@@ -416,6 +416,18 @@ export interface ProjectResources {
 /** Postgres always runs with at least this much memory. */
 export const DATABASE_MIN_MEMORY_MB = 256;
 
+/**
+ * What a Postgres server is for (decision 201): `production` runs a
+ * primary and a standby in two Sites, a PgBouncer in each and continuous
+ * backups with point-in-time restore; `development` (tests, staging) runs
+ * one instance and one PgBouncer in its Home site and has no backups: it
+ * is down while its Site is, and its data is lost with its server. Each is
+ * billed in units of its own.
+ */
+export const POSTGRES_TIERS = ['production', 'development'] as const;
+export type PostgresTier = (typeof POSTGRES_TIERS)[number];
+export const DEFAULT_POSTGRES_TIER: PostgresTier = 'production';
+
 export interface Database {
     id: Id;
     projectId: Id;
@@ -432,6 +444,8 @@ export interface Database {
     autoGrow: boolean;
     /** How far auto-grow may take storageGb; null: no limit but the nodes' free space. */
     maxStorageGb: number | null;
+    /** Its server's tier (decision 201). */
+    tier: PostgresTier;
     createdAt: Timestamp;
     /** Set when the Database started as a copy of another one. */
     restoredFrom?: DatabaseRestore;
@@ -464,6 +478,8 @@ export interface PostgresServer {
     /** Whether storage grows by itself (decision 111). */
     autoGrow: boolean;
     maxStorageGb: number | null;
+    /** Production or development (decision 201). */
+    tier: PostgresTier;
     createdAt: Timestamp;
     /** Its live Databases, oldest first. */
     databases: { id: Id; name: string }[];
@@ -488,6 +504,8 @@ export interface PostgresServerRestoreInput {
     storageGb?: number;
     autoGrow?: boolean;
     maxStorageGb?: number | null;
+    /** Default: the source's. */
+    tier?: PostgresTier;
 }
 
 /** A resize of a Postgres server: what DatabasePatch sets, now said of the server. */
@@ -544,6 +562,8 @@ export interface DatabaseInput {
     /** Default null: no limit. At least storageGb. */
     maxStorageGb?: number | null;
     restoreFrom?: DatabaseRestore;
+    /** Its server's tier (decision 201); default `production`. */
+    tier?: PostgresTier;
     /**
      * The name of the Postgres server created with it (decision 189);
      * default: the Database's name.
@@ -573,6 +593,12 @@ export interface DatabasePatch {
     autoGrow?: boolean;
     /** null removes the limit. */
     maxStorageGb?: number | null;
+    /**
+     * A new tier (decision 201): to `production` adds a standby and starts
+     * backups (needs room in another Site); to `development` removes the
+     * standby and stops backups, keeping the existing ones.
+     */
+    tier?: PostgresTier;
 }
 
 /**
@@ -1429,10 +1455,29 @@ export interface ProjectUsage {
  * `cpu_seconds`: measured CPU, billed until decision 195; `cpu_hours`:
  * configured CPU × hours of pods that burst 2×, until decision 198;
  * `cpu_hours_1x`, `_2x`, `_4x`: configured CPU × hours since, one unit per
- * CPU burst, each with its own price. Events are never rewritten, so the
- * older units stay for the events from before.
+ * CPU burst, each with its own price. `memory_gb_hours` and
+ * `storage_gb_hours` are Services', Jobs' and Buckets'; a Postgres server's
+ * memory and storage are `postgres_memory_gb_hours` and
+ * `postgres_storage_gb_hours` (production, decision 200) or
+ * `postgres_dev_memory_gb_hours` and `postgres_dev_storage_gb_hours`
+ * (development, decision 201), and were `memory_gb_hours` and
+ * `storage_gb_hours` before. Events are never rewritten, so the older
+ * units stay for the events from before.
  */
-export const USAGE_UNITS = ['cpu_seconds', 'cpu_hours', 'cpu_hours_1x', 'cpu_hours_2x', 'cpu_hours_4x', 'memory_gb_hours', 'storage_gb_hours', 'egress_gb'] as const;
+export const USAGE_UNITS = [
+    'cpu_seconds',
+    'cpu_hours',
+    'cpu_hours_1x',
+    'cpu_hours_2x',
+    'cpu_hours_4x',
+    'memory_gb_hours',
+    'storage_gb_hours',
+    'postgres_memory_gb_hours',
+    'postgres_storage_gb_hours',
+    'postgres_dev_memory_gb_hours',
+    'postgres_dev_storage_gb_hours',
+    'egress_gb',
+] as const;
 export type UsageUnit = (typeof USAGE_UNITS)[number];
 
 /** A Resource consumed `quantity` of `unit` between `intervalStart` and `intervalEnd`. */

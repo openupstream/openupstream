@@ -3,6 +3,10 @@
  *
  * One Database becomes four objects in its Project's namespace:
  *
+ * A development server (decision 201) has one instance, one PgBouncer, no
+ * WAL archiving and no ScheduledBackup; its ObjectStore stays, so backups
+ * from a time it was production can still be restored.
+ *
  * - a CloudNativePG `Cluster` with two instances: the primary in the Home
  *   site, the standby in another compute Site (ADR-0007; one instance, no
  *   standby, on a single-node dev cluster: decision 112);
@@ -38,6 +42,7 @@ import {
     databaseRoleName,
     databaseRoleSecret,
     type PostgresNames,
+    type PostgresTier,
     poolerName,
     postgresNamesOf,
     readPoolerName,
@@ -73,9 +78,12 @@ export const POOLER_INSTANCES = 2;
  */
 export type ClusterLayout = 'multi-node' | 'single-node';
 
-/** Instances of a Database's Cluster and of its Pooler: one per compute Site, or one. */
-export const instancesFor = (layout: ClusterLayout | undefined): { database: number; pooler: number } =>
-    layout === 'single-node' ? { database: 1, pooler: 1 } : { database: DATABASE_INSTANCES, pooler: POOLER_INSTANCES };
+/** Whether a server runs as development (decision 201); a row from before tiers is production. */
+export const isDevelopment = (database: { readonly tier?: PostgresTier | undefined }): boolean => database.tier === 'development';
+
+/** Instances of a Database's Cluster and of its Pooler: one per compute Site, or one on a single node or for a development server. */
+export const instancesFor = (layout: ClusterLayout | undefined, tier?: PostgresTier): { database: number; pooler: number } =>
+    layout === 'single-node' || tier === 'development' ? { database: 1, pooler: 1 } : { database: DATABASE_INSTANCES, pooler: POOLER_INSTANCES };
 
 /**
  * A primary in a dark Site sends no TCP reset, so without these PgBouncer
@@ -495,7 +503,8 @@ export interface DatabaseManifests {
      * where a Database has no standby (a single node).
      */
     readonly readPooler?: PoolerManifest;
-    readonly scheduledBackup: ScheduledBackupManifest;
+    /** Absent for a development server (decision 201). */
+    readonly scheduledBackup?: ScheduledBackupManifest;
 }
 
 export type DatabaseManifestError =
@@ -607,7 +616,7 @@ const clusterFor = (
     kind: 'Cluster',
     metadata: meta,
     spec: {
-        instances: instancesFor(config.layout).database,
+        instances: instancesFor(config.layout, database.tier).database,
         imageName: config.postgresImage,
         ...PRIMARY_RESTART,
         ...RESIZE_IN_PLACE,
@@ -669,13 +678,18 @@ const clusterFor = (
             },
         },
         ...(roles.length === 0 && !cleanup ? {} : { managed: { roles: managedRolesFor(database, roles, cleanup) } }),
-        plugins: [
-            {
-                name: BARMAN_CLOUD_PLUGIN,
-                isWALArchiver: true,
-                parameters: { barmanObjectName: meta.name },
-            },
-        ],
+        // A development server archives no WAL (decision 201).
+        ...(isDevelopment(database)
+            ? {}
+            : {
+                  plugins: [
+                      {
+                          name: BARMAN_CLOUD_PLUGIN,
+                          isWALArchiver: true,
+                          parameters: { barmanObjectName: meta.name },
+                      },
+                  ],
+              }),
     },
 });
 
@@ -696,13 +710,20 @@ export const POOLER_SERVER_LIMIT = { max_db_connections: '40' } as const;
  * replicas, so nothing answers through it while no standby is ready
  * (decision 157).
  */
-const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, type: 'rw' | 'ro' = 'rw', pgHba?: readonly string[]): PoolerManifest => ({
+const poolerFor = (
+    meta: ObjectMeta,
+    cluster: string,
+    config: DatabaseConfig,
+    database: Pick<Database, 'homeSite' | 'tier'>,
+    type: 'rw' | 'ro' = 'rw',
+    pgHba?: readonly string[],
+): PoolerManifest => ({
     apiVersion: 'postgresql.cnpg.io/v1',
     kind: 'Pooler',
     metadata: meta,
     spec: {
         cluster: { name: cluster },
-        instances: instancesFor(config.layout).pooler,
+        instances: instancesFor(config.layout, database.tier).pooler,
         type,
         // One PgBouncer per Site (the anti-affinity below), so a rollout that starts the new pod first never places
         // it: each Site still has its old one, and the rollout hangs (seen on the Incus dev cluster, 2026-11-29, when
@@ -727,7 +748,17 @@ const poolerFor = (meta: ObjectMeta, cluster: string, config: DatabaseConfig, ty
                 // CloudNativePG fills in the rest of its `pgbouncer` container.
                 containers: [{ name: 'pgbouncer', resources: { requests: { cpu: `${POOLER_CPU_MILLICORES}m` } } }],
                 affinity: {
-                    nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: requireComputeSite() },
+                    nodeAffinity: {
+                        requiredDuringSchedulingIgnoredDuringExecution: requireComputeSite(),
+                        // A development server's one PgBouncer goes where its one instance does (decision 201).
+                        ...(isDevelopment(database)
+                            ? {
+                                  preferredDuringSchedulingIgnoredDuringExecution: [
+                                      { weight: 100, preference: { matchExpressions: [{ key: ZONE_LABEL, operator: 'In', values: [database.homeSite] }] } },
+                                  ],
+                              }
+                            : {}),
+                    },
                     // One PgBouncer per Site, so either Site can fail.
                     podAntiAffinity: {
                         requiredDuringSchedulingIgnoredDuringExecution: [
@@ -909,9 +940,9 @@ export function databaseManifests(
     return ok({
         objectStore: objectStoreFor(meta(cluster), config),
         cluster: clusterFor(meta(cluster), database, config, roles, live, appCredentials, cleanup),
-        pooler: poolerFor(meta(poolerName(database)), cluster, config),
-        ...(instancesFor(config.layout).database > 1 ? { readPooler: poolerFor(meta(readPoolerName(database)), cluster, config, 'ro') } : {}),
-        scheduledBackup: scheduledBackupFor(meta(cluster), config),
+        pooler: poolerFor(meta(poolerName(database)), cluster, config, database),
+        ...(instancesFor(config.layout, database.tier).database > 1 ? { readPooler: poolerFor(meta(readPoolerName(database)), cluster, config, database, 'ro') } : {}),
+        ...(isDevelopment(database) ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
     });
 }
 
@@ -967,7 +998,8 @@ export interface ServerDatabase {
 export interface ServerManifests {
     readonly objectStore: ObjectStoreManifest;
     readonly cluster: ClusterManifest;
-    readonly scheduledBackup: ScheduledBackupManifest;
+    /** Absent for a development server (decision 201). */
+    readonly scheduledBackup?: ScheduledBackupManifest;
     readonly poolers: readonly PoolerManifest[];
     readonly databases: readonly DatabaseResourceManifest[];
     readonly primaryAliases: readonly PrimaryAliasManifest[];
@@ -1091,8 +1123,10 @@ export function serverManifests(
         const meta = (name: string): ObjectMeta => ({ name, namespace, labels: { ...labels } });
         const hba = poolerHbaFor(postgresNamesOf(member.database).database);
         return [
-            poolerFor(meta(poolerName(member.database)), cluster, config, 'rw', hba),
-            ...(instancesFor(config.layout).database > 1 ? [poolerFor(meta(readPoolerName(member.database)), cluster, config, 'ro', hba)] : []),
+            poolerFor(meta(poolerName(member.database)), cluster, config, serverDatabase, 'rw', hba),
+            ...(instancesFor(config.layout, serverDatabase.tier).database > 1
+                ? [poolerFor(meta(readPoolerName(member.database)), cluster, config, serverDatabase, 'ro', hba)]
+                : []),
         ];
     });
     const databases = members.map((member): DatabaseResourceManifest => {
@@ -1127,7 +1161,7 @@ export function serverManifests(
     const rwPoolers = poolers.filter((pooler) => pooler.spec.type === 'rw').map((pooler) => pooler.metadata.name);
     return ok({
         objectStore: base.value.objectStore,
-        scheduledBackup: base.value.scheduledBackup,
+        ...(base.value.scheduledBackup === undefined ? {} : { scheduledBackup: base.value.scheduledBackup }),
         cluster: {
             ...base.value.cluster,
             metadata: { ...base.value.cluster.metadata, annotations: { [POOLERS_ANNOTATION]: rwPoolers.join(',') } },

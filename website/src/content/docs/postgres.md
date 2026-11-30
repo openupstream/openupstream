@@ -14,8 +14,11 @@ standby runs in the Frankfurt region.
 - **Connection pooling.** Your Services connect through PgBouncer in
   transaction mode, which follows the primary through a failover.
 - **Backups and point-in-time recovery.** Continuous backups go to a third
-  location that runs neither instance. You restore to any moment within the
-  retention window, into a new Database, also for a Database you deleted.
+  location that runs neither instance. You restore to any moment of the
+  last 14 days, into a new Database, also for a Database you deleted.
+- **Development servers.** For tests and staging, a server can run one
+  instance with no standby and no backups, at a lower price, and switch to
+  production when you need it.
 - **Resizing without a migration.** Memory and storage change through one
   command, and both grow without a restart. Each instance is guaranteed a quarter core per GB of memory and
   uses idle cores beyond that, with no CPU limit. Storage grows online, and by itself as the Database fills up,

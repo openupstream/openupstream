@@ -3,7 +3,7 @@
  * API's `GET /internal/v1/databases`), with the callers' own roles in each
  * and, for a Project that has any, its tunnel host (decision 126).
  */
-import { type DatabaseRow, type Site, tunnelHostname } from '@openupstream/sdk';
+import { type DatabaseRow, type PostgresTier, type Site, tunnelHostname } from '@openupstream/sdk';
 import type pg from 'pg';
 import { definitionRolesByDatabase } from './definition-roles.js';
 import { rolesByDatabase } from './roles.js';
@@ -21,6 +21,7 @@ interface Row {
     storage_gb: number;
     auto_grow: boolean;
     max_storage_gb: number | null;
+    tier: PostgresTier;
     database_created_at: Date;
     app_credentials: boolean;
     cleanup: boolean;
@@ -48,7 +49,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
     const definitionRoles = await definitionRolesByDatabase(pool);
     const { rows } = await pool.query<Row>(`
         select p.id as project_id, p.account_id, p.name as project_name, p.created_at as project_created_at,
-               d.id as database_id, d.name as database_name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb,
+               d.id as database_id, d.name as database_name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.tier,
                d.created_at as database_created_at, d.restore_source_id, s.restore_target_time, s.restore_finished_at,
                d.postgres_name, d.server_id, s.name as server_name, s.layout, s.initdb_name, s.retired_postgres_names,
                d.setup_at is not null as set_up, d.app_password is not null as app_credentials,
@@ -81,6 +82,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                 storageGb: row.storage_gb,
                 autoGrow: row.auto_grow,
                 maxStorageGb: row.max_storage_gb,
+                tier: row.tier,
                 createdAt: row.database_created_at.toISOString(),
                 ...restoreOf(row),
                 ...(row.postgres_name === null ? {} : { postgresName: row.postgres_name }),
@@ -96,6 +98,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                 id: row.server_id,
                 name: row.server_name,
                 layout: row.layout,
+                tier: row.tier,
                 ...(row.initdb_name === null ? {} : { initdbName: row.initdb_name }),
                 retiredPostgresNames: row.retired_postgres_names,
                 ...(row.server_restore_source_id !== null && row.server_restore_finished_at === null
