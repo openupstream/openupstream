@@ -133,7 +133,12 @@ their own and the cluster's Prometheus:
   The host's cgroup counted no OOM kill (`memory.events` stayed 0): gVisor
   stops the process inside the sandbox at the container's limit. A kill
   for the node's memory would kill the whole sandbox from the host and
-  is not reported as `OOMKilled`, which keeps the two owners apart.
+  is not reported as `OOMKilled`, which keeps the two owners apart. The
+  stop comes at the pod's memory and its swap together, not at the
+  configured memory: a pod of 256 MiB (request 64 MiB) allocated 376 MB
+  before it was stopped, its swap (decision 193) taking the rest. So
+  `ServiceMemoryNearLimit` at 90% of the pod's limit fires when the pod
+  starts to swap, before it is stopped.
 - Disk: a pod that wrote 300 MB to its root filesystem with a 100 MiB
   `ephemeral-storage` limit was evicted within a minute, as decision 121
   found. The same 300 MB written to `/tmp` was not: gVisor mounts `/tmp`

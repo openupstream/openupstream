@@ -42,8 +42,10 @@ spec:
             fix: "Give the Service more memory, or find what holds it. Files the Service writes to its own filesystem count as memory too: keep them in a Bucket or Database."
         - alert: ServiceMemoryNearLimit
           # The pod's working set against its cgroup's limit, both with
-          # gVisor's overhead. Swap (decision 193) lets it sit here a while
-          # before a kill, but slower.
+          # gVisor's overhead. The stop comes later: the pod also has swap up
+          # to its limit less its request (decision 193), so a 256 MiB pod
+          # held 376 MB before it was stopped (Incus dev cluster,
+          # 2026-11-30). Here it starts swapping, and slows down.
           expr: |
             label_replace(
               max by (namespace, pod) (container_memory_working_set_bytes{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"svc-.*", container="", image=""})
@@ -75,11 +77,14 @@ spec:
       rules:
         - alert: JobRunOutOfMemory
           # A run's pod stays 24 hours after it ends (FINISHED_RUN_TTL_SECONDS
-          # in operators/src/jobs/manifests.ts), and so does this alert.
+          # in operators/src/jobs/manifests.ts), and so does this alert. One
+          # per Job, however many of its kept runs (up to 3) were stopped.
           expr: |
-            label_replace(
-              max by (namespace, pod) (kube_pod_container_status_terminated_reason{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"job-.*", reason="OOMKilled"}),
-              "resource_id", "$1", "pod", "job-([0-9a-f-]{36})-.*"
+            max by (namespace, resource_id) (
+              label_replace(
+                kube_pod_container_status_terminated_reason{namespace=~"project-.*", namespace!="project-00000000-0000-4000-8000-000000000002", pod=~"job-.*", reason="OOMKilled"},
+                "resource_id", "$1", "pod", "job-([0-9a-f-]{36})-.*"
+              )
             )
           labels: {owner: customer, severity: warning, resource_kind: job}
           annotations:
