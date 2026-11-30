@@ -53,6 +53,12 @@ describe('eventsOf: what the pods show happened', () => {
         assert.deepEqual(eventsOf([pod(`svc-${service}-a-b`, { namespace: 'project-other', containers: crashed })]), []);
     });
 
+    test("a container lost with its node or sandbox is the platform's, not an event", () => {
+        const lost = (reason: string, exitCode: number) => [{ name: 'app', terminated: undefined, lastTerminated: stop(reason, exitCode, '14:05:00') }];
+        assert.deepEqual(eventsOf([pod(`svc-${service}-a-b`, { containers: lost('Unknown', 255) })]), []);
+        assert.deepEqual(eventsOf([pod(`job-${job}-29934120-5whg5`, { containers: lost('ContainerStatusUnknown', 137) })]), []);
+    });
+
     test('the same stop as last and current state is one event', () => {
         const same = stop('OOMKilled', 128, '14:05:00');
         assert.equal(eventsOf([pod(`svc-${service}-a-b`, { containers: [{ name: 'app', terminated: same, lastTerminated: same }] })]).length, 1);

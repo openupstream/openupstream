@@ -52,7 +52,12 @@ or a run's container it has not recorded yet, and each eviction:
 | `evicted` | The kubelet removed the pod, e.g. above its 2 GiB of disk, with the kubelet's message |
 
 A run that ends with 0 is a run that succeeded, not an event. A pod
-being deleted is left out: a deploy or a scale-down stops it. An event is
+being deleted is left out: a deploy or a scale-down stops it. So is a
+container the kubelet lost rather than saw end, with the reason `Unknown`
+(its node or sandbox restarted, exit 255) or `ContainerStatusUnknown`
+(gone when the kubelet looked): its process did not stop by itself, and a
+node's restart is the platform's to handle, not a crash of the customer's
+code. An event is
 unique by pod, container and the time of the stop, so seeing it again
 records nothing. Events are kept 30 days, also after the Resource is
 deleted, and go with their Project.
