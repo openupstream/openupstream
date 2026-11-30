@@ -1840,7 +1840,9 @@ grants and their newest calls), the demo app `keys` and the guide
   container once (`out_of_memory`, `crashed`, `exited` for a Service,
   `evicted` with the kubelet's message) in `resource_events`, kept 30
   days, a Resource's after it is deleted too. A pod being deleted (a
-  deploy) is left out, and a run that succeeded is no event. `GET
+  deploy) is left out, as is a container the kubelet lost with its node
+  (reason `Unknown` or `ContainerStatusUnknown`: a node's restart is
+  ours, not a crash), and a run that succeeded is no event. `GET
   /v1/projects/{id}/events`, `oup events` and the dashboard's Alerts
   section, below the firing alerts, show them newest first.
 - Loki runs in single-binary mode three times, one per Site, the third

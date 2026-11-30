@@ -15,7 +15,9 @@
  * - `evicted`: the kubelet removed the pod, e.g. above its 2 GiB of disk
  *
  * A pod being deleted is left out: a deploy or a scale-down stops it, which
- * is not something that happened to it. Between two passes a crash-looping
+ * is not something that happened to it. So is a container the kubelet lost
+ * with its node (reason `Unknown` or `ContainerStatusUnknown`): a node's
+ * restart is the platform's, not a crash of the customer's process. Between two passes a crash-looping
  * container can stop more than once; Kubernetes keeps only the last stop, so
  * the events then count fewer stops than happened (its restart count stays
  * exact in the usage).
@@ -49,8 +51,25 @@ export interface EventRow {
 const UUID_PATTERN = UUID.source.replace(/^\^|\$$/g, '');
 const POD = new RegExp(`^(svc|job)-(${UUID_PATTERN})-(.+)$`);
 
+/**
+ * The reasons the kubelet gives a container it lost rather than saw end: its
+ * node or sandbox restarted (`Unknown`, exit 255) or the container was gone
+ * when the kubelet looked (`ContainerStatusUnknown`, exit 137). The process did
+ * not stop by itself; that is the platform's to handle (decision 199), not
+ * something that happened to the customer's code.
+ */
+const LOST = new Set(['Unknown', 'ContainerStatusUnknown']);
+
 const kindOf = (stop: ContainerStop, resourceKind: 'service' | 'job'): EventKind | undefined =>
-    stop.reason === 'OOMKilled' ? 'out_of_memory' : stop.exitCode !== undefined && stop.exitCode !== 0 ? 'crashed' : resourceKind === 'service' ? 'exited' : undefined;
+    stop.reason !== undefined && LOST.has(stop.reason)
+        ? undefined
+        : stop.reason === 'OOMKilled'
+          ? 'out_of_memory'
+          : stop.exitCode !== undefined && stop.exitCode !== 0
+            ? 'crashed'
+            : resourceKind === 'service'
+              ? 'exited'
+              : undefined;
 
 /** The events the pods show now; the same stop seen again gives the same row, which the table's key then drops. */
 export function eventsOf(pods: readonly ResourcePod[]): EventRow[] {
