@@ -3,7 +3,8 @@
 #
 #   docker build -f examples/Dockerfile --build-arg APP=notes .
 #
-# APP is the folder of the app's server: notes, spa-api, worker or keys.
+# APP is the folder of the app's server: notes, spa-api, worker, keys or
+# memory-hog.
 # The sdk is built with them: the keys demo uses `@openupstream/sdk/keys`.
 FROM node:24-alpine AS build
 WORKDIR /repo
