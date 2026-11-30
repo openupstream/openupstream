@@ -11,7 +11,7 @@
  * the backup credentials and the Clusters that exist, applies the plan with
  * server-side apply and reports.
  */
-import { type DatabaseRow, type Project, clusterName } from '@openupstream/sdk';
+import { type DatabaseRow, type Project, clusterName, readPoolerName } from '@openupstream/sdk';
 import { type Kube, type KubeError, type KubeObject, type ObjectRef, refOf } from '../kube.js';
 import { LABELS, MANAGED_BY, databaseAdminPolicyFor, databaseMetricsPolicyFor, projectNamespace, projectObjectsFor } from '../kubernetes.js';
 import { type Result, err, ok } from '../result.js';
@@ -22,6 +22,7 @@ import {
     type LiveCluster,
     type RestoreError,
     databaseManifests,
+    isDevelopment,
     liveClusterOf,
     restoredDatabaseManifests,
     serverManifests,
@@ -44,6 +45,12 @@ export interface DatabasePlan {
     readonly databases: readonly ApplyChain[];
     /** Rows that cannot run; their existing objects are left alone. */
     readonly invalid: readonly { readonly databaseId: string; readonly errors: readonly RestoreError[] }[];
+    /**
+     * What a development server must not have (decision 201): its
+     * ScheduledBackup and the Poolers to a standby, left from a time it was
+     * production. Deleted where they exist.
+     */
+    readonly unwanted: readonly ObjectRef[];
 }
 
 /** The platform's backup credentials, copied into a Project's namespace. */
@@ -171,7 +178,7 @@ export function planDatabases(
                 manifests.cluster,
                 manifests.pooler,
                 ...(manifests.readPooler === undefined ? [] : [manifests.readPooler]),
-                manifests.scheduledBackup,
+                ...(manifests.scheduledBackup === undefined ? [] : [manifests.scheduledBackup]),
             ]),
             // The Cluster first, so a Database resource or Pooler never names a Cluster that is not there yet.
             ...validServers.map(({ manifests }) => [
@@ -180,17 +187,26 @@ export function planDatabases(
                 ...manifests.databases,
                 ...manifests.poolers,
                 ...manifests.primaryAliases,
-                manifests.scheduledBackup,
+                ...(manifests.scheduledBackup === undefined ? [] : [manifests.scheduledBackup]),
             ]),
         ],
         invalid: [...results, ...serverResults].flatMap(({ row, result }) =>
             result.ok ? [] : [{ databaseId: row.database.id, errors: result.error }],
         ),
+        unwanted: rows.filter((row) => isDevelopment(row.server ?? {})).flatMap((row): ObjectRef[] => {
+            const namespace = projectNamespace(row.project.id);
+            return [
+                { apiVersion: 'postgresql.cnpg.io/v1', kind: 'ScheduledBackup', namespace, name: clusterName({ id: row.server?.id ?? row.database.id }) },
+                { apiVersion: 'postgresql.cnpg.io/v1', kind: 'Pooler', namespace, name: readPoolerName(row.database) },
+            ];
+        }),
     };
 }
 
 export interface ReconcileReport {
     readonly applied: readonly ObjectRef[];
+    /** What a development server had from a time it was production (DatabasePlan.unwanted). */
+    readonly removed: readonly ObjectRef[];
     readonly invalid: DatabasePlan['invalid'];
     readonly failed: readonly { readonly ref: ObjectRef; readonly error: KubeError }[];
 }
@@ -220,6 +236,40 @@ const databaseNamesOf = (resources: readonly KubeObject[], namespace: string, cl
         const spec = (resource as { readonly spec?: { readonly cluster?: { readonly name?: unknown }; readonly name?: unknown } }).spec;
         return resource.metadata.namespace === namespace && spec?.cluster?.name === cluster && typeof spec.name === 'string' ? [spec.name] : [];
     });
+
+const keyOf = (ref: ObjectRef): string => `${ref.kind}/${ref.namespace ?? ''}/${ref.name}`;
+
+/**
+ * Deletes those of `unwanted` that exist: one list per kind, so a pass
+ * with nothing to delete makes no DELETE calls.
+ */
+async function removeUnwanted(
+    kube: Kube,
+    unwanted: readonly ObjectRef[],
+): Promise<{ removed: ObjectRef[]; failed: { ref: ObjectRef; error: KubeError }[] }> {
+    const wanted = new Set(unwanted.map(keyOf));
+    const removed: ObjectRef[] = [];
+    const failed: { ref: ObjectRef; error: KubeError }[] = [];
+    if (unwanted.length === 0) {
+        return { removed, failed };
+    }
+    for (const kind of ['ScheduledBackup', 'Pooler']) {
+        const listed = await kube.list('postgresql.cnpg.io/v1', kind, `${LABELS.managedBy}=${MANAGED_BY}`);
+        if (!listed.ok) {
+            failed.push({ ref: { apiVersion: 'postgresql.cnpg.io/v1', kind, name: '*' }, error: listed.error });
+            continue;
+        }
+        for (const ref of listed.value.filter((existing) => wanted.has(keyOf(existing)))) {
+            const result = await kube.remove(ref);
+            if (result.ok) {
+                removed.push(ref);
+            } else {
+                failed.push({ ref, error: result.error });
+            }
+        }
+    }
+    return { removed, failed };
+}
 
 /** One pass: read the backup credentials, plan, apply. Never throws. */
 export async function reconcileDatabases(
@@ -275,9 +325,11 @@ export async function reconcileDatabases(
     };
     const applyAll = async (chains: readonly ApplyChain[]) => (await Promise.all(chains.map(applyChain))).flat();
     const outcomes = [...(await applyAll(plan.projects)), ...(await applyAll(plan.databases))];
+    const removal = dryRun ? { removed: [], failed: [] } : await removeUnwanted(kube, plan.unwanted);
     return ok({
         applied: outcomes.filter(({ result }) => result.ok).map(({ ref }) => ref),
+        removed: removal.removed,
         invalid: plan.invalid,
-        failed: outcomes.flatMap(({ ref, result }) => (result.ok ? [] : [{ ref, error: result.error }])),
+        failed: [...outcomes.flatMap(({ ref, result }) => (result.ok ? [] : [{ ref, error: result.error }])), ...removal.failed],
     });
 }

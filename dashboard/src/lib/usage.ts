@@ -1,4 +1,4 @@
-import { DATABASE_MIN_MEMORY_MB, DNS_LABEL, type Database, type Measured } from '@openupstream/sdk';
+import { DATABASE_MIN_MEMORY_MB, DNS_LABEL, type Database, type Measured, type PostgresTier } from '@openupstream/sdk';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
@@ -69,15 +69,29 @@ export const databaseNameProblem = (name: string, existing: readonly Pick<Databa
           : undefined;
 
 /** What a resize changes, for the API; a problem when it would shrink the storage or change nothing. */
-export const resizeOf = (database: DatabaseSizes, wanted: DatabaseSizes): Partial<DatabaseSizes> | string =>
+export const resizeOf = (
+    database: DatabaseSizes & { readonly tier?: PostgresTier },
+    wanted: DatabaseSizes & { readonly tier?: PostgresTier },
+): (Partial<DatabaseSizes> & { tier?: PostgresTier }) | string =>
     wanted.storageGb < database.storageGb
         ? `Storage only grows: it is ${database.storageGb} GB now.`
-        : wanted.memoryMb === database.memoryMb && wanted.storageGb === database.storageGb
+        : wanted.memoryMb === database.memoryMb && wanted.storageGb === database.storageGb && (wanted.tier ?? database.tier) === database.tier
           ? 'These are the sizes it has.'
           : {
                 ...(wanted.memoryMb === database.memoryMb ? {} : { memoryMb: wanted.memoryMb }),
                 ...(wanted.storageGb === database.storageGb ? {} : { storageGb: wanted.storageGb }),
+                ...(wanted.tier === undefined || wanted.tier === database.tier ? {} : { tier: wanted.tier }),
             };
+
+/** The tiers a Postgres server can have (decision 201), as the forms offer them. */
+export const TIER_CHOICES: readonly { readonly tier: PostgresTier; readonly label: string }[] = [
+    { tier: 'production', label: 'Production: standby in another Site, backups' },
+    { tier: 'development', label: 'Development: one instance, no backups' },
+];
+
+/** Where a server runs, as its card says it. */
+export const placementOf = (server: { readonly tier: PostgresTier }): string =>
+    server.tier === 'development' ? 'development: one instance, no standby or backups, in' : 'primary in';
 
 /** The variable a Service or Job finds the Database's URL in (decision 97). */
 export const databaseUrlVariable = (name: string): string => `DATABASE_URL_${name.toUpperCase().replaceAll('-', '_')}`;

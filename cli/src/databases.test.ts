@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DatabaseDetails } from '@openupstream/sdk';
-import { formatDatabases, formatServers, growthOf, growthSettings, planRestore } from './databases.js';
+import { formatDatabases, formatServers, growthOf, growthSettings, planRestore, tierFrom } from './databases.js';
 
 const orders: DatabaseDetails = {
     id: '55555555-5555-4555-8555-555555555555',
@@ -12,6 +12,7 @@ const orders: DatabaseDetails = {
     storageGb: 20,
     autoGrow: true,
     maxStorageGb: null,
+    tier: 'production',
     createdAt: '2026-11-01T00:00:00Z',
     state: 'ready',
     connection: { host: 'db-x-pooler', port: 5432, database: 'app', user: 'app' },
@@ -53,7 +54,7 @@ test('--time needs its zone', () => {
 
 test('the list shows what a Database was restored from', () => {
     const [line] = formatDatabases([{ ...orders, restoredFrom: { databaseId: 'abc', targetTime: '2026-11-10T09:30:00.000Z' } }]);
-    assert.match(line ?? '', /^orders\s+ready\s+ovh-lim\s+1024 MB\s+20 GB  auto\s+restored from abc at 2026-11-10T09:30:00.000Z$/);
+    assert.match(line ?? '', /^orders\s+ready\s+ovh-lim\s+production\s+1024 MB\s+20 GB  auto\s+restored from abc at 2026-11-10T09:30:00.000Z$/);
 });
 
 test('auto-grow: auto, with a maximum, or manual', () => {
@@ -72,7 +73,7 @@ test('the growth flags become the settings they name, nothing else', () => {
     assert.equal(growthSettings({ 'max-storage': '2.5' }).ok, false);
 });
 
-test('oup pg server list: one line per server, with its sizes, growth and Databases', () => {
+test('oup pg server list: one line per server, with its tier, sizes, growth and Databases', () => {
     const server = {
         id: '5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44',
         projectId: 'p',
@@ -82,11 +83,19 @@ test('oup pg server list: one line per server, with its sizes, growth and Databa
         storageGb: 4,
         autoGrow: true,
         maxStorageGb: null,
+        tier: 'development' as const,
         createdAt: '2026-11-29T00:00:00Z',
         databases: [
             { id: 'a', name: 'main' },
             { id: 'b', name: 'auth' },
         ],
     };
-    assert.deepEqual(formatServers([server]), ['main                     hetzner-fsn1     512 MB    4 GB  auto          main, auth']);
+    assert.deepEqual(formatServers([server]), ['main                     hetzner-fsn1  development    512 MB    4 GB  auto          main, auth']);
+});
+
+test('--tier: production or development, also prod and dev; nothing else (decision 201)', () => {
+    assert.deepEqual(tierFrom(undefined), { ok: true, tier: undefined });
+    assert.deepEqual(tierFrom('dev'), { ok: true, tier: 'development' });
+    assert.deepEqual(tierFrom('production'), { ok: true, tier: 'production' });
+    assert.equal(tierFrom('staging').ok, false);
 });

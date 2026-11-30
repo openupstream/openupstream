@@ -77,6 +77,7 @@ const database: Database = {
     storageGb: 5,
     autoGrow: true,
     maxStorageGb: null,
+    tier: 'production',
     createdAt: '2026-10-17T00:00:00Z',
 };
 

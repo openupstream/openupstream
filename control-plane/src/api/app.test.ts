@@ -1156,6 +1156,26 @@ describe('Databases', () => {
         assert.equal(database.postgresName, 'orders');
         assert.deepEqual(database.readConnection, { ...database.connection, host: `db-${database.id}-pooler-ro.project-${projectId}.svc.cluster.local` }, 'its standby, read-only (decision 157)');
         assert.equal(response.headers.get('location'), `/v1/projects/${projectId}/databases/${database.id}`);
+        assert.equal(database.tier, 'production', 'the default tier');
+    });
+
+    test('a development server is created, listed and made production, and back; a tier of another name is refused (decision 201)', async () => {
+        const refused = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'staging', memoryMb: 256, storageGb: 1, tier: 'staging' });
+        assert.equal(refused.status, 400);
+        const created = await call('POST', `/v1/projects/${projectId}/databases`, 'alice', { name: 'e2e', memoryMb: 256, storageGb: 1, tier: 'development' });
+        assert.equal(created.status, 201);
+        const e2e = (await created.json()) as DatabaseDetails;
+        assert.equal(e2e.tier, 'development');
+        const servers = (await (await call('GET', `/v1/projects/${projectId}/postgres-servers`, 'alice')).json()) as PostgresServer[];
+        assert.equal(servers.find((server) => server.id === e2e.serverId)?.tier, 'development');
+        const promoted = await call('PATCH', `/v1/projects/${projectId}/postgres-servers/${e2e.serverId}`, 'alice', { tier: 'production' });
+        assert.equal(promoted.status, 200);
+        assert.equal(((await promoted.json()) as PostgresServer).tier, 'production');
+        const demoted = await call('PATCH', `/v1/projects/${projectId}/databases/${e2e.id}`, 'alice', { tier: 'development' });
+        assert.equal(demoted.status, 200);
+        assert.equal(((await demoted.json()) as DatabaseDetails).tier, 'development');
+        assert.equal((await call('PATCH', `/v1/projects/${projectId}/postgres-servers/${e2e.serverId}`, 'alice', { tier: 'test' })).status, 400);
+        assert.equal((await call('DELETE', `/v1/projects/${projectId}/databases/${e2e.id}`, 'alice')).status, 202);
     });
 
     test('the Project list counts it, and no longer once it is deleted', async () => {

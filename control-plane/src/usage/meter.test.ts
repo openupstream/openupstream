@@ -83,9 +83,23 @@ describe('eventsForHour', () => {
     test("a Database has no CPU event: its CPU follows its memory and is in that price (decisions 151 and 195)", () => {
         const { events } = eventsForHour(hour, {
             ...empty,
-            databases: [{ id: db, projectId: project, memoryMb: 1024, storageGb: 10, createdAt: new Date(0), deletedAt: undefined }],
+            databases: [{ id: db, projectId: project, memoryMb: 1024, storageGb: 10, tier: 'production', createdAt: new Date(0), deletedAt: undefined }],
         });
-        assert.deepEqual(events.map((e) => e.unit).sort(), ['memory_gb_hours', 'storage_gb_hours']);
+        assert.deepEqual(events.map((e) => e.unit).sort(), ['postgres_memory_gb_hours', 'postgres_storage_gb_hours']);
+    });
+
+    test('a development server is billed in units of its own (decision 201)', () => {
+        const { events } = eventsForHour(hour, {
+            ...empty,
+            databases: [{ id: db, projectId: project, memoryMb: 2048, storageGb: 5, tier: 'development', createdAt: new Date(0), deletedAt: undefined }],
+        });
+        assert.deepEqual(
+            events.map((e) => [e.unit, e.quantity]).sort(),
+            [
+                ['postgres_dev_memory_gb_hours', 2],
+                ['postgres_dev_storage_gb_hours', 5],
+            ],
+        );
     });
 
     test("a Service's and Job's memory from their running pods' byte-minutes; a Database's from its row, once, for its share of the hour", () => {
@@ -93,14 +107,14 @@ describe('eventsForHour', () => {
             ...empty,
             // Two replicas of 512 MiB running all hour: 2 × 512 MiB × 60 min.
             memory: [{ labels: { namespace: ns, pod: `svc-${svc}-a` }, value: 512 * 1024 ** 2 * 60 }, { labels: { namespace: ns, pod: `svc-${svc}-b` }, value: 512 * 1024 ** 2 * 60 }],
-            databases: [{ id: db, projectId: project, memoryMb: 1024, storageGb: 10, createdAt: new Date(hour.getTime() + 30 * 60_000), deletedAt: undefined }],
+            databases: [{ id: db, projectId: project, memoryMb: 1024, storageGb: 10, tier: 'production', createdAt: new Date(hour.getTime() + 30 * 60_000), deletedAt: undefined }],
         });
         assert.deepEqual(
             events.map((e) => [e.kind, e.unit, e.quantity]),
             [
                 ['service', 'memory_gb_hours', 1],
-                ['postgres_server', 'memory_gb_hours', 0.5],
-                ['postgres_server', 'storage_gb_hours', 5],
+                ['postgres_server', 'postgres_memory_gb_hours', 0.5],
+                ['postgres_server', 'postgres_storage_gb_hours', 5],
             ],
         );
     });
@@ -156,7 +170,7 @@ describe('eventsForHour', () => {
             ...empty,
             cpu: [{ labels: { namespace: ns, pod: `svc-${svc}-a` }, value: 0 }],
             accountOf: new Map(),
-            databases: [{ id: db, projectId: project, memoryMb: 256, storageGb: 1, createdAt: new Date(0), deletedAt: undefined }],
+            databases: [{ id: db, projectId: project, memoryMb: 256, storageGb: 1, tier: 'production', createdAt: new Date(0), deletedAt: undefined }],
         });
         assert.deepEqual(events, []);
         assert.equal(unattributed, 2, "the Database's memory and storage");
@@ -259,16 +273,16 @@ describe('meteringPass', () => {
             events.rows.map((r) => [r.resource_kind, r.unit, Number(r.quantity)]),
             [
                 ['bucket', 'storage_gb_hours', 2],
-                ['postgres_server', 'memory_gb_hours', 0.5],
-                ['postgres_server', 'storage_gb_hours', 4],
+                ['postgres_server', 'postgres_memory_gb_hours', 0.5],
+                ['postgres_server', 'postgres_storage_gb_hours', 4],
                 ['service', 'cpu_hours_2x', 0.5],
             ],
         );
         const usage = await accountUsage(tdb.pool, accountId, '2026-11');
         assert.deepEqual([usage?.hours, usage?.meteredHours], [720, 3]);
         assert.deepEqual(
-            usage?.usage.find((u) => u.resource.kind === 'postgres_server' && u.unit === 'storage_gb_hours'),
-            { projectId, resource: { kind: 'postgres_server', id: databaseId }, unit: 'storage_gb_hours', quantity: 8 },
+            usage?.usage.find((u) => u.resource.kind === 'postgres_server' && u.unit === 'postgres_storage_gb_hours'),
+            { projectId, resource: { kind: 'postgres_server', id: databaseId }, unit: 'postgres_storage_gb_hours', quantity: 8 },
             'two hours of 4 GB',
         );
         assert.equal(logs.filter((e) => e['msg'] === 'metering: hour metered').length, 2, 'the second pass found nothing new');
@@ -312,7 +326,7 @@ describe('meteringPass', () => {
         await tdb.pool.query(`update postgres_servers set deleted_at = '2026-11-15T15:15:00Z' where id = $1`, [databaseId]);
         await meteringPass({ pool: tdb.pool, prometheus: prometheus(), storage, log: () => undefined, now: () => new Date('2026-11-15T17:06:00Z') });
         const events = await tdb.pool.query<{ unit: string; quantity: string; interval_start: Date }>(
-            `select unit, quantity, interval_start from usage_events where resource_id = $1 and unit = 'storage_gb_hours' and interval_start >= '2026-11-15T15:00:00Z' order by interval_start`,
+            `select unit, quantity, interval_start from usage_events where resource_id = $1 and unit = 'postgres_storage_gb_hours' and interval_start >= '2026-11-15T15:00:00Z' order by interval_start`,
             [databaseId],
         );
         assert.deepEqual(events.rows.map((r) => [r.interval_start.toISOString(), Number(r.quantity)]), [['2026-11-15T15:00:00.000Z', 1]]);

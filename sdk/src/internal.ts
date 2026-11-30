@@ -4,7 +4,7 @@
  * public API: it is served on its own port, never routed by ingress, and
  * callers authenticate with their Kubernetes ServiceAccount token.
  */
-import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, Id, Job, Member, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
+import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, Id, Job, Member, PostgresTier, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
 import { DEFAULT_CPU_BURST } from './model.js';
 
 /**
@@ -553,6 +553,8 @@ export interface RowServer {
     readonly retiredPostgresNames: readonly string[];
     /** The server it is a copy of, while that restore has not finished: its archive is read (ADR-0015 section 5). */
     readonly restoringFrom?: { readonly serverId: Id; readonly targetTime?: string };
+    /** Decision 201; absent from a control plane before tiers: `production`. */
+    readonly tier?: PostgresTier;
 }
 
 /**
@@ -584,6 +586,7 @@ export const PLATFORM = {
         storageGb: 5,
         autoGrow: true,
         maxStorageGb: null,
+        tier: 'production',
         createdAt: '2026-10-17T00:00:00Z',
     },
     authDatabase: {
@@ -595,6 +598,7 @@ export const PLATFORM = {
         storageGb: 2,
         autoGrow: true,
         maxStorageGb: null,
+        tier: 'production',
         createdAt: '2026-10-17T00:00:00Z',
     },
     /** The billing service's state; seeded only where a billing service runs (BILLING_CALLERS). */
@@ -607,6 +611,7 @@ export const PLATFORM = {
         storageGb: 2,
         autoGrow: true,
         maxStorageGb: null,
+        tier: 'production',
         createdAt: '2026-10-20T00:00:00Z',
     },
 } as const satisfies {

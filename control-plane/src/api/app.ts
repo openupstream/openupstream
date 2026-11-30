@@ -26,6 +26,8 @@ import {
     DATABASE_ACCESS_LEVELS,
     MEMBER_ROLES,
     DATABASE_MIN_MEMORY_MB,
+    DEFAULT_POSTGRES_TIER,
+    POSTGRES_TIERS,
     DATABASE_NAME_MAX_LENGTH,
     DNS_LABEL,
     postgresNameFor,
@@ -101,7 +103,7 @@ import {
 } from '../accounts/tokens.js';
 import { type CallerGrant, changeRole, grantsOf, listMembers, memberOf, removeGrant, removeMember, setGrant } from '../accounts/members.js';
 import { type BucketRecord, createBucket, deleteBucket, getBucket, listBuckets } from '../buckets/store.js';
-import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew } from '../databases/capacity.js';
+import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew, roomForStandby } from '../databases/capacity.js';
 import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
 import { sealBootstrapOwnerPassword, sealNewAppPassword } from '../databases/credentials.js';
@@ -287,6 +289,7 @@ const databaseInput = z.strictObject({
             targetTime: z.iso.datetime({ offset: true }).optional(),
         })
         .optional(),
+    tier: z.enum(POSTGRES_TIERS).optional(),
     serverName: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens').optional(),
 }).refine((input) => input.maxStorageGb == null || input.maxStorageGb >= input.storageGb, {
     message: 'at least storageGb',
@@ -314,6 +317,7 @@ const serverRestoreInput = z
         storageGb: z.int().min(1).optional(),
         autoGrow: z.boolean().optional(),
         maxStorageGb: z.int().min(1).nullable().optional(),
+        tier: z.enum(POSTGRES_TIERS).optional(),
     })
     .refine((input) => input.maxStorageGb == null || input.storageGb === undefined || input.maxStorageGb >= input.storageGb, {
         message: 'at least storageGb',
@@ -335,8 +339,9 @@ const databasePatch = z
         storageGb: z.int().min(1).optional(),
         autoGrow: z.boolean().optional(),
         maxStorageGb: z.int().min(1).nullable().optional(),
+        tier: z.enum(POSTGRES_TIERS).optional(),
     })
-    .refine((patch) => Object.keys(patch).length > 0, 'memoryMb, storageGb, autoGrow or maxStorageGb');
+    .refine((patch) => Object.keys(patch).length > 0, 'memoryMb, storageGb, autoGrow, maxStorageGb or tier');
 
 const bucketInput = z.strictObject({
     name: z.string().regex(BUCKET_NAME, 'a hostname label of 3 to 63 lowercase letters, digits and hyphens'),
@@ -503,7 +508,7 @@ const routeInput = z.union([
 
 /** In-cluster connection through the Database's PgBouncer; CloudNativePG's application user and database. */
 /** A Postgres server's sizes (decision 189): a server, or a Database's, under the server's id. */
-type Sized = Pick<PostgresServer, 'id' | 'projectId' | 'name' | 'homeSite' | 'memoryMb' | 'storageGb' | 'maxStorageGb'>;
+type Sized = Pick<PostgresServer, 'id' | 'projectId' | 'name' | 'homeSite' | 'memoryMb' | 'storageGb' | 'maxStorageGb' | 'tier'>;
 
 /** A Database's server as far as its sizes go: they are the server's, the Kubernetes objects named by the server's id. */
 const serverOf = (database: Database): Sized => ({ ...database, id: database.serverId });
@@ -514,6 +519,10 @@ type RoomTarget = {
     /** The compute Sites; undefined when they cannot be read, and then a new server's size is accepted unchecked. */
     readonly sites: Sites | undefined;
     readonly existing?: Sized;
+    /** A new server's: whether it has a standby (production, decision 201). */
+    readonly standby: boolean;
+    /** An existing server becoming production: it gets a standby outside its Home site. */
+    readonly addsStandby?: boolean;
 };
 
 /** Who calls: the Accounts where their Member (or the Account token) has a role, and the grants that count for them. */
@@ -616,6 +625,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!instanceNodes.ok) {
             return instanceNodes;
         }
+        const free = storage.value;
+        const computeNodes = (nodes: Sites['nodes']) => [...free.keys()].filter((node) => nodes.has(node));
         if (existing !== undefined && instanceNodes.value.length > 0) {
             const extraGb = Math.max(0, wanted.storageGb - existing.storageGb);
             const extraMb = Math.max(0, wanted.memoryMb - existing.memoryMb);
@@ -623,29 +634,44 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             if (!disk.ok) {
                 return ok(`no room to grow ${existing.name} by ${extraGb} GB now; at most ${Math.floor(disk.error.largest / GiB)} GB more`);
             }
-            if (extraMb === 0) {
+            if (extraMb > 0) {
+                const memory = await memoryRoom(instanceNodes.value);
+                if (!memory.ok) {
+                    return memory;
+                }
+                const fits = roomForGrowth(memory.value, instanceNodes.value, extraMb * MiB);
+                if (!fits.ok) {
+                    return ok(`no room for ${extraMb} MB more memory for ${existing.name} now; at most ${Math.floor(fits.error.largest / MiB)} MB more`);
+                }
+            }
+            if (target.addsStandby !== true || sites === undefined) {
                 return ok(undefined);
             }
-            const memory = await memoryRoom(instanceNodes.value);
+            // Its new standby needs the whole size outside the Home site (decision 201).
+            const standbyDisk = roomForStandby(storage.value, sites.nodes, home, wanted.storageGb * GiB);
+            if (!standbyDisk.ok) {
+                return ok(`no room for a standby of ${wanted.storageGb} GB outside ${home} now; at most ${Math.floor(standbyDisk.error.largest / GiB)} GB`);
+            }
+            const memory = await memoryRoom(computeNodes(sites.nodes));
             if (!memory.ok) {
                 return memory;
             }
-            const fits = roomForGrowth(memory.value, instanceNodes.value, extraMb * MiB);
-            return ok(fits.ok ? undefined : `no room for ${extraMb} MB more memory for ${existing.name} now; at most ${Math.floor(fits.error.largest / MiB)} MB more`);
+            const fits = roomForStandby(memory.value, sites.nodes, home, wanted.memoryMb * MiB);
+            return ok(fits.ok ? undefined : `no room for a standby of ${wanted.memoryMb} MB outside ${home} now; at most ${Math.floor(fits.error.largest / MiB)} MB`);
         }
         if (sites === undefined) {
             return ok(undefined);
         }
-        const where = `in ${home} and another compute Site`;
-        const disk = roomForNew(storage.value, sites.nodes, home, wanted.storageGb * GiB);
+        const where = target.standby ? `in ${home} and another compute Site` : `in ${home}`;
+        const disk = roomForNew(storage.value, sites.nodes, home, wanted.storageGb * GiB, target.standby);
         if (!disk.ok) {
             return ok(`no room for ${wanted.storageGb} GB ${where} now; at most ${Math.floor(disk.error.largest / GiB)} GB`);
         }
-        const memory = await memoryRoom([...storage.value.keys()].filter((node) => sites.nodes.has(node)));
+        const memory = await memoryRoom(computeNodes(sites.nodes));
         if (!memory.ok) {
             return memory;
         }
-        const fits = roomForNew(memory.value, sites.nodes, home, wanted.memoryMb * MiB);
+        const fits = roomForNew(memory.value, sites.nodes, home, wanted.memoryMb * MiB, target.standby);
         return ok(fits.ok ? undefined : `no room for ${wanted.memoryMb} MB of memory ${where} now; at most ${Math.floor(fits.error.largest / MiB)} MB`);
     };
     const insufficientStorage = (c: Context<Env>, message: string) => c.json({ error: message }, 507);
@@ -1369,7 +1395,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }
-        const { homeSite, restoreFrom, autoGrow, maxStorageGb, serverName, ...rest } = input.data;
+        const { homeSite, restoreFrom, autoGrow, maxStorageGb, serverName, tier, ...rest } = input.data;
         // A held Account learns that first, not after the storage or backup checks.
         const holds = await holdsOf(pool, project.accountId);
         if (holds.length > 0) {
@@ -1379,7 +1405,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!site.ok) {
             return site.error;
         }
-        const room = await noRoom(rest, { home: site.value.site, sites: site.value.sites });
+        const room = await noRoom(rest, { home: site.value.site, sites: site.value.sites, standby: (tier ?? DEFAULT_POSTGRES_TIER) === 'production' });
         if (room.value !== undefined) {
             return insufficientStorage(c, room.value);
         }
@@ -1426,6 +1452,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             ...(autoGrow === undefined ? {} : { autoGrow }),
             ...(maxStorageGb === undefined ? {} : { maxStorageGb }),
             ...(serverName === undefined ? {} : { serverName }),
+            ...(tier === undefined ? {} : { tier }),
             ...(restoreFrom === undefined
                 ? {}
                 : {
@@ -1481,7 +1508,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
      * once the row has the new sizes.
      */
     const resize = async (c: Context<Env>, server: Sized, patch: z.infer<typeof databasePatch>) => {
-        const { memoryMb, storageGb, autoGrow, maxStorageGb } = patch;
+        const { memoryMb, storageGb, autoGrow, maxStorageGb, tier } = patch;
+        // A standby and backups cost more (decision 201), so becoming production counts as a grow.
+        const addsStandby = tier === 'production' && server.tier === 'development';
         if (storageGb !== undefined && storageGb < server.storageGb) {
             return c.json({ error: `storage only grows: ${server.name} has ${server.storageGb} GB, and a volume cannot shrink` }, 400);
         }
@@ -1490,7 +1519,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return c.json({ error: `maxStorageGb must be at least the storage, ${storageGb ?? server.storageGb} GB` }, 400);
         }
         // Growing costs more, so a held Account may only shrink memory (decision 78).
-        const grows = (memoryMb ?? 0) > server.memoryMb || (storageGb ?? 0) > server.storageGb;
+        const grows = (memoryMb ?? 0) > server.memoryMb || (storageGb ?? 0) > server.storageGb || addsStandby;
         if (grows) {
             const project = await projectOf(c.get('accountIds'), server.projectId);
             const holds = project === undefined ? [] : await holdsOf(pool, project.accountId);
@@ -1501,6 +1530,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 home: server.homeSite,
                 sites: await readSites().then((sites) => (sites.ok ? sites.value : undefined)),
                 existing: server,
+                standby: server.tier === 'production',
+                addsStandby,
             });
             if (room.value !== undefined) {
                 return insufficientStorage(c, room.value);
@@ -1511,6 +1542,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             ...(storageGb === undefined ? {} : { storageGb }),
             ...(autoGrow === undefined ? {} : { autoGrow }),
             ...(maxStorageGb === undefined ? {} : { maxStorageGb }),
+            ...(tier === undefined ? {} : { tier }),
         });
         return updated ? undefined : c.json(notFound, 404);
     };
@@ -1654,7 +1686,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return site.error;
         }
         const sizes = { memoryMb: input.data.memoryMb ?? source.memoryMb, storageGb: input.data.storageGb ?? source.storageGb };
-        const room = await noRoom(sizes, { home: site.value.site, sites: site.value.sites });
+        const tier = input.data.tier ?? source.tier;
+        const room = await noRoom(sizes, { home: site.value.site, sites: site.value.sites, standby: tier === 'production' });
         if (room.value !== undefined) {
             return insufficientStorage(c, room.value);
         }
@@ -1676,6 +1709,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 ...sizes,
                 ...(input.data.autoGrow === undefined ? {} : { autoGrow: input.data.autoGrow }),
                 ...(input.data.maxStorageGb === undefined ? {} : { maxStorageGb: input.data.maxStorageGb }),
+                tier,
             },
             copies,
         );

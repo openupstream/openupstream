@@ -12,15 +12,20 @@
  *   follows its memory (decision 151) and is in the price of its memory, so
  *   it has no CPU event. Until decision 195 the unit was `cpu_seconds`, the
  *   CPU used, from the CPU agent.
- * - `memory_gb_hours`: the configured size. A Database's from its row, once
- *   (its standby is in the price), for the part of the hour it existed; a
- *   Service's and Job's from Prometheus, each running pod's memory limit
+ * - `postgres_memory_gb_hours` and `postgres_storage_gb_hours` (a
+ *   production Postgres server, decision 200), `postgres_dev_memory_gb_hours`
+ *   and `postgres_dev_storage_gb_hours` (a development one, decision 201):
+ *   a server's memory and volume size from its row, once (a standby, its
+ *   CPU and backups are in the price), for the part of the hour it existed,
+ *   in the units of the tier it has when the hour is metered. Until
+ *   decision 200 they were `memory_gb_hours` and `storage_gb_hours`.
+ * - `memory_gb_hours`: the configured size of Services and Jobs, from
+ *   Prometheus, each running pod's memory limit
  *   for the minutes it ran, so replicas, rollouts and runs count and a
  *   deleted Service's last hour is not lost. The limit, not the request:
  *   a Service's request is to follow its measured use (decision 193), its
  *   limit stays the memory it configured, which is what it pays for.
- * - `storage_gb_hours`: a Database's volume size from its row, once; a
- *   Bucket's bytes as Garage counts them.
+ * - `storage_gb_hours`: a Bucket's bytes as Garage counts them.
  * - `egress_gb`: the response bytes Traefik sent for the rules of the
  *   Resource's IngressRoutes (`domain-<id>-svc-<id>`, `domain-<id>-bucket-<id>`).
  *
@@ -31,7 +36,7 @@
  *
  * `eventsForHour` is pure; `meteringPass` reads, decides and writes.
  */
-import { CPU_BURSTS, type CpuBurst, DEFAULT_CPU_BURST, type ResourceKind, type UsageUnit, UUID } from '@openupstream/sdk';
+import { CPU_BURSTS, type CpuBurst, DEFAULT_CPU_BURST, type PostgresTier, type ResourceKind, type UsageUnit, UUID } from '@openupstream/sdk';
 import type pg from 'pg';
 import type { ObjectStorage } from '../garage.js';
 import type { PrometheusQuery, PrometheusSample } from '../prometheus.js';
@@ -54,9 +59,16 @@ export interface MeteredDatabase {
     readonly projectId: string;
     readonly memoryMb: number;
     readonly storageGb: number;
+    readonly tier: PostgresTier;
     readonly createdAt: Date;
     readonly deletedAt: Date | undefined;
 }
+
+/** A Postgres server's memory and storage units, per tier (decisions 200 and 201). */
+export const POSTGRES_UNITS: Readonly<Record<PostgresTier, { readonly memory: UsageUnit; readonly storage: UsageUnit }>> = {
+    production: { memory: 'postgres_memory_gb_hours', storage: 'postgres_storage_gb_hours' },
+    development: { memory: 'postgres_dev_memory_gb_hours', storage: 'postgres_dev_storage_gb_hours' },
+};
 
 export interface MeteredBucket {
     readonly id: string;
@@ -181,8 +193,9 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
     }
     for (const database of figures.databases) {
         const share = shareOfHour(start, database.createdAt, database.deletedAt);
-        add(database.projectId, 'postgres_server', database.id, 'memory_gb_hours', (database.memoryMb / 1024) * share);
-        add(database.projectId, 'postgres_server', database.id, 'storage_gb_hours', database.storageGb * share);
+        const units = POSTGRES_UNITS[database.tier];
+        add(database.projectId, 'postgres_server', database.id, units.memory, (database.memoryMb / 1024) * share);
+        add(database.projectId, 'postgres_server', database.id, units.storage, database.storageGb * share);
     }
     for (const bucket of figures.buckets) {
         add(bucket.projectId, 'bucket', bucket.id, 'storage_gb_hours', (bucket.bytes / GiB) * shareOfHour(start, bucket.createdAt, bucket.deletedAt));
@@ -371,9 +384,9 @@ async function meterHour(
         }
         deps.log({ msg: 'metering: no Prometheus data for the hour; only Databases and Buckets metered', hour: start.toISOString() });
     }
-    const databases = await deps.pool.query<{ id: string; project_id: string; memory_mb: number; storage_gb: number; created_at: Date; deleted_at: Date | null }>(
+    const databases = await deps.pool.query<{ id: string; project_id: string; memory_mb: number; storage_gb: number; tier: PostgresTier; created_at: Date; deleted_at: Date | null }>(
         // What is sized and runs is the Postgres server (decision 189), metered under its id, which is its first Database's.
-        `select id, project_id, memory_mb, storage_gb, created_at, deleted_at from postgres_servers
+        `select id, project_id, memory_mb, storage_gb, tier, created_at, deleted_at from postgres_servers
          where created_at < $2 and (deleted_at is null or deleted_at > $1)`,
         [start, end],
     );
@@ -408,6 +421,7 @@ async function meterHour(
             projectId: row.project_id,
             memoryMb: row.memory_mb,
             storageGb: row.storage_gb,
+            tier: row.tier,
             createdAt: row.created_at,
             deletedAt: row.deleted_at ?? undefined,
         })),
