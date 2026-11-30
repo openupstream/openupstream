@@ -3011,10 +3011,13 @@ Decisions table once it is settled.
     (`--tier`) and the dashboard; the operator's development servers
     (one instance and PgBouncer, no archiving or base backups, the
     leftovers of production deleted); the four Postgres units; weekly
-    base backups with 14 days of retention. To try on the Incus dev
-    cluster: a development server's objects and metered hour, a tier
-    change both ways. Left to the maintainer: the six prices in the
-    private billing service.
+    base backups with 14 days of retention. Tried on the Incus dev
+    cluster (2026-11-30, figures in the ADR): a development server's
+    objects, a tier change both ways twice, the metered hour; it turned
+    up two faults, fixed in #206 (the first base backup of a server made
+    production failed) and #207 (`oup` did not wait for a tier change).
+    Left to the maintainer: the six prices in the private billing
+    service.
 17. Events and lasting out-of-memory alerts (decision 203,
     [ADR-0019](docs/adr/0019-resource-events.md)). Built: the out-of-
     memory alerts last until the Resource changes; the events pass,
