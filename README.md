@@ -13,9 +13,11 @@ containers behind one routing table, with a dashboard, an API and a CLI
   databases or buckets. You pay for what you configure, per CPU-hour and
   GB-hour, not per plan.
 - **Self-hosted, anywhere.** The whole platform is in this repository, and
-  the hosted service runs exactly this code. Install it on your own
-  servers, in any country and at any provider, and pay only for the
-  hardware. See [Self-hosting](#self-hosting) for what it needs.
+  the hosted service runs this code; only its billing, which takes
+  payments and writes invoices, is a private service next to it. Install
+  the platform on your own servers, in any country and at any provider,
+  and pay only for the hardware. See [Self-hosting](#self-hosting) for
+  what it needs.
 
 > **Status: pre-alpha.** Version 1 is being built. The hosted service is
 > not open for sign-up yet
@@ -42,7 +44,8 @@ Around them:
 - **Secrets**, stored encrypted and injected as environment variables into
   the services and jobs that name them.
 - **Live logs and usage**: a log stream per service and job, and the
-  current CPU, memory and disk use of every resource.
+  current CPU and memory use of every database, service and job, with
+  each database's disk use.
 
 Not offered, on purpose: queues (use `SELECT … FOR UPDATE SKIP LOCKED` on your
 Postgres), transactional mail, DNS, CDN. The full list and the reasons are
@@ -56,13 +59,13 @@ in sites you choose. It comes in two layouts:
 | Layout | Machines | RAM | Disk | What it is for |
 | --- | --- | --- | --- | --- |
 | **Single node** | One x86_64 Linux machine (Debian or Ubuntu) | 8 to 12 GB for the platform itself | About 25 GB used after the install, operating system included | Trying it out and development. One copy of everything: no failover, and losing the machine loses everything but the database backups. |
-| **Three sites** | Three or more x86_64 Linux machines or VMs: two or more that run workloads, one that only keeps quorum and a third copy of the objects | 24 GB in all: 10 GB on each of the two workload machines, 4 GB on the third | 260 GB in all: 60 GB on each machine, and a 40 GB volume for databases on each of the two workload machines | Everything, failover included. The layout of the hosted service. |
+| **Three sites** | Three or more x86_64 Linux machines or VMs: two or more that run workloads, one that only keeps quorum and a third copy of the objects | 24 GiB in all: 10 GiB on each of the two workload machines, 4 GiB on the third | 260 GiB in all: 60 GiB on each machine, and a 40 GiB volume for databases on each of the two workload machines | Everything, failover included. The layout of the hosted service. |
 
 These are the sizes we have run, not measured minimums. The three-site
 figures are the defaults of our development cluster, which also runs on
 three Hetzner Cloud `cpx32` VMs; as three VMs on one machine it needs a
-host with 28 GB of RAM. What
-your databases, buckets and containers use comes on top.
+host with 28 GB of RAM. What your databases, buckets and containers use
+comes on top.
 
 Both layouts also need:
 
@@ -107,7 +110,8 @@ On every installation:
 - wasmtime for Functions, in one shared runner written in Rust
 - madAuth for sign-in and API keys
 - Prometheus, Loki and Grafana for the platform's own monitoring
-- bunny.net DNS, with health checks for active-active ingress
+- bunny.net DNS, with health checks for active-active ingress where there
+  are two or more workload sites
 - Node.js 24 and TypeScript throughout the control plane, which meters
   usage into Postgres and rates it monthly
 

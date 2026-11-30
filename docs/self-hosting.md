@@ -7,8 +7,9 @@ reasons for each choice are in [ARCHITECTURE.md](../ARCHITECTURE.md); the
 numbers in brackets are its decisions.
 
 Each section is written when the step was first done for real. Status of
-the platform itself: build step 1 (Postgres) works on a development cluster
-(`infra/dev-cluster`); there is no production setup yet.
+the platform itself: it runs on development clusters (`infra/dev-cluster`),
+with what the [build order](../ARCHITECTURE.md#build-order) marks as done;
+there is no production setup yet.
 
 Credentials never go into this repository. The scripts read them from your
 machine (`~/.aws/credentials`, `~/.config/openupstream/`, the `hcloud` CLI's
