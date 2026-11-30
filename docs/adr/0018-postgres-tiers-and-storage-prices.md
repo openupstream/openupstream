@@ -145,7 +145,10 @@ target only (decision 27).
   does not.
 - A tier change rolls the server's instances: production adds an
   instance (cloned from the primary) and the archiver, development
-  removes one. The operator deletes a development server's
+  removes one. The ScheduledBackup of a server made production is
+  created only once it archives through the plugin: tried on the Incus
+  dev cluster, one created at once took its first backup before the
+  restarted pods had the plugin, and it failed. The operator deletes a development server's
   ScheduledBackup and read Poolers, which needs `delete` on those kinds.
 - A server that turned development keeps its old backups without the
   plugin's retention running, so they stay until the server is deleted

@@ -1712,7 +1712,12 @@ grants and their newest calls), the demo app `keys` and the guide
   (decision 149). The credentials are a Secret in the Project's namespace.
 - A `ScheduledBackup` takes base backups, the first right after creation,
   from the standby when there is one; a development server has none, and
-  the operator deletes one left from a time it was production.
+  the operator deletes one left from a time it was production. For a
+  Cluster that exists, the operator creates it only once the Cluster
+  archives WAL through the plugin with every instance healthy: made
+  while a development server's pods restarted to become production, its
+  first backup failed (the plugin not there yet) and the next was a week
+  away (Incus dev cluster, 2026-11-30).
 - Backups and restores belong to a Postgres server (decision 189): `POST
   …/postgres-servers` with `restoreFrom: {serverId, targetTime?}` (`oup pg
   server restore`) creates a new server, bootstrapped from the source

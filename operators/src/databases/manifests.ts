@@ -293,7 +293,17 @@ export interface LiveCluster {
      * be listed.
      */
     readonly databaseNames?: readonly string[];
+    /**
+     * Whether the Cluster archives WAL through the plugin, all its
+     * instances ready and healthy: false while it does not (a development
+     * server just made production, whose pods restart to get the plugin),
+     * absent when its status cannot tell.
+     */
+    readonly archiving?: boolean;
 }
+
+/** CloudNativePG's phase of a Cluster with every instance up. */
+const HEALTHY_PHASE = 'Cluster in healthy state';
 
 const numberIn = (value: unknown, unit: string): number | undefined => {
     const match = typeof value === 'string' ? new RegExp(`^(\\d+)${unit}$`).exec(value) : null;
@@ -303,11 +313,23 @@ const numberIn = (value: unknown, unit: string): number | undefined => {
 /** The fields of a Cluster, as this module writes them, that the next one depends on. */
 export const liveClusterOf = (cluster: Readonly<Record<string, unknown>>): LiveCluster => {
     const spec = cluster['spec'] as Cluster['spec'] | undefined;
+    const status = cluster['status'] as Cluster['status'] | undefined;
     const memoryMb = numberIn(spec?.resources?.limits?.['memory'], 'Mi');
     const sharedBuffersMb = numberIn(spec?.postgresql?.parameters?.['shared_buffers'], 'MB');
+    const hasArchiver = (spec?.plugins ?? []).some((plugin) => plugin.name === BARMAN_CLOUD_PLUGIN && plugin.isWALArchiver === true);
+    const archivingCondition = status?.conditions?.find((condition) => condition.type === 'ContinuousArchiving');
+    const archiving =
+        spec === undefined
+            ? undefined
+            : !hasArchiver
+              ? false
+              : status === undefined || archivingCondition === undefined
+                ? undefined
+                : archivingCondition.status === 'True' && status.phase === HEALTHY_PHASE && status.readyInstances === status.instances;
     return {
         ...(memoryMb === undefined ? {} : { memoryMb }),
         ...(sharedBuffersMb === undefined ? {} : { sharedBuffersMb }),
+        ...(archiving === undefined ? {} : { archiving }),
     };
 };
 
@@ -942,7 +964,10 @@ export function databaseManifests(
         cluster: clusterFor(meta(cluster), database, config, roles, live, appCredentials, cleanup),
         pooler: poolerFor(meta(poolerName(database)), cluster, config, database),
         ...(instancesFor(config.layout, database.tier).database > 1 ? { readPooler: poolerFor(meta(readPoolerName(database)), cluster, config, database, 'ro') } : {}),
-        ...(isDevelopment(database) ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
+        // A ScheduledBackup takes its first base backup when it is created, so not before the
+        // instances archive through the plugin: one made while a development server's pods
+        // restart to become production failed, and the next was a week away (Incus, 2026-11-30).
+        ...(isDevelopment(database) || live?.archiving === false ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
     });
 }
 

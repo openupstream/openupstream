@@ -472,7 +472,7 @@ test('shared_buffers stays through a grow and follows the memory when less of it
 test('what a Cluster asks for now is read from the form the manifests write', () => {
     const { cluster } = manifestsFor({ memoryMb: 1024 });
     assert.deepEqual(liveClusterOf(cluster), { memoryMb: 1024, sharedBuffersMb: 256 });
-    assert.deepEqual(liveClusterOf({ spec: { resources: { limits: { memory: '1Gi' } }, postgresql: { parameters: { shared_buffers: '1GB' } } } }), {}, 'other units: absent');
+    assert.deepEqual(liveClusterOf({ spec: { resources: { limits: { memory: '1Gi' } }, postgresql: { parameters: { shared_buffers: '1GB' } } } }), { archiving: false }, 'other units: absent; no archiver: not archiving');
     assert.deepEqual(liveClusterOf({}), {});
 });
 
@@ -754,4 +754,26 @@ test('a development server has one instance and one PgBouncer in its Home site, 
     assert.ok(production.scheduledBackup !== undefined);
     assert.equal(production.pooler.spec.instances, 2);
     assert.equal(production.pooler.spec.template?.spec?.affinity?.nodeAffinity?.preferredDuringSchedulingIgnoredDuringExecution, undefined);
+});
+
+test('the ScheduledBackup waits until the Cluster archives through the plugin, all instances healthy, so its first backup finds the plugin', () => {
+    const archiver = { spec: { plugins: [{ name: BARMAN_CLOUD_PLUGIN, isWALArchiver: true }] } };
+    const status = (archiving: 'True' | 'False', phase = 'Cluster in healthy state', ready = 2) => ({
+        ...archiver,
+        status: { instances: 2, readyInstances: ready, phase, conditions: [{ type: 'ContinuousArchiving', status: archiving }] },
+    });
+    assert.equal(liveClusterOf({ spec: {} }).archiving, false, 'a development server just made production');
+    assert.equal(liveClusterOf(status('False')).archiving, false);
+    assert.equal(liveClusterOf(status('True', 'Waiting for the instances to become active')).archiving, false);
+    assert.equal(liveClusterOf(status('True', 'Cluster in healthy state', 1)).archiving, false);
+    assert.equal(liveClusterOf(status('True')).archiving, true);
+    assert.equal(liveClusterOf(archiver).archiving, undefined, 'no status: cannot tell');
+    const manifests = (live: LiveCluster | undefined) => {
+        const result = databaseManifests(project, database, config, [], live);
+        assert.ok(result.ok);
+        return result.value;
+    };
+    assert.equal(manifests({ archiving: false }).scheduledBackup, undefined);
+    assert.ok(manifests({ archiving: true }).scheduledBackup !== undefined);
+    assert.ok(manifests(undefined).scheduledBackup !== undefined, 'a new server: at once, as before');
 });
