@@ -345,3 +345,29 @@ test("a development server's ScheduledBackup and Poolers to a standby are delete
     assert.deepEqual(removed, [`ScheduledBackup/db-${orders.id}`]);
     assert.deepEqual(result.value.removed.map((ref) => ref.name), [`db-${orders.id}`]);
 });
+
+test('a production Cluster without its ScheduledBackup gets one only once its instance pods run the plugin', async () => {
+    const before = planDatabases([{ project, database: orders }], config, credentials);
+    const cluster = before.databases[0]?.find((object) => object.kind === 'Cluster');
+    assert.ok(cluster !== undefined);
+    const pod = (sidecar: boolean) => ({
+        apiVersion: 'v1',
+        kind: 'Pod',
+        metadata: { name: `db-${orders.id}-1`, namespace },
+        spec: { initContainers: sidecar ? [{ name: 'plugin-barman-cloud' }] : [], containers: [{ name: 'postgres' }] },
+        status: { conditions: [{ type: 'Ready', status: 'True' }] },
+    });
+    const applies = async (sidecar: boolean) => {
+        const { kube, applied } = fakeKube(credentials);
+        const result = await reconcileDatabases(
+            { ...kube, listObjects: async (_apiVersion, kind) => ok(kind === 'Cluster' ? [cluster] : kind === 'Pod' ? [pod(sidecar), { ...pod(sidecar), metadata: { name: `db-${orders.id}-2`, namespace } }] : []) },
+            [{ project, database: orders }],
+            config,
+            options,
+        );
+        assert.ok(result.ok);
+        return applied.some(({ object }) => object.kind === 'ScheduledBackup');
+    };
+    assert.equal(await applies(false), false, 'pods from before the plugin');
+    assert.equal(await applies(true), true);
+});

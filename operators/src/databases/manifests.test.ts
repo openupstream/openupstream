@@ -11,7 +11,10 @@ import {
     type LiveCluster,
     databaseConfigProblem,
     databaseManifests,
+    PLUGIN_SIDECAR,
+    archivesWal,
     liveClusterOf,
+    podsRunPlugin,
     restoredDatabaseManifests,
     serverManifests,
     sharedBuffersMbFor,
@@ -754,4 +757,25 @@ test('a development server has one instance and one PgBouncer in its Home site, 
     assert.ok(production.scheduledBackup !== undefined);
     assert.equal(production.pooler.spec.instances, 2);
     assert.equal(production.pooler.spec.template?.spec?.affinity?.nodeAffinity?.preferredDuringSchedulingIgnoredDuringExecution, undefined);
+});
+
+test('the ScheduledBackup waits until every instance pod runs the plugin, so its first backup finds it (Incus, 2026-11-30)', () => {
+    const pod = (sidecar: boolean, ready: boolean) => ({
+        spec: { initContainers: [{ name: 'bootstrap-controller' }, ...(sidecar ? [{ name: PLUGIN_SIDECAR }] : [])], containers: [{ name: 'postgres' }] },
+        status: { conditions: [{ type: 'Ready', status: ready ? 'True' : 'False' }] },
+    });
+    assert.equal(podsRunPlugin([pod(true, true), pod(true, true)], 2), true);
+    assert.equal(podsRunPlugin([pod(true, true), pod(false, true)], 2), false, 'a pod from before the plugin');
+    assert.equal(podsRunPlugin([pod(true, true), pod(true, false)], 2), false, 'restarting');
+    assert.equal(podsRunPlugin([pod(true, true)], 2), false, 'the standby not there yet');
+    assert.equal(archivesWal({ spec: { plugins: [{ name: BARMAN_CLOUD_PLUGIN, isWALArchiver: true }] } }), true);
+    assert.equal(archivesWal({ spec: {} }), false);
+    const manifests = (live: LiveCluster | undefined) => {
+        const result = databaseManifests(project, database, config, [], live);
+        assert.ok(result.ok);
+        return result.value;
+    };
+    assert.equal(manifests({ backupReady: false }).scheduledBackup, undefined);
+    assert.ok(manifests({ backupReady: true }).scheduledBackup !== undefined);
+    assert.ok(manifests(undefined).scheduledBackup !== undefined, 'a new server: at once, as before');
 });

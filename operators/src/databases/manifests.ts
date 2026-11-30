@@ -293,7 +293,32 @@ export interface LiveCluster {
      * be listed.
      */
     readonly databaseNames?: readonly string[];
+    /**
+     * Whether its ScheduledBackup may be applied: it exists already, or
+     * every instance pod runs the Barman Cloud plugin's sidecar and is
+     * ready. False while not (a development server just made production,
+     * whose pods restart to get the plugin); absent when not known.
+     * A ScheduledBackup takes its first base backup when it is created.
+     */
+    readonly backupReady?: boolean;
 }
+
+/** The plugin's sidecar in an instance pod (an init container that keeps running). */
+export const PLUGIN_SIDECAR = 'plugin-barman-cloud';
+
+/** Whether the Cluster's spec archives WAL through the plugin, as a production server's does. */
+export const archivesWal = (cluster: Readonly<Record<string, unknown>>): boolean =>
+    ((cluster['spec'] as Cluster['spec'] | undefined)?.plugins ?? []).some((plugin) => plugin.name === BARMAN_CLOUD_PLUGIN && plugin.isWALArchiver === true);
+
+/** Whether `instances` pods are there, each with the plugin's sidecar and ready. */
+export const podsRunPlugin = (pods: readonly Readonly<Record<string, unknown>>[], instances: number): boolean =>
+    pods.length >= instances &&
+    pods.every((pod) => {
+        const spec = pod['spec'] as { initContainers?: { name?: string }[]; containers?: { name?: string }[] } | undefined;
+        const status = pod['status'] as { conditions?: { type?: string; status?: string }[] } | undefined;
+        const sidecar = [...(spec?.initContainers ?? []), ...(spec?.containers ?? [])].some((container) => container.name === PLUGIN_SIDECAR);
+        return sidecar && (status?.conditions ?? []).some((condition) => condition.type === 'Ready' && condition.status === 'True');
+    });
 
 const numberIn = (value: unknown, unit: string): number | undefined => {
     const match = typeof value === 'string' ? new RegExp(`^(\\d+)${unit}$`).exec(value) : null;
@@ -942,7 +967,10 @@ export function databaseManifests(
         cluster: clusterFor(meta(cluster), database, config, roles, live, appCredentials, cleanup),
         pooler: poolerFor(meta(poolerName(database)), cluster, config, database),
         ...(instancesFor(config.layout, database.tier).database > 1 ? { readPooler: poolerFor(meta(readPoolerName(database)), cluster, config, database, 'ro') } : {}),
-        ...(isDevelopment(database) ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
+        // A ScheduledBackup takes its first base backup when it is created, so not before the
+        // instances run the plugin: one made while a development server's pods restarted to
+        // become production failed, and the next was a week away (Incus, 2026-11-30).
+        ...(isDevelopment(database) || live?.backupReady === false ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
     });
 }
 
