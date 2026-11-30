@@ -18,3 +18,11 @@ test('settings that are not whole numbers in range are refused', () => {
     assert.equal(hogPlan({ HOG_STEP_MB: '0' }).ok, false);
     assert.equal(hogPlan({ HOG_INTERVAL_MS: '5' }).ok, false);
 });
+
+test('before HOG_OOM_UNTIL it fills without end; after, it holds HOG_MB or nothing', () => {
+    const until = '2026-11-30T17:00:00Z';
+    assert.deepEqual(hogPlan({ HOG_OOM_UNTIL: until, HOG_MB: '20' }, new Date('2026-11-30T16:59:00Z')), { ok: true, value: { targetMb: undefined, stepMb: 16, intervalMs: 1000 } });
+    assert.deepEqual(hogPlan({ HOG_OOM_UNTIL: until, HOG_MB: '20' }, new Date('2026-11-30T17:01:00Z')), { ok: true, value: { targetMb: 20, stepMb: 16, intervalMs: 1000 } });
+    assert.deepEqual(hogPlan({ HOG_OOM_UNTIL: until }, new Date('2026-11-30T17:01:00Z')), { ok: true, value: { targetMb: 0, stepMb: 16, intervalMs: 1000 } });
+    assert.equal(hogPlan({ HOG_OOM_UNTIL: 'soon' }).ok, false);
+});
