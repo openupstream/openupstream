@@ -641,7 +641,15 @@ function PostgresServerCard(props: {
                     <strong>{name}</strong> <small>Postgres server</small>
                 </span>
                 <span className="actions">
-                    <button type="button" className="link" onClick={() => setResizing(!resizing)}>
+                    <button
+                        type="button"
+                        className="link"
+                        onClick={() => {
+                            // The tier as the server has it now, not as it was when the card first rendered.
+                            setTier(sizes.tier);
+                            setResizing(!resizing);
+                        }}
+                    >
                         {resizing ? 'Cancel' : 'Resize'}
                     </button>
                 </span>

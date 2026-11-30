@@ -95,8 +95,8 @@ oup site deploy dist --bucket my-site
   default Site, see `oup sites`) and a standby in another one, 256 MB and
   1 GB unless told otherwise. `--tier development` (or `dev`), for tests
   and staging, runs one instance in the Site with no standby and no
-  backups, at a lower price: it is down while its Site is, and its data
-  is lost with its server (decision 201). Its
+  backups, at a lower price: it is down while its Site is, its data is
+  lost with its server, and its read URL does not answer (decision 201). Its
   storage grows by half once 90% full (decision 111), without a limit
   unless `--max-storage` sets one; `--no-auto-grow` leaves growing to
   `oup pg resize`. It waits

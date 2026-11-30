@@ -33,6 +33,7 @@ for, instead of leaving a Database that never starts.
 | Instances | a primary in the Home site, a standby in another Site | one, in the Home site |
 | When a Site fails | the standby takes over | down until its Site is back |
 | Backups | continuous, point-in-time restore of the last 14 days | none: its data is lost with its server |
+| Read URL (`DATABASE_READ_URL_<NAME>`) | the standby | does not answer: there is no standby |
 | Price | production prices | lower prices |
 
 A development server is for tests, e2e runs and staging. To give one a

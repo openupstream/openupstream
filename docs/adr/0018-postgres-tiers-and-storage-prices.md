@@ -140,8 +140,9 @@ target only (decision 27).
   making backups optional.
 - A development server is down while its Home site is, and its data is
   lost with its server or volume; nothing restores it or undoes its
-  delete unless it was production before. The API, `oup` and the
-  dashboard say so where the tier is chosen.
+  delete unless it was production before; its read URL does not
+  answer. `oup`'s help and the dashboard's tier field say so; the API
+  does not.
 - A tier change rolls the server's instances: production adds an
   instance (cloned from the primary) and the archiver, development
   removes one. The operator deletes a development server's
