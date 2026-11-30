@@ -123,3 +123,9 @@ test('the cAdvisor series the customer rules read are kept', () => {
         assert.equal(kept(cadvisor, { __name__: name, id: '/kubepods.slice/x', pod: 'svc-x' }), true, name);
     }
 });
+
+test("the control plane's metrics keep their namespace label, which the storage alerts join on", () => {
+    const docs = readFileSync(join(here, 'scrape.yaml'), 'utf8').split(/^---$/m).map((doc) => parse(doc));
+    const monitor = docs.find((doc) => doc?.metadata?.name === 'control-plane');
+    assert.equal(monitor.spec.podMetricsEndpoints[0].honorLabels, true);
+});
