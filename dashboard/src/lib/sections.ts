@@ -3,6 +3,7 @@ import type { Instance } from '@openupstream/sdk';
 /** The parts of a Project's page, in the menu's order; one is shown at a time. */
 export const SECTIONS = [
     { id: 'overview', label: 'Overview' },
+    { id: 'alerts', label: 'Alerts' },
     { id: 'databases', label: 'Databases' },
     { id: 'services', label: 'Services' },
     { id: 'jobs', label: 'Jobs' },

@@ -10,6 +10,10 @@ Problems on the platform's side (a node, a Site, a Database that should
 be up) are ours: we are alerted and fix them, and you see no alert for
 them.
 
+In the dashboard, open the Project: its menu counts the alerts under
+"Alerts", in red while any fires, and the Overview names the Resources
+they are about. From the command line:
+
 ```sh
 oup alerts
 oup alerts --json

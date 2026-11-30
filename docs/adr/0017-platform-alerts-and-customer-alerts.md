@@ -7,7 +7,8 @@ Designed on 2026-11-30 with the maintainer. Decision 199 in
 `ARCHITECTURE.md` indexes it and Build order 15 builds it: steps 1
 (measuring what a gVisor pod reports), 2 (the Service and Job alerts,
 the API and `oup alerts`), 3 (a Postgres server's storage that will
-not grow) and 4 (disk, through the CPU agent) are built. It narrows the line "Logs and alerting as a product" in
+not grow), 4 (disk, through the CPU agent) and 5 (the dashboard's Alerts
+section) are built. It narrows the line "Logs and alerting as a product" in
 `docs/scope.md`: still nothing a customer defines and nothing sent, but
 the Project shows a fixed set of alerts on its own Resources.
 
@@ -192,7 +193,8 @@ Not customer alerts, although they concern a customer's Resource:
 - The dashboard's Project page gets an "Alerts" section, after
   "Overview", with the number firing in the menu; the Overview names
   them and a Resource's row is marked while one of its alerts fires. It
-  is read every 30 s while the page is in front, like the usage.
+  is read with the rest of the page, every 10 s while the page is in
+  front.
 
 Nothing is mailed to the customer. Mail to the Account's owners, and
 alerts the customer defines, are later decisions.
@@ -221,7 +223,7 @@ alerts the customer defines, are later decisions.
   the node but not their logs or a way into them.
 - The control plane serves one more metric and one more route; the route
   reads Prometheus's whole list of active alerts on every call (every
-  30 s while the page is in front) and filters it, which stays small as
+  10 s while a Project's page is in front) and filters it, which stays small as
   long as few alerts fire across the installation.
 - A file a Service writes to `/tmp` costs memory, not disk, under
   gVisor; the alerts' fix text says so.
