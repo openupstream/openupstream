@@ -1770,11 +1770,32 @@ grants and their newest calls), the demo app `keys` and the guide
   labels break (decision 153), from the control plane's
   `openupstream_site_problem`, with `SiteChecksStale` when no replica
   has read the nodes for five minutes. A customer's crashing Service is not
-  ours to be woken for; their Databases are. Alertmanager mails them
+  ours to be woken for (it is their customer alert, below); their
+  Databases are. Alertmanager mails them
   through SES's SMTP interface with the send-only key (password derived by
   `ses-smtp-password.mjs`), and pings the always-firing `Watchdog` to
   healthchecks.io every minute, which mails when the pings stop: a dark
   cluster or a dead Alertmanager is noticed too (decision 107).
+- Two kinds of alerts (decision 199,
+  [ADR-0017](docs/adr/0017-platform-alerts-and-customer-alerts.md); not
+  built yet, Build order 15). A platform alert is ours to fix and is
+  mailed as above: every rule in `rules.yaml` carries `owner: platform`,
+  and the stack's defaults count as platform alerts. A customer alert is
+  one only the customer can fix (more memory or storage, a higher
+  maximum, a settled Hold, their code): `customer-rules.yaml`, labelled
+  `owner: customer`, Project namespaces only, routed by Alertmanager to
+  the `"null"` receiver and shown in the Project instead (`GET
+  /v1/projects/{id}/alerts`, read from Prometheus's `ALERTS`; the
+  dashboard's "Alerts" section; `oup alerts`). The first ones: a Service's
+  or Job's container OOM-killed at its own limit, a Service's memory above
+  90% of its limit, a container's filesystem and logs above 80% of their
+  2 GiB, a Service restarting for another reason, and a Postgres
+  server's storage that will not grow (at its maximum, auto-grow off, or
+  a Hold),
+  which `DatabaseVolumeFull` then leaves out. A symptom with both owners
+  is two rules, one per cause: a Service killed because its node ran out
+  of memory is ours (`NodeMemoryAbove80Percent`), one killed at its
+  configured memory the customer's. Nothing is mailed to customers.
 - Loki runs in single-binary mode three times, one per Site, the third
   Site included, with its chunks and index in the Garage bucket
   `openupstream.platform-logs` (a dot, so no customer can take the name),
@@ -2043,6 +2064,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 196 | The dashboard's Databases section shows one card per Postgres server (decision 189), also for a server with one Database: the server's sizes, Home site, resize (`PATCH …/postgres-servers/{id}`) and usage once, then each of its Databases as a row with its state, connection and delete; a delete of a server's last Database says that the server goes with it. The server's name is the API's (`GET …/postgres-servers`), also in the form that adds a Database to a server; the Overview lists a shared server's Databases by its name instead of its sizes | a card per Database, each saying which others share its server (as before); grouping only the servers that hold two or more Databases | the sizes, usage and resize are the server's, so on a card per Database they showed twice and a resize of one Database seemed to touch it alone; one layout for every server reads the same whatever a Project holds, as DigitalOcean (cluster), Aiven (service) and RDS (instance) list databases under the server. A server keeps its name when the Database it was named after is deleted, which the Databases alone cannot tell. Cost: a Project with one Database per server sees one more level in every card, and the page asks one more list |
 | 197 | A Pooler's Deployment rolls one pod at a time (`deploymentStrategy` RollingUpdate with `maxSurge: 0`, `maxUnavailable: 1`), for the read Pooler too | Kubernetes' default (25% surge, the new pod first); preferred instead of required anti-affinity between a Pooler's pods; a third compute Site to surge into | with one PgBouncer per Site required (decision 43), a new pod started first had no Site to go to, and every change of the Pooler's pod template hung with the new pods Pending and the old ones serving: seen on the Incus dev cluster on 2026-11-29 when decision 194 gave the PgBouncers a CPU request. Preferred anti-affinity would let both PgBouncers land in one Site and a Site failure take the connection path with it. Costs: during a rollout a Database has one PgBouncer for a moment; clients connected to the replaced one reconnect, as when a node drains; a single node's one PgBouncer is gone for the seconds its replacement takes to start (before, its rollout hung too) |
 | 198 | Each Service and Job has a CPU burst, `cpuBurst` 1, 2 (the default) or 4: its pods' CPU limit is that many times the configured CPU, the request stays the configured CPU ([ADR-0016](docs/adr/0016-services-burst-cpu-and-overcommit-memory.md)). In the API, the SDK (0.13.0), `oup` (`--cpu-burst`) and the dashboard's forms; a change rolls the pods; the room checks are unchanged. Each choice is billed as a unit of its own, `cpu_hours_1x`, `cpu_hours_2x` and `cpu_hours_4x`, the unit of each pod read from its CPU limit over its request (unknown: 2×); the `cpu_hours` events from before stay (usage events are append-only), all of pods that burst 2×. Unit prices per configured core-hour, net, for the billing service: €0.010 (1×), €0.012 (2×), €0.020 (4×). Revises decision 192's fixed 2× | one burst for every Service (decision 192, 2×); 4× for every Service at €0.02; 2× with a lower price alone; one unit `cpu_hours` with the burst as a column of usage events; 2× at €0.025 | providers that bill measured use (Railway about €0.024 per used core-hour, Scaleway €0.036) sell an idle core several times over. Billing the reservation with 2× bursts matches Railway at 20% average use only near €0.010, which is about our cost (€0.008 to €0.012 per reserved core-hour on the planned servers with half of each kept for the other Site); a higher burst is the overcommit lever, so a typical web Service at 4× and €0.02 pays what it would on Railway, while 1× gives the same speed on an idle and a busy node and the cheapest bill for a Service that runs at its peak. Fly.io likewise sells shared and performance CPUs as products of their own. A unit per choice keeps one price per unit (decision 74) and needs no change to the usage events or the internal API's sums. Costs: 2× is priced about at cost, so the margin must come from 4×, Postgres and storage; a 4× Service reaches four times its share on an idle node (a runaway loop, cache and memory-bandwidth interference for its neighbours), and gVisor shows it four times its CPU as its core count; bursts are best effort, and when every pod bursts each gets its request; a fourth choice needs a new unit and an SDK release; the prices live in the private billing service, not in this repository's code |
+| 199 | Alerts have one of two owners ([ADR-0017](docs/adr/0017-platform-alerts-and-customer-alerts.md), Build order 15, not built yet). A platform alert is ours to fix (nodes, Sites, the platform's components, a customer Database's availability, e.g. `NodeMemoryAbove80Percent`) and is mailed as today: the rules in `rules.yaml` get `owner: platform`, the stack's defaults count as platform alerts. A customer alert is one only the customer can fix (more memory or storage, a higher maximum, a settled Hold, their code): rules in `infra/monitoring/customer-rules.yaml` with `owner: customer`, Project namespaces only, sent by Alertmanager to the `"null"` receiver. The control plane serves the firing ones per Project (`GET /v1/projects/{id}/alerts`, from Prometheus's `ALERTS` and `ALERTS_FOR_STATE`, pods mapped to Resources as for usage; SDK `listAlerts`, `oup alerts`), and the dashboard's Project page shows them in an "Alerts" section after "Overview". The first, fixed for everyone: `ServiceOutOfMemory` (OOM-killed at its own limit in the last 15 minutes), `ServiceMemoryNearLimit` (above 90% for 15 minutes), `ServiceDiskNearLimit` (above 80% of the 2 GiB of `ephemeral-storage` of decision 121), `ServiceRestarting` (more than 3 restarts in 15 minutes, unless `ServiceOutOfMemory` fires for the pod), `PostgresServerStorageAtMaximum` (above 90% and not growing: at the server's `maxStorageGb`, auto-grow off or a Hold, from a new control-plane metric `openupstream_postgres_server_storage_growth_blocked`; `DatabaseVolumeFull` leaves those volumes out; one per server, decision 189). A symptom with both owners is two rules, one per cause. Nothing is mailed to customers. Narrows the scope line "Logs and alerting as a product" | everything to the platform (today: our mail gets alerts we cannot act on, the customer learns nothing); the control plane evaluating thresholds itself per request (re-implements `for:` and the rules in TypeScript); also mailing the Account's owners (Heroku's threshold alerting); alert policies the customer defines (DigitalOcean App Platform); an Alertmanager webhook into the control plane that keeps a history | since decision 193 a Service's limit is the memory the customer configured and pays for, so a kill at that limit is theirs to fix, while a node running out is ours; AWS's Health Dashboard splits service health from "your account health" the same way. Prometheus rules reuse the PromQL, `for:` and labels of `rules.yaml` with no new state, and the control plane already queries Prometheus for usage. Costs: two rule files and an owner to choose for every new rule; alerts exist only while they fire, with no history; a customer who does not open the Project misses them; none without Prometheus, or while a dev cluster's only Prometheus (decision 190) is in a dark Site; the Service rules' metrics are unchecked for gVisor pods (memory at the pod cgroup; `OOMKilled` or only exit code 137; `ephemeral-storage` use, else `ServiceDiskNearLimit` falls back to the eviction, after the fact); one more control-plane metric and route |
 
 ## Open questions
 
@@ -2901,6 +2923,22 @@ Decisions table once it is settled.
     250m, `oup` refused `3`, the deploy restarted no 2× pod, and the first
     metered hour billed each pod in its own unit (`cpu_hours_4x`,
     `cpu_hours_1x`, ProjectMatch's as `cpu_hours_2x`).
+15. Customer alerts (decision 199,
+    [ADR-0017](docs/adr/0017-platform-alerts-and-customer-alerts.md)).
+    Not built. Step 1: check which metrics a gVisor pod has (memory at
+    the pod cgroup, `OOMKilled` or exit code 137, `ephemeral-storage`
+    use). Step 2: `owner: platform` on every rule in `rules.yaml`,
+    Alertmanager's route of `owner = "customer"` to `"null"`,
+    `customer-rules.yaml` with the Service alerts (`ServiceOutOfMemory`,
+    `ServiceMemoryNearLimit`, `ServiceDiskNearLimit`,
+    `ServiceRestarting`), and `GET /v1/projects/{id}/alerts`, the SDK's
+    `listAlerts` and `oup alerts`, in one change, so no customer alert
+    is silenced before the customer can read it. Step 3: the growth
+    pass's metric `openupstream_postgres_server_storage_growth_blocked`,
+    `PostgresServerStorageAtMaximum`, and `DatabaseVolumeFull` leaving
+    those volumes out. Step 4: the dashboard's "Alerts" section. Done when, on a throwaway cluster, a Service given too little
+    memory shows `ServiceOutOfMemory` in its Project and no mail reaches
+    the alert address.
 
 ### After v1: ProjectMatch
 

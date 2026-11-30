@@ -211,6 +211,20 @@ Moving a Database's primary back to its Home site once that Site is healthy
 again. Deliberate, not automatic.
 _Avoid_: switchback
 
+## Alerts
+
+**Platform alert**:
+An alert the platform's operators fix: a node, a Site, a component of the
+platform, or a customer's Database that is not available as promised.
+Mailed to the operators, never shown to the customer.
+_Avoid_: system alert, internal alert
+
+**Customer alert**:
+An alert only the customer can fix, by changing a Resource's settings, a
+Hold or their code: a Service out of memory, a Postgres server whose
+storage will not grow. Shown in the Project, never mailed to the operators.
+_Avoid_: user alert, workload alert, notification
+
 ## Billing
 
 **Usage event**:
