@@ -1,9 +1,9 @@
 ---
 title: openupstream
-description: Open source cloud infrastructure, hosted in the EU. Postgres, object storage, static sites and containers, running in three sites in Germany.
+description: Open source cloud infrastructure, hosted in the EU or self-hosted on your servers. Postgres, object storage, static sites and containers.
 template: splash
 hero:
-  tagline: Open source cloud infrastructure, hosted in the EU. Postgres, object storage, static sites and containers, in three sites in Germany.
+  tagline: Open source cloud infrastructure, hosted in the EU or self-hosted on your servers. Postgres, object storage, static sites and containers.
   actions:
     - text: Join the waitlist
       link: /waitlist
@@ -17,10 +17,11 @@ hero:
       variant: minimal
 ---
 
-:::note[Status: pre-alpha]
-The hosted service is not open for sign-up yet.
-[Join the waitlist](/waitlist) to hear when it opens. These pages describe
-version 1 as it is being built.
+:::note[Status: self-host it today; the hosted service is not open yet]
+You can [install openupstream on your own servers](/docs/self-hosting/)
+today. Nobody runs it in production yet, so expect rough edges. To hear
+when the hosted service opens, [join the waitlist](/waitlist). These pages
+describe version 1 and say where something is planned and not built.
 :::
 
 ## What you get
@@ -38,15 +39,16 @@ Bucket or a Service.
 
 ## Why openupstream
 
-- **Your data stays in the EU.** Today everything runs in Germany, at three
-  hosting providers: Falkenstein, the Frankfurt region and Nuremberg.
+- **Your data stays in the EU.** The hosted service is multi-region: it
+  runs in three regions of Germany (Falkenstein, the Frankfurt region and
+  Nuremberg), at three hosting providers.
 - **One site can fail.** Databases and Buckets keep working, and so do
   Services with two or more replicas. A Service with one replica restarts
   in the other site.
 - **Open source.** The whole platform is in
   [one repository](https://github.com/openupstream/openupstream) under the
-  AGPL. The hosted service runs exactly this code, and you can
-  [run it yourself](/docs/self-hosting/).
+  AGPL. The hosted service runs this code, and you can
+  [run it yourself](/docs/self-hosting/), anywhere.
 - **Few parts.** Four products and one routing table, each documented with
   what it does and what it does not do.
 

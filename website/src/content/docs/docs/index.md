@@ -8,11 +8,11 @@ know before you choose it, is on the product pages:
 [Postgres](/postgres/), [Object storage](/object-storage/),
 [Static sites](/static-sites/) and [Containers](/containers/).
 
-:::note[Status: pre-alpha]
-The hosted service is not open for sign-up yet;
-[join the waitlist](/waitlist) to hear when it opens. The docs describe
-version 1 as it is being built, and say where something is planned and not
-built.
+:::note[Status: self-host it today; the hosted service is not open yet]
+You can [install openupstream on your own servers](/docs/self-hosting/)
+today; to hear when the hosted service opens,
+[join the waitlist](/waitlist). The docs describe version 1 and say where
+something is planned and not built.
 :::
 
 ## Where to start

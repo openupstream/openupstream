@@ -155,7 +155,7 @@ export function Shell({ children }: { readonly children: (user: MadauthUser) => 
                     <p aria-busy="true">Loading…</p>
                 ) : user === null ? (
                     <section className="welcome">
-                        <h1>Open source cloud infrastructure, hosted in the EU</h1>
+                        <h1>Open source cloud infrastructure</h1>
                         <p>Sign in, or create your account, to set up Projects with Postgres, object storage, static sites and containers.</p>
                         <button type="button" onClick={() => void signIn()}>
                             Sign in or sign up
