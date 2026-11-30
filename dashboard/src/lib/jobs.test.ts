@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NEW_JOB, formatSeconds, jobFieldsOf, jobInput, jobNameProblem, jobPatch, jobWanted, runDuration, scheduleLabel } from './jobs';
 
-const job = { image: 'ghcr.io/acme/report:v3', schedule: '0 3 * * *', timeZone: 'Europe/Berlin', timeoutSeconds: 600, memoryMb: 256, cpuMillicores: 250, homeSite: null };
+const job = { image: 'ghcr.io/acme/report:v3', schedule: '0 3 * * *', timeZone: 'Europe/Berlin', timeoutSeconds: 600, memoryMb: 256, cpuMillicores: 250, cpuBurst: 2, homeSite: null } as const;
 
 test('a Job form: an empty schedule for a Job only started, whole numbers within the limits', () => {
     assert.deepEqual(jobWanted({ ...NEW_JOB, image: ' ghcr.io/acme/report:v3 ' }), {
@@ -12,6 +12,7 @@ test('a Job form: an empty schedule for a Job only started, whole numbers within
         timeoutSeconds: 3600,
         memoryMb: 256,
         cpuMillicores: 250,
+        cpuBurst: 2,
         homeSite: null,
     });
     assert.deepEqual(jobWanted(jobFieldsOf(job)), job);
@@ -25,6 +26,9 @@ test('a Job form: an empty schedule for a Job only started, whole numbers within
     assert.match(String(jobWanted({ ...jobFieldsOf(job), memoryMb: '1.5' })), /Memory/);
     assert.match(String(jobWanted({ ...jobFieldsOf(job), cpuMillicores: '' })), /CPU/);
     assert.match(String(jobWanted({ ...jobFieldsOf(job), homeSite: 'not a site' })), /Site/);
+    assert.match(String(jobWanted({ ...jobFieldsOf(job), cpuBurst: '8' })), /CPU burst/);
+    assert.deepEqual(jobWanted({ ...jobFieldsOf(job), cpuBurst: '1' }), { ...job, cpuBurst: 1 });
+    assert.deepEqual(jobPatch(job, { ...job, cpuBurst: 4 }), { cpuBurst: 4 });
 });
 
 test('a Job name is a DNS label the Project does not have yet', () => {
@@ -40,6 +44,7 @@ test('a new Job leaves out what it has none of', () => {
         image: 'ghcr.io/acme/report:v3',
         memoryMb: 256,
         cpuMillicores: 250,
+        cpuBurst: 2,
         timeoutSeconds: 600,
     });
     assert.deepEqual(jobInput('report', { ...job, homeSite: 'ovh-lim' }), {
@@ -47,6 +52,7 @@ test('a new Job leaves out what it has none of', () => {
         image: 'ghcr.io/acme/report:v3',
         memoryMb: 256,
         cpuMillicores: 250,
+        cpuBurst: 2,
         timeoutSeconds: 600,
         schedule: '0 3 * * *',
         timeZone: 'Europe/Berlin',

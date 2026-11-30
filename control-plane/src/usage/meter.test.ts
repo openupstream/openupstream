@@ -3,7 +3,22 @@ import assert from 'node:assert/strict';
 import { err, ok } from '../result.js';
 import { fakeStorage } from '../testing/storage.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
-import { COVERAGE_QUERY, CPU_QUERY, HOUR_MS, JOB_CPU_QUERY, JOB_MEMORY_QUERY, MEMORY_QUERY, eventsForHour, hoursToMeter, jobRunsOf, meteringPass, shareOfHour } from './meter.js';
+import {
+    COVERAGE_QUERY,
+    CPU_BURST_QUERY,
+    CPU_QUERY,
+    HOUR_MS,
+    JOB_CPU_BURST_QUERY,
+    JOB_CPU_QUERY,
+    JOB_MEMORY_QUERY,
+    MEMORY_QUERY,
+    cpuUnitOf,
+    eventsForHour,
+    hoursToMeter,
+    jobRunsOf,
+    meteringPass,
+    shareOfHour,
+} from './meter.js';
 import { accountUsage, monthBounds } from './store.js';
 import { insertDatabase } from '../testing/databases.js';
 
@@ -35,9 +50,34 @@ describe('eventsForHour', () => {
             // Two replicas of 250m all hour, and one of 500m for 12 minutes: 2 × 0.25 × 60 + 0.5 × 12 core-minutes.
             cpu: [pod(`svc-${svc}-5c8b-x1`, 15), pod(`svc-${svc}-5c8b-x2`, 15), pod(`svc-${svc}-7a1d-x3`, 6), pod('madauth-1', 9)],
         });
-        assert.deepEqual(events.map((e) => [e.kind, e.resourceId, e.unit, e.quantity]), [['service', svc, 'cpu_hours', 0.6]]);
+        assert.deepEqual(events.map((e) => [e.kind, e.resourceId, e.unit, e.quantity]), [['service', svc, 'cpu_hours_2x', 0.6]]);
         assert.equal(unattributed, 1, 'a pod of no Resource');
         assert.ok(events.every((e) => e.accountId === account && e.projectId === project));
+    });
+
+    test("each pod's CPU in the unit of its CPU burst, its limit over its request (decision 198); not known: 2×", () => {
+        const pod = (name: string, value: number) => ({ labels: { namespace: ns, pod: name }, value });
+        const { events } = eventsForHour(hour, {
+            ...empty,
+            // The Service moved from 1× to 4× in the hour: its old pod for 30 minutes, its new one for 30.
+            cpu: [pod(`svc-${svc}-old-a`, 15), pod(`svc-${svc}-new-b`, 15), pod(`svc-${svc}-unknown-c`, 6)],
+            cpuBurst: [pod(`svc-${svc}-old-a`, 1), pod(`svc-${svc}-new-b`, 4)],
+            jobRuns: [{ namespace: ns, pod: `job-${job}-1-abcde`, start: hour, end: new Date(hour.getTime() + HOUR_MS), memoryBytes: 0, cpuCores: 0.5, cpuBurst: 1 }],
+        });
+        assert.deepEqual(
+            events.map((e) => [e.kind, e.unit, e.quantity]),
+            [
+                ['service', 'cpu_hours_1x', 0.25],
+                ['service', 'cpu_hours_4x', 0.25],
+                ['service', 'cpu_hours_2x', 0.1],
+                ['job', 'cpu_hours_1x', 0.5],
+            ],
+        );
+    });
+
+    test('the unit of a CPU burst is the nearest one; an unknown or broken ratio is the default 2×', () => {
+        assert.deepEqual([1, 0.98, 2, 2.4, 4, 3.6, 9].map(cpuUnitOf), ['cpu_hours_1x', 'cpu_hours_1x', 'cpu_hours_2x', 'cpu_hours_2x', 'cpu_hours_4x', 'cpu_hours_4x', 'cpu_hours_4x']);
+        assert.deepEqual([undefined, Number.NaN, Number.POSITIVE_INFINITY].map(cpuUnitOf), ['cpu_hours_2x', 'cpu_hours_2x', 'cpu_hours_2x']);
     });
 
     test("a Database has no CPU event: its CPU follows its memory and is in that price (decisions 151 and 195)", () => {
@@ -106,7 +146,7 @@ describe('eventsForHour', () => {
             events.map((e) => [e.kind, e.unit, e.quantity]),
             [
                 ['job', 'memory_gb_hours', Math.round((seconds / 3600) * 0.25 * 1e6) / 1e6],
-                ['job', 'cpu_hours', Math.round((seconds / 3600) * 0.5 * 1e6) / 1e6],
+                ['job', 'cpu_hours_2x', Math.round((seconds / 3600) * 0.5 * 1e6) / 1e6],
             ],
         );
     });
@@ -129,10 +169,14 @@ test("memory is billed from the pods' limits, CPU from their requests: each is t
         assert.match(query, /kube_pod_container_resource_limits\{[^}]*resource="memory"/);
         assert.doesNotMatch(query, /resource_requests/);
     }
-    // A pod's CPU limit is twice its configured CPU, its request the configured CPU.
+    // A pod's CPU limit is its configured CPU times its burst, its request the configured CPU.
     for (const query of [CPU_QUERY, JOB_CPU_QUERY]) {
         assert.match(query, /kube_pod_container_resource_requests\{[^}]*resource="cpu"/);
         assert.doesNotMatch(query, /resource_limits/);
+    }
+    // Its burst is the one over the other (decision 198).
+    for (const [query, pods] of [[CPU_BURST_QUERY, 'svc-'], [JOB_CPU_BURST_QUERY, 'job-']] as const) {
+        assert.match(query, new RegExp(`resource_limits\\{[^}]*resource="cpu", pod=~"${pods}[^}]*\\}\\) / sum by \\(namespace, pod\\) \\(kube_pod_container_resource_requests`));
     }
 });
 
@@ -217,7 +261,7 @@ describe('meteringPass', () => {
                 ['bucket', 'storage_gb_hours', 2],
                 ['postgres_server', 'memory_gb_hours', 0.5],
                 ['postgres_server', 'storage_gb_hours', 4],
-                ['service', 'cpu_hours', 0.5],
+                ['service', 'cpu_hours_2x', 0.5],
             ],
         );
         const usage = await accountUsage(tdb.pool, accountId, '2026-11');
@@ -260,7 +304,7 @@ describe('meteringPass', () => {
         await meteringPass({ pool: tdb.pool, prometheus: prometheus(false, true), storage, log: (e) => logs.push(e), now: () => new Date('2026-11-15T15:01:00Z') });
         assert.equal((await tdb.pool.query(`select 1 from metered_hours where hour = '2026-11-15T12:00:00Z'`)).rowCount, 1);
         assert.ok(logs.some((e) => e['msg'] === 'metering: no Prometheus data for the hour; only Databases and Buckets metered'));
-        const cpu = await tdb.pool.query(`select 1 from usage_events where unit = 'cpu_hours' and interval_start = '2026-11-15T12:00:00Z'`);
+        const cpu = await tdb.pool.query(`select 1 from usage_events where unit = 'cpu_hours_2x' and interval_start = '2026-11-15T12:00:00Z'`);
         assert.equal(cpu.rowCount, 0);
     });
 

@@ -5,8 +5,9 @@ Status: accepted
 
 Designed on 2026-11-29 with the maintainer. Decisions 192 (CPU bursting,
 built), 193 (memory overcommit, built), 194 (CPU requests for Traefik
-and the PgBouncers, built) and 195 (CPU billed as configured, built) in
-`ARCHITECTURE.md` index it. It settles Open question 23, changes decision
+and the PgBouncers, built), 195 (CPU billed as configured, built) and 198
+(the CPU burst as a choice, 2026-11-30, built) in `ARCHITECTURE.md` index
+it. It settles Open question 23, changes decision
 93 ("requests = limits") for CPU and for Services' memory,
 and changes the goal "customers pay for what they consume" and decisions
 114 and 115 for CPU. A first version had no CPU limit and kept measured
@@ -257,6 +258,51 @@ Steps 3 and 4 on two compute VMs of 10 GB, from `main`, with swap files of
   of 50 MB on `site`'s pod moved 27.5 MB to swap; the pod kept serving.
 - Giving every PgBouncer a CPU request (decision 194) changed the
   Poolers' pod template, and every Pooler's rollout hung: decision 197.
+
+### CPU burst as a choice (decision 198, built)
+
+Revises decision 192's fixed 2×: each Service and Job has a CPU burst,
+`cpuBurst` 1, 2 (the default) or 4, and its pods' CPU limit is the
+configured CPU times it. Each choice is billed as a unit of its own,
+`cpu_hours_1x`, `cpu_hours_2x` and `cpu_hours_4x`, at €0.010, €0.012 and
+€0.020 per configured core-hour, net. Metering reads a pod's burst as its
+CPU limit over its request; a pod without both counts as 2×.
+
+Why: billing the reservation is dearer than billing measured use for a
+Service that idles. Railway charges about €0.024 per used core-hour
+([pricing](https://docs.railway.com/reference/pricing/plans)), Scaleway's
+Serverless Containers €0.036
+([pricing](https://www.scaleway.com/en/pricing/serverless/)). For the same
+performance a customer here reserves half their peak (bursts up to 2×), so
+the price that matches Railway is 2 × average use × €0.024:
+
+| Average use of the peak | Matches Railway at 2× | at 4× |
+| --- | --- | --- |
+| 10% | €0.005 | €0.010 |
+| 20% (a typical web Service) | €0.010 | €0.019 |
+| 30% | €0.014 | €0.029 |
+| 50% | €0.024 | €0.048 |
+
+Our cost is about €0.008 per reserved core-hour with every sellable core
+reserved and €0.012 at 65% (the planned setup at about €160 a month, half
+of each compute server kept for the other Site, CPU and memory each
+carrying half the cost at the servers' 250m per GiB). So a price alone
+cannot match measured billing for light Services; the burst factor is the
+overcommit lever. 4× at €0.02 matches Railway at 20% average use with
+about 1.7× over cost; 2× at €0.012 stays the default, about at cost; 1× at
+€0.010 is for steady speed on an idle and a busy node and for Services
+that run at their peak, and costs us the same as 2× (the scheduler counts
+the request either way), so its discount is only a reason to choose it.
+Fly.io sells shared and performance CPUs as products of their own
+([pricing](https://fly.io/docs/about/pricing/)); a unit per choice does
+the same and keeps one price per unit.
+
+Costs: a 4× Service reaches four times its share on an idle node, with
+the cache and memory-bandwidth interference and the larger core count in
+gVisor that the 2× cap was meant to bound; bursts are best effort; the
+margin moves to 4×, Postgres and storage. Memory prices are open
+(Open question 46): a Database's memory also carries its standby and its
+CPU, so it needs a higher price than a Service's.
 
 ## Consequences
 

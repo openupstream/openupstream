@@ -714,6 +714,17 @@ export const SERVICE_LIMITS = {
 } as const;
 
 /**
+ * How far a Service's or Job's containers may use idle CPU beyond their
+ * configured CPU (decision 198): 1, never; 2 or 4, up to that many times
+ * it. The configured CPU is guaranteed whatever the choice; the rest is
+ * used only while the node has idle cores. Each choice has its own price
+ * per core-hour (`cpu_hours_1x`, `cpu_hours_2x`, `cpu_hours_4x`).
+ */
+export const CPU_BURSTS = [1, 2, 4] as const;
+export type CpuBurst = (typeof CPU_BURSTS)[number];
+export const DEFAULT_CPU_BURST: CpuBurst = 2;
+
+/**
  * A container, always on, 1..N replicas (ARCHITECTURE.md, "Containers"):
  * an HTTP server, or a worker without a port. Its image is pinned to a
  * digest whenever it is deployed.
@@ -732,6 +743,8 @@ export interface Service {
     replicas: number;
     memoryMb: number;
     cpuMillicores: number;
+    /** How far it may use idle CPU beyond `cpuMillicores` (CPU_BURSTS). */
+    cpuBurst: CpuBurst;
     /**
      * The HTTP port the container listens on; null: a worker, which no Route
      * can serve, gets no in-cluster address and counts as ready once it runs
@@ -805,6 +818,8 @@ export interface ServiceInput {
     replicas?: number;
     memoryMb: number;
     cpuMillicores: number;
+    /** Default DEFAULT_CPU_BURST. */
+    cpuBurst?: CpuBurst;
     homeSite?: Site;
     registryAuth?: RegistryAuth;
     /** Names of Secrets of the Project; default none. An unknown name is refused. */
@@ -832,6 +847,7 @@ export interface ServicePatch {
     replicas?: number;
     memoryMb?: number;
     cpuMillicores?: number;
+    cpuBurst?: CpuBurst;
     homeSite?: Site | null;
     registryAuth?: RegistryAuth | null;
     /** Replaces the whole list. */
@@ -933,6 +949,8 @@ export interface Job {
     args: string[] | null;
     memoryMb: number;
     cpuMillicores: number;
+    /** How far its runs may use idle CPU beyond `cpuMillicores`, as a Service's. */
+    cpuBurst: CpuBurst;
     /** A run still going after this long is stopped and failed. */
     timeoutSeconds: number;
     /**
@@ -964,6 +982,8 @@ export interface JobInput {
     args?: string[];
     memoryMb: number;
     cpuMillicores: number;
+    /** Default DEFAULT_CPU_BURST. */
+    cpuBurst?: CpuBurst;
     /** Default JOB_LIMITS.defaultTimeoutSeconds. */
     timeoutSeconds?: number;
     schedule?: string;
@@ -989,6 +1009,7 @@ export interface JobPatch {
     args?: string[] | null;
     memoryMb?: number;
     cpuMillicores?: number;
+    cpuBurst?: CpuBurst;
     timeoutSeconds?: number;
     schedule?: string | null;
     timeZone?: string | null;
@@ -1404,8 +1425,14 @@ export interface ProjectUsage {
     resources: ResourceUsage[];
 }
 
-/** `cpu_seconds`: measured CPU, billed until decision 195; `cpu_hours`: configured CPU × hours since. */
-export const USAGE_UNITS = ['cpu_seconds', 'cpu_hours', 'memory_gb_hours', 'storage_gb_hours', 'egress_gb'] as const;
+/**
+ * `cpu_seconds`: measured CPU, billed until decision 195; `cpu_hours`:
+ * configured CPU × hours of pods that burst 2×, until decision 198;
+ * `cpu_hours_1x`, `_2x`, `_4x`: configured CPU × hours since, one unit per
+ * CPU burst, each with its own price. Events are never rewritten, so the
+ * older units stay for the events from before.
+ */
+export const USAGE_UNITS = ['cpu_seconds', 'cpu_hours', 'cpu_hours_1x', 'cpu_hours_2x', 'cpu_hours_4x', 'memory_gb_hours', 'storage_gb_hours', 'egress_gb'] as const;
 export type UsageUnit = (typeof USAGE_UNITS)[number];
 
 /** A Resource consumed `quantity` of `unit` between `intervalStart` and `intervalEnd`. */

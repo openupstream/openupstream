@@ -24,6 +24,7 @@ const row = (overrides: Partial<JobRow['job']> = {}): JobRow => ({
         args: null,
         memoryMb: 256,
         cpuMillicores: 250,
+        cpuBurst: 2,
         timeoutSeconds: 600,
         schedule: '0 3 * * *',
         timeZone: 'Europe/Berlin',
@@ -123,6 +124,14 @@ test('a run is one attempt under gVisor with the pinned image, its timeout, the 
     const plain = specOf(cronJobOf([row({ command: null })])).jobTemplate.spec.template.spec.containers[0];
     assert.equal(plain?.command, undefined);
     assert.equal(plain?.args, undefined);
+});
+
+test("a run's CPU limit is its configured CPU times the Job's CPU burst (decision 198)", () => {
+    const limit = (cpuBurst: 1 | 2 | 4) => {
+        const [container] = specOf(cronJobOf([row({ cpuBurst })])).jobTemplate.spec.template.spec.containers;
+        return (container?.resources as { limits: Record<string, string> }).limits['cpu'];
+    };
+    assert.deepEqual([limit(1), limit(2), limit(4)], ['250m', '500m', '1000m']);
 });
 
 test('runs carry the Job id the control plane lists them by, and the label the egress policy selects', () => {

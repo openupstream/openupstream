@@ -22,6 +22,7 @@ const row = (overrides: Partial<ServiceRow['service']> = {}, site: ServiceRow['s
         replicas: 1,
         memoryMb: 256,
         cpuMillicores: 250,
+        cpuBurst: 2,
         port: 8080,
         ...overrides,
     },
@@ -118,6 +119,21 @@ test("the pod's CPU and memory are reserved in full, CPU limited to twice that s
         requests: { cpu: '250m', memory: '256Mi', 'ephemeral-storage': '100Mi' },
         limits: { cpu: '500m', memory: '256Mi', 'ephemeral-storage': '2Gi' },
     });
+});
+
+test('the CPU limit is the configured CPU times its CPU burst (decision 198); a burst other than 2× is a new spec version', () => {
+    const deployment = (cpuBurst: 1 | 2 | 4) => planServices([row({ cpuBurst })], NODE_BLOCKS).find((o) => o.kind === 'Deployment');
+    const limit = (d: ReturnType<typeof deployment>) => (podOf(d).spec.containers[0]?.resources as { limits: Record<string, string> }).limits['cpu'];
+    assert.deepEqual([limit(deployment(1)), limit(deployment(2)), limit(deployment(4))], ['250m', '500m', '1000m']);
+    const version = (d: ReturnType<typeof deployment>) => (d as unknown as { metadata: { annotations: Record<string, string> } }).metadata.annotations['openupstream.io/spec-version'];
+    assert.notEqual(version(deployment(4)), version(deployment(2)));
+    assert.equal(version(deployment(2))?.includes('burst'), false, 'the default leaves the version as it was');
+});
+
+test('a row without a CPU burst (a control plane from before decision 198) bursts 2×', () => {
+    const { cpuBurst: _, ...service } = row().service;
+    const deployment = planServices([{ ...row(), service: service as ServiceRow['service'] }], NODE_BLOCKS).find((o) => o.kind === 'Deployment');
+    assert.equal((podOf(deployment).spec.containers[0]?.resources as { limits: Record<string, string> }).limits['cpu'], '500m');
 });
 
 test("the template requests the memory the sizing pass measured as of the last deploy, below the limit it pays for (decision 193)", () => {

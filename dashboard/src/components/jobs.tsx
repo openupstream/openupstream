@@ -3,7 +3,7 @@
 import { type JobDetails, type JobInput, type JobPatch, type JobRun, type NamedDatabase, type ResourceUsage } from '@openupstream/sdk';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { NEW_JOB, type JobFields, type JobWanted, jobFieldsOf, jobInput, jobNameProblem, jobPatch, jobWanted, formatSeconds, runDuration, scheduleLabel } from '../lib/jobs';
-import { shortDigest } from '../lib/services';
+import { CPU_BURST_CHOICES, burstLabel, shortDigest } from '../lib/services';
 import { api, refused } from '../lib/session';
 import { LogView } from './logs';
 import { SiteName, SiteOptions } from './sites';
@@ -81,7 +81,7 @@ export function JobCard(props: {
             <small>
                 <code>{job.image}</code> at <code>{shortDigest(job.imageDigest)}</code>, deployed {new Date(job.deployedAt).toLocaleString()}
                 <br />
-                {scheduleLabel(job)}, {job.memoryMb} MB memory and {job.cpuMillicores} millicores, stopped after {formatSeconds(job.timeoutSeconds)}
+                {scheduleLabel(job)}, {job.memoryMb} MB memory and {job.cpuMillicores} millicores ({burstLabel(job.cpuBurst)}), stopped after {formatSeconds(job.timeoutSeconds)}
                 {job.homeSite !== null && (
                     <>
                         , in <SiteName id={job.homeSite} />
@@ -369,6 +369,16 @@ function FieldsForm(props: {
             <label>
                 CPU (millicores)
                 <input value={fields.cpuMillicores} inputMode="numeric" onChange={set('cpuMillicores')} />
+            </label>
+            <label>
+                CPU burst (into idle cores)
+                <select value={fields.cpuBurst} onChange={set('cpuBurst')}>
+                    {CPU_BURST_CHOICES.map((choice) => (
+                        <option key={choice.value} value={String(choice.value)}>
+                            {choice.label}
+                        </option>
+                    ))}
+                </select>
             </label>
             <label>
                 Site

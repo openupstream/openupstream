@@ -89,7 +89,7 @@ test('the routing table is checked for its shape', () => {
 test('Services from the control plane: only rows with an image pinned by digest, a Site id and a port or none', () => {
     const row = {
         project: { id: 'p', accountId: 'a', name: 'shop', createdAt: '2026-10-31T00:00:00Z' },
-        service: { id: 's', name: 'api', image: 'nginx', imageDigest: `sha256:${'a'.repeat(64)}`, replicas: 1, memoryMb: 128, cpuMillicores: 100, port: 80 },
+        service: { id: 's', name: 'api', image: 'nginx', imageDigest: `sha256:${'a'.repeat(64)}`, replicas: 1, memoryMb: 128, cpuMillicores: 100, cpuBurst: 2, port: 80 },
         pinnedImage: `docker.io/library/nginx@sha256:${'a'.repeat(64)}`,
         site: 'hetzner-fsn1',
         secrets: ['API_KEY'],
@@ -121,6 +121,7 @@ test('Jobs from the control plane: only rows with an image pinned by digest, a c
             args: null,
             memoryMb: 128,
             cpuMillicores: 100,
+            cpuBurst: 2,
             timeoutSeconds: 60,
             schedule: null,
             timeZone: null,
