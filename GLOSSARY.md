@@ -214,8 +214,8 @@ _Avoid_: system alert, internal alert
 
 **Customer alert**:
 An alert only the customer can fix, by changing a Resource's settings, a
-Hold or their code: a Service out of memory, a Database whose storage
-will not grow. Shown in the Project, never mailed to the operators.
+Hold or their code: a Service out of memory, a Postgres server whose
+storage will not grow. Shown in the Project, never mailed to the operators.
 _Avoid_: user alert, workload alert, notification
 
 ## Billing

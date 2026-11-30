@@ -30,9 +30,10 @@ Some conditions are not ours to fix, and are handled badly either way:
   page (decision 124), without a reason.
 - A Service filling its 2 GiB of container filesystem and logs
   (decision 121): the kubelet evicts the pod at the limit. Same silence.
-- A Database whose storage stopped growing because the customer set a
-  maximum, turned auto-grow off or the Account has a Hold (decision
-  111). `DatabaseVolumeFull` mails us, and we cannot do anything about
+- A Postgres server whose storage stopped growing because the customer
+  set a maximum, turned auto-grow off or the Account has a Hold
+  (decision 111; since decision 189 these settings are the server's,
+  shared by its Databases). `DatabaseVolumeFull` mails us, and we cannot do anything about
   it without overriding the customer's own limit.
 
 The same symptom can have either owner. A Service whose container is
@@ -91,18 +92,27 @@ Fixed, the same for everyone, not configurable:
 
 | Alert | Fires when | Fix it names |
 | --- | --- | --- |
-| `ServiceOutOfMemory` | A Service's or Job's container was OOM-killed at its memory limit in the last 15 minutes | Give it more memory, or find what holds it |
-| `ServiceMemoryNearLimit` | A Service's working set is above 90% of its memory limit for 15 minutes | Give it more memory before it is killed |
-| `ServiceDiskNearLimit` | A Service's or Job's container filesystem and logs are above 80% of their 2 GiB (decision 121) for 10 minutes | Keep files in a Bucket or Database, log less; at 2 GiB the pod is evicted |
-| `ServiceRestarting` | A Service's container restarted more than 3 times in 15 minutes for another reason than its memory | Read its logs (the previous container's) |
-| `DatabaseStorageAtMaximum` | A Database's fullest volume is above 90% and its storage will not grow: at its `maxStorageGb`, `autoGrow: false`, or the Account has a Hold | Raise the maximum, turn auto-grow on, settle the Hold, or delete data; at 100% Postgres stops writing |
+| `ServiceOutOfMemory` | A Service's or Job's pod was OOM-killed at its memory limit in the last 15 minutes | Give it more memory, or find what holds it |
+| `ServiceMemoryNearLimit` | A Service's pod's working set (gVisor's sandbox included, as the sizing pass reads it) is above 90% of its memory limit for 15 minutes | Give it more memory before it is killed |
+| `ServiceDiskNearLimit` | A Service's or Job's pod uses more than 80% of its 2 GiB of `ephemeral-storage` (decision 121: writable layer, logs and emptyDirs, as the kubelet counts it for eviction) for 10 minutes | Keep files in a Bucket or Database, log less; at 2 GiB the pod is evicted |
+| `ServiceRestarting` | A Service's container restarted more than 3 times in 15 minutes, unless `ServiceOutOfMemory` fires for the same pod (`unless on (namespace, pod)`), so a container killed for its memory even once in that window is reported as that | Read its logs (the previous container's) |
+| `PostgresServerStorageAtMaximum` | A Postgres server's fullest volume is above 90% and its storage will not grow: at its `maxStorageGb`, `autoGrow: false`, or the Account has a Hold | Raise the maximum, turn auto-grow on, settle the Hold, or delete data; at 100% Postgres stops writing |
 
-`DatabaseStorageAtMaximum` needs to know why growth stopped, which only
-the control plane knows: its growth pass (decision 111) serves
-`openupstream_database_storage_growth_blocked{namespace, cluster,
-reason="maximum|auto-grow-off|hold"}`, and `DatabaseVolumeFull` leaves
-out those Databases' volumes, so a volume at 95% is the customer's when
-they stopped its growth and ours otherwise.
+`PostgresServerStorageAtMaximum` needs to know why growth stopped,
+which only the control plane knows: its growth pass (decision 111)
+serves `openupstream_postgres_server_storage_growth_blocked{namespace,
+cluster, reason="maximum|auto-grow-off|hold"}` (`cluster` is the
+server's CloudNativePG Cluster), and `DatabaseVolumeFull` leaves out
+those servers' volumes, so a volume at 95% is the customer's when they
+stopped its growth and ours otherwise. The alert is one per server, shown
+on the server's card, not once per Database on it (decision 196).
+
+The metrics the Service rules read must exist for gVisor pods before the
+rules are written: memory is read at the pod's cgroup (decision 193's
+sizing pass does the same), and whether kube-state-metrics reports
+`OOMKilled` when the host's cgroup kills a gVisor sandbox, or only exit
+code 137, is checked first; with only the exit code the rule matches
+that.
 
 Not customer alerts, although they concern a customer's Resource:
 
@@ -120,11 +130,12 @@ Not customer alerts, although they concern a customer's Resource:
   `ALERTS{alertstate="firing", owner="customer", namespace=<the
   Project's>}` from the platform's Prometheus (`PROMETHEUS_URL`, as the
   usage route does), maps each `pod` to its Resource through the pods it
-  lists for usage (decision 124), and returns `{name, resource: {kind,
+  lists for usage (decision 124) and each `cluster` to its Postgres
+  server, and returns `{name, resource: {kind,
   id, name}, severity, summary, fix, since}`, `since` from
   `ALERTS_FOR_STATE`. A pod that is gone leaves the Resource empty. Who
   may read the Project's usage may read its alerts; a Member with grants
-  only sees those of the Databases granted. Without Prometheus the route
+  only sees those of the Postgres servers of the Databases granted. Without Prometheus the route
   answers `{alerts: [], available: false}`. The SDK gets `listAlerts`,
   the CLI `oup alerts [--json]`.
 - The dashboard's Project page gets an "Alerts" section, after
@@ -152,11 +163,11 @@ alerts the customer defines, are later decisions.
 - Prometheus evaluates the customer rules for every container of every
   Project. The series of `ALERTS` grow with what fires, not with the
   number of containers; the per-container metrics the rules read are
-  already scraped (`container_memory_working_set_bytes`,
+  mostly scraped already (`container_memory_working_set_bytes`,
   `container_spec_memory_limit_bytes`, kube-state-metrics' restart and
-  last-terminated reason). Whether cAdvisor reports a gVisor container's
-  filesystem use (`container_fs_usage_bytes`) is to be checked when
-  `ServiceDiskNearLimit` is built; if it does not, the rule falls back to
+  last-terminated reason). The pod's `ephemeral-storage` use is the
+  kubelet's (its stats summary), which Prometheus does not scrape today;
+  if no scraped metric matches it for gVisor pods, the rule falls back to
   the eviction itself (`kube_pod_status_reason{reason="Evicted"}`), which
   warns after the fact.
 - The control plane serves one more metric and one more route, each
