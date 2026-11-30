@@ -2966,9 +2966,24 @@ Decisions table once it is settled.
     CPU agent reads its node's kubelet stats summary (`nodes/stats`)
     every 30 s and serves each pod's disk use; `ServiceDiskNearLimit` and
     `JobRunDiskNearLimit` against kube-state-metrics' limit. Built. Step 5: the dashboard's "Alerts"
-    section, its count in the menu and the Overview's notice. Built. Done when, on the Incus dev cluster, a Service given too
-    little memory shows `ServiceOutOfMemory` in its Project and no mail
-    reaches the alert address.
+    section, its count in the menu and the Overview's notice. Built.
+    Tried on the Incus dev cluster from `main` (2026-11-30): in a
+    throwaway Project a Job run allocating 600 MB with 128 MB showed
+    `JobRunOutOfMemory` and a worker Service whose command exits at once
+    `ServiceRestarting`, each with its Resource, in `oup alerts` and the
+    dashboard (the menu's count, the Overview's notice and marks, the
+    section); a Postgres server created at its maximum got
+    `openupstream_postgres_server_storage_growth_blocked{reason="maximum"}`
+    with its own namespace; the CPU agent served the disk use of 70 pods;
+    all seven customer rules loaded healthy. It showed two wording
+    faults, fixed after: a count of restarts rounded down to the
+    threshold, and fix texts that said all of a container's files count
+    as memory where only `/tmp` does. Not provoked there: a Service
+    stopped for its memory (its image's own command runs; the rule's
+    metrics were checked with a probe pod in step 1), a disk near its
+    limit, and a full server's alert itself (its join was run against
+    Prometheus with a simulated series). The cluster sends no alert mail,
+    so the route to `"null"` is only checked by the values test.
 16. Postgres tiers and prices (decisions 200 to 202,
     [ADR-0018](docs/adr/0018-postgres-tiers-and-storage-prices.md)).
     Built: the `tier` of a Postgres server in the API, SDK 0.15.0, `oup`

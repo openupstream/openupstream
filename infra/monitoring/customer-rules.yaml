@@ -13,8 +13,9 @@
 # (2026-11-30): their memory is on the pod's cgroup (the app container's own
 # series read 0), gVisor's sentry stops the process at the container's limit
 # with reason OOMKilled (exit code 128, no OOM kill on the host's cgroup), and
-# files written to the container's filesystem are held in the sandbox's
-# memory, so they count against the memory limit, not ephemeral storage.
+# files written to /tmp, a tmpfs inside the sandbox, are held in its memory,
+# so they count against the memory limit; the root filesystem counts as
+# ephemeral storage (the disk alerts).
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -39,7 +40,7 @@ spec:
           labels: {owner: customer, severity: warning, resource_kind: service}
           annotations:
             summary: "A replica of this Service ran out of memory and was restarted"
-            fix: "Give the Service more memory, or find what holds it. Files the Service writes to its own filesystem count as memory too: keep them in a Bucket or Database."
+            fix: "Give the Service more memory, or find what holds it. Files it writes to /tmp are held in memory too: keep them in a Bucket or Database."
         - alert: ServiceMemoryNearLimit
           # The pod's working set against its cgroup's limit, both with
           # gVisor's overhead. The stop comes later: the pod also has swap up
@@ -57,7 +58,7 @@ spec:
           labels: {owner: customer, severity: warning, resource_kind: service}
           annotations:
             summary: "A replica of this Service uses {{ $value | humanizePercentage }} of its memory"
-            fix: "Give the Service more memory before it runs out and is restarted, or find what holds it. Files written to its own filesystem count as memory."
+            fix: "Give the Service more memory before it runs out and is restarted, or find what holds it. Files it writes to /tmp are held in memory too."
         - alert: ServiceRestarting
           # Restarts for any other reason: a crash, a failed startup probe.
           # One killed for its memory in the last hour is ServiceOutOfMemory's.
@@ -71,7 +72,7 @@ spec:
             )
           labels: {owner: customer, severity: warning, resource_kind: service}
           annotations:
-            summary: "A replica of this Service restarted {{ $value | printf \"%.0f\" }} times in 15 minutes"
+            summary: "A replica of this Service keeps restarting: several times in 15 minutes"
             fix: "Read its logs, the previous run's included: the process exits, or does not listen on its port within 5 minutes."
         - alert: ServiceDiskNearLimit
           # The pod's ephemeral storage as its kubelet counts it for eviction
@@ -107,7 +108,7 @@ spec:
           labels: {owner: customer, severity: warning, resource_kind: job}
           annotations:
             summary: "A run of this Job ran out of memory and failed"
-            fix: "Give the Job more memory, or have a run hold less at once. Files a run writes to its own filesystem count as memory too."
+            fix: "Give the Job more memory, or have a run hold less at once. Files a run writes to /tmp are held in memory too."
         - alert: JobRunDiskNearLimit
           # As ServiceDiskNearLimit, for a run: at the limit the run is
           # stopped and fails.

@@ -31,7 +31,7 @@ WARNING  ServiceOutOfMemory  Service api, instance 6856855659-swlxn  since 2026-
 | --- | --- | --- |
 | `ServiceOutOfMemory` | A replica was stopped for using all its memory, in the last hour | Give the Service more memory (`oup service deploy <name> --image <ref> --memory <MB>`, or in the dashboard), or find what holds it |
 | `ServiceMemoryNearLimit` | A replica has used over 90% of its memory for 15 minutes | Give it more memory before it runs out |
-| `ServiceRestarting` | A replica restarted more than 3 times in 15 minutes | Read its logs (`oup service logs <name>`); lines marked `previous` are from before the crash |
+| `ServiceRestarting` | A replica restarted several times (about 3 or more) in 15 minutes | Read its logs (`oup service logs <name>`); lines marked `previous` are from before the crash |
 | `JobRunOutOfMemory` | A run was stopped for using all its memory; shown for 24 hours | Give the Job more memory, or have a run hold less at once |
 | `ServiceDiskNearLimit` | A replica has used over 80% of its 2 GiB of disk (its own filesystem and its logs) for 10 minutes | Keep files in a Bucket or Database, and log less. At 2 GiB the replica is replaced by a new one, and what it wrote is gone |
 | `JobRunDiskNearLimit` | A run has used over 80% of its 2 GiB of disk | The same; at 2 GiB the run is stopped and fails |
