@@ -2898,7 +2898,7 @@ Decisions table once it is settled.
     billed as a unit of its own (decision 198). Built; tried on the Incus
     dev cluster (2026-11-30): a Service of 250m with `--cpu-burst 4` ran
     with a limit of 1 core (gVisor showed 2), `--cpu-burst 1` rolled it to
-    250m, `3` was refused, the deploy restarted no 2× pod, and the first
+    250m, `oup` refused `3`, the deploy restarted no 2× pod, and the first
     metered hour billed each pod in its own unit (`cpu_hours_4x`,
     `cpu_hours_1x`, ProjectMatch's as `cpu_hours_2x`).
 
