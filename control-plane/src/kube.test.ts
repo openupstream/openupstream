@@ -113,3 +113,11 @@ test("a pod's times: scheduled and Ready from its conditions, started once every
     const seen = podTimesOf(waiting);
     assert.deepEqual([seen.scheduledAt, seen.startedAt, seen.readyAt], [undefined, undefined, undefined]);
 });
+
+test('a new tier is resizing until the archiver comes or goes with it (decision 201)', () => {
+    assert.equal(stateOf({ ...healthy, archivesWal: false }, { ...wanted, tier: 'production' }), 'resizing', 'made production, not applied yet');
+    assert.equal(stateOf({ ...healthy, archivesWal: true }, { ...wanted, tier: 'development' }), 'resizing', 'made development, not applied yet');
+    assert.equal(stateOf({ ...healthy, archivesWal: true }, { ...wanted, tier: 'production' }), 'ready');
+    assert.equal(stateOf({ ...healthy, instances: 1, readyInstances: 1, archivesWal: false }, { ...wanted, tier: 'development' }), 'ready');
+    assert.equal(stateOf(healthy, { ...wanted, tier: 'development' }), 'ready', 'a Cluster read without it: as before');
+});

@@ -603,7 +603,7 @@ export interface DatabasePatch {
 
 /**
  * - `provisioning`: being created, or not yet seen by the operator
- * - `resizing`: its Cluster does not have the size the Database asks for yet
+ * - `resizing`: its Cluster does not have the size or tier (decision 201) the Database asks for yet
  * - `ready`: both instances healthy
  * - `degraded`: running, but not every instance is healthy (e.g. during a
  *   failover)
