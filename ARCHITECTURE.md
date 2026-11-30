@@ -3053,12 +3053,12 @@ Decisions table once it is settled.
     `ServiceRestarting` fired as before. `ServiceOutOfMemory`, with the
     image `examples/memory-hog` (128 MB, `HOG_MB=20`, `HOG_OOM_UNTIL` 3
     minutes after the deploy): the replica stopped for its memory until
-    then (last at 21:24:18 UTC) and has held 20 MB since; the alert still
+    then (last at 21:24:18 UTC) and held 20 MB after that; the alert still
     fired at 22:32, 68 minutes on, where the old one-hour window would
     have ended it, and a memory change ended it within 41 s while its
     `out_of_memory` events stayed. The replica restarted 5 times and 4
-    stops were recorded: its first stop was overwritten before a pass saw
-    it, as the 30 s pass allows. A node restart had shown in the events
+    stops were recorded: one stop, most likely the first, was replaced by
+    the next before a pass saw it, as the 30 s pass allows. A node restart had shown in the events
     as `crashed` with exit 255 (reason `Unknown`); such stops are now left
     out (#214), which only a unit test covers so far. The dashboard's
     events list was not looked at (`oup events` read the same route).
