@@ -7,8 +7,9 @@ reasons for each choice are in [ARCHITECTURE.md](../ARCHITECTURE.md); the
 numbers in brackets are its decisions.
 
 Each section is written when the step was first done for real. Status of
-the platform itself: build step 1 (Postgres) works on a development cluster
-(`infra/dev-cluster`); there is no production setup yet.
+the platform itself: it runs on development clusters (`infra/dev-cluster`),
+with what the [build order](../ARCHITECTURE.md#build-order) marks as done;
+there is no production setup yet.
 
 Credentials never go into this repository. The scripts read them from your
 machine (`~/.aws/credentials`, `~/.config/openupstream/`, the `hcloud` CLI's
@@ -92,6 +93,40 @@ onto a k3s cluster with nodes in three or more Sites, or onto a single node
 sections 4 to 6 (backups, DNS, e-mail, or `MAIL=log` instead of 6), and
 Kubernetes 1.33 or later: a Database gets more memory by an in-place pod
 resize (the scripts install k3s 1.36).
+
+What the platform itself takes on each machine (the operating system, k3s
+and our own components); what your Databases, Buckets and containers use
+comes on top:
+
+| Machine | RAM | Disk |
+| --- | --- | --- |
+| Single node with `PLATFORM_LOGS=off GRAFANA=off` | about 6 GB | about 10 GB after the install, operating system included; about 30 GB once Prometheus's volume is full |
+| Single node | about 8 GB | the same |
+| Three Sites, each compute node, with `PROMETHEUS_REPLICAS=1 PLATFORM_LOGS=off GRAFANA=off` | about 6 GiB | about 27 GiB of the root disk, and about 17 GiB of the volume group for Databases |
+| Three Sites, the third node, with the same settings | about 2 GiB | about 4 GiB |
+
+The single-node rows are measured on a Hetzner Cloud `cpx42` with Ubuntu
+24.04 (2026-11-30, ten minutes after its install, no Database of a
+customer's): the platform's pods requested 6.3 GiB with everything and
+4.3 GiB without Loki, Alloy and Grafana, the operating system and k3s
+used about 1.6 GiB outside any pod, and the whole machine used 4.0 and
+3.4 GB; 10 GB of the disk were used, 7.5 GB of that container images.
+The memory to give is the requests plus what runs outside the pods, since
+requested memory is not free for workloads. An older single node with
+one empty Database used 25 GB of disk (decision 124).
+
+The three-Site rows are measured on the Incus dev cluster (2026-11-30,
+two days after its install, one test app left out): the platform's pods
+requested 3.2 and 4.0 GiB on the compute nodes and used 1.3 and 2.2 GiB,
+and the operating system and k3s used about 2 GiB on each node outside
+any pod, which no request covers; the whole third node used 2.0 GiB. With
+everything `monitoring.sh` installs by default, add about 2 GiB on each
+compute node and 1 GiB on the third (decision 190's 4.2 GB, spread). The
+Incus dev cluster's VMs are larger than this, to leave room for
+workloads: 10 GiB on each compute node and 4 GiB on the third, 60 GiB of
+disk each and a 40 GiB volume on each compute node, 28 GB of RAM on a
+host that runs all three. Prometheus's volume (20 GiB, 15 days of
+metrics) was still filling when this was measured.
 
 The Sites are what the nodes say
 ([ADR-0007](adr/0007-sites-from-node-labels.md)). A Site id is
