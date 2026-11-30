@@ -118,7 +118,11 @@ ranges, and an e-mail to the owners before a token expires.
 - **DNS, CDN.** Point your DNS at us; put Cloudflare in front if you want a
   global edge. Our ingress is in Germany and says so.
 - **Logs and alerting as a product.** A live log stream only, nothing stored.
-  We run Loki/Grafana for our own components, not for yours.
+  We run Loki/Grafana for our own components, not for yours. Your Project
+  shows a fixed set of alerts on its own Resources (a Service out of
+  memory or disk, a Database whose storage will not grow, decision 198;
+  designed, not built yet), but you define no alerts of your own, nothing
+  is mailed and nothing is kept once an alert stops firing.
 - **Building images.** Bring a built image from any registry; we do not build
   from source or host a registry.
 - **Scale-to-zero databases.** A cold start of 5–15 s on the first query is a

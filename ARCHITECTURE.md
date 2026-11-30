@@ -1763,11 +1763,31 @@ grants and their newest calls), the demo app `keys` and the guide
   labels break (decision 153), from the control plane's
   `openupstream_site_problem`, with `SiteChecksStale` when no replica
   has read the nodes for five minutes. A customer's crashing Service is not
-  ours to be woken for; their Databases are. Alertmanager mails them
+  ours to be woken for (it is their customer alert, below); their
+  Databases are. Alertmanager mails them
   through SES's SMTP interface with the send-only key (password derived by
   `ses-smtp-password.mjs`), and pings the always-firing `Watchdog` to
   healthchecks.io every minute, which mails when the pings stop: a dark
   cluster or a dead Alertmanager is noticed too (decision 107).
+- Two kinds of alerts (decision 198,
+  [ADR-0017](docs/adr/0017-platform-alerts-and-customer-alerts.md); not
+  built yet, Build order 15). A platform alert is ours to fix and is
+  mailed as above: every rule in `rules.yaml` carries `owner: platform`,
+  and the stack's defaults count as platform alerts. A customer alert is
+  one only the customer can fix (more memory or storage, a higher
+  maximum, a settled Hold, their code): `customer-rules.yaml`, labelled
+  `owner: customer`, Project namespaces only, routed by Alertmanager to
+  the `"null"` receiver and shown in the Project instead (`GET
+  /v1/projects/{id}/alerts`, read from Prometheus's `ALERTS`; the
+  dashboard's "Alerts" section; `oup alerts`). The first ones: a Service's
+  or Job's container OOM-killed at its own limit, a Service's memory above
+  90% of its limit, a container's filesystem and logs above 80% of their
+  2 GiB, a Service restarting for another reason, and a Database's
+  storage that will not grow (at its maximum, auto-grow off, or a Hold),
+  which `DatabaseVolumeFull` then leaves out. A symptom with both owners
+  is two rules, one per cause: a Service killed because its node ran out
+  of memory is ours (`NodeMemoryAbove80Percent`), one killed at its
+  configured memory the customer's. Nothing is mailed to customers.
 - Loki runs in single-binary mode three times, one per Site, the third
   Site included, with its chunks and index in the Garage bucket
   `openupstream.platform-logs` (a dot, so no customer can take the name),
@@ -2035,6 +2055,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 195 | CPU is billed as configured, not as used: Services and Jobs by `cpu_hours`, their pods' CPU request × the time they run (read like their memory: running Service pods minute by minute, Job runs to the second); a Database's CPU, which follows its memory (decision 151), and its PgBouncers' are in the price of its memory, with no CPU event. Bursts up to the limit (2×, decision 192) are free. `cpu_seconds` events from before stay; the CPU agent's counts serve the usage and capacity figures. The goal "pay for what you consume" becomes "pay for what you configure" ([ADR-0016](docs/adr/0016-services-burst-cpu-and-overcommit-memory.md)) | CPU-seconds as measured (decision 114 and 115, until now); configured CPU plus measured CPU above it, as AWS's T instances in unlimited mode; requested CPU billed with no limit | a requested core cannot be scheduled for anyone else, whether used or not: under measured billing an idle 2-CPU Service blocked two cores and paid for almost none (Open question 23), and busy customers paid for it through the price per CPU-second. Billing the reservation makes the bill computable before a deploy, follows one rule for CPU and memory, gives customers a reason to right-size, and is what Fargate, Fly.io and GKE Autopilot do (Railway bills use). Without a cap free bursts would be unlimited, hence decision 192's 2×. Costs: an idle Service pays for its CPU around the clock (a 250m hobby Service pays 0.25 core-hours per hour), so the unit price must allow for that; CPU billing still reads Prometheus (kube-state-metrics), as memory and egress do; customers who configured much CPU and use little pay more than before; the billing service needs a price for `cpu_hours` and none for `cpu_seconds` any more |
 | 196 | The dashboard's Databases section shows one card per Postgres server (decision 189), also for a server with one Database: the server's sizes, Home site, resize (`PATCH …/postgres-servers/{id}`) and usage once, then each of its Databases as a row with its state, connection and delete; a delete of a server's last Database says that the server goes with it. The server's name is the API's (`GET …/postgres-servers`), also in the form that adds a Database to a server; the Overview lists a shared server's Databases by its name instead of its sizes | a card per Database, each saying which others share its server (as before); grouping only the servers that hold two or more Databases | the sizes, usage and resize are the server's, so on a card per Database they showed twice and a resize of one Database seemed to touch it alone; one layout for every server reads the same whatever a Project holds, as DigitalOcean (cluster), Aiven (service) and RDS (instance) list databases under the server. A server keeps its name when the Database it was named after is deleted, which the Databases alone cannot tell. Cost: a Project with one Database per server sees one more level in every card, and the page asks one more list |
 | 197 | A Pooler's Deployment rolls one pod at a time (`deploymentStrategy` RollingUpdate with `maxSurge: 0`, `maxUnavailable: 1`), for the read Pooler too | Kubernetes' default (25% surge, the new pod first); preferred instead of required anti-affinity between a Pooler's pods; a third compute Site to surge into | with one PgBouncer per Site required (decision 43), a new pod started first had no Site to go to, and every change of the Pooler's pod template hung with the new pods Pending and the old ones serving: seen on the Incus dev cluster on 2026-11-29 when decision 194 gave the PgBouncers a CPU request. Preferred anti-affinity would let both PgBouncers land in one Site and a Site failure take the connection path with it. Costs: during a rollout a Database has one PgBouncer for a moment; clients connected to the replaced one reconnect, as when a node drains; a single node's one PgBouncer is gone for the seconds its replacement takes to start (before, its rollout hung too) |
+| 198 | Alerts have one of two owners ([ADR-0017](docs/adr/0017-platform-alerts-and-customer-alerts.md), Build order 15, not built yet). A platform alert is ours to fix (nodes, Sites, the platform's components, a customer Database's availability, e.g. `NodeMemoryAbove80Percent`) and is mailed as today: the rules in `rules.yaml` get `owner: platform`, the stack's defaults count as platform alerts. A customer alert is one only the customer can fix (more memory or storage, a higher maximum, a settled Hold, their code): rules in `infra/monitoring/customer-rules.yaml` with `owner: customer`, Project namespaces only, sent by Alertmanager to the `"null"` receiver. The control plane serves the firing ones per Project (`GET /v1/projects/{id}/alerts`, from Prometheus's `ALERTS` and `ALERTS_FOR_STATE`, pods mapped to Resources as for usage; SDK `listAlerts`, `oup alerts`), and the dashboard's Project page shows them in an "Alerts" section after "Overview". The first, fixed for everyone: `ServiceOutOfMemory` (OOM-killed at its own limit in the last 15 minutes), `ServiceMemoryNearLimit` (above 90% for 15 minutes), `ServiceDiskNearLimit` (above 80% of the 2 GiB of decision 121), `ServiceRestarting` (more than 3 restarts in 15 minutes, not for memory), `DatabaseStorageAtMaximum` (above 90% and not growing: at `maxStorageGb`, auto-grow off or a Hold, from a new control-plane metric `openupstream_database_storage_growth_blocked`; `DatabaseVolumeFull` leaves those volumes out). A symptom with both owners is two rules, one per cause. Nothing is mailed to customers. Narrows the scope line "Logs and alerting as a product" | everything to the platform (today: our mail gets alerts we cannot act on, the customer learns nothing); the control plane evaluating thresholds itself per request (re-implements `for:` and the rules in TypeScript); also mailing the Account's owners (Heroku's threshold alerting); alert policies the customer defines (DigitalOcean App Platform); an Alertmanager webhook into the control plane that keeps a history | since decision 193 a Service's limit is the memory the customer configured and pays for, so a kill at that limit is theirs to fix, while a node running out is ours; AWS's Health Dashboard splits service health from "your account health" the same way. Prometheus rules reuse the PromQL, `for:` and labels of `rules.yaml` with no new state, and the control plane already queries Prometheus for usage. Costs: two rule files and an owner to choose for every new rule; alerts exist only while they fire, with no history; a customer who does not open the Project misses them; none without Prometheus, or while a dev cluster's only Prometheus (decision 190) is in a dark Site; whether cAdvisor reports a gVisor container's filesystem use is unchecked (else `ServiceDiskNearLimit` falls back to the eviction, after the fact); one more control-plane metric and route |
 
 ## Open questions
 
@@ -2874,6 +2895,21 @@ Decisions table once it is settled.
     of LimitedSwap (figures in the ADR). Not tried yet: a node under real
     memory pressure with Databases on it, and a Site outage with lowered
     requests.
+15. Customer alerts (decision 198,
+    [ADR-0017](docs/adr/0017-platform-alerts-and-customer-alerts.md)).
+    Not built. Step 1: `owner: platform` on every rule in `rules.yaml`,
+    Alertmanager's route of `owner = "customer"` to `"null"`, and
+    `customer-rules.yaml` with the Service alerts (`ServiceOutOfMemory`,
+    `ServiceMemoryNearLimit`, `ServiceDiskNearLimit`, `ServiceRestarting`),
+    after checking that cAdvisor reports a gVisor container's filesystem
+    use. Step 2: the growth pass's metric
+    `openupstream_database_storage_growth_blocked`,
+    `DatabaseStorageAtMaximum`, and `DatabaseVolumeFull` leaving those
+    volumes out. Step 3: `GET /v1/projects/{id}/alerts`, the SDK's
+    `listAlerts` and `oup alerts`. Step 4: the dashboard's "Alerts"
+    section. Done when, on a throwaway cluster, a Service given too little
+    memory shows `ServiceOutOfMemory` in its Project and no mail reaches
+    the alert address.
 
 ### After v1: ProjectMatch
 
