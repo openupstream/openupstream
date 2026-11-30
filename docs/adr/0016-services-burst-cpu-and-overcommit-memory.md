@@ -306,7 +306,8 @@ CPU, so it needs a higher price than a Service's.
 
 ## Consequences
 
-- A Service or Job answers faster on an idle node, up to twice its CPU,
+- A Service or Job answers faster on an idle node, up to its CPU burst
+  (twice its CPU by default, once or four times as chosen, decision 198),
   and pays for its configured CPU whether it uses it or not. How fast
   depends on its neighbours; only the configured CPU is promised.
 - An idle Service pays for its CPU around the clock: a 250m hobby Service
@@ -314,7 +315,7 @@ CPU, so it needs a higher price than a Service's.
   Customers who configured much CPU and use little pay more than before.
 - CPU billing still reads Prometheus (kube-state-metrics), as memory and
   egress do; a long Prometheus outage still loses revenue.
-- gVisor shows the sandbox twice its CPU, rounded up and at least 2, as
+- gVisor shows the sandbox its CPU times its burst, rounded up and at least 2, as
   its cores, where it showed its configured share (also at least 2);
   thread pools sized by the core count grow accordingly. gVisor's own
   Sentry did not: a sandbox held 22–23 MiB with 2 or 4 CPUs on the dev
