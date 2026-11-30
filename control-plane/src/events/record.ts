@@ -17,10 +17,10 @@
  * A pod being deleted is left out: a deploy or a scale-down stops it, which
  * is not something that happened to it. So is a container the kubelet lost
  * with its node (reason `Unknown` or `ContainerStatusUnknown`): a node's
- * restart is the platform's, not a crash of the customer's process. Between two passes a crash-looping
- * container can stop more than once; Kubernetes keeps only the last stop, so
- * the events then count fewer stops than happened (its restart count stays
- * exact in the usage).
+ * restart is the platform's, not a crash of the customer's process. Between
+ * two passes a crash-looping container can stop more than once; Kubernetes
+ * keeps only the last stop, so the events then count fewer stops than
+ * happened (its restart count stays exact in the usage).
  *
  * `eventsOf` is pure; `eventsPass` reads, records and forgets.
  */
