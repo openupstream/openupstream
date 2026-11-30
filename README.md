@@ -21,9 +21,11 @@ containers behind one routing table, with a dashboard, an API and a CLI
 
 > **Status: pre-alpha.** Version 1 is being built. The hosted service is
 > not open for sign-up yet
-> ([join the waitlist](https://openupstream.com/waitlist)), and the install
-> scripts set up development clusters, not production ones. What works
-> today is in the [build order](ARCHITECTURE.md#build-order).
+> ([join the waitlist](https://openupstream.com/waitlist)). Self-hosting
+> works today: the install scripts set up the three-site layout the hosted
+> service will run on, tested on Hetzner Cloud VMs and on a machine at
+> home. Nobody runs it in production yet, so expect rough edges. What
+> works today is in the [build order](ARCHITECTURE.md#build-order).
 
 ## What it offers
 
@@ -81,7 +83,9 @@ Nothing has to be reachable from the internet for a single node at home.
 [docs/self-hosting.md](docs/self-hosting.md) walks through the tools,
 accounts, credentials and domains, and
 [infra/dev-cluster](infra/dev-cluster/README.md) installs the platform onto
-either layout.
+either layout. The folder is named after what we use it for today; its
+three-site install runs on any k3s cluster with nodes in three or more
+sites, cloud VMs or dedicated servers.
 
 ## Repository layout
 
