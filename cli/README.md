@@ -162,8 +162,9 @@ oup site deploy dist --bucket my-site
   one needs `--port`, or `--no-port` for a worker that serves no HTTP
   (decision 98), which also removes an existing Service's port; memory, CPU and replicas default to 256 MB, 250
   millicores and 1. `--cpu-burst` is how far it may use idle cores beyond
-  its CPU: 1 (never), 2 (the default) or 4 times it, each at its own price
-  per CPU-hour (decision 198). `--public` gives it a hostname of its own,
+  its CPU: 1 (never), 2 (the default) or 4 times it. The configured CPU is
+  billed per hour at the price of the chosen burst; what it uses beyond
+  is not counted (decision 198). `--public` gives it a hostname of its own,
   `<name>-<random>` under the customer domain, with every path going to it
   (decision 182), and `oup` prints it; `--no-public` takes it away, and a
   Service made public again gets a new one. A worker cannot be public.

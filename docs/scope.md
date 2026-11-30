@@ -83,7 +83,8 @@ deletes it all.
    security module. Designed, not built yet (decision 167).
 
 Billed by memory GB-h (configured limit), CPU-hours of Services and Jobs
-(configured CPU, at a price for each CPU burst: 1×, 2× or 4×; a
+(configured CPU, at a price for each CPU burst: 1×, 2× or 4×; what a
+pod uses beyond it is not counted; a
 Database's CPU is in its memory price), storage GB-h and
 egress GB (HTTP responses served to the internet). Copies in other Sites are
 included in the unit price, not billed separately.

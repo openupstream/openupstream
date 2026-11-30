@@ -265,8 +265,10 @@ Revises decision 192's fixed 2×: each Service and Job has a CPU burst,
 `cpuBurst` 1, 2 (the default) or 4, and its pods' CPU limit is the
 configured CPU times it. Each choice is billed as a unit of its own,
 `cpu_hours_1x`, `cpu_hours_2x` and `cpu_hours_4x`, at €0.010, €0.012 and
-€0.020 per configured core-hour, net. Metering reads a pod's burst as its
-CPU limit over its request; a pod without both counts as 2×.
+€0.020 per configured core-hour, net. Metering bills a pod's CPU request
+× the time it runs, never its use; it takes only the unit from the pod's
+spec, its CPU limit over its request (the burst it was set to), and a pod
+without both counts as 2×.
 
 Why: billing the reservation is dearer than billing measured use for a
 Service that idles. Railway charges about €0.024 per used core-hour
