@@ -17,14 +17,14 @@ containers behind one routing table, with a dashboard, an API and a CLI
   any country and at any provider, and pay only for the hardware. See
   [Self-hosting](#self-hosting) for what it needs.
 
-> **Status: it works, and is not released yet.** Postgres, object storage,
-> static sites and containers run today on our test clusters, on Hetzner
-> Cloud VMs and on a machine at home, and you can install them the same
-> way. Functions are being built. Nobody runs openupstream in production
-> yet, so expect rough edges, and the hosted service is not open for
-> sign-up ([join the waitlist](https://openupstream.com/waitlist)). The
-> [build order](ARCHITECTURE.md#build-order) says what is done and what
-> comes next.
+> **Status: you can self-host it today; the hosted service is not open
+> yet.** Postgres, object storage, static sites and containers run on our
+> test clusters, on Hetzner Cloud VMs and on a machine at home, and you can
+> install them the same way. Functions are being built. Nobody runs
+> openupstream in production yet, so expect rough edges. To hear when the
+> hosted service opens, [join the waitlist](https://openupstream.com/waitlist).
+> The [build order](ARCHITECTURE.md#build-order) says what is done and
+> what comes next.
 
 ## What it offers
 
