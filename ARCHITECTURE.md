@@ -3026,12 +3026,14 @@ Decisions table once it is settled.
     `out_of_memory` event, a run writing 2.5 GB to its root filesystem
     one `evicted` event with the kubelet's message (exceeds the total
     limit of containers 2Gi), and a worker Service whose command exits
-    with 0 an `exited` event per restart (6, at the crash loop's backoff
-    of 10, 20, 40 and 80 s), none from deleting it; after the delete its
+    with 0 an `exited` event per restart (6 in its first three minutes,
+    the last ones at the crash loop's growing backoff), none from
+    deleting it; after the delete its
     events stayed, without its name. `JobRunOutOfMemory` and
     `ServiceRestarting` fired as before. Not provoked there:
     `ServiceOutOfMemory` lasting past an hour (a Service runs its image's
-    own command, so it cannot be made to allocate).
+    own command, so it cannot be made to allocate); the dashboard's
+    events list was not looked at (`oup events` read the same route).
 
 ### After v1: ProjectMatch
 
