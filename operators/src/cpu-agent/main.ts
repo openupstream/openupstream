@@ -12,17 +12,24 @@
  * (`cgroup.events`, inotify), and when a pod's cgroup appears, so even a
  * pod of a fraction of a second is counted.
  *
+ * Every 30 s it also reads each pod's disk use from its node's kubelet
+ * (disk.ts, decision 199), with its ServiceAccount's token, which may `get`
+ * `nodes/stats` and nothing else on the kubelet.
+ *
  * Environment:
  * - NODE_NAME: this node (the downward API), whose pods are listed for names
+ * - HOST_IP: this node's address (the downward API), where its kubelet listens on 10250; without it no disk use is read
  * - CGROUP_ROOT: default /sys/fs/cgroup/kubepods.slice (the systemd driver)
  * - PORT: default 9101
  */
 import { type FSWatcher, watch } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { request } from 'node:https';
 import { join } from 'node:path';
 import { CoreV1Api, KubeConfig } from '@kubernetes/client-node';
 import { type Totals, endMissing, expire, isPopulated, metricsText, name, observe, podUidOf, usageOf } from './totals.js';
+import { type PodDisk, diskMetricsText, disksOf } from './disk.js';
 
 const log = (entry: Record<string, unknown>): void => console.log(JSON.stringify({ time: new Date().toISOString(), ...entry }));
 
@@ -148,13 +155,47 @@ const every = (ms: number, task: () => Promise<void>): void => {
     const loop = (): void => void task().finally(() => setTimeout(loop, ms).unref());
     loop();
 };
+const hostIp = process.env['HOST_IP'] ?? '';
+const SERVICE_ACCOUNT = '/var/run/secrets/kubernetes.io/serviceaccount';
+let disks: readonly PodDisk[] = [];
+
+/** GET on this node's kubelet with the ServiceAccount's token (read each time: it is rotated), verified against the cluster's CA. */
+async function kubelet(path: string): Promise<unknown> {
+    const [token, ca] = await Promise.all([readFile(join(SERVICE_ACCOUNT, 'token'), 'utf8'), readFile(join(SERVICE_ACCOUNT, 'ca.crt'), 'utf8')]);
+    return new Promise((resolve, reject) => {
+        const req = request({ host: hostIp, port: 10250, path, ca, headers: { authorization: `Bearer ${token.trim()}` }, timeout: 10_000 }, (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk: Buffer) => chunks.push(chunk));
+            res.on('end', () =>
+                res.statusCode === 200 ? resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown) : reject(new Error(`kubelet answered ${res.statusCode}`)),
+            );
+        });
+        req.on('timeout', () => req.destroy(new Error('kubelet did not answer in 10 s')));
+        req.on('error', reject);
+        req.end();
+    });
+}
+
+/** Every 30 s: every pod's disk use. A failed read leaves none, not an old reading. */
+async function readDisks(): Promise<void> {
+    disks = await kubelet('/stats/summary').then(disksOf, (error: unknown) => {
+        log({ msg: 'cannot read the kubelet stats summary', error: error instanceof Error ? error.message : String(error) });
+        return [];
+    });
+}
+
 every(1_000, scan);
 every(5_000, nameAll);
+if (hostIp === '') {
+    log({ msg: 'HOST_IP is not set: no disk use is read' });
+} else {
+    every(30_000, readDisks);
+}
 
 createServer((req, res) => {
     if (req.url === '/metrics') {
         res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4' });
-        res.end(metricsText(totals));
+        res.end(metricsText(totals) + diskMetricsText(disks));
         return;
     }
     res.writeHead(req.url === '/healthz' ? 200 : 404);
