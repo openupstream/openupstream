@@ -32,6 +32,7 @@ jobs:
           - { image: example-spa-api, file: examples/Dockerfile, app: spa-api }
           - { image: example-worker, file: examples/Dockerfile, app: worker }
           - { image: example-keys, file: examples/Dockerfile, app: keys }
+          - { image: example-memory-hog, file: examples/Dockerfile, app: memory-hog }
     env:
       PUSH: ${{ github.event_name == 'push' }}
     steps:

@@ -219,3 +219,19 @@ not the password), and `oup key log demo` lists the Service's `encrypt`,
 its refused `decrypt` and the Job's `decrypt`. A Variable
 `KEY_NAME` names another Key than `demo` (`--env KEY_NAME=other` on both
 deploys).
+
+## memory-hog
+
+A test image, not a demo: `ghcr.io/openupstream/example-memory-hog`. A
+Service without a port that fills its memory, 16 MB a second, to provoke
+the customer alerts on memory (decisions 199 and 203) on a dev cluster: a
+Service runs its image's own command, so only an image that allocates by
+itself can. Unset, it fills until it is stopped for its memory and is
+restarted (`ServiceOutOfMemory`, and an `out_of_memory` event per stop);
+`HOG_MB` fills that many MB and holds them (`ServiceMemoryNearLimit` when
+near the Service's memory). `HOG_STEP_MB` and `HOG_INTERVAL_MS` set the
+pace.
+
+```bash
+oup service deploy hog --image ghcr.io/openupstream/example-memory-hog:main --no-port --memory 128
+```
