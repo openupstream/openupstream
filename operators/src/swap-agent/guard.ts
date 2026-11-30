@@ -8,8 +8,8 @@
  *
  * The rule follows systemd-oomd's `ManagedOOMSwap` (kill the cgroup with the
  * most swap once swap is 90% used) and `ManagedOOMMemoryPressure` (kill once
- * memory pressure stays high), limited to customers' gVisor pods, the only
- * pods that swap (`swapBehavior: NoSwap`): Databases and the platform's own
+ * memory pressure stays high), limited to customers' gVisor pods (those in
+ * Project namespaces; main.ts), the only customer pods that swap (`swapBehavior: NoSwap`): Databases and the platform's own
  * pods are never chosen. Swap that is full while memory has room is the
  * design working (idle memory of Services above their request), so swap
  * alone is not enough: memory must be nearly gone too.

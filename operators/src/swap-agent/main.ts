@@ -63,7 +63,9 @@ async function pass(): Promise<void> {
         return;
     }
     const writes = writesFor(root, listed.items);
-    slices = writes.map((write) => ({ uid: write.uid, slice: dirname(write.file) }));
+    // The guard chooses among customers' pods only, not the platform's own under gVisor (the Functions runner).
+    const customers = new Set(listed.items.filter((pod) => pod.metadata?.namespace?.startsWith('project-') === true).map((pod) => pod.metadata?.uid));
+    slices = writes.filter((write) => customers.has(write.uid)).map((write) => ({ uid: write.uid, slice: dirname(write.file) }));
     for (const write of writes) {
         // A pod whose cgroup is not there (yet, or any more) reads undefined and is skipped.
         if (needsWrite(await text(write.file), write.limit)) {

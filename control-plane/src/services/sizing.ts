@@ -150,7 +150,8 @@ export async function sizingPass(deps: SizingDeps): Promise<void> {
         const requestMb = next ?? row.memory_mb;
         const blocked = await resizePods(deps, row.project_id, row.id, requestMb);
         const templateMb = row.template_memory_request_mb ?? row.memory_mb;
-        if (blocked && requestMb > templateMb) {
+        // Only a raise is ever blocked; the template may still be at the limit when the pods were lowered in place.
+        if (blocked && row.template_memory_request_mb !== next) {
             // Only while the request is still what was read: a deploy in between already took it over.
             const rolled = await deps.pool.query(
                 'update services set template_memory_request_mb = memory_request_mb where id = $1 and memory_mb = $2 and memory_request_mb is not distinct from $3',

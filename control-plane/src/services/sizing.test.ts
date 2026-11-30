@@ -173,6 +173,18 @@ test('a raise its node has no room for is written to the template, which rolls t
     assert.equal(resized.length, 1, 'no second resize of the pod');
 });
 
+test('a deferred raise rolls also a Service whose template is still at its limit', async () => {
+    const { projectId, id } = await service();
+    // Lowered in place to 100 MiB, never deployed since: the template requests the limit.
+    await db.pool.query(`update services set memory_sized_since = now() - interval '2 hours', memory_request_mb = 100 where id = $1`, [id]);
+    const { kube } = cluster(new Map([['svc-f', { name: 'svc-f', requestBytes: 100 * MiB, resizeBlocked: false }]]), true, id);
+    const prometheus = async () => ok([{ labels: { pod: `svc-${id}-5c8b-f` }, value: 300 * MiB }]);
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    await sizingPass({ pool: db.pool, prometheus, kube, log });
+    const rows = await listServiceRows(db.pool, 'hetzner-fsn1', projectId);
+    assert.equal(rows.find((r) => r.service.id === id)?.memoryRequestMb, 600, 'the template takes the raised request');
+});
+
 test('a resize the kubelet applies does not roll the Service', async () => {
     const { projectId, id } = await service();
     await db.pool.query(
