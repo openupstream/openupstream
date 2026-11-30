@@ -56,16 +56,26 @@ in [docs/scope.md](docs/scope.md).
 A self-hosted installation offers the same products as the hosted service,
 in sites you choose. It comes in two layouts:
 
-| Layout | Machines | RAM | Disk | What it is for |
-| --- | --- | --- | --- | --- |
-| **Single node** | One x86_64 Linux machine (Debian or Ubuntu) | 8 to 12 GB for the platform itself | About 25 GB used after the install, operating system included | Trying it out and development. One copy of everything: no failover, and losing the machine loses everything but the database backups. |
-| **Three sites** | Three or more x86_64 Linux machines or VMs: two or more that run workloads, one that only keeps quorum and a third copy of the objects | 24 GiB in all: 10 GiB on each of the two workload machines, 4 GiB on the third | 260 GiB in all: 60 GiB on each machine, and a 40 GiB volume for databases on each of the two workload machines | Everything, failover included. The layout of the hosted service. |
+| Layout | What it is for |
+| --- | --- |
+| **Single node** | Trying it out and development. One machine holds one copy of everything: no failover, and losing the machine loses everything but the database backups. |
+| **Three sites** | Everything, failover included: the layout of the hosted service. Sites 1 and 2 run your databases and containers; site 3 only keeps quorum and a third copy of the objects. |
 
-These are the sizes we have run, not measured minimums. The three-site
-figures are the defaults of our development cluster, which also runs on
-three Hetzner Cloud `cpx32` VMs; as three VMs on one machine it needs a
-host with 28 GB of RAM. What your databases, buckets and containers use
-comes on top.
+Each machine is x86_64 with Debian or Ubuntu. Give each at least this for
+the platform alone, before you deploy anything of your own:
+
+| Machine | RAM | Disk |
+| --- | --- | --- |
+| Single node | 8 to 12 GB | about 25 GB used after the install, operating system included |
+| Three sites, site 1 | 10 GiB | 60 GiB, and a 40 GiB volume for databases |
+| Three sites, site 2 | 10 GiB | 60 GiB, and a 40 GiB volume for databases |
+| Three sites, site 3 | 4 GiB | 60 GiB |
+
+These are the sizes we run it on, the defaults of our development cluster;
+we have not measured how much less works. With less memory, parts of the
+platform's monitoring can be switched off, which saves about 5 GB across
+the three sites. Run as three VMs on one machine, the three sites need a
+host with 28 GB of RAM. A site may have more than one machine.
 
 Both layouts also need:
 
