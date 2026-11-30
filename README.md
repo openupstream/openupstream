@@ -13,11 +13,9 @@ containers behind one routing table, with a dashboard, an API and a CLI
   databases or buckets. You pay for what you configure, per CPU-hour and
   GB-hour, not per plan.
 - **Self-hosted, anywhere.** The whole platform is in this repository, and
-  the hosted service runs this code; only its billing, which takes
-  payments and writes invoices, is a private service next to it. Install
-  the platform on your own servers, in any country and at any provider,
-  and pay only for the hardware. See [Self-hosting](#self-hosting) for
-  what it needs.
+  the hosted service runs this code. Install it on your own servers, in
+  any country and at any provider, and pay only for the hardware. See
+  [Self-hosting](#self-hosting) for what it needs.
 
 > **Status: pre-alpha.** Version 1 is being built. The hosted service is
 > not open for sign-up yet
@@ -105,8 +103,6 @@ docs/            Scope, self-hosting, decision records (adr/), runbooks
 
 ## Stack
 
-On every installation:
-
 - k3s, with gVisor (`runsc`) as the RuntimeClass for customer workloads
 - Traefik and cert-manager for ingress and TLS
 - CloudNativePG for the databases, with backups to an S3 bucket
@@ -118,14 +114,6 @@ On every installation:
   are two or more workload sites
 - Node.js 24 and TypeScript throughout the control plane, which meters
   usage into Postgres and rates it monthly
-
-On the hosted service only:
-
-- Three sites at three providers, all in Germany: Hetzner Falkenstein and
-  OVHcloud Limburg (compute), netcup Nuremberg (quorum and third storage
-  copy), with database backups in Hetzner Object Storage
-- Invoices through lexoffice, payments through Mollie (card, PayPal or
-  SEPA Direct Debit), in a private billing service
 
 Details and the reasoning behind each choice: [ARCHITECTURE.md](ARCHITECTURE.md).
 
