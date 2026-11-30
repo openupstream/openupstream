@@ -69,19 +69,19 @@ memory and disk on top of that.
 
 | Machine | RAM for the platform | Disk for the platform |
 | --- | --- | --- |
-| Single node, for testing (no log history, no Grafana) | about 6 GB | about 25 GB |
-| Single node | 8 to 12 GB | about 25 GB |
+| Single node, for testing (no log history, no Grafana) | about 6 GB | about 10 GB, growing to about 30 GB |
+| Single node | about 8 GB | about 10 GB, growing to about 30 GB |
 | Three sites, site 1 and site 2, each | about 6 GiB; about 8 GiB with all of the monitoring | about 27 GiB, and about 17 GiB of the volume for databases |
 | Three sites, site 3 | about 2 GiB; about 3 GiB with all of the monitoring | about 4 GiB |
 
-The three-site figures without all of the monitoring are measured on our
-test cluster (November 2026); the single node's testing figure and the
-ones with all of the monitoring are estimates from them. By default an
-install runs all of the monitoring: a second Prometheus, the platform's
-log history (Loki) and Grafana, which a test installation can
-[switch off](infra/dev-cluster/README.md). Prometheus keeps 15 days of
-metrics, so its disk use grows for the first two weeks, by up to 20 GiB
-on one machine. A site may have more than one machine.
+The single node's figures and the three sites' without all of the
+monitoring are measured on our test clusters (November 2026); the three
+sites' with all of the monitoring are estimates from them. By default an
+install runs all of the monitoring: the platform's log history (Loki),
+Grafana and, on three sites, a second Prometheus, which a test
+installation can [switch off](infra/dev-cluster/README.md). The disk
+grows because Prometheus keeps 15 days of metrics, up to 18 GB on one
+machine. A site may have more than one machine.
 
 Both layouts also need:
 

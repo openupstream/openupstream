@@ -100,10 +100,20 @@ comes on top:
 
 | Machine | RAM | Disk |
 | --- | --- | --- |
-| Single node with `PLATFORM_LOGS=off GRAFANA=off` | about 6 GB (estimated: the row below less their requests of about 1.9 GB) | about 25 GB |
-| Single node | about 8 to 12 GB | about 25 GB used after the install, operating system included (2026-11, one empty Database) |
+| Single node with `PLATFORM_LOGS=off GRAFANA=off` | about 6 GB | about 10 GB after the install, operating system included; about 30 GB once Prometheus's volume is full |
+| Single node | about 8 GB | the same |
 | Three Sites, each compute node, with `PROMETHEUS_REPLICAS=1 PLATFORM_LOGS=off GRAFANA=off` | about 6 GiB | about 27 GiB of the root disk, and about 17 GiB of the volume group for Databases |
 | Three Sites, the third node, with the same settings | about 2 GiB | about 4 GiB |
+
+The single-node rows are measured on a Hetzner Cloud `cpx42` with Ubuntu
+24.04 (2026-11-30, ten minutes after its install, no Database of a
+customer's): the platform's pods requested 6.3 GiB with everything and
+4.3 GiB without Loki, Alloy and Grafana, the operating system and k3s
+used about 1.6 GiB outside any pod, and the whole machine used 4.0 and
+3.4 GB; 10 GB of the disk were used, 7.5 GB of that container images.
+The memory to give is the requests plus what runs outside the pods, since
+requested memory is not free for workloads. An older single node with
+one empty Database used 25 GB of disk (decision 124).
 
 The three-Site rows are measured on the Incus dev cluster (2026-11-30,
 two days after its install, one test app left out): the platform's pods
