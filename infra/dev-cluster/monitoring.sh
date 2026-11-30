@@ -113,6 +113,8 @@ done
 kubectl apply -f "$ROOT/infra/monitoring/scrape.yaml" >/dev/null
 # A Database has a primary and a standby: as many instances as SITE_REPLICAS.
 sed "s#DATABASE_INSTANCES#$SITE_REPLICAS#" "$ROOT/infra/monitoring/rules.yaml" | kubectl apply -f - >/dev/null
+# Customer alerts: evaluated here, shown in the customer's Project (decision 199).
+kubectl apply -f "$ROOT/infra/monitoring/customer-rules.yaml" >/dev/null
 # The platform's Grafana dashboards: one ConfigMap each, which Grafana's
 # sidecar loads by its label (Grafana keeps nothing of its own, persistence off).
 if [[ $GRAFANA == on ]]; then

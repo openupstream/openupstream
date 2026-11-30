@@ -131,7 +131,7 @@ target only (decision 27).
   of memory and 10 GB of storage cost €23.90 a month, against $30.30 at
   DigitalOcean and $40.80 at Fly.io; without one, €7.60 against $22 at
   Render and $22.85 at Neon.
-- Four new units in the usage events' check and the SDK (0.14.0), and a
+- Four new units in the usage events' check and the SDK (0.15.0), and a
   price for each in the private billing service; none for Postgres in
   `memory_gb_hours` or `storage_gb_hours` any more.
 - A restore may replay up to a week of WAL. A write-heavy database's

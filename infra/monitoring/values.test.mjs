@@ -90,3 +90,42 @@ test('the apiserver job drops only histograms nothing reads; the SLO, error and 
     }
     assert.equal(kept(apiserver, { __name__: 'apiserver_request_sli_duration_seconds_bucket', le: '0.15' }), false, "the chart's bucket rule stays");
 });
+
+// Two kinds of alerts (decision 199, ADR-0017): every rule has an owner,
+// customer alerts are never mailed, and each names the Resource it is about.
+const rules = (file) => values(file).spec.groups.flatMap((group) => group.rules);
+const stackRoutes = stack.alertmanager.config.route.routes;
+
+test("every platform rule carries owner: platform", () => {
+    for (const rule of rules('rules.yaml')) {
+        assert.equal(rule.labels?.owner, 'platform', rule.alert);
+    }
+});
+
+test('every customer rule carries owner: customer, its Resource and words for the customer', () => {
+    for (const rule of rules('customer-rules.yaml')) {
+        assert.equal(rule.labels?.owner, 'customer', rule.alert);
+        assert.match(rule.labels?.resource_kind ?? '', /^(service|job|postgres_server)$/, rule.alert);
+        assert.match(rule.expr, /"resource_id"/, `${rule.alert} sets resource_id`);
+        assert.match(rule.expr, /namespace!="project-00000000-0000-4000-8000-000000000002"/, `${rule.alert} leaves out the platform Project`);
+        assert.ok(rule.annotations?.summary && rule.annotations?.fix, `${rule.alert} has a summary and a fix`);
+        assert.doesNotMatch(`${rule.annotations.summary} ${rule.annotations.fix}`, /kubectl|node/i, `${rule.alert} speaks the customer's language`);
+    }
+});
+
+test('Alertmanager sends customer alerts nowhere, before any other route', () => {
+    assert.deepEqual(stackRoutes[0], { receiver: 'null', matchers: ['owner = "customer"'] });
+});
+
+test('the cAdvisor series the customer rules read are kept', () => {
+    const cadvisor = stack.kubelet.serviceMonitor.cAdvisorMetricRelabelings;
+    for (const name of ['container_memory_working_set_bytes', 'container_spec_memory_limit_bytes']) {
+        assert.equal(kept(cadvisor, { __name__: name, id: '/kubepods.slice/x', pod: 'svc-x' }), true, name);
+    }
+});
+
+test("the control plane's metrics keep their namespace label, which the storage alerts join on", () => {
+    const docs = readFileSync(join(here, 'scrape.yaml'), 'utf8').split(/^---$/m).map((doc) => parse(doc));
+    const monitor = docs.find((doc) => doc?.metadata?.name === 'control-plane');
+    assert.equal(monitor.spec.podMetricsEndpoints[0].honorLabels, true);
+});

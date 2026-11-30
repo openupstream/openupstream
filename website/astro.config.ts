@@ -68,6 +68,7 @@ export default defineConfig({
                         { label: 'Secrets', slug: 'docs/secrets' },
                         { label: 'Keys', slug: 'docs/keys' },
                         { label: 'Logs', slug: 'docs/logs' },
+                        { label: 'Alerts', slug: 'docs/alerts' },
                         { label: 'Usage and billing', slug: 'docs/billing' },
                     ],
                 },

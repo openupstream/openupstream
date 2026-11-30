@@ -59,7 +59,8 @@ waitlist, see below). At startup it applies pending migrations, seeds the
 platform's own Account, Project and Database rows (`src/platform.ts`) and
 gives every Project without one its default Domain, then listens on `PORT`
 (8080, public API), `INTERNAL_PORT` (8081), `METRICS_PORT` (8083, the
-Site checks for Prometheus, decision 153, and the Services' deploy times,
+Site checks for Prometheus, decision 153, why a Postgres server's storage
+will not grow, decision 199, and the Services' deploy times,
 decision 177, `src/services/deploy-times.ts`) and `KEYS_PORT` (8084, the key
 API, see below), and with `WAITLIST_URL` on `WAITLIST_PORT` (8082).
 
@@ -120,6 +121,7 @@ what the control plane sees.
 | `POST /v1/projects` | `{accountId, name}` → 201, with its default Domain `<name>-<random>.<CUSTOMER_DOMAIN>`; 409 if the name is taken in the Account |
 | `GET /v1/projects/{id}` | |
 | `GET /v1/projects/{id}/usage` | what each Resource uses now: `{measuredAt, measured, resources: [{kind, id, name, cpuMillicores, memoryBytes, storageBytes: {used, allocated}, instances: [{name, role, site, state, restarts, startedAt, cpuMillicores, memoryBytes, storageBytes}]}]}`; `used` is null where nothing was measured. 503 when the cluster does not answer |
+| `GET /v1/projects/{id}/alerts` | the Project's customer alerts firing now (decision 199): `{checkedAt, available, alerts: [{name, resource: {kind, id, name}, instance, severity, summary, fix, since}]}`, newest first, from Prometheus's alerts API; `available` false (and no alerts) without Prometheus or when it does not answer |
 | `DELETE /v1/projects/{id}` | 202: the Project and its Databases and Buckets are deleted, see Cleanup; its Domains and Routes at once |
 | `GET /v1/projects/{id}/databases` | with each Database's `state`, its in-cluster `connection` (no password: the Project's Services and Jobs get the URL as `DATABASE_URL_<NAME>`, the oldest's as `DATABASE_URL`) and its `readConnection`, to the standby (`DATABASE_READ_URL_<NAME>`, `DATABASE_READ_URL`; decision 157) |
 | `POST /v1/projects/{id}/databases` | `{name, homeSite?, memoryMb, storageGb, autoGrow?, maxStorageGb?, restoreFrom?, tier?}` → 201, `state: provisioning`; 402 if the Account has a Hold, 507 when no node in one of the compute Sites has room for `storageGb` or `memoryMb` (for `tier: development`, decision 201, in its Home site only: one instance, no standby, no backups; default `production`). Storage grows by itself unless `autoGrow` is false, up to `maxStorageGb` if set (decision 111). `restoreFrom: {databaseId, targetTime?}` makes it a copy of another Database of the Project, live or deleted within the retention window, at that time (RFC 3339 with its zone) or the latest point its backups reach (decision 108): 400 for a time before its oldest base backup or less than 5 minutes before now (or its deletion), 409 before its first base backup has finished |

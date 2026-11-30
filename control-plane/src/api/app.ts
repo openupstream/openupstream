@@ -47,6 +47,7 @@ import {
     UUID,
     type Bucket,
     type BucketDetails,
+    type ProjectAlerts,
     type Member,
     type Database,
     type PostgresServer,
@@ -120,7 +121,8 @@ import { PLATFORM_COMPONENTS, componentPods, instancePods, platformComponent, pl
 import { openLogStream, siteOf } from '../logs/stream.js';
 import { type ReadSites, type Sites, chooseSite, described, nodesReport, siteReader } from '../sites.js';
 import { MAX_DESCRIPTION_LENGTH, setSiteDescription, siteDescriptions } from '../site-descriptions.js';
-import type { PrometheusQuery } from '../prometheus.js';
+import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
+import { customerAlerts, resourceKey } from '../alerts/live.js';
 import { measure, projectPods, projectUsage, usageOf } from '../usage/live.js';
 import { type RegistryDeps, type ResolveError, parseImageReference, resolveDigest } from '../registry.js';
 import { createProject, deleteProject, getProject, listAllProjects, listProjects } from '../projects/store.js';
@@ -169,6 +171,8 @@ export interface ApiDeps {
     readonly websiteProjectId?: string;
     /** The platform's Prometheus, for what Resources use now (decision 124); without it nothing is measured. */
     readonly prometheus?: PrometheusQuery;
+    /** The platform's Prometheus's alerts, for the customer alerts (decision 199); without it none are shown. */
+    readonly prometheusAlerts?: PrometheusAlerts;
     /** How to read a Database's disk use (config.ts, `databaseVolumes`); `dedicated` when not given. */
     readonly databaseVolumes?: 'dedicated' | 'shared';
     /** Where custom domains' TXT ownership proofs are looked up. */
@@ -2873,6 +2877,28 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const bucketBytes = new Map(sizes.flatMap(([id, size]) => (size.ok ? [[id, size.value] as const] : [])));
         const measured = measurements?.ok === true ? measurements.value : undefined;
         return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ servers, services, jobs, buckets }, pods.value, sites, measured, bucketBytes)));
+    });
+
+    app.get('/v1/projects/:projectId/alerts', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const checkedAt = new Date().toISOString();
+        if (deps.prometheusAlerts === undefined) {
+            return c.json({ checkedAt, available: false, alerts: [] } satisfies ProjectAlerts);
+        }
+        const [alerts, servers, services, jobs] = await Promise.all([deps.prometheusAlerts(), listServers(pool, project.id), listServices(pool, project.id), listJobs(pool, project.id)]);
+        if (!alerts.ok) {
+            deps.log?.({ msg: 'alerts: cannot ask Prometheus', projectId: project.id, error: alerts.error });
+            return c.json({ checkedAt, available: false, alerts: [] } satisfies ProjectAlerts);
+        }
+        const names = new Map([
+            ...servers.map((server) => [resourceKey('postgres_server', server.id), server.name] as const),
+            ...services.map((service) => [resourceKey('service', service.id), service.name] as const),
+            ...jobs.map((job) => [resourceKey('job', job.id), job.name] as const),
+        ]);
+        return c.json({ checkedAt, available: true, alerts: customerAlerts(alerts.value, project.id, names) } satisfies ProjectAlerts);
     });
 
     app.get('/v1/projects/:projectId/jobs', async (c) => {
