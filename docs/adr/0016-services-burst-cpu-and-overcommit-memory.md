@@ -297,6 +297,16 @@ Fly.io sells shared and performance CPUs as products of their own
 ([pricing](https://fly.io/docs/about/pricing/)); a unit per choice does
 the same and keeps one price per unit.
 
+Tried on the Incus dev cluster (2026-11-30), deployed from `main`: a
+Service of 250m and 128 MB created with `--cpu-burst 4` ran with a CPU
+limit of 1 core, and gVisor showed it 2 cores (its least); `--cpu-burst 1`
+rolled it to a limit of 250m, and `--cpu-burst 3` was refused by `oup`.
+The deploy restarted none of ProjectMatch's pods, which stay at 2× and
+keep their spec version. The first metered hour (11:00 UTC) held
+`cpu_hours_4x` 0.004167 and `cpu_hours_1x` 0.0375 for the test Service
+(its two pods, one after the other) and `cpu_hours_2x` for ProjectMatch's
+four Services and its Job.
+
 Costs: a 4× Service reaches four times its share on an idle node, with
 the cache and memory-bandwidth interference and the larger core count in
 gVisor that the 2× cap was meant to bound; bursts are best effort; the

@@ -2895,7 +2895,12 @@ Decisions table once it is settled.
     of LimitedSwap (figures in the ADR). Not tried yet: a node under real
     memory pressure with Databases on it, and a Site outage with lowered
     requests. Step 5: a CPU burst per Service and Job, 1×, 2× or 4×, each
-    billed as a unit of its own (decision 198). Built.
+    billed as a unit of its own (decision 198). Built; tried on the Incus
+    dev cluster (2026-11-30): a Service of 250m with `--cpu-burst 4` ran
+    with a limit of 1 core (gVisor showed 2), `--cpu-burst 1` rolled it to
+    250m, `oup` refused `3`, the deploy restarted no 2× pod, and the first
+    metered hour billed each pod in its own unit (`cpu_hours_4x`,
+    `cpu_hours_1x`, ProjectMatch's as `cpu_hours_2x`).
 
 ### After v1: ProjectMatch
 
