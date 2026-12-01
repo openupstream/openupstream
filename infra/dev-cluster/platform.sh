@@ -102,6 +102,11 @@ case $SIGNUP in
     [[ $MAIL == ses || $MAIL == log ]] || { echo "SIGNUP=closed needs MAIL=ses or MAIL=log for the waitlist's e-mails" >&2; exit 1; } ;;
   *) echo "SIGNUP must be open or closed" >&2; exit 1 ;;
 esac
+# With sign-up open too, the dashboard links the website's privacy notice
+# and Impressum (GET /v1/legal, decision 226); without WEBSITE_URL it links
+# neither, and the control plane refuses a malformed one.
+[[ -z $WEBSITE_URL || $WEBSITE_URL =~ ^https?://[^/]+/?$ ]] ||
+  { echo "WEBSITE_URL must be the website's address, e.g. https://openupstream.com" >&2; exit 1; }
 WEBSITE_URL=${WEBSITE_URL%/}
 # INITIAL_ADMIN_EMAIL makes that user madAuth's first admin once they sign
 # in; an admin registers the CLI (infra/madauth/register-cli.sh), whose

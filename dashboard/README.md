@@ -11,6 +11,13 @@ What it does now:
   but a passkey with a required second factor; decision 222), sign-out,
   and madAuth's dialogs for the Member's sign-in methods (passkeys, the
   authenticator app and its recovery codes, sessions) and API keys
+- "Delete my login" in the user's menu (`/delete-login`, decision 226):
+  madAuth's account deletion, with the app's code when the person has set
+  it up, held back while they are the only owner of an Account that has
+  another Member or a Project
+- a footer on every page with the website's privacy notice and Impressum
+  (`GET /v1/legal`, decision 226); none on an installation without
+  `WEBSITE_URL`
 - for madAuth's admins, "Sign-in providers": madAuth's admin dialog, which
   adds Google, GitHub or another provider and switches it on (decision 222)
 - the approval dialog of `oup login`, when opened with
@@ -21,8 +28,8 @@ What it does now:
   several (kept in the browser's storage; a Project's page shows its own
   Account); "Projects", "Account" and "CLI", the current one marked; for
   madAuth's admins the operator's pages under "Admin"; and the user's
-  e-mail address, which opens their sign-in methods, API keys and the
-  sign-out
+  e-mail address, which opens their sign-in methods, API keys, deleting
+  their login and the sign-out
 - Projects (`/`), of the Account shown: list, each with how many
   Databases, Services, Jobs and Buckets it holds (decision 175), and
   create; a Project is deleted at the end of its page's Overview. A Member

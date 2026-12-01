@@ -9,6 +9,7 @@ import { isAdmin } from '../lib/nodes';
 import { type User, manageApiKeys, manageSignInMethods, manageSignInProviders, signIn, signOut, useUser } from '../lib/session';
 import { AccountsProvider, useAccounts } from './accounts';
 import { KekTaskNotice } from './kek-task';
+import { LegalFooter } from './legal';
 
 /** A menu item, marked while its page, or one below it, is shown. */
 function PageLink({ href, children }: { readonly href: string; readonly children: ReactNode }) {
@@ -54,7 +55,7 @@ function AccountChoice() {
     );
 }
 
-/** Who is signed in, and behind it what is theirs alone: their sign-in methods, API keys and the sign-out. */
+/** Who is signed in, and behind it what is theirs alone: their sign-in methods, API keys, deleting their login and the sign-out. */
 function UserMenu({ user }: { readonly user: MadauthUser }) {
     const [open, setOpen] = useState(false);
     const menu = useRef<HTMLDivElement>(null);
@@ -96,6 +97,9 @@ function UserMenu({ user }: { readonly user: MadauthUser }) {
                     <button type="button" className="link" onClick={pick(manageApiKeys)}>
                         API keys
                     </button>
+                    <a className="link" href="/delete-login" onClick={() => setOpen(false)}>
+                        Delete my login
+                    </a>
                     <button type="button" className="link" onClick={pick(signOut)}>
                         Sign out
                     </button>
@@ -174,6 +178,7 @@ export function Shell({ children }: { readonly children: (user: MadauthUser) => 
                     </>
                 )}
             </main>
+            <LegalFooter />
         </AccountsProvider>
     );
 }
@@ -185,6 +190,7 @@ export function OpenShell({ children }: { readonly children: ReactNode }) {
         <AccountsProvider key={user?.id ?? ''} userId={user?.id}>
             <Header user={user} />
             <main>{children}</main>
+            <LegalFooter />
         </AccountsProvider>
     );
 }

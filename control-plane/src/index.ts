@@ -239,6 +239,7 @@ async function main(): Promise<void> {
         lookupTxt: txtLookup(),
         newAccountHolds: config.value.newAccountHolds,
         ...(auth.cliClientId === undefined ? {} : { cliLogin: { issuer: auth.issuer, clientId: auth.cliClientId } }),
+        ...(config.value.websiteUrl === undefined ? {} : { websiteUrl: config.value.websiteUrl }),
         cookieSessions: sessions,
         ...(sendMail === undefined ? {} : { sendMail }),
         authenticate: madauthAuthenticator(

@@ -76,6 +76,20 @@ export const manageSignInMethods = () => madauth().then(({ Madauth }) => Madauth
 /** For madAuth's admins: add Google, GitHub or another provider and switch it on (decision 222). */
 export const manageSignInProviders = () => madauth().then(({ Madauth }) => Madauth.showAdminDialog());
 
+/**
+ * Deletes the person's login at madAuth (decision 226), with a code from
+ * their authenticator app or a recovery code when they have the app.
+ * madAuth then tells the control plane (`user.deleted`), which removes them
+ * from every Account. Resolves to madAuth's error, or undefined when done.
+ */
+export const deleteLogin = async (code: string): Promise<{ readonly code: string; readonly message: string } | undefined> => {
+    const { Madauth } = await madauth();
+    const trimmed = code.trim().replace(/\s+/g, '');
+    const options = trimmed === '' ? undefined : /^\d{6}$/.test(trimmed) ? { code: trimmed } : { recoveryCode: code.trim() };
+    const result = await Madauth.deleteAccount(options);
+    return result.isSuccess ? undefined : { code: result.error.code, message: result.error.message };
+};
+
 /** The API is under `/api` of the dashboard's own host (ARCHITECTURE.md, decision 120). */
 const API_PATH = '/api';
 
