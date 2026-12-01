@@ -593,6 +593,62 @@ test('dns.sh points a zone apex at every compute node\'s ExternalIP, health-chec
     );
 });
 
+// multiNodeJson with names, and oup-0 cordoned when asked.
+const namedNodesJson = (cordoned = []) =>
+    JSON.stringify({
+        items: JSON.parse(multiNodeJson).items.map((node, i) => ({
+            ...node,
+            metadata: { ...node.metadata, name: `oup-${i}` },
+            spec: cordoned.includes(`oup-${i}`) ? { unschedulable: true } : {},
+        })),
+    });
+
+test('dns.sh takes a node named in DNS_WITHOUT out of DNS and leaves the other in (decision 231)', () => {
+    const { status, stderr, stdout, log } = run('./dns.sh', {
+        LAYOUT_STUB: 'multi-node',
+        NODES_JSON_STUB: namedNodesJson(),
+        DNS_DOMAIN: 'pub.dev.example.com',
+        DNS_WITHOUT: 'oup-0',
+    });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(
+        puts(log).map(({ Value }) => Value),
+        ['203.0.113.1'],
+    );
+    // The node's record, 4, goes, after the other node's was written.
+    assert.match(log, /PUT [^\n]*\nDELETE 4\n$/);
+    assert.match(stdout, /oup-0 \(hetzner-fsn1, 203\.0\.113\.0\) is in DNS_WITHOUT: left out of DNS/);
+});
+
+test('dns.sh leaves a cordoned node out of DNS, so a run during maintenance does not put it back', () => {
+    const { status, stderr, stdout, log } = run('./dns.sh', {
+        LAYOUT_STUB: 'multi-node',
+        NODES_JSON_STUB: namedNodesJson(['oup-1']),
+        DNS_DOMAIN: 'dev.example.com',
+    });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(
+        puts(log).map(({ Value }) => Value),
+        ['203.0.113.0'],
+    );
+    assert.match(stdout, /oup-1 \(ovh-lim, 203\.0\.113\.1\) is cordoned: left out of DNS/);
+});
+
+test('dns.sh changes nothing when no compute node would be left, or DNS_WITHOUT names no compute node', () => {
+    const env = { LAYOUT_STUB: 'multi-node', DNS_DOMAIN: 'pub.dev.example.com' };
+    const none = run('./dns.sh', { ...env, NODES_JSON_STUB: namedNodesJson(['oup-1']), DNS_WITHOUT: 'oup-0' });
+    assert.notEqual(none.status, 0);
+    assert.match(none.stderr, /every compute node is cordoned or in DNS_WITHOUT/);
+    assert.equal(none.log, '');
+    // oup-2 is the quorum-only node, oup-9 a typo.
+    for (const name of ['oup-2', 'oup-9']) {
+        const typo = run('./dns.sh', { ...env, NODES_JSON_STUB: namedNodesJson(), DNS_WITHOUT: `oup-1 ${name}` });
+        assert.notEqual(typo.status, 0);
+        assert.match(typo.stderr, new RegExp(`DNS_WITHOUT names ${name}, which is no compute node`));
+        assert.equal(typo.log, '');
+    }
+});
+
 test('dns.sh leaves multi-node records at private addresses unchecked', () => {
     const homeJson = JSON.stringify({
         items: [
