@@ -2280,8 +2280,8 @@ Decisions table once it is settled.
     (`BUCKET_<NAME>_…` for every Bucket of the Project, read from Garage by
     the control plane), an explicit binding per Service, or keeping the
     copy. A binding would put Bucket secrets into the Service's own
-    Secret (decision 170) or a Secret of their own, which the control plane must keep in step when a
-    Bucket's key is replaced.
+    Secret (decision 170) or a Secret of their own, which the control
+    plane must keep in step when a Bucket's key is replaced.
 20. ~~**Customer pods reach the nodes' own ports.**~~ Settled by decision
     105: the egress policies leave the nodes' addresses out but for 80 and
     443.
@@ -2594,8 +2594,8 @@ Decisions table once it is settled.
    index last and deleted the old bundle, and the served headers matched.
    Done since: the approval page
    for `oup login` at madAuth's `loginUrl`, which the dashboard has
-   (`?madauth_device=`, `dashboard/src/lib/session.ts`)
-   (decision 116; run locally 2026-11-15 against madAuth 0.7.0 and the
+   (decision 116, `?madauth_device=` in `dashboard/src/lib/session.ts`;
+   run locally 2026-11-15 against madAuth 0.7.0 and the
    control plane: sign-up with the code from the e-mail, the session
    cookie accepted by the API from the dashboard's origin, an Account,
    Projects created and deleted), served on a cluster by its own
@@ -2924,8 +2924,8 @@ Decisions table once it is settled.
     and usage metered and shown per server, under the new kind
     `postgres_server` (events from before stay `database`). The
     dashboard's servers followed (2026-11-29, #190, decision 196): one
-    card per Postgres server with its Databases as rows. Step 1: Postgres servers as rows and resources,
-    the migration that gives each existing Database a server of its own
+    card per Postgres server with its Databases as rows. Step 1: Postgres
+    servers as rows and resources, the migration that gives each existing Database a server of its own
     under its id, the API (`…/postgres-servers`), `oup pg server`, the sdk
     and the dashboard, and a new server's per-Database layout. Step 2: a
     second Database on a server (`--server`): its `Database` resource,
