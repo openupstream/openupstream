@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { Database, Project, Site } from '@openupstream/sdk';
 import { COMPUTE_SITE_LABEL, LABELS, QUORUM_ONLY_TAINT, ZONE_LABEL } from '../kubernetes.js';
 import {
+    walParametersFor,
     BACKUP_CREDENTIAL_KEYS,
     BACKUP_ENDPOINT,
     BARMAN_CLOUD_PLUGIN,
@@ -143,6 +144,18 @@ test('memory is reserved at the configured size and buffers scale with it', () =
     const { cluster } = manifestsFor({ memoryMb: 1024 });
     assert.deepEqual(cluster.spec.resources, { requests: { memory: '1024Mi', cpu: '250m' }, limits: { memory: '1024Mi' } }, 'a CPU share, no CPU limit');
     assert.equal(cluster.spec.postgresql?.parameters?.['shared_buffers'], '256MB');
+});
+
+test('a production server keeps WAL scaled to its storage and caps a slot at a fifth of it; a development server keeps none (decision 209)', () => {
+    const wal = (storageGb: number, tier?: 'development') => {
+        const parameters = manifestsFor({ storageGb, ...(tier === undefined ? {} : { tier }) }).cluster.spec.postgresql?.parameters ?? {};
+        return [parameters['wal_keep_size'], parameters['max_slot_wal_keep_size']];
+    };
+    assert.deepEqual(wal(1), ['64MB', '204MB'], 'at least 64 MB');
+    assert.deepEqual(wal(10), ['307MB', '2048MB'], '3% of the storage');
+    assert.deepEqual(wal(100), ['512MB', '20480MB'], "at most CloudNativePG's default");
+    assert.deepEqual(wal(10, 'development'), ['0', undefined], 'no standby, no archive');
+    assert.equal(walParametersFor({ storageGb: 2 })['wal_keep_size'], '64MB');
 });
 
 test('256 MB is the memory floor', () => {
