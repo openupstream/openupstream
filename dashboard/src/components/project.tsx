@@ -749,7 +749,7 @@ function DatabaseRow(props: {
                 <span>
                     <small>Database</small> <strong>{database.name}</strong> <span className={`state ${database.state}`}>{database.state}</span>
                     {props.storageBytes !== null && (
-                        <small className="database-storage" title="Its own data, as Postgres counts it. The server's storage also holds the WAL and Postgres's own databases.">
+                        <small className="database-storage" title="Its own data, as Postgres counts it. The server's storage also holds the WAL, Postgres's own databases and temporary files.">
                             {formatBytes(props.storageBytes)} stored
                         </small>
                     )}

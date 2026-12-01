@@ -280,6 +280,11 @@ code {
     background: var(--danger);
 }
 
+/* What a meter's figure is made of, e.g. a Postgres server's storage (decision 207). */
+.meter-detail {
+    color: var(--muted);
+}
+
 table {
     width: 100%;
     margin-top: 0.75rem;

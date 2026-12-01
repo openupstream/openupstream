@@ -2,17 +2,28 @@
 
 import type { Instance, Measured, ResourceUsage } from '@openupstream/sdk';
 import { instancesSummary } from '../lib/sections';
-import { formatBytes, formatCpu, formatGuaranteed, formatMeasured, usedShare } from '../lib/usage';
+import { formatBytes, formatCpu, formatGuaranteed, formatMeasured, formatStorageSplit, storageSplitOf, usedShare } from '../lib/usage';
 import { SiteName } from './sites';
 
-/** A Resource's CPU, memory and storage against what it was given, then its instances, closed until asked for. */
+/**
+ * A Resource's CPU, memory and storage against what it was given (a Postgres
+ * server's storage split into its Databases, WAL and the rest), then its
+ * instances, closed until asked for.
+ */
 export function Usage({ usage }: { readonly usage: ResourceUsage }) {
+    const split = storageSplitOf(usage);
     return (
         <>
             <div className="meters">
                 <Meter label="CPU" measured={usage.cpuMillicores} format={formatCpu} guaranteed />
                 <Meter label="Memory" measured={usage.memoryBytes} format={formatBytes} />
-                <Meter label="Storage" measured={usage.storageBytes} format={formatBytes} />
+                <Meter
+                    label="Storage"
+                    measured={usage.storageBytes}
+                    format={formatBytes}
+                    detail={split === undefined ? undefined : formatStorageSplit(split)}
+                    detailTitle="WAL: Postgres's write-ahead log, kept for the standby, backups and recovery. Other: Postgres's own databases, temporary files and the filesystem."
+                />
             </div>
             {usage.instances.length > 0 && <Instances instances={usage.instances} />}
         </>
@@ -70,7 +81,15 @@ function InstanceRow({ instance }: { readonly instance: Instance }) {
 }
 
 /** One figure with a bar when both what is used and what was given are known; nothing when neither is. */
-function Meter(props: { readonly label: string; readonly measured: Measured; readonly format: (value: number) => string; readonly guaranteed?: boolean }) {
+function Meter(props: {
+    readonly label: string;
+    readonly measured: Measured;
+    readonly format: (value: number) => string;
+    readonly guaranteed?: boolean;
+    /** A line below the bar: what the figure is made of. */
+    readonly detail?: string | undefined;
+    readonly detailTitle?: string;
+}) {
     const text = (props.guaranteed === true ? formatGuaranteed : formatMeasured)(props.measured, props.format);
     const share = usedShare(props.measured);
     return text === undefined ? null : (
@@ -81,6 +100,11 @@ function Meter(props: { readonly label: string; readonly measured: Measured; rea
                 <div className="bar" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
                     <div className={share >= 0.9 && props.guaranteed !== true ? 'full' : undefined} style={{ width: `${Math.max(1, share * 100)}%` }} />
                 </div>
+            )}
+            {props.detail !== undefined && (
+                <small className="meter-detail" title={props.detailTitle}>
+                    {props.detail}
+                </small>
             )}
         </div>
     );
