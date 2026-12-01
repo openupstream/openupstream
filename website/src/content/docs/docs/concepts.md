@@ -123,7 +123,10 @@ It is a share of the server it runs on, not a core of its own:
 
 - **When the server is busy**, everything on it that wants CPU gets at
   least its guaranteed CPU. A server never holds more guaranteed CPU than
-  it has cores, so the guarantee always holds.
+  it has cores, so the guarantee always holds. What is left over goes to
+  those that want more, in proportion to their guaranteed CPU: on 4 cores,
+  a database guaranteed 2 cores and one guaranteed a quarter core, both
+  fully loaded, get about 3.5 and 0.5 cores.
 - **When cores are idle**, a container uses them beyond its guaranteed
   CPU, up to its CPU burst (once, twice or four times its CPU) for a
   Service or Job, and with no limit for a Postgres instance.
