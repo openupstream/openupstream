@@ -42,8 +42,8 @@ front.
 
 What a container wrote is gone once it has been replaced, but that it
 stopped is not: every replica or Run that ran out of memory, crashed or
-was evicted is kept as an event for 30 days. See
-[Alerts](/docs/alerts/#what-happened).
+was evicted, and every exit of a Service's process, is kept as an event
+for 30 days. See [Alerts](/docs/alerts/#what-happened).
 
 ## Limits
 

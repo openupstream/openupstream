@@ -60,9 +60,10 @@ field the API objected to.
 | Keys | `listKeys`, `createKey`, `getKey`, `rotateKey`, `deleteKey`, `restoreKey`, `putKeyGrant`, `deleteKeyGrant`, `listKeyCalls` |
 
 The types of every request and answer come with the package. Each method
-is one call of the [API](/docs/reference/api/). Members and Account
-tokens are changed only by an owner signed in, not with an API key or an
-Account token.
+is one call of the [API](/docs/reference/api/). Members, invitations
+and Account tokens are changed only by an owner signed in, not with an
+API key or an Account token; any Member signed in may leave with
+`removeMember(accountId, 'me')`.
 
 Some calls do more than their name says:
 

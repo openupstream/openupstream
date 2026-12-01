@@ -42,6 +42,9 @@ name.
 | 403 | Your role, grant or token does not allow it. |
 | 404 | No such thing, also for a Project of an Account you are not a Member of. |
 | 409 | It conflicts with what exists: a name that is taken, a Bucket a Route still serves, a Secret a Service still names. |
+| 410 | An invitation link that has expired. |
+| 429 | Too many invitation e-mails: 20 a day per Account, one an hour per address. |
+| 503 | A service the platform needs did not answer, such as the one that sends invitation e-mails. Try again. |
 | 507 | The Sites lack the room for the size you asked for. |
 
 ## Routes
