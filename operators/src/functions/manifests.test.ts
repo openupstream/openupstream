@@ -53,6 +53,13 @@ test('a Function whose Secret is not written yet waits; one naming no Secret nee
     assert.deepEqual(Object.keys(config.functions), [plain.id]);
 });
 
+test('a running Function that waits for its Secret keeps the entry the runner holds', () => {
+    const served = runnerConfig([row, plain], secrets, NODES).config.functions;
+    const { config, waiting } = runnerConfig([row, plain], new Map(), NODES, served);
+    assert.deepEqual(waiting, [row.id]);
+    assert.deepEqual(config.functions[row.id], served[row.id]);
+});
+
 test('the same input gives the same text, whatever the order of the rows', () => {
     const a = configText(runnerConfig([row, plain], secrets, NODES).config);
     const b = configText(runnerConfig([plain, row], secrets, [...NODES].reverse()).config);

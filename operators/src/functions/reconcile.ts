@@ -10,7 +10,7 @@
  * failed read never takes a Function away.
  */
 import { type FunctionRow, functionEnvSecret, projectNamespace } from '@openupstream/sdk';
-import type { Kube, KubeError } from '../kube.js';
+import { type Kube, type KubeError, parseJson } from '../kube.js';
 import type { NodeAddresses, NodeBlocks } from '../nodes.js';
 import { type OwnedReport, applyAndPrune } from '../owned.js';
 import { type Result, err, ok } from '../result.js';
@@ -22,6 +22,7 @@ import {
     RUNNER_CONFIG_KEY,
     RUNNER_CONFIG_SECRET,
     RUNNER_NAMESPACE,
+    type RunnerFunction,
     configText,
     planPolicies,
     runnerConfig,
@@ -53,6 +54,18 @@ export async function readFunctionSecrets(kube: Kube, rows: readonly FunctionRow
     );
 }
 
+/**
+ * The Functions of the configuration the runner holds now, so a Function
+ * waiting for its Secret keeps its entry; none when it cannot be read.
+ */
+export async function heldFunctions(kube: Kube): Promise<Readonly<Record<string, RunnerFunction>>> {
+    const current = await kube.readSecret(RUNNER_NAMESPACE, RUNNER_CONFIG_SECRET);
+    const held = current.ok ? current.value?.[RUNNER_CONFIG_KEY] : undefined;
+    const parsed = held === undefined ? undefined : parseJson(Buffer.from(held, 'base64').toString('utf8'));
+    const functions = typeof parsed === 'object' && parsed !== null ? (parsed as { functions?: unknown }).functions : undefined;
+    return typeof functions === 'object' && functions !== null ? (functions as Record<string, RunnerFunction>) : {};
+}
+
 /** Writes the runner's configuration unless it already holds `text`. */
 export async function writeRunnerConfig(kube: Kube, text: string): Promise<Result<'written' | 'unchanged', KubeError>> {
     const current = await kube.readSecret(RUNNER_NAMESPACE, RUNNER_CONFIG_SECRET);
@@ -79,7 +92,7 @@ export async function reconcileFunctions(
     nodes: readonly NodeAddresses[],
     blocks: NodeBlocks,
 ): Promise<FunctionsReport> {
-    const { config, waiting } = runnerConfig(rows, secrets, nodes);
+    const { config, waiting } = runnerConfig(rows, secrets, nodes, await heldFunctions(kube));
     // The policies first, so a Function's origins admit the runner by the time it serves the Function.
     const owned = await applyAndPrune(kube, planPolicies(rows, blocks), PRUNED_KINDS, `${COMPONENT_LABEL}=${FUNCTIONS_COMPONENT}`);
     return { ...owned, waiting, config: await writeRunnerConfig(kube, configText(config)) };

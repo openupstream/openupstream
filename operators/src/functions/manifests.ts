@@ -105,12 +105,27 @@ export interface PlannedConfig {
     readonly waiting: readonly string[];
 }
 
-/** The runner's configuration; stable for the same input, so an unchanged one is never written again. */
-export function runnerConfig(rows: readonly FunctionRow[], secrets: FunctionSecrets, nodes: readonly NodeAddresses[]): PlannedConfig {
+/**
+ * The runner's configuration; stable for the same input, so an unchanged one
+ * is never written again. A Function waiting for its Secret keeps the entry
+ * it has in `previous` (the configuration the runner holds), so one that
+ * starts naming a Secret goes on serving meanwhile; a new one is left out.
+ */
+export function runnerConfig(
+    rows: readonly FunctionRow[],
+    secrets: FunctionSecrets,
+    nodes: readonly NodeAddresses[],
+    previous: Readonly<Record<string, RunnerFunction>> = {},
+): PlannedConfig {
     const waiting = rows.filter((row) => row.secrets.length > 0 && !secrets.has(row.id)).map((row) => row.id);
     const ready = rows.filter((row) => !waiting.includes(row.id));
-    const functions = byKey(
-        ready.map((row): [string, RunnerFunction] => [
+    const kept = waiting.flatMap((id): [string, RunnerFunction][] => {
+        const entry = previous[id];
+        return entry === undefined ? [] : [[id, entry]];
+    });
+    const functions = byKey([
+        ...kept,
+        ...ready.map((row): [string, RunnerFunction] => [
             row.id,
             {
                 component: componentFile(row.projectId, row.componentDigest),
@@ -123,7 +138,7 @@ export function runnerConfig(rows: readonly FunctionRow[], secrets: FunctionSecr
                 origins: byKey(row.origins.map((origin): [string, RunnerOrigin] => [origin.name, originOf(row, origin)])),
             },
         ]),
-    );
+    ]);
     const nodeAddresses = [...new Set(nodes.flatMap((node) => node.addresses))].sort();
     return { config: { componentsUrl: COMPONENTS_URL, nodeAddresses, functions }, waiting };
 }

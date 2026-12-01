@@ -42,7 +42,8 @@ the components it names changes; `LISTEN` the address, default
   `{componentsUrl}/{projectId}/{digest}` (plain HTTP, the control plane's
   components port in the cluster), refuses a body whose SHA-256 is not the
   digest, and writes it to the path through a temporary file and a rename,
-  creating the directory. A failed fetch is logged and tried again every
+  creating the directory, in a task of its own, so a slow fetch never
+  holds up loading the configuration. A failed fetch is logged and tried again every
   10 s; meanwhile the Function stays on the component it had, or is
   absent (404), and the other Functions load regardless. A loaded file
   whose bytes do not match the digest is removed, so it is fetched again.

@@ -148,13 +148,26 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
         ticker.increment_epoch();
     });
 
-    let mut fetcher = fetch::Fetcher::default();
-    let mut stamp = refresh(&runner, &config_path, None, &mut fetcher).await;
+    // Loading never waits for a fetch: a component that arrives changes the
+    // stamp, and the next look loads it.
+    let mut stamp = refresh(&runner, &config_path, None);
     let watcher = runner.clone();
+    let watched = config_path.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(RELOAD_INTERVAL).await;
-            stamp = refresh(&watcher, &config_path, stamp, &mut fetcher).await;
+            stamp = refresh(&watcher, &watched, stamp);
+        }
+    });
+    let fetched = config_path.clone();
+    tokio::spawn(async move {
+        let mut fetcher = fetch::Fetcher::default();
+        loop {
+            if let Ok(config) = std::fs::read_to_string(&fetched).map_err(|e| e.to_string()).and_then(|text| config::parse(&text)) {
+                fetcher.fetch_missing(&config).await;
+                fetcher.remove_unnamed(&config);
+            }
+            tokio::time::sleep(RELOAD_INTERVAL).await;
         }
     });
 
@@ -216,10 +229,11 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
     Ok(())
 }
 
-/// One look at the configuration: fetches the components it names that are
-/// missing (fetch.rs), loads it again if anything changed since `last`, and
-/// removes the fetched components it no longer names.
-async fn refresh(runner: &Runner, path: &Path, last: Option<Stamp>, fetcher: &mut fetch::Fetcher) -> Option<Stamp> {
+/// One look at the configuration: loads it again if its text or one of its
+/// components changed since `last`. Fetching the missing components and
+/// removing the ones no Function names is a task of its own (fetch.rs), so
+/// a slow fetch never holds up a change to another Function.
+fn refresh(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
@@ -228,14 +242,7 @@ async fn refresh(runner: &Runner, path: &Path, last: Option<Stamp>, fetcher: &mu
         }
     };
     let parsed = config::parse(&text);
-    if let Ok(config) = &parsed {
-        fetcher.fetch_missing(config).await;
-    }
-    let stamp = reload(runner, &text, parsed.clone(), last);
-    if let Ok(config) = &parsed {
-        fetcher.remove_unnamed(config);
-    }
-    stamp
+    reload(runner, &text, parsed, last)
 }
 
 /// Loads the configuration again when its text or one of its components
