@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { MEMBER_PAGES, isCurrentPage } from '../lib/accounts';
 import { KEK_TASK_PAGE } from '../lib/kek-task';
 import { isAdmin } from '../lib/nodes';
-import { type User, manageApiKeys, signIn, signOut, useUser } from '../lib/session';
+import { type User, manageApiKeys, manageSignInMethods, manageSignInProviders, signIn, signOut, useUser } from '../lib/session';
 import { AccountsProvider, useAccounts } from './accounts';
 import { KekTaskNotice } from './kek-task';
 
@@ -54,7 +54,7 @@ function AccountChoice() {
     );
 }
 
-/** Who is signed in, and behind it what is theirs alone: their API keys and the sign-out. */
+/** Who is signed in, and behind it what is theirs alone: their sign-in methods, API keys and the sign-out. */
 function UserMenu({ user }: { readonly user: MadauthUser }) {
     const [open, setOpen] = useState(false);
     const menu = useRef<HTMLDivElement>(null);
@@ -90,6 +90,9 @@ function UserMenu({ user }: { readonly user: MadauthUser }) {
             </button>
             {open && (
                 <div id="user-menu-items">
+                    <button type="button" className="link" onClick={pick(manageSignInMethods)}>
+                        Sign-in methods
+                    </button>
                     <button type="button" className="link" onClick={pick(manageApiKeys)}>
                         API keys
                     </button>
@@ -131,6 +134,9 @@ function Header({ user }: { readonly user: User }) {
                             <span>Admin</span>
                             <PageLink href="/nodes">Sites &amp; nodes</PageLink>
                             <PageLink href="/platform">Platform</PageLink>
+                            <button type="button" className="link" onClick={() => void manageSignInProviders()}>
+                                Sign-in providers
+                            </button>
                         </nav>
                     )}
                     <UserMenu user={user} />

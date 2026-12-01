@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bucket, Job, Service } from '@openupstream/sdk';
 import type { PodInfo } from '../kube.js';
 import { err, ok } from '../result.js';
-import { type ProjectRows, cpuQuery, databaseSizeQuery, diskQuery, measure, memoryQuery, usageOf, walQuery } from './live.js';
+import { type ProjectRows, cpuQuery, databaseSizeQuery, diskQuery, functionQuery, measure, memoryQuery, usageOf, walQuery } from './live.js';
 
 const PROJECT = '10000000-0000-4000-8000-000000000001';
 const DB = '20000000-0000-4000-8000-000000000001';
@@ -192,7 +192,15 @@ test('the queries are asked for the Project\'s namespace; a volume\'s figure is 
     };
     const dedicated = await measure(prometheus('persistentvolumeclaim'), PROJECT, 'dedicated');
     assert.ok(dedicated.ok);
-    assert.deepEqual(asked, [cpuQuery(NAMESPACE), memoryQuery(NAMESPACE), diskQuery(NAMESPACE, 'dedicated'), databaseSizeQuery(NAMESPACE), walQuery(NAMESPACE)]);
+    assert.deepEqual(asked, [
+        cpuQuery(NAMESPACE),
+        memoryQuery(NAMESPACE),
+        diskQuery(NAMESPACE, 'dedicated'),
+        databaseSizeQuery(NAMESPACE),
+        walQuery(NAMESPACE),
+        functionQuery('requests', PROJECT),
+        functionQuery('cpu_ms', PROJECT),
+    ]);
     assert.equal(walQuery(NAMESPACE), `max by (pod) (cnpg_collector_pg_wal{namespace="${NAMESPACE}", value="size"})`);
     assert.deepEqual([...dedicated.value.diskBytes], [[`db-${DB}-1`, 7]]);
     assert.deepEqual([...dedicated.value.cpuCores], [[`db-${DB}-1`, 7]]);
@@ -217,4 +225,24 @@ test("an added Database's Poolers are instances of its server (decision 189)", (
         ['1', 'database'],
         ['pooler-7d9f-abcde', 'pooler'],
     ]);
+});
+
+test("a Function is listed with what it used over the last hour; one without a series used nothing", () => {
+    const fn = '70000000-0000-4000-8000-000000000001';
+    const idle = '70000000-0000-4000-8000-000000000002';
+    const functions = [
+        { id: fn, name: 'router' },
+        { id: idle, name: 'idle' },
+    ];
+    const measured = { ...measurements, functionRequests: new Map([[fn, 41.6]]), functionCpuMs: new Map([[fn, 230]]) };
+    const usage = usageOf({ servers: [], services: [], jobs: [], buckets: [], functions }, [], new Map(), measured, new Map());
+    assert.deepEqual(
+        usage.map((resource) => [resource.kind, resource.name, resource.lastHour, resource.instances.length]),
+        [
+            ['function', 'router', { requests: 42, cpuMs: 230 }, 0],
+            ['function', 'idle', { requests: 0, cpuMs: 0 }, 0],
+        ],
+    );
+    const unmeasured = usageOf({ servers: [], services: [], jobs: [], buckets: [], functions }, [], new Map(), undefined, new Map());
+    assert.equal(unmeasured[0]?.lastHour, null);
 });

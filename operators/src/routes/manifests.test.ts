@@ -187,6 +187,62 @@ test('a Route to a Service: its Kubernetes Service, path unchanged, GET and HEAD
     assert.ok(!planRoutes([routing], settings).some((o) => o.kind === 'ServersTransport'), 'only Projects with Routes to Services');
 });
 
+test('a Route to a Function: the runner through an ExternalName Service, its id set in a header, path unchanged (decision 216)', () => {
+    const fn = '88888888-8888-4888-8888-888888888888';
+    const withFunction: DomainRouting = {
+        ...routing,
+        functionRoutes: [
+            { id: '99999999-9999-4999-8999-999999999991', pathPrefix: '/api', kind: 'function', functionId: fn },
+            { id: '99999999-9999-4999-8999-999999999992', pathPrefix: '/', kind: 'function', functionId: fn },
+        ],
+    };
+    // A second Domain of the Project routing to the same Function shares its Middleware.
+    const other: DomainRouting = { ...withFunction, domainId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', hostname: 'www.shop.example', kind: 'custom', routes: [] };
+    const plan = planRoutes([withFunction, other], settings);
+    const names = plan.map((o) => `${o.kind} ${o.metadata.name}`);
+    assert.equal(names.filter((name) => name === `Middleware fn-${fn}`).length, 1);
+    assert.equal(names.filter((name) => name === 'Service function-runner').length, 1);
+    const runner = plan.find((o) => o.kind === 'Service' && o.metadata.name === 'function-runner');
+    assert.deepEqual(runner?.['spec'], {
+        type: 'ExternalName',
+        externalName: 'function-runner.function-runner.svc.cluster.local',
+        ports: [{ name: 'http', port: 8080 }],
+    });
+    assert.equal(runner?.metadata.labels?.[COMPONENT_LABEL], 'routes', 'pruned with the last Route to a Function');
+    const header = plan.find((o) => o.metadata.name === `fn-${fn}`);
+    assert.deepEqual(header?.['spec'], { headers: { customRequestHeaders: { 'x-oup-function': fn } } });
+    assert.ok(names.indexOf(`Middleware fn-${fn}`) < names.indexOf(`IngressRoute domain-22222222-2222-4222-8222-222222222222-fn-${fn}`));
+
+    const ingress = plan.find((o) => o.metadata.name === `domain-22222222-2222-4222-8222-222222222222-fn-${fn}`);
+    assert.deepEqual(ingress?.['spec'], {
+        entryPoints: ['websecure'],
+        routes: [
+            {
+                match: 'Host(`shop-a1b2c3d4.openupstream.app`) && (Path(`/api`) || PathPrefix(`/api/`))',
+                kind: 'Rule',
+                priority: priorityOf('/api', false),
+                middlewares: [{ name: 'hsts' }, { name: 'compress' }, { name: `fn-${fn}` }],
+                services: [{ name: 'function-runner', port: 8080 }],
+            },
+            {
+                match: 'Host(`shop-a1b2c3d4.openupstream.app`)',
+                kind: 'Rule',
+                priority: priorityOf('/', false),
+                middlewares: [{ name: 'hsts' }, { name: 'compress' }, { name: `fn-${fn}` }],
+                services: [{ name: 'function-runner', port: 8080 }],
+            },
+        ],
+        tls: {},
+    });
+    assert.ok(!names.some((name) => name.includes('route-99999999')), 'no strip Middleware: the Function gets the path as it came');
+    const custom = plan.find((o) => o.metadata.name === `domain-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa-fn-${fn}`);
+    assert.deepEqual((custom?.['spec'] as { tls: unknown }).tls, { secretName: 'domain-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa-tls' });
+    assert.ok(names.includes('Certificate domain-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'a Domain with only Routes to Functions still gets its certificate');
+
+    const without = planRoutes([routing], settings).map((o) => `${o.kind} ${o.metadata.name}`);
+    assert.ok(!without.includes('Service function-runner') && !without.some((name) => name.startsWith('Middleware fn-')), 'only Projects with Routes to Functions');
+});
+
 test("the waitlist's paths on the platform domain win over the dashboard's catch-all, and nothing else (decision 215)", () => {
     const manifest = readFileSync(new URL('../../../infra/ingress/waitlist-route.yaml', import.meta.url), 'utf8');
     const rules = manifest

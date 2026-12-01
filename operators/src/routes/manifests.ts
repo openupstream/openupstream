@@ -13,6 +13,14 @@
  * a Middleware that tells Garage which Bucket to serve (the Host header is
  * the Bucket's name), and one that strips the path prefix.
  *
+ * A Route to a Function (decision 216) goes to the shared runner through an
+ * ExternalName Service `function-runner` in the Project's namespace, which
+ * a Project gets once it has such a Route, with a Middleware `fn-<id>` per
+ * Function that sets `x-oup-function` to its id, overwriting whatever the
+ * client sent: the runner trusts that header, and only Traefik reaches it.
+ * One IngressRoute per Domain and Function, `domain-<id>-fn-<id>`; the
+ * Function gets the path as it came, prefix included.
+ *
  * A Route to a Service goes to its Kubernetes Service (decision 93), path
  * unchanged. Like the platform's own routes (infra/ingress), Traefik gives
  * up connecting to a pod after 1 s (the ServersTransport `fail-fast`), so a
@@ -25,7 +33,7 @@
  * which cert-manager solves with HTTP-01: the ClusterIssuer picks that
  * solver for Certificates carrying COMPONENT_LABEL (decision 85).
  */
-import { type DomainRouting, type RoutedPath, ingressRouteName, serviceObjectName } from '@openupstream/sdk';
+import { type DomainRouting, type FunctionRoutedPath, type RoutedPath, ingressRouteName, serviceObjectName } from '@openupstream/sdk';
 import type { KubeObject } from '../kube.js';
 import { COMPONENT_LABEL, LABELS, MANAGED_BY, projectNamespace, projectObjectsFor } from '../kubernetes.js';
 
@@ -35,6 +43,11 @@ export const ROUTES_COMPONENT = 'routes';
 
 /** Where Garage's website endpoint is (infra/garage). */
 export const GARAGE_WEB = { host: 'garage.garage.svc.cluster.local', port: 3902 } as const;
+
+/** The Functions runner's Service (infra/function-runner). */
+export const FUNCTION_RUNNER = { host: 'function-runner.function-runner.svc.cluster.local', port: 8080 } as const;
+/** The header that names the Function to the runner (function-runner/src/main.rs). */
+export const FUNCTION_HEADER = 'x-oup-function';
 
 export const TRAEFIK = 'traefik.io/v1alpha1';
 export const CERT_MANAGER = 'cert-manager.io/v1';
@@ -93,6 +106,30 @@ const serviceRoutingObjects = (projectId: string): KubeObject[] => [
     },
     middleware(projectId, RETRY, { retry: { attempts: 3, initialInterval: '50ms' } }),
 ];
+
+const functionRoutesOf = (routing: DomainRouting): readonly FunctionRoutedPath[] => routing.functionRoutes ?? [];
+
+const servesFunctions = (routings: readonly DomainRouting[], projectId: string) =>
+    routings.some((routing) => routing.projectId === projectId && functionRoutesOf(routing).length > 0);
+
+const functionMiddlewareName = (functionId: string) => `fn-${functionId}`;
+
+/** What a Project's Routes to Functions need: the runner's Service in its namespace and a Middleware per Function. */
+const functionRoutingObjects = (routings: readonly DomainRouting[], projectId: string): KubeObject[] => {
+    const functionIds = [
+        ...new Set(routings.filter((routing) => routing.projectId === projectId).flatMap((routing) => functionRoutesOf(routing).map((route) => route.functionId))),
+    ];
+    return [
+        {
+            apiVersion: 'v1',
+            kind: 'Service',
+            metadata: { name: 'function-runner', namespace: projectNamespace(projectId), labels: labels(projectId) },
+            spec: { type: 'ExternalName', externalName: FUNCTION_RUNNER.host, ports: [{ name: 'http', port: FUNCTION_RUNNER.port }] },
+        },
+        // customRequestHeaders sets the header, so a client cannot name another Function.
+        ...functionIds.map((id) => middleware(projectId, functionMiddlewareName(id), { headers: { customRequestHeaders: { [FUNCTION_HEADER]: id } } })),
+    ];
+};
 
 /** What a Project's namespace needs once it has a Route. */
 const projectObjects = (routing: DomainRouting): KubeObject[] => [
@@ -188,6 +225,36 @@ const serviceRules = (routing: DomainRouting, route: Extract<RoutedPath, { kind:
 const resourceOf = (route: Routed): { readonly kind: 'bucket' | 'service'; readonly id: string } =>
     route.kind === 'bucket' ? { kind: 'bucket', id: route.bucketId } : { kind: 'service', id: route.serviceId };
 
+const functionRule = (routing: DomainRouting, route: FunctionRoutedPath): Rule => ({
+    match: matchOf(routing.hostname, route.pathPrefix),
+    kind: 'Rule',
+    priority: priorityOf(route.pathPrefix, false),
+    middlewares: [{ name: 'hsts' }, { name: 'compress' }, { name: functionMiddlewareName(route.functionId) }],
+    services: [{ name: 'function-runner', port: FUNCTION_RUNNER.port }],
+});
+
+/** One IngressRoute per Function the Domain serves, its Routes' rules in it, in the order of the Routes. */
+const functionIngressRoutes = (routing: DomainRouting): KubeObject[] => {
+    const byFunction = new Map<string, FunctionRoutedPath[]>();
+    for (const route of functionRoutesOf(routing)) {
+        byFunction.set(route.functionId, [...(byFunction.get(route.functionId) ?? []), route]);
+    }
+    return [...byFunction].map(([functionId, routes]) => ({
+        apiVersion: TRAEFIK,
+        kind: 'IngressRoute',
+        metadata: {
+            name: ingressRouteName(routing.domainId, { kind: 'function', id: functionId }),
+            namespace: projectNamespace(routing.projectId),
+            labels: labels(routing.projectId),
+        },
+        spec: {
+            entryPoints: ['websecure'],
+            routes: routes.map((route) => functionRule(routing, route)),
+            tls: routing.kind === 'custom' ? { secretName: tlsSecretName(routing) } : {},
+        },
+    }));
+};
+
 /** One IngressRoute per Resource the Domain serves, its Routes' rules in it, in the order of the Routes. */
 const ingressRoutes = (routing: DomainRouting): KubeObject[] => {
     const byResource = new Map<string, { resource: ReturnType<typeof resourceOf>; routes: Routed[] }>();
@@ -223,11 +290,13 @@ export function planRoutes(routings: readonly DomainRouting[], settings: RoutesS
         ...projects.flatMap((routing) => [
             ...projectObjects(routing),
             ...(servesServices(routings, routing.projectId) ? serviceRoutingObjects(routing.projectId) : []),
+            ...(servesFunctions(routings, routing.projectId) ? functionRoutingObjects(routings, routing.projectId) : []),
         ]),
         ...routings.flatMap((routing) => [
             ...routing.routes.flatMap((route) => routeObjects(routing, route)),
             ...(routing.kind === 'custom' ? [certificate(routing, settings)] : []),
             ...ingressRoutes(routing),
+            ...functionIngressRoutes(routing),
         ]),
     ];
 }

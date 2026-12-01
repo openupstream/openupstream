@@ -104,7 +104,8 @@ with status 402 and the Holds.
 A **Project** is the unit of isolation and lifecycle. Staging and
 production are separate Projects.
 
-- Every **Resource** (a Database, a Bucket, a Service or a Job) belongs to
+- Every **Resource** (a Database, a Bucket, a Service, a Job or a
+  Function) belongs to
   exactly one Project.
 - Deleting a Project deletes everything in it: Resources, Secrets, Keys
   and Domains.
@@ -120,8 +121,8 @@ that can fail. openupstream runs in three, all in Germany:
 
 | Site | Location | Runs |
 | --- | --- | --- |
-| `hetzner-fsn1` | Falkenstein | Databases, Services, Jobs, a copy of every object |
-| `ovh-lim` | Limburg, Frankfurt region | Databases, Services, Jobs, a copy of every object |
+| `hetzner-fsn1` | Falkenstein | Databases, Services, Jobs, Functions, a copy of every object |
+| `ovh-lim` | Limburg, Frankfurt region | Databases, Services, Jobs, Functions, a copy of every object |
 | third Site | Nuremberg | a copy of every object, and the deciding vote when the other two disagree |
 
 A Database's **Home site** is where its primary runs when nothing has
@@ -136,6 +137,7 @@ Sites you can choose from. A self-hosted installation names its own Sites.
 | Bucket | Reads and writes go on; two of three copies are enough. |
 | Service with two or more replicas | The replicas in the other Site keep serving. |
 | Service with one replica | It restarts in the other Site. |
+| Function | The other Site's runner keeps serving it. |
 | Your domains | DNS drops the failed Site's addresses after a health check fails. |
 
 When the Site returns, a Database's old primary rejoins as the standby.

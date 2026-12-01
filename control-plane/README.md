@@ -133,7 +133,7 @@ what the control plane sees.
 | `GET /v1/projects` | the Projects of the caller's Accounts, each with `resources`: `{databases, services, jobs, buckets}`, how many it holds (decision 175); a Project reached through a grant alone comes without it |
 | `POST /v1/projects` | `{accountId, name}` → 201, with its default Domain `<name>-<random>.<CUSTOMER_DOMAIN>`; 409 if the name is taken in the Account |
 | `GET /v1/projects/{id}` | |
-| `GET /v1/projects/{id}/usage` | what each Resource uses now: `{measuredAt, measured, resources: [{kind, id, name, cpuMillicores, memoryBytes, storageBytes: {used, allocated}, instances: [{name, role, site, state, restarts, startedAt, cpuMillicores, memoryBytes, storageBytes}], databases?: [{id, name, storageBytes}], walBytes?}]}`; `databases` and `walBytes` only for a Postgres server: each Database's own size (decision 206) and the server's WAL (decision 207); `used` and `storageBytes` are null where nothing was measured. 503 when the cluster does not answer |
+| `GET /v1/projects/{id}/usage` | what each Resource uses now: `{measuredAt, measured, resources: [{kind, id, name, cpuMillicores, memoryBytes, storageBytes: {used, allocated}, instances: [{name, role, site, state, restarts, startedAt, cpuMillicores, memoryBytes, storageBytes}], databases?: [{id, name, storageBytes}], walBytes?, lastHour?}]}`; `databases` and `walBytes` only for a Postgres server: each Database's own size (decision 206) and the server's WAL (decision 207); each Function as kind `function` with no instances and `lastHour: {requests, cpuMs}` over the last hour, null when not measured (decision 218); `used` and `storageBytes` are null where nothing was measured. 503 when the cluster does not answer |
 | `GET /v1/projects/{id}/events` | what happened to the Project's Services and Jobs in the last 30 days (decision 203), newest first: `[{id, happenedAt, resource: {kind, id, name}, instance, kind, exitCode, summary, message}]`, `kind` one of `out_of_memory`, `crashed`, `exited`, `evicted`, `name` null for a deleted Resource; `?limit=` 1 to 500 (100), `?resource=` a Service's or Job's id. Recorded by the events pass (`src/events/record.ts`) every 30 s |
 | `GET /v1/projects/{id}/alerts` | the Project's customer alerts firing now (decision 199): `{checkedAt, available, alerts: [{name, resource: {kind, id, name}, instance, severity, summary, fix, since}]}`, newest first, from Prometheus's alerts API; `available` false (and no alerts) without Prometheus or when it does not answer |
 | `DELETE /v1/projects/{id}` | 202: the Project and its Databases and Buckets are deleted, see Cleanup; its Domains and Routes at once |
@@ -168,6 +168,7 @@ what the control plane sees.
 | `GET /v1/projects/{id}/functions/{id}` | the Function |
 | `PATCH /v1/projects/{id}/functions/{id}` | any field but `name`; `origins`, `secrets` and `variables` replace the whole list or map; a Bucket no longer named stops being served once nothing else uses it |
 | `DELETE /v1/projects/{id}/functions/{id}` | 202: the row and its origins go at once, from the runner with the next Functions operator pass; 409 while a Route targets it |
+| `GET /v1/projects/{id}/functions/{id}/logs` | the Function's log stream (decision 219), `tail` and `follow` as for a Service's: the lines of the shared runner's pods (namespace `function-runner`) that carry this Function's id, rewritten as text: one line per request (`request done (12 ms, 3 ms CPU)`, `request failed: …`, `request timed out …`), each line it wrote on stdout or stderr, and a component that does not load. `tail` counts its own lines, looked for among each runner replica's last 20 000; another Function's lines and the runner's own are never sent |
 | `GET /v1/projects/{id}/jobs` | with each Job's `state`, read live from its CronJob |
 | `POST /v1/projects/{id}/jobs` | `{name, image, memoryMb, cpuMillicores, cpuBurst?, command?, args?, timeoutSeconds?, schedule?, timeZone?, homeSite?, registryAuth?, secrets?, variables?, databases?}` (the last three as for a Service) → 201, `state: deploying`, the image pinned as for a Service, with the same 400, 503, 409 and 402. `command` replaces the image's entrypoint, `args` its command; `timeoutSeconds` defaults to 3600, at most 86400; `schedule` is five cron fields or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` (`src/jobs/schedule.ts`), read in `timeZone` (an IANA name, only with a schedule; default UTC) |
 | `GET /v1/projects/{id}/jobs/{id}` | `state`: `deploying` until the Jobs operator has applied the latest change (its CronJob carries the spec version of the row), then `ready`; `unknown` when Kubernetes cannot be asked |
@@ -501,21 +502,24 @@ grow.
 
 `src/usage/meter.ts` is metering (decision 114): every
 `CLEANUP_INTERVAL_SECONDS`, on one replica at a time, it turns each
-completed and settled hour into usage events, CPU and egress from
-Prometheus, Databases' sizes from their rows, Buckets' bytes from Garage,
+completed and settled hour into usage events, CPU, egress and Functions'
+requests and CPU ms (the runner's counters, decision 218) from
+Prometheus, each Function under its row's Project or, once deleted, its
+counters' `project` label, Databases' sizes from their rows, Buckets' bytes from Garage,
 and lists the hour in `metered_hours`; an hour whose figures cannot all be
 read waits for the next pass. It also needs `PROMETHEUS_URL`.
 
 `src/usage/live.ts` is what the API's `/usage` answers (decision 124): the
-Project's pods from Kubernetes as instances of its Resources, with five
+Project's pods from Kubernetes as instances of its Resources, with seven
 Prometheus queries for their CPU (the CPU agent's counter as a two-minute
 rate), memory (the pod cgroup's working set), for Database instances
 disk (the volume's used bytes, or with `DATABASE_VOLUMES=shared`
 Postgres's databases plus WAL), and each Postgres database's size
 (`cnpg_pg_database_size_bytes` by pod and `datname`), which gives each
 Database of a server its own size on the server's fullest instance
-(decision 206), and the WAL's size (`cnpg_collector_pg_wal`, decision
-207). Without `PROMETHEUS_URL`, or when
+(decision 206), the WAL's size (`cnpg_collector_pg_wal`, decision
+207), and each Function's requests and CPU ms over the last hour (the
+runner's counters with the Project's `project` label, decision 218). Without `PROMETHEUS_URL`, or when
 Prometheus does not answer, `measured` is false and only Buckets, sized by
 Garage, have a `used`.
 

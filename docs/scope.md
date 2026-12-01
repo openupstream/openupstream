@@ -72,7 +72,7 @@ deletes it all.
    Each Service, Job and Function names the Secrets it reads and carries
    its plain settings as Variables (decisions 170 and 216); a Secret that
    none names reaches no container.
-7. **Log stream**: a live tail of a Service's or job's output.
+7. **Log stream**: a live tail of a Service's, job's or Function's output.
 8. **Front Functions** (Functions for short, decision 212): code of the
    customer's that answers a Route's requests itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
    component (`wasi:http/proxy`, from Rust, Go, JavaScript, Python and
@@ -84,9 +84,15 @@ deletes it all.
    Built: the runner, and the API (decision 216): a component is uploaded
    by its bytes (at most 32 MiB) and a Function names it, its limits, the
    Buckets and Services it reaches and its Secrets and Variables; a Route
-   may target it. Not built yet: the Functions operator that gives them
-   to the runner, `oup function`, the SDK's methods, the dashboard and
-   metering.
+   may target it; the Functions operator gives them to the runner and a
+   Route to a Function is served (decision 217); metering: each
+   Function's requests, CPU time and response bytes become hourly usage
+   events, and the Project's usage shows its last hour (decision 218); its
+   log, a line per request and what it wrote (decision 219); `oup function
+   deploy`, `list`, `show`, `delete`, `logs` and `oup route add
+   --function`, the SDK's methods and the dashboard's Functions section,
+   which shows and deletes (a component is deployed with `oup`). Run end
+   to end on a dev cluster.
 9. **Keys**: encryption keys that never leave the platform. A Service or
    Job encrypts and decrypts small values (up to 4096 bytes) through a
    call, with a permission per Service for each direction, so the Service
@@ -109,7 +115,7 @@ comes to less than €1 net is not charged and gets no invoice; from €1
 the whole amount is charged (decision 209). The unit prices are published
 on the website's billing page, with a production app at the default
 sizes as an example: €9.81 net, €11.67 with VAT, in a 730-hour month
-(decision 218).
+(decision 223).
 
 Anyone can sign up; a payment method (card, PayPal or SEPA direct debit) is needed
 before the first Database, Bucket or Service is created. Until the hosted

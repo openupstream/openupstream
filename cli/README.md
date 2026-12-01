@@ -19,6 +19,7 @@ oup job deploy nightly --image ghcr.io/acme/api:v3 --schedule '0 3 * * *' --time
 oup job deploy migrate --image ghcr.io/acme/api:v3 -- npm run migrate && oup job run migrate
 printf %s "$STRIPE_KEY" | oup secret set STRIPE_KEY
 oup site deploy dist --bucket my-site
+oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-site && oup route add / --function router
 ```
 
 - `oup login [--api <url>] [--no-browser]`: signs in through madAuth's
@@ -288,6 +289,32 @@ oup site deploy dist --bucket my-site
 - `oup job logs <name> [<run>] [--tail <n>] [-f | --follow] [--timestamps]`:
   a run's output, the newest run's without `<run>`; `-f` ends once the run
   has finished. Runs, and so their output, are kept a day.
+- `oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>]
+  [--timeout-ms <n>] [--origin <name>]… [--no-origins]`, and the flags for
+  its Secrets and Variables as for a Service (no Databases): a Function, a
+  Front Function, runs a WebAssembly component of the `wasi:http/proxy`
+  world, built for `wasm32-wasip2` from
+  Rust, Go (TinyGo), JavaScript, Python or another language, at most 32 MiB.
+  `oup` uploads the file (the same bytes are stored once), then creates the
+  Function or, if one of that name exists, changes what differs and prints
+  each change; the same file and flags change nothing. Each request runs in
+  a fresh instance with `--memory` (1 to 512 MB, default 64), a CPU budget
+  of `--cpu-ms` (default 50; the milliseconds its code runs, not those it
+  waits on the network) and a deadline of `--timeout-ms` (at most 60000,
+  default 30000). `--origin` names a Bucket or a Service (one with a port)
+  of the Project, which it reaches at `http://<name>/`; the flags state the
+  whole list, `--no-origins` empties it, and flags left out keep what the
+  Function has. The runner has it within a minute; `oup route add <address>
+  --function <name>` serves it.
+- `oup function list`, `oup function show <name>` (JSON, with its
+  component's digest and size, limits, origins, Secrets and Variables),
+  `oup function delete <name>` (refused while a Route goes to it).
+- `oup function logs <name> [--tail <n>] [-f | --follow] [--timestamps]`:
+  a line per request, with its outcome (`done`, `failed: …`, `timed out`),
+  its wall time and its CPU time, then each line the request wrote on
+  stdout or stderr (the first 64 KiB of each), and a component that does
+  not load; the last 100 by default, with `-f` new ones for up to an hour.
+  Nothing is kept beyond what the runner's log still holds.
 - `oup secret list` (names, each with the Services and Jobs that name it,
   or `unused`), `oup secret set <NAME>`, `oup secret
   delete <NAME>` (refused while a Service or Job names it). The value comes from stdin, never from an argument, which
@@ -343,13 +370,14 @@ oup site deploy dist --bucket my-site
   certificate is requested then, and a failed attempt is tried again only
   after an hour.
 - `oup route list`, `oup route add <address> --bucket <name> [--spa]`,
-  `oup route add <address> --service <name>`, `oup route delete <address>`.
-  A Route sends everything below a path of a Domain to a Bucket or to a
-  Service that has a port. The address is the hostname with the path, as in
+  `oup route add <address> --service <name>`, `oup route add <address>
+  --function <name>`, `oup route delete <address>`.
+  A Route sends everything below a path of a Domain to a Bucket, to a
+  Service that has a port or to a Function. The address is the hostname with the path, as in
   `www.example.com/docs` (`www.example.com` alone is its `/`), or the path
   alone, as in `/docs`, on the Project's default Domain. A Bucket gets the
   path without the prefix, and with `--spa` a path without an object
-  serves `index.html`; a Service gets the path as it came. Deleting a Route
+  serves `index.html`; a Service and a Function get the path as it came. Deleting a Route
   leaves what it went to.
 - `oup usage [--instances] [--json]`: what the Project's Resources use
   now of what they were given: CPU (the last two minutes' average), memory
@@ -359,7 +387,8 @@ oup site deploy dist --bucket my-site
   temporary files, the filesystem). `--instances` adds
   every running copy below its Resource, with its Site, its state and its
   restarts; `--json` prints what the API answers. This is the use right
-  now, not what is billed.
+  now, not what is billed. Functions follow in a table of their own with
+  their requests and CPU time over the last hour (decision 218).
 - `oup alerts [--json]`: the Project's customer alerts firing now: what
   only you can fix on its Resources (a Service or a Job run out of memory,
   a Service near its memory or restarting, a Postgres server whose storage
@@ -396,7 +425,8 @@ when the person who made it leaves, or to a madAuth API key of your own.
 `src/oidc.ts` is the device grant and refresh, `src/session.ts` the token
 for each call, `src/proxy.ts` the database proxy, `src/deploy.ts` the site deploy (`planDeploy` is pure),
 `src/project.ts` the linked Project, `src/services.ts` the Service deploy
-(`planServiceDeploy` is pure), `src/jobs.ts` the Job deploy and runs
+(`planServiceDeploy` is pure), `src/functions.ts` the Function deploy
+(`planFunctionDeploy` is pure), `src/jobs.ts` the Job deploy and runs
 (`planJobDeploy` is pure), `src/wait.ts` the polling both wait with and
 `src/stdin.ts` reading secret values.
 

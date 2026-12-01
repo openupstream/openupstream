@@ -1,11 +1,11 @@
 // Tests for the dev-cluster scripts' own logic (ARCHITECTURE.md, decision
 // 109): the recorded layout, the Sites' node labels (ADR-0007), the entry
-// scripts' node checks, the check of the repository's build and dns.sh's records. kubectl and curl are stubs on PATH; nothing reaches a cluster or
+// scripts' node checks, the check of the repository's build and dns.sh's records, and the Hetzner down.sh's teardown. kubectl, curl and hcloud are stubs on PATH; nothing reaches a cluster or
 // bunny.net. Run by `npm test` at the repository root; needs bash and jq.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,7 +92,32 @@ case $args in
 esac
 `,
 );
+// hcloud: every call goes to $STUB_LOG; no servers or volumes. Every call
+// fails with HCLOUD_FAIL=1, volume listings with VOLUME_LIST_FAIL=1. The
+// firewall exists unless FIREWALL_STUB=0, applied to FIREWALL_APPLIED_STUB
+// (its JSON applied_to); as at Hetzner, deleting it fails while a label
+// selector is still applied to it.
+writeFileSync(
+    join(stubs, 'hcloud'),
+    `#!/usr/bin/env bash
+args="$*"
+echo "hcloud $args" >>"$STUB_LOG"
+[[ \${HCLOUD_FAIL:-} != 1 ]] || { echo "hcloud: unable to authenticate (unauthorized)" >&2; exit 1; }
+case $args in
+  "volume list "*) [[ \${VOLUME_LIST_FAIL:-} != 1 ]] || { echo "hcloud: timeout" >&2; exit 1; } ;;
+  "firewall describe "*)
+    [[ \${FIREWALL_STUB:-1} == 1 ]] || { echo "hcloud: firewall not found" >&2; exit 1; }
+    [[ $args != *"-o json" ]] || jq -n --argjson applied "\${FIREWALL_APPLIED_STUB:-[]}" '{applied_to: $applied}' ;;
+  "firewall delete "*)
+    applied=$(jq '[.[] | select(.type == "label_selector")] | length' <<<"\${FIREWALL_APPLIED_STUB:-[]}")
+    removed=$(grep -c "^hcloud firewall remove-from-resource" "$STUB_LOG")
+    [[ $removed -ge $applied ]] || { echo "hcloud: firewall with ID 1 is still in use (resource_in_use)" >&2; exit 1; } ;;
+esac
+exit 0
+`,
+);
 chmodSync(join(stubs, 'ssh'), 0o755);
+chmodSync(join(stubs, 'hcloud'), 0o755);
 chmodSync(join(stubs, 'kubectl'), 0o755);
 chmodSync(join(stubs, 'curl'), 0o755);
 chmodSync(join(stubs, 'git'), 0o755);
@@ -794,4 +819,66 @@ test("nginx refuses what a Bucket's owner key may do besides CORS: deleting the 
     const script = readFileSync(join(here, 'garage.sh'), 'utf8');
     assert.match(script, /S3_PROXY_CONFIG_HASH=\$\(awk .*garage\.yaml" \| shasum/);
     assert.match(script, /-e "s#S3_PROXY_CONFIG_HASH#\$S3_PROXY_CONFIG_HASH#g"/);
+});
+
+/**
+ * Runs a copy of dev-cluster-hetzner/down.sh beside a dns-delete-all.sh that
+ * does nothing: a test never touches this checkout's .state or DNS. With
+ * `state`, the copy has the .state of the cluster of that name; returns
+ * whether it is still there.
+ */
+function hetznerDown(env, { state } = {}) {
+    const root = mkdtempSync(join(tmpdir(), 'dev-cluster-hetzner-'));
+    mkdirSync(join(root, 'dev-cluster-hetzner'));
+    mkdirSync(join(root, 'dev-cluster'));
+    const stateDir = join(root, 'dev-cluster-hetzner', '.state');
+    if (state) {
+        mkdirSync(stateDir);
+        writeFileSync(join(stateDir, 'prefix'), `oup-dev-${state}\n`);
+        writeFileSync(join(stateDir, 'name'), `${state}\n`);
+    }
+    copyFileSync(join(here, '..', 'dev-cluster-hetzner', 'down.sh'), join(root, 'dev-cluster-hetzner', 'down.sh'));
+    writeFileSync(join(root, 'dev-cluster', 'dns-delete-all.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    return { ...run(`bash '${join(root, 'dev-cluster-hetzner', 'down.sh')}'`, env), stateKept: existsSync(stateDir) };
+}
+
+test('down.sh removes every label selector from the firewall before deleting it, then the SSH key', () => {
+    const selector = (value) => ({ type: 'label_selector', label_selector: { selector: value } });
+    const { status, stderr, log } = hetznerDown({
+        NAME: 'pr-1',
+        FIREWALL_APPLIED_STUB: JSON.stringify([selector('openupstream=dev,cluster=oup-dev-pr-1'), selector('openupstream=dev'), { type: 'server', server: { id: 7 } }]),
+    });
+    assert.equal(status, 0, stderr);
+    const calls = log.split('\n').filter((line) => /^hcloud (firewall (remove-from-resource|delete)|ssh-key delete)/.test(line));
+    assert.deepEqual(calls, [
+        'hcloud firewall remove-from-resource oup-dev-pr-1 --type label_selector --label-selector openupstream=dev,cluster=oup-dev-pr-1',
+        'hcloud firewall remove-from-resource oup-dev-pr-1 --type label_selector --label-selector openupstream=dev',
+        'hcloud firewall delete oup-dev-pr-1',
+        'hcloud ssh-key delete oup-dev-pr-1',
+    ]);
+});
+
+test('down.sh deletes the SSH key of a cluster whose firewall is gone', () => {
+    const { status, stderr, log } = hetznerDown({ NAME: 'pr-1', FIREWALL_STUB: '0' });
+    assert.equal(status, 0, stderr);
+    assert.doesNotMatch(log, /firewall (remove-from-resource|delete)/);
+    assert.match(log, /^hcloud ssh-key delete oup-dev-pr-1$/m);
+});
+
+test('down.sh deletes nothing and keeps .state when hcloud cannot reach the project', () => {
+    const { status, stderr, log, stateKept } = hetznerDown({ HCLOUD_FAIL: '1' }, { state: 'pr-1' });
+    assert.notEqual(status, 0);
+    assert.match(stderr, /nothing deleted/);
+    assert.doesNotMatch(log, / (delete|remove-from-resource) /);
+    assert.ok(stateKept);
+});
+
+test('down.sh stops and keeps .state when a listing fails midway', () => {
+    const { status, log, stateKept } = hetznerDown({ VOLUME_LIST_FAIL: '1' }, { state: 'pr-1' });
+    assert.notEqual(status, 0);
+    assert.doesNotMatch(log, /firewall delete|ssh-key delete/);
+    assert.ok(stateKept);
+    const ok = hetznerDown({}, { state: 'pr-1' });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.ok(!ok.stateKept);
 });

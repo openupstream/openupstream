@@ -9,6 +9,11 @@
  * starts during a rollout is added, a container that restarted is read
  * again from the last line sent. It ends at `maxMs`, when the client goes,
  * or once no pod is left that can write anything more.
+ *
+ * With `filter` the pods are shared (the Function runner's, which serves
+ * every Project's Functions): each line is kept or dropped and rewritten
+ * by `filter.keep`, and `tail` counts kept lines, looked for among the last
+ * `filter.scanLines` lines of each container.
  */
 import type { LogEntry, Site } from '@openupstream/sdk';
 import type { ControlPlaneKube, PodContainer, PodInfo } from '../kube.js';
@@ -25,6 +30,15 @@ export interface LogStreamOptions {
     readonly pollMs: number;
     readonly maxMs: number;
     readonly log?: ((entry: Record<string, unknown>) => void) | undefined;
+    readonly filter?: LogFilter | undefined;
+}
+
+/** Picks one reader's lines out of a pod's output that others share (see the module comment). */
+export interface LogFilter {
+    /** The entry to send for a line, or undefined to drop it. */
+    readonly keep: (entry: LogEntry) => LogEntry | undefined;
+    /** How many of a container's last lines are read to find `tail` kept ones. */
+    readonly scanLines: number;
 }
 
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -188,13 +202,17 @@ async function readInto(
             options.log?.({ msg: 'a log line without a time', pod: pod.name, container: container.name, line: raw.slice(0, 200) });
         } else if (afterKey === undefined || timeKey(parsed.time) > afterKey) {
             // sinceTime counts whole seconds: lines of that second sent already come again, and are dropped here.
-            await emit({ pod: pod.name, site, time: parsed.time, line: parsed.line, previous: read.previous });
+            const entry: LogEntry = { pod: pod.name, site, time: parsed.time, line: parsed.line, previous: read.previous };
+            const kept = options.filter === undefined ? entry : options.filter.keep(entry);
+            if (kept !== undefined) {
+                await emit(kept);
+            }
         }
     }
 }
 
-/** Collects entries, keeping only the newest `maxBytes` of lines. */
-const newest = (maxBytes: number) => {
+/** Collects entries, keeping only the newest `maxBytes` of lines, and at most `maxEntries` of them. */
+const newest = (maxBytes: number, maxEntries = Number.POSITIVE_INFINITY) => {
     const kept: LogEntry[] = [];
     let first = 0;
     let bytes = 0;
@@ -202,7 +220,7 @@ const newest = (maxBytes: number) => {
         emit: (entry: LogEntry) => {
             kept.push(entry);
             bytes += entry.line.length;
-            while (bytes > maxBytes && first < kept.length - 1) {
+            while ((bytes > maxBytes || kept.length - first > maxEntries) && first < kept.length - 1) {
                 bytes -= (kept[first] as LogEntry).line.length;
                 first++;
             }
@@ -215,13 +233,13 @@ async function* snapshot(kube: LogKube, options: LogStreamOptions, pods: readonl
     if (options.tail === 0) {
         return;
     }
-    const read = { follow: false, tailLines: options.tail };
+    const read = { follow: false, tailLines: options.filter?.scanLines ?? options.tail };
     const perContainer = await Promise.all(
         pods.flatMap((pod) =>
             pod.containers.filter(readable).map(async (container) => {
                 const site = await siteOf(pod);
                 const logs = logsOf(container);
-                const collected = newest(SNAPSHOT_BYTES_PER_CONTAINER);
+                const collected = newest(SNAPSHOT_BYTES_PER_CONTAINER, options.tail);
                 if (logs.previous) {
                     await readInto(kube, options, pod, container, { ...read, previous: true }, site, collected.emit, signal);
                 }
@@ -233,7 +251,9 @@ async function* snapshot(kube: LogKube, options: LogStreamOptions, pods: readonl
         ),
     );
     const keyed = perContainer.flat().map((entry) => ({ key: timeKey(entry.time), entry }));
-    yield* keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).map(({ entry }) => entry);
+    const sorted = keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).map(({ entry }) => entry);
+    // Shared pods: `tail` is the reader's lines in all, not per replica.
+    yield* options.filter === undefined ? sorted : sorted.slice(-options.tail);
 }
 
 /** What `follow` keeps per container: whether a read is open, and the last line's time. */
@@ -282,12 +302,30 @@ async function* follow(kube: LogKube, options: LogStreamOptions, initial: readon
         void (async () => {
             const site = await siteOf(pod);
             const logs = logsOf(container);
+            const scan = options.filter?.scanLines ?? options.tail;
             // Later crashes need no previous log: the read of the running container had their lines.
             if (known === undefined && logs.previous && options.tail > 0) {
-                await readInto(kube, options, pod, container, { follow: false, previous: true, tailLines: options.tail }, site, emit, stopped);
+                const previous = newest(SNAPSHOT_BYTES_PER_CONTAINER, options.tail);
+                await readInto(kube, options, pod, container, { follow: false, previous: true, tailLines: scan }, site, previous.emit, stopped);
+                for (const logEntry of previous.entries()) {
+                    await emit(logEntry);
+                }
             }
             if (logs.current) {
-                const from = resume === undefined ? firstRead(options.tail, startedAt) : { sinceTime: resume.replace(/\.\d+/, ''), after: resume };
+                let from = resume === undefined ? firstRead(options.tail, startedAt) : { sinceTime: resume.replace(/\.\d+/, ''), after: resume };
+                if (resume === undefined && options.filter !== undefined && options.tail > 0) {
+                    // A shared pod's last `tail` lines may hold none of the reader's: its last kept ones come
+                    // from a read of its last `scanLines`, the followed read from where that left off.
+                    const history = newest(SNAPSHOT_BYTES_PER_CONTAINER, options.tail);
+                    await readInto(kube, options, pod, container, { follow: false, previous: false, tailLines: scan }, site, history.emit, stopped);
+                    const kept = history.entries();
+                    for (const logEntry of kept) {
+                        await emit(logEntry);
+                    }
+                    const last = kept.at(-1)?.time;
+                    const after = last !== undefined && timeKey(last) > timeKey(startedAt) ? last : startedAt;
+                    from = { sinceTime: after.replace(/\.\d+/, ''), after };
+                }
                 await readInto(kube, options, pod, container, { follow: true, previous: false, ...from }, site, emit, stopped);
             }
             entry.active = false;

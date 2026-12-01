@@ -326,7 +326,9 @@ decision 120: on a cluster installed then, run `ingress.sh` and
 `platform.sh` again, and sign in again with `oup login --api
 https://PLATFORM_DOMAIN/api`, since `oup` keeps the address it signed in
 at); the examples use the Hetzner dev cluster's
-`dev.openupstream.com` (drop `-k` with a production certificate). Without a browser, sign up with e-mail and password
+`dev.openupstream.com` (drop `-k` with a production certificate). Without a browser, and before
+`infra/madauth/sign-in-methods.sh` asked every password sign-in for a
+second factor (decision 222), sign up with e-mail and password
 through madAuth's HTTP API (`Origin` must be the allowed origin), and
 confirm with the code from the e-mail; the session cookie
 `madauth_session` is a token for the API:

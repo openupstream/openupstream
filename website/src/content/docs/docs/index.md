@@ -1,12 +1,13 @@
 ---
 title: Documentation
-description: How to use openupstream. Guides for Databases, Buckets, static sites, Services, Jobs, Domains, Secrets, Keys, logs, alerts and usage, and the reference for oup, the API and the SDK.
+description: How to use openupstream. Guides for Databases, Buckets, static sites, Services, Jobs, Front Functions, Domains, Secrets, Keys, logs, alerts and usage, and the reference for oup, the API and the SDK.
 ---
 
 These pages say how to use openupstream. What each product is, and what to
 know before you choose it, is on the product pages:
 [Postgres](/postgres/), [Object storage](/object-storage/),
-[Static sites](/static-sites/) and [Containers](/containers/).
+[Static sites](/static-sites/), [Containers](/containers/) and
+[Front Functions](/front-functions/).
 
 :::note[Status: self-host it today; the hosted service is not open yet]
 You can [install openupstream on your own servers](/docs/self-hosting/)

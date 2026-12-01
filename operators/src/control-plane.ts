@@ -6,13 +6,16 @@
 import {
     type DatabaseRow,
     type DomainRouting,
+    type FunctionRow,
     INTERNAL_DATABASES_PATH,
+    INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
     INTERNAL_ROUTES_PATH,
     INTERNAL_SERVICES_PATH,
     type JobRow,
     SITE_ID,
     type ServiceRow,
+    isFunctionRows,
 } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
@@ -79,7 +82,18 @@ const isRouting = (value: unknown): value is DomainRouting =>
             typeof route['pathPrefix'] === 'string' &&
             ((route['kind'] === 'bucket' && typeof route['bucketName'] === 'string' && typeof route['spaFallback'] === 'boolean') ||
                 (route['kind'] === 'service' && typeof route['serviceId'] === 'string' && typeof route['port'] === 'number')),
-    );
+    ) &&
+    // Absent from a control plane before decision 216.
+    (value['functionRoutes'] === undefined ||
+        (Array.isArray(value['functionRoutes']) &&
+            value['functionRoutes'].every(
+                (route: unknown) =>
+                    isObject(route) &&
+                    typeof route['id'] === 'string' &&
+                    typeof route['pathPrefix'] === 'string' &&
+                    route['kind'] === 'function' &&
+                    typeof route['functionId'] === 'string',
+            )));
 
 export const parseRoutings = (body: unknown): Result<DomainRouting[], FetchRowsError> =>
     Array.isArray(body) && body.every(isRouting)
@@ -151,6 +165,14 @@ export const parseJobRows = (body: unknown): Result<JobRow[], FetchRowsError> =>
 
 export type FetchJobs = () => Promise<Result<JobRow[], FetchRowsError>>;
 
+/** Only the shape the Functions operator relies on (isFunctionRows); the control plane checked the values when it stored them. */
+export const parseFunctionRows = (body: unknown): Result<FunctionRow[], FetchRowsError> =>
+    isFunctionRows(body)
+        ? ok(body)
+        : err({ kind: 'malformed', message: 'expected an array of { id, projectId, componentDigest, limits, secrets, variables, envVersion, origins }' });
+
+export type FetchFunctions = () => Promise<Result<FunctionRow[], FetchRowsError>>;
+
 /**
  * `token` is read on every call: projected ServiceAccount tokens are
  * rotated by the kubelet.
@@ -169,6 +191,10 @@ export function controlPlaneServices(baseUrl: string, token: () => Promise<strin
 
 export function controlPlaneJobs(baseUrl: string, token: () => Promise<string>): FetchJobs {
     return fetchInternal(baseUrl, INTERNAL_JOBS_PATH, token, parseJobRows);
+}
+
+export function controlPlaneFunctions(baseUrl: string, token: () => Promise<string>): FetchFunctions {
+    return fetchInternal(baseUrl, INTERNAL_FUNCTIONS_PATH, token, parseFunctionRows);
 }
 
 function fetchInternal<T>(

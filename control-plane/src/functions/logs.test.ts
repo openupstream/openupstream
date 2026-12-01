@@ -1,0 +1,41 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { functionLogFilter, functionLogLine } from './logs.js';
+
+const id = '7d6c1c55-38a6-4f43-9a51-0d2f1c9d7a10';
+const other = '0b7c3f43-0e43-4f5e-9d65-2c1f9a8b7e21';
+
+describe("a Function's lines of the runner's log (decision 219)", () => {
+    test('a request: its outcome, wall time and CPU time', () => {
+        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 12, cpuMs: 3, outcome: 'done' })), 'request done (12 ms, 3 ms CPU)');
+        assert.equal(
+            functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 51, cpuMs: 51, outcome: 'failed: used up its CPU budget of 50 ms: …' })),
+            'request failed: used up its CPU budget of 50 ms: … (51 ms, 51 ms CPU)',
+        );
+    });
+
+    test('what the request wrote, as it wrote it; what was dropped past the cap; a component that does not load', () => {
+        assert.equal(functionLogLine(id, JSON.stringify({ function: id, stream: 'stdout', line: 'GET /de/ → origin site' })), 'GET /de/ → origin site');
+        assert.equal(functionLogLine(id, JSON.stringify({ function: id, stream: 'stderr', line: '' })), '');
+        assert.equal(functionLogLine(id, JSON.stringify({ function: id, stream: 'stdout', droppedBytes: 1024 })), '(1024 more bytes of stdout dropped: a request keeps its first 64 KiB)');
+        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'cannot load the function', function: id, error: 'invalid component' })), 'cannot load the component: invalid component');
+    });
+
+    test("never another Function's lines, the runner's own, or anything that is no JSON object", () => {
+        assert.equal(functionLogLine(id, JSON.stringify({ function: other, stream: 'stdout', line: 'theirs' })), undefined);
+        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: other, ms: 1, cpuMs: 1, outcome: 'done' })), undefined);
+        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'configuration loaded', functions: 2 })), undefined);
+        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'component fetched', path: `/components/p/${id}.wasm` })), undefined);
+        assert.equal(functionLogLine(id, `plain text naming ${id}`), undefined);
+        assert.equal(functionLogLine(id, `{"function":"${id}", broken`), undefined);
+        assert.equal(functionLogLine(id, JSON.stringify([id])), undefined);
+        assert.equal(functionLogLine(id, JSON.stringify({ function: id, stream: 'stdout' })), undefined, 'a shape it does not know');
+    });
+
+    test('the filter rewrites the entry and keeps its pod, Site and time', () => {
+        const filter = functionLogFilter(id);
+        const entry = { pod: 'function-runner-a', site: 'hetzner-fsn1', time: '2026-12-01T10:00:00Z', previous: false };
+        assert.deepEqual(filter.keep({ ...entry, line: JSON.stringify({ function: id, stream: 'stdout', line: 'hi' }) }), { ...entry, line: 'hi' });
+        assert.equal(filter.keep({ ...entry, line: JSON.stringify({ function: other, stream: 'stdout', line: 'hi' }) }), undefined);
+    });
+});

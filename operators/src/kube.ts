@@ -69,7 +69,7 @@ const kubeError = (error: unknown): KubeError =>
         : { status: 0, message: error instanceof Error ? error.message : String(error) };
 
 /** JSON from the API server, or undefined when the body is not JSON. */
-const parseJson = (text: string): unknown => {
+export const parseJson = (text: string): unknown => {
     try {
         return JSON.parse(text);
     } catch {

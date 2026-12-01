@@ -32,6 +32,15 @@ files are stored in three sites like every object.
 - **A custom domain needs a CNAME**, so the apex of a domain (`example.com`
   without `www`) only works where your DNS provider can flatten a CNAME.
 
+## A Function in front of a site
+
+When a site needs more than files and SPA fallback, such as redirects,
+a real 404 page for paths of a prerendered site, headers or a check before
+a page is served, a [Front Function](/front-functions/) can sit in front
+of its Bucket: the Route goes to the Function, which names the Bucket as
+its origin and fetches the files from it. See the
+[Front Functions guide](/docs/front-functions/).
+
 ## Billing
 
 Through object storage: storage and egress. There is no price per site.

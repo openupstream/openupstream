@@ -1,6 +1,6 @@
 ---
 title: Usage and billing
-description: The four billed units (memory, CPU, storage and egress), their prices, what a production app costs, what each Resource is billed for, and how to see what a Project uses now.
+description: The billed units (memory, CPU, storage, egress, and a Function's requests and CPU time), their prices, what a production app costs, what each Resource is billed for, and how to see what a Project uses now.
 ---
 
 :::note
@@ -16,14 +16,17 @@ will charge once it does.
 | CPU, in CPU-hours | The CPU you configured for a Service or Job, for as long as its containers run. Its CPU burst sets how far a container may use idle cores of its server beyond that: not at all, up to twice or up to four times it. Each choice has its own price per CPU-hour; what a container uses beyond its CPU is not counted. |
 | Storage, in GB-hours | A Postgres server's configured storage, at its own price for production and for development servers (the standby's copy and the backups included); what a Bucket holds. |
 | Egress, in GB | Bytes sent to the internet in HTTP responses, for your Domains and Buckets. |
+| Function requests, in millions | Every request a Function answers, whatever its outcome: an answer, a failure, a used-up CPU budget or a timeout. |
+| Function CPU time, in millions of ms | The milliseconds a Function's code runs, counted in 1 ms ticks; waiting on the network costs at most one tick per wait. Its memory and wall time are included. |
 
 A GB is 2^30 bytes.
 
 ## Prices
 
 Usage is billed by the hour. The monthly figures assume 730 hours, the
-average month; a month of 31 days has 744. Prices are net. VAT is added as your country's law requires; the right-hand column
-shows the price with German VAT (19%).
+average month; a month of 31 days has 744. Prices are net. VAT is added
+as your country's law requires; the right-hand column shows the price
+with German VAT (19%).
 
 | Unit | Net | With 19% VAT |
 | --- | --- | --- |
@@ -37,6 +40,8 @@ shows the price with German VAT (19%).
 | CPU, burst 4× | €0.020 per CPU-hour (€14.60 per CPU-month) | €0.0238 (€17.37) |
 | Bucket storage | €0.020 per GB-month | €0.0238 |
 | Egress | €0.010 per GB | €0.0119 |
+| Function requests | €0.20 per million | €0.238 |
+| Function CPU time | €0.02 per million ms | €0.0238 |
 
 A production server's price includes its standby in a second Site, the
 CPU that comes with its memory and 14 days of point-in-time restore.
@@ -72,13 +77,15 @@ net (€4.78 with VAT) more a month.
 | Static site | through its Bucket |
 | Service | memory, CPU, egress |
 | Job | memory and CPU for the time its Runs take |
+| Front Function | requests, CPU time, egress (its responses, as for any Route) |
 
 Not billed:
 
 - the copies in other Sites: a production server's standby, the three
   copies of an object and the backups are in the unit price
 - traffic inside the platform, such as a Service talking to its Database
-- connections a Service opens to the internet
+- connections a Service opens to the internet, and what a Function
+  fetches from its origins or the internet
 - Projects, Domains, Routes, Secrets and certificates
 
 A month whose usage comes to less than €1 net in all is not charged and
@@ -94,6 +101,7 @@ table:
 - CPU (the average of the last two minutes) and memory of each Postgres
   server, Service and Job, and the storage of each Postgres server and
   Bucket
+- each Function's requests and CPU time over the last hour
 - below each Postgres server, its Databases with their own size, its
   write-ahead log (WAL) and the rest of its storage
 - with `--instances`, every running copy below its Resource, with its

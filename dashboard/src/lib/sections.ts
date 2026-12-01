@@ -7,6 +7,7 @@ export const SECTIONS = [
     { id: 'databases', label: 'Databases' },
     { id: 'services', label: 'Services' },
     { id: 'jobs', label: 'Jobs' },
+    { id: 'functions', label: 'Functions' },
     { id: 'secrets', label: 'Secrets' },
     { id: 'keys', label: 'Keys' },
     { id: 'buckets', label: 'Buckets' },

@@ -3,7 +3,7 @@
  * goes to, and how Domains and Routes are printed. Pure, so it is tested
  * without an API.
  */
-import { type Bucket, type Domain, HOSTNAME, PATH_PREFIX, type Route, type RouteInput, type Service } from '@openupstream/sdk';
+import { type Bucket, type Domain, type FunctionResource, HOSTNAME, PATH_PREFIX, type Route, type RouteInput, type Service } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 /** A hostname as typed, the way the API keeps it: lowercase, without a scheme, a path or a final dot. */
@@ -54,26 +54,32 @@ export const parseAddress = (address: string, domains: readonly Domain[], projec
 export interface TargetFlags {
     readonly bucket?: string | undefined;
     readonly service?: string | undefined;
+    readonly function?: string | undefined;
     readonly spa?: boolean | undefined;
 }
 
-/** The Route for the API: to the Bucket or the Service of that name, one of the two. */
+/** The Route for the API: to the Bucket, the Service or the Function of that name, one of the three. */
 export const routeInput = (
     pathPrefix: string,
     flags: TargetFlags,
     buckets: readonly Pick<Bucket, 'id' | 'name'>[],
     services: readonly Pick<Service, 'id' | 'name' | 'port'>[],
     project: string,
+    functions: readonly Pick<FunctionResource, 'id' | 'name'>[] = [],
 ): Result<RouteInput, string> => {
-    if ((flags.bucket === undefined) === (flags.service === undefined)) {
-        return err('a Route goes to one thing: give --bucket <name> or --service <name>');
+    if ([flags.bucket, flags.service, flags.function].filter((name) => name !== undefined).length !== 1) {
+        return err('a Route goes to one thing: give --bucket <name>, --service <name> or --function <name>');
     }
     if (flags.bucket !== undefined) {
         const bucket = buckets.find((candidate) => candidate.name === flags.bucket);
         return bucket === undefined ? err(`no Bucket ${flags.bucket} in ${project}`) : ok({ pathPrefix, bucketId: bucket.id, spaFallback: flags.spa ?? false });
     }
     if (flags.spa === true) {
-        return err('--spa is for a Bucket: a Service answers every path itself');
+        return err(`--spa is for a Bucket: a ${flags.function === undefined ? 'Service' : 'Function'} answers every path itself`);
+    }
+    if (flags.function !== undefined) {
+        const fn = functions.find((candidate) => candidate.name === flags.function);
+        return fn === undefined ? err(`no Function ${flags.function} in ${project}; oup function deploy creates one`) : ok({ pathPrefix, functionId: fn.id });
     }
     const service = services.find((candidate) => candidate.name === flags.service);
     return service === undefined
@@ -108,13 +114,18 @@ export const dnsRecords = (domain: Domain, ingress: string | undefined): string[
         : [];
 
 /** What a Route goes to, in words; a Resource that is gone by its kind alone. */
-const target = (route: Route, buckets: readonly Pick<Bucket, 'id' | 'name'>[], services: readonly Pick<Service, 'id' | 'name'>[]): string => {
+const target = (
+    route: Route,
+    buckets: readonly Pick<Bucket, 'id' | 'name'>[],
+    services: readonly Pick<Service, 'id' | 'name'>[],
+    functions: readonly Pick<FunctionResource, 'id' | 'name'>[],
+): string => {
     const to = route.target;
     return to.kind === 'bucket'
         ? `Bucket ${buckets.find((bucket) => bucket.id === to.bucketId)?.name ?? '(gone)'}${to.spaFallback ? ' (single-page app)' : ''}`
         : to.kind === 'service'
           ? `Service ${services.find((service) => service.id === to.serviceId)?.name ?? '(gone)'}`
-          : `Function ${to.functionId}`;
+          : `Function ${functions.find((fn) => fn.id === to.functionId)?.name ?? '(gone)'}`;
 };
 
 /** Every Route as `hostname/path  ->  target`, Domain after Domain; a Domain that is not verified says so, since nothing is served at it. */
@@ -123,9 +134,10 @@ export const formatRoutes = (
     routes: Readonly<Record<string, readonly Route[]>>,
     buckets: readonly Pick<Bucket, 'id' | 'name'>[],
     services: readonly Pick<Service, 'id' | 'name'>[],
+    functions: readonly Pick<FunctionResource, 'id' | 'name'>[] = [],
 ): string[] =>
     domains.flatMap((domain) =>
         (routes[domain.id] ?? []).map(
-            (route) => `${`${domain.hostname}${route.pathPrefix}`.padEnd(56)} ${target(route, buckets, services)}${state(domain) === 'not verified' ? '   (Domain not verified)' : ''}`,
+            (route) => `${`${domain.hostname}${route.pathPrefix}`.padEnd(56)} ${target(route, buckets, services, functions)}${state(domain) === 'not verified' ? '   (Domain not verified)' : ''}`,
         ),
     );

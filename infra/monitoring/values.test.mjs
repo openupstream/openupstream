@@ -129,3 +129,14 @@ test("the control plane's metrics keep their namespace label, which the storage 
     const monitor = docs.find((doc) => doc?.metadata?.name === 'control-plane');
     assert.equal(monitor.spec.podMetricsEndpoints[0].honorLabels, true);
 });
+
+test("the Functions runner's counters are scraped from its metrics port, which only Prometheus reaches (decision 218)", () => {
+    const docs = readFileSync(join(here, 'scrape.yaml'), 'utf8').split(/^---$/m).map((doc) => parse(doc));
+    const monitor = docs.find((doc) => doc?.metadata?.name === 'function-runner');
+    assert.deepEqual(monitor.spec.namespaceSelector, { matchNames: ['function-runner'] });
+    assert.deepEqual(monitor.spec.selector.matchLabels, { 'app.kubernetes.io/name': 'function-runner' });
+    assert.deepEqual(monitor.spec.podMetricsEndpoints, [{ port: 'metrics', path: '/metrics' }]);
+    const runner = readFileSync(join(here, '../function-runner/function-runner.yaml'), 'utf8').split(/^---$/m).map((doc) => parse(doc));
+    const ports = runner.find((doc) => doc?.kind === 'Deployment').spec.template.spec.containers[0].ports;
+    assert.ok(ports.some((port) => port.name === 'metrics'), 'the runner names the port the PodMonitor scrapes');
+});

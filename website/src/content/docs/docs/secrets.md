@@ -5,7 +5,7 @@ description: Store values encrypted per Project, name them on the Services and J
 
 A Secret is a named value of a Project, stored encrypted. A Service or Job
 gets it as an environment variable when its deploy names it, and only
-then. What is not secret (a URL, a log level, a Bucket's name) is a
+then; so does a [Front Function](/docs/front-functions/#secrets-and-variables). What is not secret (a URL, a log level, a Bucket's name) is a
 Variable of the Service or Job itself.
 
 ## Set a Secret
@@ -79,7 +79,7 @@ oup secret list
 oup secret delete STRIPE_KEY
 ```
 
-`oup secret list` shows each name with the Services and Jobs that name it,
+`oup secret list` shows each name with the Services, Jobs and Functions that name it,
 or `unused`. A Secret that one of them names cannot be deleted: take it
 out of their lists first.
 
