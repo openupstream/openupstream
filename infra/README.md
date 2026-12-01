@@ -19,6 +19,10 @@ which is why it lives in the monorepo.
   agent gives gVisor pods their swap; ARCHITECTURE.md,
   decision 193), with the kubelet's memory eviction threshold, earlier
   kswapd watermarks and k3s kept out of swap (decision 204).
+- `node/` — `sysctl.sh`, the kernel settings every node gets, compute or
+  not: inotify limits high enough to follow every pod's logs
+  (`fs.inotify.max_user_instances` 8192, `max_user_watches` 524288;
+  ARCHITECTURE.md, decision 205). Every node setup runs it.
 - `topolvm/` — TopoLVM, the Databases' local volumes: thick logical
   volumes in the volume group `openupstream` on the compute Sites
   (`values.yaml`), made by `vgcreate.sh` from a block device
@@ -44,7 +48,8 @@ which is why it lives in the monorepo.
   Cloud for one working session (ARCHITECTURE.md, decisions 33 and 52).
 
 Bootstrap order: servers ordered by hand (ARCHITECTURE.md, decision 117) →
-node setup over SSH (host firewall, AppArmor profile, gVisor, volume group,
+node setup over SSH (host firewall, AppArmor profile, kernel settings
+(`node/sysctl.sh`), gVisor, volume group,
 k3s; the production script is not written yet, `dev-cluster-hetzner/up.sh`
 does it for the dev cluster) → `dev-cluster/install-multi-node.sh` (Helm
 releases, Garage layout, control plane, DNS records and health checks). The

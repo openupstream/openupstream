@@ -41,6 +41,7 @@ export KUBECONFIG=$PWD/.state/kubeconfig
 
 `up.sh` creates the VMs, a firewall (SSH and the Kubernetes API only from
 your IP, HTTP and HTTPS from everywhere, everything between the nodes),
+the inotify limits every node gets (`infra/node/sysctl.sh`, decision 205),
 gVisor on the two compute nodes (`infra/gvisor`), their volumes with the
 volume group (`infra/topolvm/vgcreate.sh`), and k3s with embedded
 etcd and flannel `wireguard-native`, each node's public address as its
