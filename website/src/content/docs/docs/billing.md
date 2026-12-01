@@ -4,7 +4,7 @@ description: The four billed units (memory, CPU, storage and egress), what each 
 ---
 
 :::note
-The hosted service does not invoice yet, and prices are not published.
+The hosted service does not invoice yet, and unit prices are not published.
 This page describes how usage is counted.
 :::
 
@@ -36,6 +36,10 @@ Not billed:
 - traffic inside the platform, such as a Service talking to its Database
 - connections a Service opens to the internet
 - Projects, Domains, Routes, Secrets and certificates
+
+A month whose usage comes to less than €1 net in all is not charged and
+gets no invoice, so an Account with only a small static site pays
+nothing. From €1 the whole amount is charged.
 
 ## What a Project uses now
 
