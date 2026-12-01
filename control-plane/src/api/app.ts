@@ -298,7 +298,8 @@ const tokenPatch = z.strictObject({ name: tokenName.optional(), role: z.enum(ACC
  */
 export const clientAddressOf = (forwardedFor: string | undefined): string | undefined => {
     const last = forwardedFor?.split(',').at(-1)?.trim().replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1');
-    return last !== undefined && isIP(last) !== 0 ? last : undefined;
+    // Without a zone (`%eth0`), which Node takes and Postgres's inet does not.
+    return last !== undefined && !last.includes('%') && isIP(last) !== 0 ? last : undefined;
 };
 const tokenRoll = z.strictObject({ expiresAt: tokenExpiry });
 

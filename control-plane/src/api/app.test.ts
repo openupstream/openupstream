@@ -1072,7 +1072,7 @@ describe('Account tokens', () => {
         assert.deepEqual(((await opened.json()) as AccountToken).sourceRanges, []);
         assert.equal((await from(token.secret, projects, '192.0.2.1')).status, 200, 'empty: from anywhere');
         assert.equal((await from(token.secret, projects)).status, 200);
-        for (const wrong of [['10.0.0.1/24'], ['not-an-ip'], ['10.0.0.0/33'], ['10.0.0.0/8/1'], Array.from({ length: 21 }, (_, n) => `10.0.${n}.0/24`)]) {
+        for (const wrong of [['10.0.0.1/24'], ['not-an-ip'], ['fe80::1%eth0'], ['10.0.0.0/33'], ['10.0.0.0/8/1'], Array.from({ length: 21 }, (_, n) => `10.0.${n}.0/24`)]) {
             assert.equal((await call('PATCH', `${tokensPath()}/${token.id}`, 'tina', { sourceRanges: wrong })).status, 400, JSON.stringify(wrong).slice(0, 40));
         }
         const loose = await call('PATCH', `${tokensPath()}/${token.id}`, 'tina', { sourceRanges: ['10.0.0.1/24'] });
@@ -1086,6 +1086,7 @@ describe('Account tokens', () => {
         assert.equal(clientAddressOf(' ::ffff:203.0.113.9 '), '203.0.113.9');
         assert.equal(clientAddressOf('2001:db8::1'), '2001:db8::1');
         assert.equal(clientAddressOf('unknown'), undefined);
+        assert.equal(clientAddressOf('fe80::1%eth0'), undefined, 'no zone');
         assert.equal(clientAddressOf(undefined), undefined);
     });
 

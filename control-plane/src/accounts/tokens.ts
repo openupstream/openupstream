@@ -377,7 +377,8 @@ export async function dropExpiredTokenRoles(pool: pg.Pool): Promise<number> {
 export async function normalizedRanges(pool: pg.Pool, ranges: readonly string[]): Promise<Result<string[], string>> {
     for (const range of ranges) {
         const [address = '', prefix, ...more] = range.trim().split('/');
-        const family = isIP(address);
+        // Node takes an IPv6 zone (`fe80::1%eth0`), Postgres does not.
+        const family = address.includes('%') ? 0 : isIP(address);
         const bits = family === 4 ? 32 : 128;
         if (family === 0 || more.length > 0 || (prefix !== undefined && !(/^\d{1,3}$/.test(prefix) && Number(prefix) <= bits))) {
             return err(`${range} is not an IP address or a CIDR range, e.g. 203.0.113.0/24 or 2001:db8::/32`);
