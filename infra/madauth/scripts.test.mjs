@@ -138,3 +138,9 @@ test("platform.sh subscribes the sidecar to every e-mail it writes, and gives ma
     assert.match(platform, /^PASSKEY_RP_ID=\$PLATFORM_DOMAIN$/m);
     assert.match(platform, /--from-literal=PASSKEY_RP_ID="\$PASSKEY_RP_ID"/);
 });
+
+test("platform.sh has madAuth take the browser's address from the last X-Forwarded-For entry, which Traefik appends", () => {
+    const platform = readFileSync(join(here, '../dev-cluster/platform.sh'), 'utf8');
+    const madauthConfig = platform.slice(platform.indexOf('create configmap madauth-config'), platform.indexOf('| kubectl apply', platform.indexOf('create configmap madauth-config')));
+    assert.match(madauthConfig, /--from-literal=CLIENT_IP_HEADER=x-forwarded-for /);
+});

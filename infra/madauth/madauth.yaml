@@ -10,7 +10,7 @@
 #
 # Needs the Secret madauth (MADAUTH_SIGNING_KEY, the same on every replica,
 # and WEBHOOK_SECRET) and the ConfigMap madauth-config (MADAUTH_ISSUER,
-# ALLOWED_ORIGINS, PASSKEY_RP_ID, WEBHOOK_EVENTS, optionally
+# ALLOWED_ORIGINS, PASSKEY_RP_ID, CLIENT_IP_HEADER, WEBHOOK_EVENTS, optionally
 # INITIAL_ADMIN_EMAIL, and for
 # the sidecar MAIL, MAIL_FROM, SES_REGION, SIGNUP, SIGNUP_ALLOW,
 # SIGNUP_MESSAGE), and with MAIL=ses the Secret madauth-ses (the
