@@ -3431,12 +3431,13 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (project === undefined) {
             return c.json(notFound, 404);
         }
-        const [listed, names, services, jobs, buckets, pods] = await Promise.all([
+        const [listed, names, services, jobs, buckets, functions, pods] = await Promise.all([
             listServers(pool, project.id),
             postgresNames(pool, project.id),
             listServices(pool, project.id),
             listJobs(pool, project.id),
             listBuckets(pool, project.id),
+            listFunctions(pool, project.id),
             kube.listPods(projectNamespace(project.id), projectPods(project.id)),
         ]);
         // A Database deleted or added between the two reads is left out rather than measured under a wrong name.
@@ -3461,7 +3462,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const sites = new Map(pods.value.map((pod) => [pod.name, pod.nodeName === undefined ? null : (siteOfNode.get(pod.nodeName) ?? null)]));
         const bucketBytes = new Map(sizes.flatMap(([id, size]) => (size.ok ? [[id, size.value] as const] : [])));
         const measured = measurements?.ok === true ? measurements.value : undefined;
-        return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ servers, services, jobs, buckets }, pods.value, sites, measured, bucketBytes)));
+        return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ servers, services, jobs, buckets, functions }, pods.value, sites, measured, bucketBytes)));
     });
 
     app.get('/v1/projects/:projectId/events', async (c) => {

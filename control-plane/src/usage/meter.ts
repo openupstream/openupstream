@@ -27,7 +27,14 @@
  *   limit stays the memory it configured, which is what it pays for.
  * - `storage_gb_hours`: a Bucket's bytes as Garage counts them.
  * - `egress_gb`: the response bytes Traefik sent for the rules of the
- *   Resource's IngressRoutes (`domain-<id>-svc-<id>`, `domain-<id>-bucket-<id>`).
+ *   Resource's IngressRoutes (`domain-<id>-svc-<id>`, `domain-<id>-bucket-<id>`,
+ *   `domain-<id>-fn-<id>`).
+ * - `function_requests` and `function_cpu_ms` (decisions 211 and 218): a
+ *   Function's requests, whatever their outcome, and the 1 ms ticks they
+ *   ran through, from the runner's counters (`oup_function_requests_total`,
+ *   `oup_function_cpu_ms_total`, one series per Function and replica),
+ *   under the Project of the Function's row, or of the counters' `project`
+ *   label for a Function deleted since.
  *
  * GB is 2^30 bytes throughout, as the sizes are. Each hour is metered once
  * all its figures could be read; until then it is tried again, and an
@@ -103,6 +110,12 @@ export interface HourFigures {
     readonly jobRuns: readonly JobRun[];
     /** Response bytes per Traefik service over the hour. */
     readonly egress: readonly PrometheusSample[];
+    /** Requests per Function (labels `function`, `project`) over the hour. */
+    readonly functionRequests?: readonly PrometheusSample[];
+    /** CPU milliseconds per Function (labels `function`, `project`) over the hour. */
+    readonly functionCpuMs?: readonly PrometheusSample[];
+    /** Each existing Function's Project, from its row. */
+    readonly projectOfFunction?: ReadonlyMap<string, string>;
     readonly databases: readonly MeteredDatabase[];
     readonly buckets: readonly MeteredBucket[];
     /** Each Project's Account, deleted Projects included. */
@@ -114,12 +127,16 @@ const POD = new RegExp(`^(db|svc|job)-(${UUID_PATTERN})(-|$)`);
 const NAMESPACE = new RegExp(`^project-(${UUID_PATTERN})$`);
 /**
  * Traefik's name for one rule's service: `<namespace>-<IngressRoute>-<hash
- * of the rule>@kubernetescrd`, the IngressRoute being `domain-<id>-bucket-<id>`
- * or `domain-<id>-svc-<id>` (one per Domain and Resource, decision 114).
+ * of the rule>@kubernetescrd`, the IngressRoute being `domain-<id>-bucket-<id>`,
+ * `domain-<id>-svc-<id>` or `domain-<id>-fn-<id>` (one per Domain and
+ * Resource, decision 114). A rule with one Kubernetes Service is named so
+ * whatever the Service's type: a Bucket's and a Function's are ExternalName
+ * Services (`garage-web`, `function-runner`) in the Project's namespace.
  */
-const TRAEFIK_SERVICE = new RegExp(`^project-(${UUID_PATTERN})-domain-${UUID_PATTERN}-(svc|bucket)-(${UUID_PATTERN})-[0-9a-f]+@kubernetescrd$`);
+const TRAEFIK_SERVICE = new RegExp(`^project-(${UUID_PATTERN})-domain-${UUID_PATTERN}-(svc|bucket|fn)-(${UUID_PATTERN})-[0-9a-f]+@kubernetescrd$`);
 
-const KIND_OF_PREFIX: Readonly<Record<string, ResourceKind>> = { db: 'postgres_server', svc: 'service', job: 'job', bucket: 'bucket' };
+const KIND_OF_PREFIX: Readonly<Record<string, ResourceKind>> = { db: 'postgres_server', svc: 'service', job: 'job', bucket: 'bucket', fn: 'function' };
+const FUNCTION_ID = new RegExp(`^${UUID_PATTERN}$`);
 
 /** The share of the hour [start, start + 1 h) a Resource existed. */
 export const shareOfHour = (start: Date, createdAt: Date, deletedAt: Date | undefined): number => {
@@ -191,6 +208,19 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
         }
         add(service[1], kind, service[3], 'egress_gb', sample.value / GiB);
     }
+    const fromFunctions = (samples: readonly PrometheusSample[], unit: UsageUnit) => {
+        for (const sample of samples) {
+            const id = sample.labels['function'] ?? '';
+            const projectId = figures.projectOfFunction?.get(id) ?? sample.labels['project'];
+            if (!FUNCTION_ID.test(id) || projectId === undefined || !FUNCTION_ID.test(projectId)) {
+                unattributed += 1;
+                continue;
+            }
+            add(projectId, 'function', id, unit, sample.value);
+        }
+    };
+    fromFunctions(figures.functionRequests ?? [], 'function_requests');
+    fromFunctions(figures.functionCpuMs ?? [], 'function_cpu_ms');
     for (const database of figures.databases) {
         const share = shareOfHour(start, database.createdAt, database.deletedAt);
         const units = POSTGRES_UNITS[database.tier];
@@ -270,6 +300,9 @@ export function jobRunsOf(
 export const COVERAGE_QUERY = 'count(up == 1)';
 /** Response bytes per rule's service over the hour. */
 export const EGRESS_QUERY = `sum by (service) (increase(traefik_service_responses_bytes_total{service=~"project-.*@kubernetescrd"}[1h]))`;
+/** A Function's requests and CPU milliseconds over the hour, its replicas' series summed; increase() handles a runner's restart. */
+export const FUNCTION_REQUESTS_QUERY = 'sum by (function, project) (increase(oup_function_requests_total[1h]))';
+export const FUNCTION_CPU_QUERY = 'sum by (function, project) (increase(oup_function_cpu_ms_total[1h]))';
 
 export interface MeteringDeps {
     readonly pool: pg.Pool;
@@ -371,9 +404,11 @@ async function meterHour(
             JOB_CPU_QUERY,
             CPU_BURST_QUERY,
             JOB_CPU_BURST_QUERY,
+            FUNCTION_REQUESTS_QUERY,
+            FUNCTION_CPU_QUERY,
         ].map((query) => deps.prometheus(query, end)),
     );
-    const [cpu, memory, egress, coverage, jobStarts, jobCompletions, jobLastSeen, jobMemory, jobCpu, cpuBurst, jobCpuBurst] = answers;
+    const [cpu, memory, egress, coverage, jobStarts, jobCompletions, jobLastSeen, jobMemory, jobCpu, cpuBurst, jobCpuBurst, functionRequests, functionCpuMs] = answers;
     const failed = answers.find((result) => !result.ok);
     if (failed !== undefined && !failed.ok) {
         return err(`Prometheus: ${failed.error}`);
@@ -403,11 +438,15 @@ async function meterHour(
         deletedAt: row.deleted_at ?? undefined,
     }));
     const projects = await deps.pool.query<{ id: string; account_id: string }>('select id, account_id from projects');
+    const functions = await deps.pool.query<{ id: string; project_id: string }>('select id, project_id from functions');
     const { events, unattributed } = eventsForHour(start, {
         cpu: cpu?.ok ? cpu.value : [],
         cpuBurst: cpuBurst?.ok ? cpuBurst.value : [],
         memory: memory?.ok ? memory.value : [],
         egress: egress?.ok ? egress.value : [],
+        functionRequests: functionRequests?.ok ? functionRequests.value : [],
+        functionCpuMs: functionCpuMs?.ok ? functionCpuMs.value : [],
+        projectOfFunction: new Map(functions.rows.map((row) => [row.id, row.project_id])),
         jobRuns: jobRunsOf(
             jobStarts?.ok ? jobStarts.value : [],
             jobCompletions?.ok ? jobCompletions.value : [],

@@ -111,3 +111,20 @@ spec:
     - port: metrics
       interval: 60s
       honorLabels: true
+---
+# The Functions runner (infra/function-runner, decision 218): each
+# Function's requests and CPU milliseconds, which metering bills by the
+# hour. Its NetworkPolicy metrics-from-prometheus opens the metrics port to
+# Prometheus's pods only. The runner's own `function` and `project` labels
+# name no Kubernetes object, so nothing is renamed.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: function-runner
+  namespace: monitoring
+spec:
+  namespaceSelector: {matchNames: [function-runner]}
+  selector:
+    matchLabels: {app.kubernetes.io/name: function-runner}
+  podMetricsEndpoints:
+    - {port: metrics, path: /metrics}

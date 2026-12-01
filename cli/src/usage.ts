@@ -79,6 +79,22 @@ const storageRows = (resource: ResourceUsage): string[][] => {
     ];
 };
 
+/**
+ * Functions below the other Resources, in a table of their own: what they
+ * are billed by over the last hour (decision 218), as they have no CPU,
+ * memory or storage of their own.
+ */
+const functionLines = (functions: readonly ResourceUsage[]): string[] =>
+    functions.length === 0
+        ? []
+        : [
+              '',
+              ...table([
+                  ['FUNCTION', 'REQUESTS (LAST HOUR)', 'CPU (LAST HOUR)'],
+                  ...functions.map((fn) => [fn.name, fn.lastHour ? String(fn.lastHour.requests) : '-', fn.lastHour ? `${fn.lastHour.cpuMs} ms` : '-']),
+              ]),
+          ];
+
 const orDash = <T>(value: T | null, format: (value: T) => string): string => (value === null ? '-' : format(value));
 
 const instanceRow = (instance: Instance): string[] => [
@@ -97,10 +113,12 @@ const instanceRow = (instance: Instance): string[] => [
  * `instances` every running copy below its Resource. Says when nothing is
  * measured, and that this is not what is billed.
  */
-export const formatUsage = (usage: ProjectUsage, project: string, options: { readonly instances: boolean }): string[] => {
-    if (usage.resources.length === 0) {
+export const formatUsage = (all: ProjectUsage, project: string, options: { readonly instances: boolean }): string[] => {
+    if (all.resources.length === 0) {
         return [`No Resources in ${project}.`];
     }
+    const functions = all.resources.filter((resource) => resource.kind === 'function');
+    const usage = { ...all, resources: all.resources.filter((resource) => resource.kind !== 'function') };
     const header = ['KIND', 'NAME', 'CPU', 'MEMORY', 'STORAGE'];
     // Each Resource's rows: its own, then its Databases', all in one table so the columns line up.
     const rowsOf = usage.resources.map((resource) => [resourceRow(resource), ...(resource.databases ?? []).map(databaseRow), ...storageRows(resource)]);
@@ -119,7 +137,8 @@ export const formatUsage = (usage: ProjectUsage, project: string, options: { rea
           ]
         : rows;
     return [
-        ...lines,
+        ...(usage.resources.length === 0 ? [] : lines),
+        ...(usage.resources.length === 0 ? functionLines(functions).slice(1) : functionLines(functions)),
         '',
         usage.measured
             ? `Measured ${usage.measuredAt}: use now of what was given, not what is billed.`

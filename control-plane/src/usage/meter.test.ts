@@ -7,6 +7,8 @@ import {
     COVERAGE_QUERY,
     CPU_BURST_QUERY,
     CPU_QUERY,
+    FUNCTION_CPU_QUERY,
+    FUNCTION_REQUESTS_QUERY,
     HOUR_MS,
     JOB_CPU_BURST_QUERY,
     JOB_CPU_QUERY,
@@ -29,6 +31,7 @@ const db = '33333333-3333-4333-8333-333333333333';
 const svc = '44444444-4444-4444-8444-444444444444';
 const job = '55555555-5555-4555-8555-555555555555';
 const bucket = '66666666-6666-4666-8666-666666666666';
+const fn = '88888888-8888-4888-8888-888888888888';
 const hour = new Date('2026-11-15T10:00:00Z');
 const ns = `project-${project}`;
 const empty = { cpu: [], memory: [], jobRuns: [], egress: [], databases: [], buckets: [], accountOf: new Map([[project, account]]) };
@@ -141,6 +144,40 @@ describe('eventsForHour', () => {
             ],
         );
         assert.equal(unattributed, 1);
+    });
+
+    test("a Function's requests and CPU ms from the runner's counters, its egress from its fn IngressRoute (decision 218)", () => {
+        const domain = '77777777-7777-4777-8777-777777777777';
+        const deleted = '99999999-9999-4999-8999-999999999999';
+        const other = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        const { events, unattributed } = eventsForHour(hour, {
+            ...empty,
+            egress: [{ labels: { service: `${ns}-domain-${domain}-fn-${fn}-2c0f9e1b7a6d5c4b3a29@kubernetescrd` }, value: GiB / 4 }],
+            // increase() extrapolates, so counts need not be whole.
+            functionRequests: [
+                { labels: { function: fn, project: other }, value: 1200.4 },
+                // A Function deleted since: its row is gone, the counters name its Project.
+                { labels: { function: deleted, project }, value: 3 },
+                // Neither a row nor a label: not billable.
+                { labels: { function: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }, value: 5 },
+                { labels: { function: fn }, value: 0 },
+            ],
+            functionCpuMs: [{ labels: { function: fn, project }, value: 48_000 }],
+            projectOfFunction: new Map([[fn, project]]),
+        });
+        assert.deepEqual(
+            events.map((e) => [e.projectId, e.kind, e.resourceId, e.unit, e.quantity]),
+            [
+                [project, 'function', fn, 'egress_gb', 0.25],
+                [project, 'function', fn, 'function_requests', 1200.4],
+                [project, 'function', deleted, 'function_requests', 3],
+                [project, 'function', fn, 'function_cpu_ms', 48_000],
+            ],
+            "the row's Project wins over the label",
+        );
+        assert.equal(unattributed, 1);
+        assert.equal(FUNCTION_REQUESTS_QUERY, 'sum by (function, project) (increase(oup_function_requests_total[1h]))');
+        assert.equal(FUNCTION_CPU_QUERY, 'sum by (function, project) (increase(oup_function_cpu_ms_total[1h]))');
     });
 
     test("a Job's runs bill their memory and CPU for exactly the seconds they ran, also when they cross the hour", () => {
@@ -331,5 +368,35 @@ describe('meteringPass', () => {
         );
         assert.deepEqual(events.rows.map((r) => [r.interval_start.toISOString(), Number(r.quantity)]), [['2026-11-15T15:00:00.000Z', 1]]);
         assert.equal(HOUR_MS, 3_600_000);
+    });
+
+    test("a Function's requests and CPU ms go to its row's Project, a deleted one's to its counters' project label", async () => {
+        const digest = `sha256:${'a'.repeat(64)}`;
+        await tdb.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, $2, '\\x00', 1)`, [projectId, digest]);
+        const functionId = (
+            await tdb.pool.query<{ id: string }>(`insert into functions (project_id, name, component_digest) values ($1, 'router', $2) returning id`, [projectId, digest])
+        ).rows[0]?.id;
+        const deleted = '99999999-9999-4999-8999-999999999999';
+        const runner = async (query: string, time?: Date) =>
+            query === FUNCTION_REQUESTS_QUERY
+                ? ok([
+                      { labels: { function: functionId ?? '' }, value: 10 },
+                      { labels: { function: deleted, project: projectId }, value: 2 },
+                  ])
+                : query === FUNCTION_CPU_QUERY
+                  ? ok([{ labels: { function: functionId ?? '' }, value: 340 }])
+                  : prometheus()(query, time);
+        await meteringPass({ pool: tdb.pool, prometheus: runner, storage, log: () => undefined, now: () => new Date('2026-11-15T18:06:00Z') });
+        const events = await tdb.pool.query<{ project_id: string; resource_id: string; unit: string; quantity: string }>(
+            `select project_id, resource_id, unit, quantity from usage_events where resource_kind = 'function' and interval_start = '2026-11-15T17:00:00Z' order by unit, quantity`,
+        );
+        assert.deepEqual(
+            events.rows.map((r) => [r.project_id, r.resource_id, r.unit, Number(r.quantity)]),
+            [
+                [projectId, functionId, 'function_cpu_ms', 340],
+                [projectId, deleted, 'function_requests', 2],
+                [projectId, functionId, 'function_requests', 10],
+            ],
+        );
     });
 });

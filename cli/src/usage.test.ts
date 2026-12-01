@@ -134,3 +134,20 @@ test("a Postgres server's storage beyond its Databases: its WAL and the rest (de
     // Without the WAL measured, no rest is guessed.
     assert.equal(formatUsage({ ...usage, resources: [{ ...server, walBytes: null }] }, 'shop', { instances: false }).length, 6);
 });
+
+test("Functions in a table of their own, with their requests and CPU over the last hour (decision 218)", () => {
+    const none = { used: null, allocated: null };
+    const fn = (name: string, lastHour: { requests: number; cpuMs: number } | null) =>
+        ({ kind: 'function', id: name, name, cpuMillicores: none, memoryBytes: none, storageBytes: none, instances: [], lastHour }) as const;
+    const withFunctions: ProjectUsage = { ...usage, resources: [usage.resources[1]!, fn('router', { requests: 1200, cpuMs: 4300 }), fn('og-image', null)] };
+    assert.deepEqual(formatUsage(withFunctions, 'shop', { instances: false }).slice(0, 6), [
+        'KIND    NAME       CPU  MEMORY  STORAGE',
+        'Bucket  acme-site  -    -       2.0 KB',
+        '',
+        'FUNCTION  REQUESTS (LAST HOUR)  CPU (LAST HOUR)',
+        'router    1200                  4300 ms',
+        'og-image  -                     -',
+    ]);
+    const only = formatUsage({ ...usage, resources: [fn('router', { requests: 3, cpuMs: 9 })] }, 'shop', { instances: true });
+    assert.deepEqual(only.slice(0, 2), ['FUNCTION  REQUESTS (LAST HOUR)  CPU (LAST HOUR)', 'router    3                     9 ms']);
+});
