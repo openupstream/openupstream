@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Member } from '@openupstream/sdk';
-import { formatMembers, memberByEmail, parseGrantAccess, parseRole } from './members.js';
+import { formatInvitations, formatMembers, invitationByEmail, memberByEmail, parseGrantAccess, parseInvitationRole, parseRole } from './members.js';
 
 const member = (email: string, role: Member['role']): Member => ({
     id: `id-${email}`,
@@ -51,4 +51,26 @@ test('a grant is read, write or owner', () => {
     assert.deepEqual(parseGrantAccess('write'), { ok: true, value: 'write' });
     assert.deepEqual(parseGrantAccess('admin'), { ok: false, error: 'the level must be one of read, write, owner' });
     assert.equal(parseGrantAccess(undefined).ok, false);
+});
+
+test('invitations: one a line with their role or grants and expiry, found by address ignoring case (decision 142)', () => {
+    const invitation = (email: string, expiresAt: string, role: 'developer' | null) => ({
+        id: email,
+        accountId: 'a',
+        email,
+        role,
+        grants: role === null ? [{ databaseId: 'd', databaseName: 'orders', projectId: 'p', projectName: 'shop', access: 'read' as const }] : [],
+        invitedBy: 'olga@example.test',
+        createdAt: '2026-12-01T00:00:00Z',
+        expiresAt,
+    });
+    const invitations = [invitation('Dora@example.test', '2026-12-08T00:00:00Z', 'developer'), invitation('gus@example.test', '2026-11-30T00:00:00Z', null)];
+    assert.deepEqual(formatInvitations(invitations, new Date('2026-12-01T12:00:00Z')), [
+        `${'Dora@example.test'.padEnd(32)} developer  by olga@example.test, until 2026-12-08`,
+        `${'gus@example.test'.padEnd(32)} shop/orders:read by olga@example.test, expired 2026-11-30`,
+    ]);
+    assert.equal(invitationByEmail(invitations, 'dora@EXAMPLE.test').ok, true);
+    assert.equal(invitationByEmail(invitations, 'eve@example.test').ok, false);
+    assert.deepEqual(parseInvitationRole('owner'), { ok: true, value: 'owner' });
+    assert.equal(parseInvitationRole('none').ok, false);
 });

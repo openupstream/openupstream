@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { grantsLabel, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
+import { grantsLabel, invitationProblem, invitationReach, invitationTokenOf, sameAddress, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
 
 const account = (id: string) => ({ id, name: id, createdAt: '2026-11-15T00:00:00Z', holds: [] });
 
@@ -62,4 +62,23 @@ test('storage that the browser blocks is no storage, not an error', () => {
         }),
         undefined,
     );
+});
+
+test('an invitation needs an address that is no Member\'s; its reach reads like a Member\'s (decision 142)', () => {
+    const members = [{ email: 'Olga@Example.com' }];
+    assert.equal(invitationProblem(' dora@example.com ', members), undefined);
+    assert.match(invitationProblem('dora', members) ?? '', /e-mail address/);
+    assert.match(invitationProblem('olga@example.com', members) ?? '', /Member already/);
+    assert.equal(invitationReach({ role: 'developer', grants: [] }), 'every Project, as developer');
+    assert.equal(invitationReach({ role: null, grants: [{ access: 'read', databaseName: 'orders', projectName: 'shop' }] }), 'read on shop/orders');
+});
+
+test("the invitation page finds the token in the link's fragment only in its form; addresses compare as the API does", () => {
+    const token = 'A'.repeat(43);
+    assert.equal(invitationTokenOf(`#${token}`), token);
+    assert.equal(invitationTokenOf(token), token);
+    assert.equal(invitationTokenOf('#short'), undefined);
+    assert.equal(invitationTokenOf(''), undefined);
+    assert.equal(sameAddress(' Dora@Example.com', 'dora@example.com '), true);
+    assert.equal(sameAddress('dora@example.com', 'dora@example.org'), false);
 });

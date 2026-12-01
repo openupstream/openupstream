@@ -16,6 +16,7 @@ import {
     PLATFORM,
     internalApiKeyPath,
     internalUserPath,
+    internalInvitedPath,
     type ServiceRow,
 } from '@openupstream/sdk';
 import { err, ok } from '../result.js';
@@ -129,6 +130,7 @@ before(async () => {
         madauthCallers: new Set([madauthSidecar]),
         removeUser: async (subject) => void madauthCalls.push(`user ${subject}`),
         revokeApiKey: async (subject, keyId) => void madauthCalls.push(`key ${subject} ${keyId}`),
+        isInvited: async (hash) => hash === 'a'.repeat(64),
         listDomainRoutings: async () => routings,
         listServiceRows: async () => (rowsFail ? err('cannot read the default Site') : ok(serviceRowsNow)),
         listJobRows: async () => (rowsFail ? err('cannot read the default Site') : ok(jobRows)),
@@ -292,6 +294,16 @@ test("madAuth's sidecar removes deleted users and revokes API keys; nobody else 
     assert.equal((await get(madauthSidecar, internalUserPath('usr.x'), 'DELETE')).status, 404);
     assert.equal((await get(madauthSidecar, INTERNAL_ACCOUNTS_PATH + '/' + accountId)).status, 403);
     assert.equal(madauthCalls.length, 2);
+});
+
+test("madAuth's sidecar asks whether an address is invited, by its hash; nobody else does (decision 142)", async () => {
+    const invited = await get(madauthSidecar, internalInvitedPath('a'.repeat(64)));
+    assert.equal(invited.status, 200);
+    assert.deepEqual(await invited.json(), { invited: true });
+    assert.deepEqual(await (await get(madauthSidecar, internalInvitedPath('b'.repeat(64)))).json(), { invited: false });
+    assert.equal((await get(billing, internalInvitedPath('a'.repeat(64)))).status, 403);
+    assert.equal((await get(madauthSidecar, internalInvitedPath('dora@example.com'))).status, 404, 'never an address');
+    assert.equal((await get(madauthSidecar, internalInvitedPath('a'.repeat(64)), 'DELETE')).status, 405);
 });
 
 test('a long-poll answers when the rows differ from what the operator has, or 304 after its time (decision 178)', async () => {

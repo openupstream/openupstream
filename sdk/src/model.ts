@@ -326,6 +326,67 @@ export interface GrantInput {
     access: DatabaseAccess;
 }
 
+/** How long an invitation can be accepted, from its sending (decision 142). */
+export const INVITATION_DAYS = 7;
+/** An Account sends at most this many invitation e-mails a day; an address gets at most one an hour. */
+export const INVITATION_LIMITS = { mailsPerAccountPerDay: 20, mailsPerAddressPerHour: 1 } as const;
+
+/** A Database an invitation grants access to, at a level (decision 142). */
+export interface InvitationGrant {
+    databaseId: Id;
+    databaseName: string;
+    projectId: Id;
+    projectName: string;
+    access: DatabaseAccess;
+}
+
+/**
+ * A pending invitation into an Account (decision 142): the invited address
+ * becomes a Member with `role`, or with `grants` when it has none, once
+ * someone signed in with that address accepts it. Owners see and revoke
+ * the pending ones.
+ */
+export interface Invitation {
+    id: Id;
+    accountId: Id;
+    /** The invited address, as the owner typed it. */
+    email: string;
+    role: MemberRole | null;
+    /** What the Member gets without a role; a Database deleted before acceptance is left out. */
+    grants: InvitationGrant[];
+    /** The address of the owner who invited, as the e-mail names it. */
+    invitedBy: string;
+    createdAt: Timestamp;
+    /** When its link stops working; resending starts 7 new days. */
+    expiresAt: Timestamp;
+}
+
+/**
+ * Invites an address into the Account: owners only, with a session or `oup
+ * login`, never an API key. A role, or grants on Databases of the Account;
+ * inviting the address again replaces its pending invitation.
+ */
+export interface InvitationInput {
+    email: string;
+    role?: MemberRole | null;
+    grants?: { databaseId: Id; access: DatabaseAccess }[];
+}
+
+/** What the invitation's link shows before anyone signs in: whom it is for, from whom, into which Account. */
+export interface InvitationView {
+    accountName: string;
+    invitedBy: string;
+    email: string;
+    role: MemberRole | null;
+    grants: Omit<InvitationGrant, 'databaseId' | 'projectId'>[];
+    expiresAt: Timestamp;
+}
+
+/** The token from an invitation's link (the part after `#`): sent in the body, so it reaches no server log. */
+export interface InvitationToken {
+    token: string;
+}
+
 /**
  * What an Account token may do in the whole Account (decision 144):
  * `developer`, as a Member with that role; never `owner`, so a token

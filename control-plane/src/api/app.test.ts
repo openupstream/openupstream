@@ -19,6 +19,7 @@ import {
     type JobRun,
     type LogEntry,
     type Member,
+    type Invitation,
     type CapacityReport,
     type NodesReport,
     type KeyEncryptionKeyTask,
@@ -42,6 +43,7 @@ import { getAccountRecord, liftHold, placeHold } from '../accounts/store.js';
 import { listDatabaseRows } from '../databases/rows.js';
 import { roleReadinessPass } from '../databases/readiness.js';
 import { removeUser } from '../accounts/members.js';
+import { deleteOldInvitations, emailSha256Hex, isInvited } from '../accounts/invitations.js';
 import { dropExpiredTokenRoles } from '../accounts/tokens.js';
 import { LAST_OWNER } from '../db/errors.js';
 import { forgetDroppedRoles, revokeApiKey, roleFor } from '../databases/roles.js';
@@ -813,6 +815,184 @@ describe('Grants on Databases', () => {
         assert.equal((await call('DELETE', `/v1/projects/${other}/databases/${doomed.id}`, 'gina')).status, 202);
         assert.deepEqual(await (await call('GET', '/v1/projects', 'gus')).json(), []);
         assert.deepEqual(((await (await call('GET', `/v1/accounts/${accountId}/members`, 'gus')).json()) as Member[])[0]?.grants, []);
+    });
+});
+
+describe('Invitations (decision 142)', () => {
+    let accountId: string;
+    let projectId: string;
+    let orders: DatabaseDetails;
+    const mails: { to: string; subject: string; text: string }[] = [];
+    let mailFails = false;
+    let invitingApi: ReturnType<typeof createApi>;
+    const send = async (method: string, path: string, subject?: string, body?: unknown, app = invitingApi) =>
+        app.request(path, {
+            method,
+            headers: {
+                ...(subject === undefined ? {} : { authorization: `Bearer ${await token(subject)}` }),
+                ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    const invitations = (path = '') => `/v1/accounts/${accountId}/invitations${path}`;
+    const invite = (email: string, extra: Record<string, unknown> = { role: 'developer' }, by = 'ines') => send('POST', invitations(), by, { email, ...extra });
+    /** The token of the newest e-mail to `to`, read from its link. */
+    const tokenFor = (to: string) => {
+        const mail = [...mails].reverse().find((each) => each.to === to);
+        return /\/invitations#([A-Za-z0-9_-]{43})/.exec(mail?.text ?? '')?.[1] ?? 'none';
+    };
+    const forgetMails = () => db.pool.query('delete from invitation_mails where account_id = $1', [accountId]);
+
+    before(async () => {
+        invitingApi = createApi({
+            ...apiDeps,
+            sendMail: async (to, message) => {
+                if (mailFails) {
+                    return err('SES: throttled');
+                }
+                mails.push({ to, ...message });
+                return ok(undefined);
+            },
+        });
+        accountId = ((await (await send('POST', '/v1/accounts', 'ines', { name: 'Ines GmbH' })).json()) as Account).id;
+        await db.pool.query(`insert into members (account_id, auth_subject, email, role) values ($1, 'ivo', 'ivo@ines.test', 'developer')`, [accountId]);
+        projectId = ((await (await send('POST', '/v1/projects', 'ines', { accountId, name: 'shop' })).json()) as Project).id;
+        orders = (await (await send('POST', `/v1/projects/${projectId}/databases`, 'ines', { name: 'orders', memoryMb: 256, storageGb: 1 })).json()) as DatabaseDetails;
+    });
+
+    test('an owner invites with a role: the e-mail names the Account and links to the dashboard with the token in the fragment', async () => {
+        const response = await invite('Newbie@Example.test');
+        assert.equal(response.status, 201);
+        const invitation = (await response.json()) as Invitation;
+        assert.equal(invitation.email, 'Newbie@Example.test');
+        assert.equal(invitation.role, 'developer');
+        assert.equal(invitation.invitedBy, 'ines@example.test');
+        assert.ok(Math.abs(new Date(invitation.expiresAt).getTime() - Date.now() - 7 * 86_400_000) < 60_000, '7 days');
+        const mail = mails.at(-1);
+        assert.equal(mail?.to, 'Newbie@Example.test');
+        assert.match(mail?.subject ?? '', /ines@example\.test invited you to Ines GmbH/);
+        assert.match(mail?.text ?? '', /https:\/\/platform\.test\/invitations#[A-Za-z0-9_-]{43}\n/);
+        const stored = await db.pool.query<{ token_hash: Buffer }>('select token_hash from invitations where id = $1', [invitation.id]);
+        assert.deepEqual(stored.rows[0]?.token_hash, createHash('sha256').update(tokenFor('Newbie@Example.test')).digest(), 'only the hash is kept');
+        const listed = (await (await send('GET', invitations(), 'ines')).json()) as Invitation[];
+        assert.deepEqual(listed.map((each) => each.email), ['Newbie@Example.test']);
+    });
+
+    test('only owners invite and see invitations; a Member address, nothing or both role and grants are refused', async () => {
+        assert.equal((await invite('x@example.test', { role: 'developer' }, 'ivo')).status, 403);
+        assert.equal((await send('GET', invitations(), 'ivo')).status, 403);
+        assert.equal((await send('GET', invitations(), 'bob')).status, 404);
+        assert.equal((await invite('IVO@example.test')).status, 409, "a Member has the address, in any case (madAuth's, since ivo's last request)");
+        assert.equal((await invite('y@example.test', {})).status, 400);
+        assert.equal((await invite('y@example.test', { role: 'owner', grants: [{ databaseId: orders.id, access: 'read' }] })).status, 400);
+        assert.equal((await invite('not-an-address')).status, 400);
+        const otherAccountsDatabase = (await db.pool.query<{ id: string }>(`select id from databases where project_id <> $1 limit 1`, [projectId])).rows[0]?.id;
+        if (otherAccountsDatabase !== undefined) {
+            assert.equal((await invite('y@example.test', { role: null, grants: [{ databaseId: otherAccountsDatabase, access: 'read' }] })).status, 400);
+        }
+    });
+
+    test('the link shows the invitation without a sign-in; only the invited address accepts it, once', async () => {
+        await forgetMails();
+        await invite('dana@example.test', { role: 'owner' });
+        const token = tokenFor('dana@example.test');
+        const view = await send('POST', '/v1/invitations/lookup', undefined, { token });
+        assert.equal(view.status, 200);
+        assert.deepEqual(await view.json(), {
+            accountName: 'Ines GmbH',
+            invitedBy: 'ines@example.test',
+            email: 'dana@example.test',
+            role: 'owner',
+            grants: [],
+            expiresAt: ((await (await send('GET', invitations(), 'ines')).json()) as Invitation[]).find((each) => each.email === 'dana@example.test')?.expiresAt,
+        });
+        assert.equal((await send('POST', '/v1/invitations/lookup', undefined, { token: 'x'.repeat(43) })).status, 404);
+        assert.equal((await send('POST', '/v1/invitations/accept', undefined, { token })).status, 401);
+        assert.equal((await send('POST', '/v1/invitations/accept', 'eve', { token })).status, 403, "eve@example.test is not dana's address");
+        const accepted = await send('POST', '/v1/invitations/accept', 'dana', { token });
+        assert.equal(accepted.status, 201);
+        const member = (await accepted.json()) as Member;
+        assert.deepEqual([member.accountId, member.email, member.role], [accountId, 'dana@example.test', 'owner']);
+        assert.equal((await send('POST', '/v1/invitations/accept', 'dana', { token })).status, 404, 'used');
+        assert.equal((await send('POST', '/v1/invitations/lookup', undefined, { token })).status, 404);
+        assert.equal((await send('GET', invitations(), 'dana')).status, 200, 'an owner now');
+    });
+
+    test('an invitation with grants makes a Member with those grants and no role', async () => {
+        await forgetMails();
+        assert.equal((await invite('gus@example.test', { role: null, grants: [{ databaseId: orders.id, access: 'write' }] })).status, 201);
+        assert.match(mails.at(-1)?.text ?? '', /the Database orders \(shop, write\)/);
+        const member = (await (await send('POST', '/v1/invitations/accept', 'gus', { token: tokenFor('gus@example.test') })).json()) as Member;
+        assert.equal(member.role, null);
+        assert.deepEqual(member.grants.map((grant) => [grant.databaseName, grant.access]), [['orders', 'write']]);
+    });
+
+    test('resending ends the old link and starts 7 new days; revoking ends it; declining too', async () => {
+        await forgetMails();
+        const invitation = (await (await invite('rita@example.test')).json()) as Invitation;
+        const first = tokenFor('rita@example.test');
+        assert.equal((await send('POST', invitations(`/${invitation.id}/resend`), 'ines')).status, 429, 'one e-mail an hour per address');
+        await forgetMails();
+        assert.equal((await send('POST', invitations(`/${invitation.id}/resend`), 'ines')).status, 200);
+        const second = tokenFor('rita@example.test');
+        assert.notEqual(second, first);
+        assert.equal((await send('POST', '/v1/invitations/lookup', undefined, { token: first })).status, 404);
+        assert.equal((await send('POST', '/v1/invitations/lookup', undefined, { token: second })).status, 200);
+        assert.equal((await send('DELETE', invitations(`/${invitation.id}`), 'ivo')).status, 403);
+        assert.equal((await send('DELETE', invitations(`/${invitation.id}`), 'ines')).status, 204);
+        assert.equal((await send('POST', '/v1/invitations/lookup', undefined, { token: second })).status, 404);
+        assert.equal((await send('DELETE', invitations(`/${invitation.id}`), 'ines')).status, 404);
+        await forgetMails();
+        await invite('rita@example.test');
+        const third = tokenFor('rita@example.test');
+        assert.equal((await send('POST', '/v1/invitations/decline', 'eve', { token: third })).status, 403);
+        assert.equal((await send('POST', '/v1/invitations/decline', 'rita', { token: third })).status, 204);
+        assert.equal((await send('POST', '/v1/invitations/accept', 'rita', { token: third })).status, 404);
+    });
+
+    test('inviting an address again replaces its pending invitation', async () => {
+        await forgetMails();
+        await invite('tom@example.test');
+        const old = tokenFor('tom@example.test');
+        await forgetMails();
+        await invite('TOM@example.test', { role: 'owner' });
+        assert.equal((await send('POST', '/v1/invitations/lookup', undefined, { token: old })).status, 404);
+        const pending = ((await (await send('GET', invitations(), 'ines')).json()) as Invitation[]).filter((each) => each.email.toLowerCase() === 'tom@example.test');
+        assert.deepEqual(pending.map((each) => each.role), ['owner']);
+    });
+
+    test('an expired invitation is shown as expired and cannot be accepted', async () => {
+        await forgetMails();
+        const invitation = (await (await invite('old@example.test')).json()) as Invitation;
+        await db.pool.query(`update invitations set expires_at = now() - interval '1 minute' where id = $1`, [invitation.id]);
+        const token = tokenFor('old@example.test');
+        assert.equal((await send('POST', '/v1/invitations/lookup', undefined, { token })).status, 410);
+        assert.equal((await send('POST', '/v1/invitations/accept', 'old', { token })).status, 410);
+    });
+
+    test('at most 20 e-mails a day per Account; without a mail sender or when it fails, nothing is stored', async () => {
+        await forgetMails();
+        await db.pool.query(`insert into invitation_mails (account_id, email) select $1, 'filler' || n || '@example.test' from generate_series(1, 20) n`, [accountId]);
+        assert.equal((await invite('late@example.test')).status, 429);
+        await forgetMails();
+        mailFails = true;
+        assert.equal((await invite('unlucky@example.test')).status, 503);
+        mailFails = false;
+        const left = await db.pool.query('select 1 from invitations where email = $1', ['unlucky@example.test']);
+        assert.equal(left.rowCount, 0);
+        assert.equal((await db.pool.query('select 1 from invitation_mails where account_id = $1', [accountId])).rowCount, 0, 'not counted');
+        assert.equal((await send('POST', invitations(), 'ines', { email: 'x@example.test', role: 'developer' }, api)).status, 503, 'no sender');
+    });
+
+    test('the sidecar learns whether an address is invited, by its hash; the cleanup deletes old invitations', async () => {
+        await forgetMails();
+        await invite('Signup@Example.test');
+        assert.equal(await isInvited(db.pool, emailSha256Hex('signup@example.test ')), true);
+        assert.equal(await isInvited(db.pool, emailSha256Hex('nobody@example.test')), false);
+        await db.pool.query(`update invitations set state = 'revoked', ended_at = now() - interval '31 days' where account_id = $1 and email = 'Signup@Example.test'`, [accountId]);
+        assert.equal(await isInvited(db.pool, emailSha256Hex('signup@example.test')), false);
+        assert.ok((await deleteOldInvitations(db.pool)) >= 1);
+        assert.equal((await db.pool.query(`select 1 from invitations where email = 'Signup@Example.test'`)).rowCount, 0);
     });
 });
 

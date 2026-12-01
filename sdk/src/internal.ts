@@ -197,6 +197,15 @@ export const MADAUTH_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 export const internalUserPath = (subject: string): string => `${INTERNAL_USERS_PATH}/${subject}`;
 export const internalApiKeyPath = (subject: string, apiKeyId: string): string => `${INTERNAL_USERS_PATH}/${subject}/api-keys/${apiKeyId}`;
+/**
+ * Whether an address has a pending invitation (decision 142), which lets it
+ * sign up while sign-up is closed: madAuth's sidecar asks before a new user
+ * is created. The address goes as the hex SHA-256 of its lowercased form,
+ * so no address is in a URL.
+ */
+export const INTERNAL_INVITED_PATH = '/internal/v1/invited';
+export const internalInvitedPath = (emailSha256Hex: string): string => `${INTERNAL_INVITED_PATH}/${emailSha256Hex}`;
+
 
 /** An Account's usage of one month: `${INTERNAL_ACCOUNTS_PATH}/{id}/usage?month=YYYY-MM`, for the billing service. */
 export const internalUsagePath = (accountId: Id, month: string): string => `${INTERNAL_ACCOUNTS_PATH}/${accountId}/usage?month=${month}`;

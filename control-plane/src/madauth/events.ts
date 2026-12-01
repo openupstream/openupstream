@@ -11,7 +11,8 @@
  * is lost if the sidecar itself restarts meanwhile, and the log says so.
  * Both calls are idempotent, so trying again is always safe.
  */
-import { MADAUTH_ID, internalApiKeyPath, internalUserPath } from '@openupstream/sdk';
+import { createHash } from 'node:crypto';
+import { MADAUTH_ID, internalApiKeyPath, internalInvitedPath, internalUserPath } from '@openupstream/sdk';
 
 /** A call to the control plane's internal API for one event. */
 export interface ControlPlaneCall {
@@ -128,4 +129,30 @@ export const controlPlaneSender =
         }
         const retried = response.status === 401 || response.status === 408 || response.status === 429 || response.status >= 500;
         return { outcome: retried ? 'retry' : 'refused', detail: `HTTP ${response.status}` };
+    };
+
+/**
+ * Asks the control plane whether an address has a pending invitation
+ * (decision 142), naming it by the hex SHA-256 of its lowercased form so no
+ * address is in a URL. Answers false when the control plane cannot be
+ * asked: sign-up stays closed then, and the person may try again.
+ */
+export const invitationChecker =
+    (url: string, token: () => Promise<string>, log: (entry: Record<string, unknown>) => void, fetcher: typeof fetch = fetch) =>
+    async (email: string): Promise<boolean> => {
+        const hash = createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
+        const answer = await token()
+            .then((bearer) =>
+                fetcher(new URL(internalInvitedPath(hash), url), {
+                    headers: { authorization: `Bearer ${bearer.trim()}` },
+                    signal: AbortSignal.timeout(5_000),
+                }),
+            )
+            .then(async (response) => (response.ok ? ((await response.json()) as unknown) : { status: response.status }))
+            .catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+        if (typeof answer === 'object' && answer !== null && 'invited' in answer) {
+            return answer.invited === true;
+        }
+        log({ msg: 'madauth sidecar: cannot ask whether an address is invited', detail: answer });
+        return false;
     };

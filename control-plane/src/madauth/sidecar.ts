@@ -11,7 +11,9 @@
  *   visibly instead of waiting for an e-mail that never comes.
  *   `user.signing_up`, which madAuth sends before it creates a user when
  *   WEBHOOK_EVENTS lists it, is answered by the sign-up policy: while
- *   sign-up is closed (decision 86) only allowed addresses get in.
+ *   sign-up is closed (decision 86) only allowed addresses get in, and
+ *   addresses with a pending invitation (decision 142), which the control
+ *   plane's internal API is asked about.
  *   `user.deleted` and `user.api_key_revoked` are passed on to the control
  *   plane's internal API (madauth/events.ts): answered at once, tried in
  *   the background. Other events are acknowledged.
@@ -109,6 +111,13 @@ export interface SidecarDeps {
     readonly forward?: ((call: ControlPlaneCall) => void) | undefined;
     /** Milliseconds, like Date.now. */
     readonly now?: () => number;
+    /**
+     * Whether an address has a pending invitation (decision 142), asked
+     * while sign-up is closed for an address the allow-list does not name;
+     * false when the control plane cannot be asked. undefined: no control
+     * plane configured, only the allow-list counts.
+     */
+    readonly invited?: ((email: string) => Promise<boolean>) | undefined;
 }
 
 export function createSidecar(deps: SidecarDeps): Hono {
@@ -156,6 +165,11 @@ export function createSidecar(deps: SidecarDeps): Hono {
         if (type === 'user.signing_up') {
             // madAuth refuses on `allow: false` and shows `message` to whoever tried.
             if (signup.open || signupAllowed(signup, data['email'])) {
+                return c.json({ allow: true });
+            }
+            const email = data['email'];
+            if (deps.invited !== undefined && typeof email === 'string' && email.includes('@') && (await deps.invited(email))) {
+                deps.log({ msg: 'madauth webhook: sign-up allowed while closed, the address is invited', method: data['method'] });
                 return c.json({ allow: true });
             }
             // The address is personal data; the log only needs the fact.

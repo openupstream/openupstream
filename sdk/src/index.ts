@@ -51,6 +51,9 @@ import type {
     AccountTokenWithSecret,
     Grant,
     GrantInput,
+    Invitation,
+    InvitationInput,
+    InvitationView,
     Member,
     MemberPatch,
     Project,
@@ -167,6 +170,41 @@ export class OpenUpstreamClient {
      */
     removeMember(accountId: Id, memberId: Id | 'me'): Promise<ApiResult<void>> {
         return this.#call('DELETE', `/v1/accounts/${encodeURIComponent(accountId)}/members/${encodeURIComponent(memberId)}`);
+    }
+
+    /** The Account's pending invitations (decision 142); owners only, never with an API key. */
+    listInvitations(accountId: Id): Promise<ApiResult<Invitation[]>> {
+        return this.#call('GET', invitationPath(accountId));
+    }
+
+    /** Invites an address and sends it the e-mail; owners only. Inviting it again replaces the pending one. */
+    createInvitation(accountId: Id, input: InvitationInput): Promise<ApiResult<Invitation>> {
+        return this.#call('POST', invitationPath(accountId), input);
+    }
+
+    /** Sends a pending invitation again with a new link and 7 new days; the old link stops working. */
+    resendInvitation(accountId: Id, invitationId: Id): Promise<ApiResult<Invitation>> {
+        return this.#call('POST', `${invitationPath(accountId, invitationId)}/resend`);
+    }
+
+    /** Revokes a pending invitation: its link stops working. */
+    revokeInvitation(accountId: Id, invitationId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', invitationPath(accountId, invitationId));
+    }
+
+    /** What an invitation's link shows; needs no sign-in, the token is the secret. 404 when unknown, revoked or used, 410 when expired. */
+    lookupInvitation(token: string): Promise<ApiResult<InvitationView>> {
+        return this.#call('POST', '/v1/invitations/lookup', { token });
+    }
+
+    /** Accepts an invitation as the signed-in user, whose address must be the invited one; makes them a Member. */
+    acceptInvitation(token: string): Promise<ApiResult<Member>> {
+        return this.#call('POST', '/v1/invitations/accept', { token });
+    }
+
+    /** Declines an invitation as the signed-in user, whose address must be the invited one. */
+    declineInvitation(token: string): Promise<ApiResult<void>> {
+        return this.#call('POST', '/v1/invitations/decline', { token });
     }
 
     /** The Account's tokens, without their secrets; owners and developers see them, never with an Account token. */
@@ -634,6 +672,9 @@ export function errorMessage(body: unknown, statusText: string): string {
 
 const accountTokenPath = (accountId: Id, tokenId?: Id): string =>
     `/v1/accounts/${encodeURIComponent(accountId)}/account-tokens${tokenId === undefined ? '' : `/${encodeURIComponent(tokenId)}`}`;
+
+const invitationPath = (accountId: Id, invitationId?: Id): string =>
+    `/v1/accounts/${encodeURIComponent(accountId)}/invitations${invitationId === undefined ? '' : `/${encodeURIComponent(invitationId)}`}`;
 
 const grantPath = (accountId: Id, memberId: Id, databaseId: Id): string =>
     `/v1/accounts/${encodeURIComponent(accountId)}/members/${encodeURIComponent(memberId)}/grants/${encodeURIComponent(databaseId)}`;

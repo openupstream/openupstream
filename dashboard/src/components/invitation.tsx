@@ -1,0 +1,95 @@
+'use client';
+
+import type { InvitationView } from '@openupstream/sdk';
+import { useEffect, useState } from 'react';
+import { invitationReach, invitationTokenOf, sameAddress } from '../lib/accounts';
+import { api, publicApi, refused, signIn, signOut, useUser } from '../lib/session';
+
+type Looked = { readonly kind: 'loading' } | { readonly kind: 'shown'; readonly view: InvitationView } | { readonly kind: 'problem'; readonly message: string };
+
+/**
+ * An invitation's page (decision 142): whom it is for, from whom, into
+ * which Account and with what. The token stays in the fragment, which no
+ * request carries in its address. Accepting and declining are buttons, so
+ * a mail scanner that opens the link changes nothing; they need a sign-in
+ * with the invited address, which someone new makes by signing up with it
+ * filled in.
+ */
+export function InvitationPage() {
+    const { user } = useUser();
+    const [token] = useState(() => (typeof window === 'undefined' ? undefined : invitationTokenOf(window.location.hash)));
+    const [looked, setLooked] = useState<Looked>({ kind: 'loading' });
+    const [answer, setAnswer] = useState<{ readonly busy: boolean; readonly problem?: string }>({ busy: false });
+
+    useEffect(() => {
+        if (token === undefined) {
+            setLooked({ kind: 'problem', message: 'This link holds no invitation. Open the link from the e-mail as it is.' });
+            return;
+        }
+        void publicApi()
+            .lookupInvitation(token)
+            .then((result) => setLooked(result.ok ? { kind: 'shown', view: result.value } : { kind: 'problem', message: result.error.message }));
+    }, [token]);
+
+    if (looked.kind === 'loading' || user === undefined) {
+        return <p aria-busy="true">Loading…</p>;
+    }
+    if (looked.kind === 'problem' || token === undefined) {
+        return (
+            <section>
+                <h1>Invitation</h1>
+                <p role="alert">{looked.kind === 'problem' ? looked.message : ''}</p>
+            </section>
+        );
+    }
+    const { view } = looked;
+    const respond = async (accept: boolean) => {
+        setAnswer({ busy: true });
+        const client = await api();
+        const result = accept ? await client.acceptInvitation(token) : await client.declineInvitation(token);
+        if (!result.ok) {
+            setAnswer({ busy: false, problem: refused(result.error) });
+            return;
+        }
+        // Out of the address, so the used link is not kept in the history's newest entry.
+        window.history.replaceState(null, '', '/invitations');
+        window.location.assign(accept ? '/account' : '/');
+    };
+    return (
+        <section>
+            <h1>Join {view.accountName}</h1>
+            <p>
+                {view.invitedBy} invited <strong>{view.email}</strong> to the Account {view.accountName}: {invitationReach(view)}. The invitation can be accepted until{' '}
+                {new Date(view.expiresAt).toLocaleString()}.
+            </p>
+            {answer.problem !== undefined && <p role="alert">{answer.problem}</p>}
+            {user === null ? (
+                <>
+                    <p>Sign in with {view.email}, or sign up with it if you have no account yet.</p>
+                    <button type="button" onClick={() => void signIn(view.email)}>
+                        Sign in or sign up as {view.email}
+                    </button>
+                </>
+            ) : user.email === undefined || !sameAddress(user.email, view.email) ? (
+                <>
+                    <p className="notice">
+                        You are signed in as {user.email ?? user.id}, but this invitation is for {view.email}. Sign out and sign in with that address, or ask{' '}
+                        {view.invitedBy} to invite the address you use.
+                    </p>
+                    <button type="button" className="secondary" onClick={() => void signOut()}>
+                        Sign out
+                    </button>
+                </>
+            ) : (
+                <div role="group">
+                    <button type="button" aria-busy={answer.busy} disabled={answer.busy} onClick={() => void respond(true)}>
+                        Accept and join {view.accountName}
+                    </button>
+                    <button type="button" className="secondary" disabled={answer.busy} onClick={() => void respond(false)}>
+                        Decline
+                    </button>
+                </div>
+            )}
+        </section>
+    );
+}
