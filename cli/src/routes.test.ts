@@ -44,16 +44,22 @@ test('an address that names no Domain, or no path of a Route, says so', () => {
     assert.deepEqual(domainNamed(domains, 'new.example.com', 'shop'), { ok: true, value: pending });
 });
 
-test('a Route goes to a Bucket or to a Service with a port, one of the two', () => {
+const functions = [{ id: 'f1', name: 'router' }];
+
+test('a Route goes to a Bucket, to a Service with a port or to a Function, one of the three', () => {
     assert.deepEqual(routeInput('/', { bucket: 'site' }, buckets, services, 'shop'), { ok: true, value: { pathPrefix: '/', bucketId: 'b1', spaFallback: false } });
     assert.deepEqual(routeInput('/', { bucket: 'site', spa: true }, buckets, services, 'shop'), { ok: true, value: { pathPrefix: '/', bucketId: 'b1', spaFallback: true } });
     assert.deepEqual(routeInput('/api', { service: 'api' }, buckets, services, 'shop'), { ok: true, value: { pathPrefix: '/api', serviceId: 's1' } });
+    assert.deepEqual(routeInput('/', { function: 'router' }, buckets, services, 'shop', functions), { ok: true, value: { pathPrefix: '/', functionId: 'f1' } });
     const fails = (flags: Parameters<typeof routeInput>[1], pattern: RegExp) => {
-        const result = routeInput('/', flags, buckets, services, 'shop');
+        const result = routeInput('/', flags, buckets, services, 'shop', functions);
         assert.ok(!result.ok && pattern.test(result.error), result.ok ? 'ok' : result.error);
     };
-    fails({}, /--bucket <name> or --service <name>/);
-    fails({ bucket: 'site', service: 'api' }, /--bucket <name> or --service <name>/);
+    fails({}, /--bucket <name>, --service <name> or --function <name>/);
+    fails({ bucket: 'site', service: 'api' }, /--bucket <name>, --service <name> or --function <name>/);
+    fails({ bucket: 'site', function: 'router' }, /one thing/);
+    fails({ function: 'nope' }, /no Function nope in shop; oup function deploy/);
+    fails({ function: 'router', spa: true }, /--spa is for a Bucket: a Function/);
     fails({ bucket: 'nope' }, /no Bucket nope in shop/);
     fails({ service: 'nope' }, /no Service nope in shop/);
     fails({ service: 'worker' }, /has no port/);
@@ -83,11 +89,20 @@ test('Domains with their state, and the DNS records of one that is not verified'
 test('Routes by address with what they go to', () => {
     const route = (id: string, pathPrefix: string, to: Route['target']): Route => ({ id, domainId: 'd', pathPrefix, target: to, createdAt: base.createdAt });
     const routes = {
-        d1: [route('r1', '/', { kind: 'bucket', bucketId: 'b1', spaFallback: true }), route('r2', '/api', { kind: 'service', serviceId: 's1' })],
+        d1: [
+            route('r1', '/', { kind: 'bucket', bucketId: 'b1', spaFallback: true }),
+            route('r2', '/api', { kind: 'service', serviceId: 's1' }),
+            route('r4', '/de', { kind: 'function', functionId: 'f1' }),
+        ],
         d3: [route('r3', '/', { kind: 'bucket', bucketId: 'gone', spaFallback: false })],
     };
     assert.deepEqual(
-        formatRoutes(domains, routes, buckets, services).map((line) => line.replace(/ +/g, ' ')),
-        ['shop-k3j9x0ab.openupstream.app/ Bucket site (single-page app)', 'shop-k3j9x0ab.openupstream.app/api Service api', 'new.example.com/ Bucket (gone) (Domain not verified)'],
+        formatRoutes(domains, routes, buckets, services, functions).map((line) => line.replace(/ +/g, ' ')),
+        [
+            'shop-k3j9x0ab.openupstream.app/ Bucket site (single-page app)',
+            'shop-k3j9x0ab.openupstream.app/api Service api',
+            'shop-k3j9x0ab.openupstream.app/de Function router',
+            'new.example.com/ Bucket (gone) (Domain not verified)',
+        ],
     );
 });

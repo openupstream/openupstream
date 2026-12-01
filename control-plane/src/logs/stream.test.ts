@@ -341,4 +341,45 @@ describe('log stream', () => {
         assert.ok(opened.ok);
         assert.deepEqual(await collect(opened.value), []);
     });
+
+    /** Keeps lines starting with `mine `, without the mark: a shared pod's lines for one reader. */
+    const mine = { keep: (entry: LogEntry) => (entry.line.startsWith('mine ') ? { ...entry, line: entry.line.slice(5) } : undefined), scanLines: 1000 };
+
+    test("filter without follow: the reader's last `tail` lines of all replicas, found among each one's last scanLines", async () => {
+        const fake = fakeKube();
+        fake.setPods([pod('a', 'running'), pod('b', 'running', 0, 'lim-a')]);
+        fake.written.set('a/app', ['2026-11-09T10:00:00.1Z mine one', '2026-11-09T10:00:00.2Z theirs', '2026-11-09T10:00:00.5Z mine four', '2026-11-09T10:00:00.6Z theirs']);
+        fake.written.set('b/app', ['2026-11-09T10:00:00.3Z mine two', '2026-11-09T10:00:00.4Z mine three', '2026-11-09T10:00:00.7Z theirs']);
+        const opened = await openLogStream(fake.kube, { ...options({ tail: 3 }), filter: mine }, new AbortController().signal);
+        assert.ok(opened.ok);
+        assert.deepEqual(
+            (await collect(opened.value)).map((entry) => `${entry.pod} ${entry.line}`),
+            ['b two', 'b three', 'a four'],
+        );
+        assert.ok(fake.reads.every((read) => read.options.tailLines === 1000));
+    });
+
+    test("filter with follow: the reader's last `tail` lines, then its new ones, none twice, nobody else's", async () => {
+        const fake = fakeKube();
+        fake.setPods([pod('a', 'running')]);
+        fake.written.set('a/app', ['2026-11-09T10:00:00Z mine old', '2026-11-09T10:00:01Z mine older kept', '2026-11-09T10:00:02Z theirs']);
+        const stop = new AbortController();
+        const opened = await openLogStream(fake.kube, { ...options({ follow: true, tail: 1 }), filter: mine }, stop.signal);
+        assert.ok(opened.ok);
+        const seen: string[] = [];
+        const reading = (async () => {
+            for await (const entry of opened.value) {
+                seen.push(entry.line);
+            }
+        })();
+        await until(() => seen.length === 1);
+        await until(() => fake.live.length === 1);
+        assert.equal(fake.live[0]?.options.tailLines, undefined, 'followed from where the first read left off');
+        fake.live[0]?.write('2099-01-01T00:00:00Z theirs new');
+        fake.live[0]?.write('2099-01-01T00:00:01Z mine new');
+        await until(() => seen.length === 2);
+        stop.abort();
+        await reading;
+        assert.deepEqual(seen, ['older kept', 'new']);
+    });
 });

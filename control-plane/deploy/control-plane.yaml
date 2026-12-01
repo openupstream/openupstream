@@ -45,7 +45,8 @@ subjects:
 # Reads a Database's and a Service's state for the API, and a restore
 # source's recovery window from its ObjectStore (decision 108); deletes what the cleanup removes
 # (ARCHITECTURE.md, decisions 48 and 58); writes the Projects' Secrets; reads
-# the log stream of Services' and runs' pods (decision 21).
+# the log stream of Services' and runs' pods (decision 21) and of the
+# Function runner's (decision 219).
 # Creating everything else is the operators' job.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -96,7 +97,9 @@ rules:
     resources: [secrets]
     verbs: [create, patch, delete]
   # The log stream: a Service's or a run's pods by label, and their logs
-  # (the node's Site: nodes, below). Delete: a Project's
+  # (the node's Site: nodes, below); a Function's are the shared runner's
+  # pods in `function-runner` (decision 219), which this cluster-wide grant
+  # covers. Delete: a Project's
   # database tunnel pods, to end a removed Member's open `owner` session
   # (decision 143); deleting a pod runs no new code, unlike patching its
   # Deployment.

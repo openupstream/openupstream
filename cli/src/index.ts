@@ -27,6 +27,9 @@
  *   oup job run <name> [--env NAME=value] [-- args…]   waits for the outcome
  *   oup job stop <name> <run>
  *   oup job logs <name> [<run>] [--tail <n>] [-f] [--timestamps]   the newest run by default
+ *   oup function list | show <name> | delete <name>   Front Functions (decision 212)
+ *   oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>] [--timeout-ms <n>] [--origin <name>]… …
+ *   oup function logs <name> [--tail <n>] [-f] [--timestamps]
  *   oup secret list | set <NAME> | delete <NAME>   a value is read from stdin
  *   oup key list | create <name> | show <name> | rotate <name> | delete <name> | restore <name>
  *   oup key grant <name> (--service <name> | --job <name>) --access encrypt|decrypt|both
@@ -34,14 +37,14 @@
  *   oup key log <name> [--limit <n>] [--json]   who encrypted and decrypted, kept 30 days
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
- *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | delete <address>
+ *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | add <address> --function <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
  *   oup alerts [--json]   what only you can fix on the Project's Resources, firing now
  *   oup events [--service <name> | --job <name>] [--limit <n>] [--json]   what happened to the Services and Jobs, 30 days
  *   oup site deploy <dir> --bucket <name> [--keep] [--force]
  *   oup version
  *
- * Database, service, job, secret, key, bucket, domain, route, usage, alerts and events commands act on the linked Project; `--project`
+ * Database, service, job, function, secret, key, bucket, domain, route, usage, alerts and events commands act on the linked Project; `--project`
  * or `OUP_PROJECT` names another.
  *
  * `OUP_API_KEY` (a madAuth API key or an Account token) replaces `oup login`, e.g. in CI, with
@@ -65,6 +68,7 @@ import {
     type ApiResult,
     type DatabaseAccess,
     type Bucket,
+    type FunctionResource,
     type BucketDetails,
     type Key,
     type Domain,
@@ -101,6 +105,7 @@ import {
 import { formatLogEntry, parseTail } from './logs.js';
 import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore, tierFrom } from './databases.js';
 import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunning } from './services.js';
+import { componentProblem, describeChange, formatBytes, formatFunctions, parseLimit, planFunctionDeploy, shortDigest } from './functions.js';
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
@@ -175,6 +180,14 @@ const USAGE = `usage:
   oup job stop <name> <run>
   oup job logs <name> [<run>] [--tail <n>] [-f | --follow] [--timestamps]
   oup job delete <name>
+  oup function list
+  oup function show <name>
+  oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>] [--timeout-ms <n>]
+                      [--origin <name>]… [--no-origins]
+                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
+                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
+  oup function logs <name> [--tail <n>] [-f | --follow] [--timestamps]
+  oup function delete <name>   (refused while a Route goes to it)
   oup secret list
   oup secret set <NAME>        (the value from stdin)
   oup secret delete <NAME>
@@ -200,6 +213,7 @@ const USAGE = `usage:
   oup route list
   oup route add <address> --bucket <name> [--spa]
   oup route add <address> --service <name>
+  oup route add <address> --function <name>
   oup route delete <address>
                <address> is <hostname>/<path>, or /<path> alone for the Project's default Domain
   oup usage [--instances] [--json]
@@ -209,7 +223,7 @@ const USAGE = `usage:
   oup site deploy <dir> --bucket <name> [--keep] [--force]
   oup version
 
-Database, service, job, secret, key, bucket, domain, route, usage, alerts and events commands take --project <name|id>; without
+Database, service, job, function, secret, key, bucket, domain, route, usage, alerts and events commands take --project <name|id>; without
 it, the Project linked to this directory (oup link) or OUP_PROJECT.
 
 pg create gives a Database 256 MB and 1 GB unless told otherwise. pg restore
@@ -253,6 +267,19 @@ DATABASE_URL. The flags work like --secret: --database states the whole
 list, --no-databases empties it, --add-database and --remove-database
 change one entry.
 
+A Function (a Front Function: code in front of your site) runs a
+WebAssembly component of the wasi:http/proxy world, built for wasm32-wasip2
+from Rust, Go, JavaScript, Python or another language, at most 32 MiB.
+function deploy uploads the file and creates the Function, or changes what
+differs if one of that name exists, and prints what changed. Each request
+runs in a fresh instance with --memory (1 to 512 MB, default 64), a CPU
+budget of --cpu-ms (default 50) and a deadline of --timeout-ms (at most
+60000, default 30000). --origin names a Bucket or Service of the Project it
+reaches at http://<name>/, stating the whole list; --no-origins empties it.
+Secrets and Variables work as for a Service. Serve it with oup route add
+<address> --function <name>; function logs prints a line per request and
+what it wrote.
+
 --pre-deploy <job> names a Job of the Project that is run, and waited for,
 before each rollout of the Service: a migration, for example. Deploy the
 Job first, so it runs the new image. When its run fails, nothing is rolled
@@ -277,9 +304,9 @@ stdout, once; pipe it into where it is kept, e.g. | gh secret set
 OUP_API_KEY. oup and the SDK use it as OUP_API_KEY. Owners manage tokens
 with oup login; developers list them. delete revokes a token at once.
 
-logs prints the last lines (100 by default) of every replica or of a run,
-with -f also new ones as they are written, for up to an hour. Nothing is
-kept: what a pod wrote before it was replaced is gone.`;
+logs prints the last lines (100 by default) of every replica, of a run or
+of a Function, with -f also new ones as they are written, for up to an
+hour. Nothing is kept: what a pod wrote before it was replaced is gone.`;
 
 const fail = (message: string): never => {
     console.error(`oup: ${message}`);
@@ -1041,6 +1068,145 @@ async function registryAuthFrom(flags: { 'registry-user'?: string; 'registry-pas
     return password === undefined || password === '' ? fail('no registry password on stdin') : { username, password };
 }
 
+/** `oup function`: the Project's Functions, which customers know as Front Functions (decisions 212 and 216). */
+async function fn(args: string[]): Promise<void> {
+    const [verb, ...rest] = args;
+    const { database: _database, 'no-databases': _none, 'add-database': _add, 'remove-database': _remove, ...environmentOptions } = ENVIRONMENT_OPTIONS;
+    const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+            project: { type: 'string' },
+            memory: { type: 'string' },
+            'cpu-ms': { type: 'string' },
+            'timeout-ms': { type: 'string' },
+            origin: { type: 'string', multiple: true },
+            'no-origins': { type: 'boolean' },
+            ...environmentOptions,
+            tail: { type: 'string' },
+            follow: { type: 'boolean', short: 'f' },
+            timestamps: { type: 'boolean' },
+        },
+    });
+    const [name, file] = positionals;
+    if (verb === undefined || !['list', 'show', 'deploy', 'logs', 'delete'].includes(verb) || (verb !== 'list' && name === undefined) || (verb === 'deploy') !== (file !== undefined)) {
+        return fail(USAGE);
+    }
+    const logFlag = (['tail', 'follow', 'timestamps'] as const).find((flag) => values[flag] !== undefined);
+    if (verb !== 'logs' && logFlag !== undefined) {
+        return fail(`oup function ${verb} does not take --${logFlag}`);
+    }
+    const deployFlag = (['memory', 'cpu-ms', 'timeout-ms', 'origin', 'no-origins', ...ENVIRONMENT_FLAGS] as const).find((flag) => values[flag as keyof typeof values] !== undefined);
+    if (verb !== 'deploy' && deployFlag !== undefined) {
+        return fail(`oup function ${verb} does not take --${deployFlag}`);
+    }
+    const { client, project } = await inProject(values.project);
+    const functions = await client.listFunctions(project.id);
+    if (!functions.ok) {
+        return fail(functions.error.message);
+    }
+    const existing = functions.value.find((candidate) => candidate.name === name);
+    const missing = () => fail(`no Function ${name} in ${project.name}; oup function deploy creates one`);
+    switch (verb) {
+        case 'list':
+            console.log(functions.value.length === 0 ? `No Functions in ${project.name}.` : formatFunctions(functions.value).join('\n'));
+            return;
+        case 'show':
+            return existing === undefined ? missing() : console.log(JSON.stringify(existing, null, 2));
+        case 'delete': {
+            if (existing === undefined) {
+                return missing();
+            }
+            const deleted = await client.deleteFunction(project.id, existing.id);
+            return deleted.ok ? console.log(`Deleted ${name}; the runner stops serving it within a minute.`) : fail(deleted.error.message);
+        }
+        case 'logs': {
+            if (existing === undefined) {
+                return missing();
+            }
+            const tail = parseTail(values.tail);
+            if (!tail.ok) {
+                return fail(tail.error);
+            }
+            // The runner's replicas serve every Project's Functions, so which one wrote a line says nothing.
+            return printLogs(await client.functionLogs(project.id, existing.id, logQuery(tail.value, values.follow)), { prefix: false, timestamps: values.timestamps === true });
+        }
+        default:
+            return functionDeploy(client, project, existing, { ...values, name: name as string, file: file as string });
+    }
+}
+
+async function functionDeploy(
+    client: OpenUpstreamClient,
+    project: Project,
+    existing: FunctionResource | undefined,
+    flags: EnvironmentFlags & { name: string; file: string; memory?: string; 'cpu-ms'?: string; 'timeout-ms'?: string; origin?: string[]; 'no-origins'?: boolean },
+): Promise<void> {
+    if (flags.origin !== undefined && flags['no-origins'] === true) {
+        return fail('--origin and --no-origins exclude each other');
+    }
+    const memoryMb = parseLimit('memory', flags.memory);
+    const cpuMs = parseLimit('cpu-ms', flags['cpu-ms']);
+    const timeoutMs = parseLimit('timeout-ms', flags['timeout-ms']);
+    const limit = [memoryMb, cpuMs, timeoutMs].find((parsed) => !parsed.ok);
+    if (limit !== undefined && !limit.ok) {
+        return fail(limit.error);
+    }
+    const environment = await environmentFrom(existing === undefined ? undefined : { ...existing, databases: [] }, flags);
+    const read = await readFile(flags.file).then(
+        (bytes) => ({ ok: true as const, bytes }),
+        (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }),
+    );
+    if (!read.ok) {
+        return fail(`cannot read ${flags.file}: ${read.error}`);
+    }
+    const problem = componentProblem(flags.file, read.bytes.length);
+    if (problem !== undefined) {
+        return fail(problem);
+    }
+    const uploaded = await client.uploadFunctionComponent(project.id, read.bytes);
+    if (!uploaded.ok) {
+        return fail(uploaded.error.message);
+    }
+    const origins = flags['no-origins'] === true ? [] : flags.origin;
+    const plan = planFunctionDeploy(existing, {
+        name: flags.name,
+        component: uploaded.value.digest,
+        ...(memoryMb.ok && memoryMb.value !== undefined ? { memoryMb: memoryMb.value } : {}),
+        ...(cpuMs.ok && cpuMs.value !== undefined ? { cpuMs: cpuMs.value } : {}),
+        ...(timeoutMs.ok && timeoutMs.value !== undefined ? { timeoutMs: timeoutMs.value } : {}),
+        ...(origins === undefined ? {} : { origins: [...new Set(origins)] }),
+        environment: { ...(environment.secrets === undefined ? {} : { secrets: environment.secrets }), ...(environment.variables === undefined ? {} : { variables: environment.variables }) },
+    });
+    const component = `${shortDigest(uploaded.value.digest)} (${formatBytes(uploaded.value.sizeBytes)})`;
+    switch (plan.kind) {
+        case 'unchanged':
+            console.log(`${flags.name} is unchanged: it runs ${component} with these settings already.`);
+            return;
+        case 'create': {
+            const created = await client.createFunction(project.id, plan.input);
+            if (!created.ok) {
+                return fail(created.error.message);
+            }
+            const made = created.value;
+            console.log(`Created ${made.name}: ${component}, ${made.memoryMb} MB, ${made.cpuMs} ms CPU, ${made.timeoutMs} ms timeout`);
+            console.log(`  serve it: oup route add <address> --function ${made.name}`);
+            return;
+        }
+        case 'update': {
+            const updated = await client.updateFunction(project.id, plan.functionId, plan.patch);
+            if (!updated.ok) {
+                return fail(updated.error.message);
+            }
+            console.log(`Changed ${flags.name}; the runner has it within a minute:`);
+            for (const line of describeChange(existing as FunctionResource, plan.patch, uploaded.value.sizeBytes)) {
+                console.log(`  ${line}`);
+            }
+            return;
+        }
+    }
+}
+
 async function job(args: string[]): Promise<void> {
     const [verb, ...rest] = args;
     // After `--`: the command of `deploy`, the args of `run`; never flags.
@@ -1536,10 +1702,10 @@ async function route(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { project: { type: 'string' }, bucket: { type: 'string' }, service: { type: 'string' }, spa: { type: 'boolean' } },
+        options: { project: { type: 'string' }, bucket: { type: 'string' }, service: { type: 'string' }, function: { type: 'string' }, spa: { type: 'boolean' } },
     });
     const [address] = positionals;
-    const target = values.bucket !== undefined || values.service !== undefined || values.spa !== undefined;
+    const target = values.bucket !== undefined || values.service !== undefined || values.function !== undefined || values.spa !== undefined;
     if (verb === undefined || !['list', 'add', 'delete'].includes(verb) || (verb !== 'list' && address === undefined) || (verb !== 'add' && target)) {
         return fail(USAGE);
     }
@@ -1558,9 +1724,13 @@ async function route(args: string[]): Promise<void> {
         const all = await client.listServices(project.id);
         return all.ok ? all.value : fail(all.error.message);
     };
+    const functions = async (): Promise<FunctionResource[]> => {
+        const all = await client.listFunctions(project.id);
+        return all.ok ? all.value : fail(all.error.message);
+    };
     if (verb === 'list') {
-        const [routes, allBuckets, allServices] = await Promise.all([Promise.all(domains.map((each) => routesOf(each.id))), buckets(), services()]);
-        const lines = formatRoutes(domains, Object.fromEntries(domains.map((each, index) => [each.id, routes[index] ?? []])), allBuckets, allServices);
+        const [routes, allBuckets, allServices, allFunctions] = await Promise.all([Promise.all(domains.map((each) => routesOf(each.id))), buckets(), services(), functions()]);
+        const lines = formatRoutes(domains, Object.fromEntries(domains.map((each, index) => [each.id, routes[index] ?? []])), allBuckets, allServices, allFunctions);
         console.log(lines.length === 0 ? `No Routes in ${project.name}: every path answers 404.` : lines.join('\n'));
         return;
     }
@@ -1572,7 +1742,14 @@ async function route(args: string[]): Promise<void> {
     const where = `${at.hostname}${pathPrefix}`;
     if (verb === 'add') {
         // Only the list the Route's target is in.
-        const input = routeInput(pathPrefix, values, values.bucket === undefined ? [] : await buckets(), values.service === undefined ? [] : await services(), project.name);
+        const input = routeInput(
+            pathPrefix,
+            values,
+            values.bucket === undefined ? [] : await buckets(),
+            values.service === undefined ? [] : await services(),
+            project.name,
+            values.function === undefined ? [] : await functions(),
+        );
         if (!input.ok) {
             return fail(input.error);
         }
@@ -2027,6 +2204,8 @@ const run = async (): Promise<void> => {
             return service(rest);
         case 'job':
             return job(rest);
+        case 'function':
+            return fn(rest);
         case 'secret':
             return secret(rest);
         case 'key':

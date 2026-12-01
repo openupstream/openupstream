@@ -101,6 +101,14 @@ What it does now:
     the list is open, with stop and remove. A Job from the page runs the
     image's own command, from a public image; another command and a run's
     arguments and variables are given to `oup` (decision 129).
+  - Functions (Front Functions to customers, decisions 212 and 216): a
+    card per Function with its component's digest and size, its limits
+    per request, its origins, Secrets and Variables, its requests and CPU
+    time over the last hour from `/usage` (decision 218), the addresses
+    Routes serve it at, its log (decision 219) and delete, refused with
+    the API's message while a Route goes to it (`lib/functions.ts`,
+    `components/functions.tsx`). Deploying is `oup function deploy`'s,
+    which uploads the component; the card names the command.
   - Secrets: names with the time their value was set and the Services and
     Jobs that name each, delete (not while one names it). A value is
     set with `oup secret set`, never typed into the page (decision 129).
@@ -120,7 +128,7 @@ What it does now:
     Services and Jobs that may encrypt or decrypt with it, and behind
     "Calls" its newest 50 calls (when, who, the outcome, the context;
     never a value). Read only: Keys are managed with `oup key`.
-  - Logs of a Service and of a run: a live tail (decision 131), open only
+  - Logs of a Service, of a run and of a Function: a live tail (decision 131), open only
     while its "Logs" is and the tab is looked at; the newest 2000 lines.
   - Buckets: list with the S3 endpoint and the addresses Routes serve them
     at, create, delete. A Bucket's key is not shown and never fetched
@@ -128,8 +136,8 @@ What it does now:
     `show-access-key` (decision 133), and `oup site deploy` gets it itself.
   - Domains: the default Domain and custom domains, claimed with a
     hostname, with the TXT record that proves ownership and the CNAME to
-    publish, verify, delete. Per Domain its Routes: add (path, a Bucket
-    or a Service with a port, the fallback to `index.html` for a
+    publish, verify, delete. Per Domain its Routes: add (path, a Bucket,
+    a Service with a port or a Function, the fallback to `index.html` for a
     single-page app) and delete.
   - what every Resource uses now, from the API's `/usage` (decision 124):
     CPU, memory and storage against what it was given, and its instances

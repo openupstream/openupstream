@@ -159,7 +159,8 @@ import { isTimeZone, scheduleError } from '../jobs/schedule.js';
 import { type ClusterStatus, type ControlPlaneKube, jobStateOf, serviceStateOf, stateOf } from '../kube.js';
 import { capacityReport, measureCapacity } from '../capacity-report.js';
 import { PLATFORM_COMPONENTS, componentPods, instancePods, platformComponent, platformDatabase } from '../platform-report.js';
-import { openLogStream, siteOf } from '../logs/stream.js';
+import { type LogFilter, openLogStream, siteOf } from '../logs/stream.js';
+import { FUNCTION_RUNNER_NAMESPACE, FUNCTION_RUNNER_SELECTOR, functionLogFilter } from '../functions/logs.js';
 import { type ReadSites, type Sites, chooseSite, described, nodesReport, siteReader } from '../sites.js';
 import { MAX_DESCRIPTION_LENGTH, setSiteDescription, siteDescriptions } from '../site-descriptions.js';
 import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
@@ -3057,9 +3058,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     /**
      * The log stream of the pods `selector` picks in the Project's namespace,
      * as NDJSON, one LogEntry per line (decision 21). 503 when Kubernetes
-     * cannot be asked before it starts.
+     * cannot be asked before it starts. `shared`: the pods are another
+     * namespace's, whose lines the filter picks (a Function's, decision 219).
      */
-    const logs = async (c: Context<Env>, projectId: string, selector: string) => {
+    const logs = async (c: Context<Env>, projectId: string, selector: string, shared?: { namespace: string; filter: LogFilter }) => {
         const query = logQuery.safeParse(c.req.query());
         if (!query.success) {
             return c.json(invalid(query.error.issues), 400);
@@ -3084,8 +3086,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const opened = await openLogStream(
             kube,
             {
-                namespace: projectNamespace(projectId),
+                namespace: shared?.namespace ?? projectNamespace(projectId),
                 selector,
+                filter: shared?.filter,
                 tail: query.data.tail ?? LOG_LIMITS.defaultTailLines,
                 follow,
                 pollMs: deps.logStream?.pollMs ?? LOG_POLL_MS,
@@ -3312,6 +3315,14 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             syncSecrets(fn.projectId);
         }
         return c.json(updated.value.value);
+    });
+
+    // A Function's lines of the shared runner's log (decision 219): only those that carry its id.
+    app.get('/v1/projects/:projectId/functions/:functionId/logs', async (c) => {
+        const fn = await functionOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('functionId'));
+        return fn === undefined
+            ? c.json(notFound, 404)
+            : logs(c, fn.projectId, FUNCTION_RUNNER_SELECTOR, { namespace: FUNCTION_RUNNER_NAMESPACE, filter: functionLogFilter(fn.id) });
     });
 
     app.delete('/v1/projects/:projectId/functions/:functionId', async (c) => {

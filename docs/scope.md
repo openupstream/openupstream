@@ -69,7 +69,7 @@ deletes it all.
    Each Service, Job and Function names the Secrets it reads and carries
    its plain settings as Variables (decisions 170 and 216); a Secret that
    none names reaches no container.
-7. **Log stream**: a live tail of a Service's or job's output.
+7. **Log stream**: a live tail of a Service's, job's or Function's output.
 8. **Front Functions** (Functions for short, decision 212): code of the
    customer's that answers a Route's requests itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
    component (`wasi:http/proxy`, from Rust, Go, JavaScript, Python and
@@ -84,9 +84,12 @@ deletes it all.
    may target it; the Functions operator gives them to the runner and a
    Route to a Function is served (decision 217); metering: each
    Function's requests, CPU time and response bytes become hourly usage
-   events, and the Project's usage shows its last hour (decision 218); not
-   yet run on a cluster. Not built yet: `oup function`, the SDK's methods
-   and the dashboard.
+   events, and the Project's usage shows its last hour (decision 218); its
+   log, a line per request and what it wrote (decision 219); `oup function
+   deploy`, `list`, `show`, `delete`, `logs` and `oup route add
+   --function`, the SDK's methods and the dashboard's Functions section,
+   which shows and deletes (a component is deployed with `oup`). Not yet
+   run on a cluster.
 9. **Keys**: encryption keys that never leave the platform. A Service or
    Job encrypts and decrypts small values (up to 4096 bytes) through a
    call, with a permission per Service for each direction, so the Service

@@ -34,7 +34,7 @@ export default defineConfig({
         cliReferencePage,
         starlight({
             title: 'openupstream',
-            description: 'Open source cloud infrastructure, hosted in the EU or self-hosted on your servers: Postgres, object storage, static sites and containers.',
+            description: 'Open source cloud infrastructure, hosted in the EU or self-hosted on your servers: Postgres, object storage, static sites, containers and Front Functions.',
             social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/openupstream/openupstream' }],
             editLink: { baseUrl: 'https://github.com/openupstream/openupstream/edit/main/website/' },
             // Waitlist or sign-up, whichever the console at CONSOLE_URL has (src/lib/signup.ts, ARCHITECTURE.md decision 215).
@@ -50,6 +50,7 @@ export default defineConfig({
                         { label: 'Object storage', slug: 'object-storage' },
                         { label: 'Static sites', slug: 'static-sites' },
                         { label: 'Containers', slug: 'containers' },
+                        { label: 'Front Functions', slug: 'front-functions', badge: 'New' },
                     ],
                 },
                 {
@@ -68,6 +69,7 @@ export default defineConfig({
                         { label: 'Static sites', slug: 'docs/static-sites' },
                         { label: 'Services', slug: 'docs/services' },
                         { label: 'Jobs', slug: 'docs/jobs' },
+                        { label: 'Front Functions', slug: 'docs/front-functions', badge: 'New' },
                         { label: 'Domains and Routes', slug: 'docs/domains' },
                         { label: 'Secrets', slug: 'docs/secrets' },
                         { label: 'Keys', slug: 'docs/keys' },

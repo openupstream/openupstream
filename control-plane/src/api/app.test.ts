@@ -3325,6 +3325,44 @@ describe('Functions (decisions 159 and 216)', () => {
         assert.notEqual(await readComponent(db.pool, projectId, digest), undefined, 'Functions still run it');
     });
 
+    test("logs: only this Function's lines of the shared runner's log, readable; never another Function's or the runner's own", async () => {
+        const mine = await created({ name: 'logged' });
+        const other = await created({ name: 'other' });
+        pods.set('function-runner app.kubernetes.io/name=function-runner', [
+            { name: 'function-runner-a', nodeName: 'node-1', containers: [{ name: 'runner', state: 'running', restartCount: 0 }] },
+        ]);
+        const line = (time: string, value: Record<string, unknown>) => `2026-12-01T10:00:0${time}Z ${JSON.stringify(value)}`;
+        podLogs.set('function-runner-a/runner', [
+            line('0', { msg: 'configuration loaded', functions: 2 }),
+            line('1', { msg: 'request', function: other.id, ms: 9, cpuMs: 4, outcome: 'done' }),
+            line('2', { function: other.id, stream: 'stdout', line: 'secret of the other Function' }),
+            line('3', { msg: 'request', function: mine.id, ms: 3, cpuMs: 1, outcome: 'done' }),
+            line('4', { function: mine.id, stream: 'stdout', line: 'hello from logged' }),
+            line('5', { function: mine.id, stream: 'stderr', droppedBytes: 12 }),
+            line('6', { msg: 'request', function: mine.id, ms: 30000, cpuMs: 2, outcome: 'timed out' }),
+            `2026-12-01T10:00:07Z not json ${mine.id}`,
+        ]);
+        const read = async (query: string) => {
+            const response = await call('GET', fns(`/${mine.id}/logs${query}`), 'fdev');
+            assert.equal(response.status, 200);
+            return (await response.text())
+                .trim()
+                .split('\n')
+                .map((text) => (JSON.parse(text) as LogEntry).line);
+        };
+        assert.deepEqual(await read(''), [
+            'request done (3 ms, 1 ms CPU)',
+            'hello from logged',
+            '(12 more bytes of stderr dropped: a request keeps its first 64 KiB)',
+            'request timed out (30000 ms, 2 ms CPU)',
+        ]);
+        assert.deepEqual(await read('?tail=2'), ['(12 more bytes of stderr dropped: a request keeps its first 64 KiB)', 'request timed out (30000 ms, 2 ms CPU)'], 'tail counts its own lines');
+        assert.equal((await call('GET', fns(`/${mine.id}/logs`), 'bob')).status, 404);
+        assert.equal((await call('GET', fns(`/${mine.id}/logs?tail=-1`), 'fran')).status, 400);
+        assert.equal((await call('DELETE', fns(`/${mine.id}`), 'fran')).status, 202);
+        assert.equal((await call('DELETE', fns(`/${other.id}`), 'fran')).status, 202);
+    });
+
     test('an Account with a Hold creates no Function and uploads no component: 402', async () => {
         assert.equal(await placeHold(db.pool, accountId, 'unpaid'), true);
         const refused = await create({ name: 'held' });
