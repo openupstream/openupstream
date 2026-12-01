@@ -39,8 +39,10 @@ to a person, for CI, BI tools and scripts. It has the developer role or
 only grants, never owner, expires after at most a year, and keeps working
 when the person who made it leaves. Owners make one with
 `oup token create`, which shows its secret once; `oup token roll` gives
-it a new secret and keeps the old one working for 24 hours. Revoking it
-(`oup token delete`) stops it at once and drops its Postgres roles.
+it a new secret and keeps the old one working for 24 hours, and the owners
+get an e-mail 14 days before it expires. `oup token from` limits it to the
+addresses it is used from, such as a BI service's published ones. Revoking
+it (`oup token delete`) stops it at once and drops its Postgres roles.
 
 An Account can have a **Hold**: a reason it may not create Resources now,
 such as a missing payment method. Its existing Resources keep running.

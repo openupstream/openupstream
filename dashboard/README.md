@@ -26,7 +26,7 @@ What it does now:
   command to reach it
 - the Account (`/account`): the caller's role, its Holds, its Members
   with their role or grants, and its Account tokens with what they reach,
-  their expiry and last use. An owner changes a Member's role, removes a
+  their expiry, last use and where they may be used from. An owner changes a Member's role, removes a
   Member and deletes a token; the last owner's role is fixed. Tokens are
   created and rolled with `oup token`, which prints the secret once, and
   grants given with `oup member grant` and `oup token grant`. A Member

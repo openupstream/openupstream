@@ -80,7 +80,7 @@ oup site deploy dist --bucket my-site
   144), secrets of the Account rather than of a person, for CI, BI tools
   and scripts: each with its role, expiry, last use and grants, never its
   secret. Owners and developers see them.
-- `oup token create <name> --expires <days|date> [--developer] [--account <name|id>]`:
+- `oup token create <name> --expires <days|date> [--developer] [--from <range>]… [--account <name|id>]`:
   a new token that expires after `90d` or on a date, at most a year away.
   `--developer` gives it the developer role (every Project and everything
   in it, never the Account itself); without it, it reaches only what
@@ -99,6 +99,14 @@ oup site deploy dist --bucket my-site
   so CI can be switched over. Its name, rights and Postgres roles stay, so
   a BI tool's saved database login keeps working. It also brings back an
   expired token.
+- `oup token from <name> <range>…` or `oup token from <name> anywhere`:
+  where the token may be used from (decision 214): CIDR ranges or single
+  addresses (`203.0.113.0/24`, `2001:db8::/32`), replacing those it had;
+  `anywhere` lifts the limit. A request from elsewhere is refused with
+  403, `oup pg proxy` too. `--from` on `create` sets them at once. Most BI
+  and CI services publish the addresses they connect from. The owners get
+  an e-mail 14 days before a token expires (once per expiry; not for a
+  token whose expiry was set less than 14 days ahead).
 - `oup token delete <name>`: revokes the token at once and drops its
   Postgres roles. Changing tokens needs an owner with `oup login`; neither
   an API key nor a token can.

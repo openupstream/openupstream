@@ -68,7 +68,9 @@ export type AuthError =
     /** madAuth or its keys could not be reached: 503, so clients retry. */
     | { readonly kind: 'unavailable'; readonly reason: string }
     /** An Account token past its expiry: 401, with a hint to roll it. */
-    | { readonly kind: 'expired'; readonly reason: string };
+    | { readonly kind: 'expired'; readonly reason: string }
+    /** An Account token used from an address outside its source ranges (decision 214): 403. */
+    | { readonly kind: 'address'; readonly reason: string };
 
 export type Authenticate = (token: string) => Promise<Result<Identity, AuthError>>;
 

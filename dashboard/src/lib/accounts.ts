@@ -89,3 +89,6 @@ export const INVITATION_TOKEN_KEY = 'openupstream.invitation';
  * link, whose fragment is madAuth's own. Undefined when there is neither.
  */
 export const invitationTokenFrom = (hash: string, kept: string | null): string | undefined => invitationTokenOf(hash) ?? (kept === null ? undefined : invitationTokenOf(kept));
+
+/** Where an Account token may be used from (decision 214), in words. */
+export const sourceRangesLabel = (ranges: readonly string[]): string => (ranges.length === 0 ? 'anywhere' : ranges.join(', '));

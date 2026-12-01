@@ -9,8 +9,8 @@ Responsibilities:
 - accounts, members with their roles (owner, developer) and grants on
   Databases, API keys (sign-in and keys via madAuth), Account tokens (the
   Account's own secrets, with the developer role or grants), and the Holds
-  that stop an Account from creating Resources; invitations are designed
-  in `docs/adr/0006-invitations-roles-account-tokens.md`, not built yet
+  that stop an Account from creating Resources, and invitations into an
+  Account (decision 142)
 - projects and their resources: databases, buckets, sites, services, jobs
 - the routing table (`domain → prefix → target`)
 - secrets (envelope-encrypted, injected into containers as env)
@@ -121,9 +121,9 @@ what the control plane sees.
 | `POST /v1/invitations/lookup` | `{token}`, no sign-in needed (the token is the secret, in the body so no log has it) → `{accountName, invitedBy, email, role, grants, expiresAt}`; 404 for an unknown, used, revoked or replaced token, 410 once expired |
 | `POST /v1/invitations/accept` | `{token}` with a session or `oup login` whose madAuth address equals the invited one, ignoring case → 201 and the new Member with the role, or the grants on the Databases that still live; 403 for another address (or an API key or Account token), 409 for someone who is a Member already, 404/410 as for the lookup |
 | `POST /v1/invitations/decline` | `{token}`, as accept → 204 |
-| `GET /v1/accounts/{id}/account-tokens` | the Account's tokens that are not revoked: `{id, name, role, grants, expiresAt, lastUsedAt, createdAt}`, never a secret; owners and developers (also with an API key), 404 for anyone else, 403 for an Account token |
-| `POST /v1/accounts/{id}/account-tokens` | `{name, role?: developer\|null, expiresAt}` → 201 with the token and its `secret` (`oup_tok_…`), shown only now; `expiresAt` in the future and at most 365 days away; 409 for a name taken in the Account. Owners only (403), never with an API key or an Account token (403) |
-| `PATCH /v1/accounts/{id}/account-tokens/{id}` | `{name?, role?}`; without the role, its Postgres roles beyond what its grants allow are dropped. Owners only, never with an API key |
+| `GET /v1/accounts/{id}/account-tokens` | the Account's tokens that are not revoked: `{id, name, role, grants, expiresAt, lastUsedAt, sourceRanges, createdAt}`, never a secret; owners and developers (also with an API key), 404 for anyone else, 403 for an Account token |
+| `POST /v1/accounts/{id}/account-tokens` | `{name, role?: developer\|null, expiresAt, sourceRanges?}` (`sourceRanges`: at most 20 CIDR ranges or addresses, stored as ranges, `/32` or `/128` for an address; 400 for a malformed one or one with bits set beyond its prefix; a token with some is refused, 403, from any address outside them, the tunnel check included: the address is the last entry of `X-Forwarded-For`, which Traefik appends, and a request without one is refused; decision 214) → 201 with the token and its `secret` (`oup_tok_…`), shown only now; `expiresAt` in the future and at most 365 days away; 409 for a name taken in the Account. Owners only (403), never with an API key or an Account token (403) |
+| `PATCH /v1/accounts/{id}/account-tokens/{id}` | `{name?, role?, sourceRanges?}` (`sourceRanges` replaces the list, `[]` for anywhere); without the role, its Postgres roles beyond what its grants allow are dropped. Owners only, never with an API key |
 | `POST /v1/accounts/{id}/account-tokens/{id}/roll` | `{expiresAt}` → 200 with a new `secret` and `previousSecretValidUntil`: the old secret works 24 hours more (not past its own expiry), name, rights and Postgres roles stay. Also brings back an expired token. Owners only, never with an API key |
 | `DELETE /v1/accounts/{id}/account-tokens/{id}` | 204: revoked at once, its secrets deleted, its Postgres roles dropped (and the tunnel pod deleted where it had `owner`). Owners only, never with an API key |
 | `PUT`, `DELETE /v1/accounts/{id}/account-tokens/{id}/grants/{databaseId}` | as a Member's grants: `{access}` → 201 or 200, 204 on removal; they count while the token has no role |
@@ -287,7 +287,11 @@ purged. Each pass first records restores whose Cluster has a ready
 instance as finished (`restore_finished_at`); the operator then renders
 their Cluster without the source's ObjectStore. Each pass also marks the
 Postgres roles of expired Account tokens to be dropped, as a revocation
-does; the secrets pass deletes their Secrets.
+does; the secrets pass deletes their Secrets. With `MAIL`, each pass e-mails the owners of
+every Account token that expires within 14 days, once per expiry, unless
+its expiry was set less than 14 days ahead (decision 214); a token none
+of whose e-mails went out is tried again by the next pass. Answered and
+expired invitations go 30 days later.
 
 A deleted Bucket keeps nothing: the next pass deletes its key, if the
 DELETE could not already (so nothing written meanwhile is lost unnoticed),

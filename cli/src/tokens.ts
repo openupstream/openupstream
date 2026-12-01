@@ -8,8 +8,8 @@ import { type Result, err, ok } from './result.js';
 const DAY_MS = 86_400_000;
 
 /**
- * One line per token: name, role, until when, last use, and its grants as
- * `project/database:level`.
+ * One line per token: name, role, until when, last use, its grants as
+ * `project/database:level`, and where it may be used from, when limited.
  */
 export const formatTokens = (tokens: readonly AccountToken[], now: Date): string[] =>
     tokens.map((token) => {
@@ -18,7 +18,9 @@ export const formatTokens = (tokens: readonly AccountToken[], now: Date): string
         const used = token.lastUsedAt === null ? 'never used' : `used ${token.lastUsedAt.slice(0, 10)}`;
         const line = `${token.name.padEnd(24)} ${(token.role ?? '-').padEnd(10)} ${expiry.padEnd(18)} ${used}`;
         const grants = token.grants.map((grant) => `${grant.projectName}/${grant.databaseName}:${grant.access}`);
-        return grants.length === 0 ? line : `${line}  ${grants.join(', ')}`;
+        const ranges = token.sourceRanges.length === 0 ? [] : [`from ${token.sourceRanges.join(', ')}`];
+        const more = [...(grants.length === 0 ? [] : [grants.join(', ')]), ...ranges];
+        return more.length === 0 ? line : `${line}  ${more.join('  ')}`;
     });
 
 /** The token with this name. */
@@ -63,3 +65,14 @@ export const parseExpiry = (value: string | undefined, now: Date): Result<Date, 
         ? err(`--expires ${value} is more than ${ACCOUNT_TOKEN_MAX_DAYS} days away; an Account token lasts a year at most`)
         : ok(date);
 };
+
+/**
+ * `oup token from <name> <range>…` or `anywhere` (decision 214): the source
+ * ranges as given, or none. Their form is the API's to check.
+ */
+export const parseSourceRanges = (values: readonly string[]): Result<string[], string> =>
+    values.length === 1 && values[0] === 'anywhere'
+        ? ok([])
+        : values.length === 0 || values.includes('anywhere')
+          ? err('oup token from <name> takes CIDR ranges or addresses (203.0.113.0/24, 2001:db8::/32), or anywhere alone')
+          : ok([...values]);

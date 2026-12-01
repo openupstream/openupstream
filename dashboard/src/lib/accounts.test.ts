@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { grantsLabel, invitationTokenFrom, invitationProblem, invitationReach, invitationTokenOf, sameAddress, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
+import { sourceRangesLabel, grantsLabel, invitationTokenFrom, invitationProblem, invitationReach, invitationTokenOf, sameAddress, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
 
 const account = (id: string) => ({ id, name: id, createdAt: '2026-11-15T00:00:00Z', holds: [] });
 
@@ -90,4 +90,9 @@ test("after madAuth's verification link the page takes the token it kept; the fr
     assert.equal(invitationTokenFrom(`#${other}`, token), other);
     assert.equal(invitationTokenFrom('', null), undefined);
     assert.equal(invitationTokenFrom('', 'garbage'), undefined);
+});
+
+test('an Account token is usable from anywhere, or from its source ranges', () => {
+    assert.equal(sourceRangesLabel([]), 'anywhere');
+    assert.equal(sourceRangesLabel(['203.0.113.0/24', '2001:db8::/32']), '203.0.113.0/24, 2001:db8::/32');
 });

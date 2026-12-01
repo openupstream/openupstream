@@ -10,6 +10,7 @@ import {
     ACCOUNT_TOKEN_MAX_DAYS,
     ACCOUNT_TOKEN_PREFIX,
     ACCOUNT_TOKEN_ROLES,
+    ACCOUNT_TOKEN_MAX_SOURCE_RANGES,
     API_KEY_SCOPES,
     BUCKET_NAME,
     DEFINITION_DATABASE_ACCESS,
@@ -89,6 +90,7 @@ import {
     tunnelTargetOf,
 } from '@openupstream/sdk';
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { stream } from 'hono/streaming';
@@ -114,6 +116,7 @@ import type { Message } from '../mail.js';
 import {
     createAccountToken,
     listAccountTokens,
+    normalizedRanges,
     removeTokenGrant,
     revokeAccountToken,
     rollAccountToken,
@@ -281,8 +284,22 @@ const tokenExpiry = z.iso
     // A minute's slack, so a client whose clock runs a little ahead may still ask for the maximum.
     .refine((date) => date.getTime() <= Date.now() + ACCOUNT_TOKEN_MAX_DAYS * DAY_MS + CLOCK_SLACK_MS, `at most ${ACCOUNT_TOKEN_MAX_DAYS} days away`);
 const tokenName = z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens');
-const tokenInput = z.strictObject({ name: tokenName, role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional(), expiresAt: tokenExpiry });
-const tokenPatch = z.strictObject({ name: tokenName.optional(), role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional() });
+/** CIDR ranges or single addresses; normalizedRanges checks each one's form. */
+const sourceRanges = z.array(z.string().max(64)).max(ACCOUNT_TOKEN_MAX_SOURCE_RANGES);
+const tokenInput = z.strictObject({ name: tokenName, role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional(), expiresAt: tokenExpiry, sourceRanges: sourceRanges.optional() });
+const tokenPatch = z.strictObject({ name: tokenName.optional(), role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional(), sourceRanges: sourceRanges.optional() });
+
+/**
+ * The client's address as Traefik saw it (decision 214): the last entry of
+ * X-Forwarded-For, which Traefik appends; it trusts no such header from a
+ * client, and ForwardAuth passes the client's along. Undefined without one,
+ * and a token with source ranges is then refused. Only Traefik reaches the
+ * API: customer pods may not connect to the control plane (decision 89).
+ */
+export const clientAddressOf = (forwardedFor: string | undefined): string | undefined => {
+    const last = forwardedFor?.split(',').at(-1)?.trim().replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1');
+    return last !== undefined && isIP(last) !== 0 ? last : undefined;
+};
 const tokenRoll = z.strictObject({ expiresAt: tokenExpiry });
 
 /** The madAuth user when the caller is one with a session or `oup`'s access token, not an API key or an Account token. */
@@ -761,13 +778,15 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     });
 
     /** The Account token a secret belongs to (decision 144), looked up on every request so a revoked one stops at once. */
-    const accountTokenCaller = async (secret: string): Promise<Result<AccountTokenIdentity, AuthError>> => {
-        const found = await tokenBySecret(pool, secret);
+    const accountTokenCaller = async (secret: string, clientAddress: string | undefined): Promise<Result<AccountTokenIdentity, AuthError>> => {
+        const found = await tokenBySecret(pool, secret, clientAddress);
         if (!found.ok) {
             return err(
                 found.error === 'expired'
                     ? { kind: 'expired', reason: 'this Account token has expired; an owner gives it a new secret with oup token roll' }
-                    : { kind: 'invalid', reason: 'unknown Account token' },
+                    : found.error === 'address'
+                      ? { kind: 'address', reason: `this Account token may not be used from ${clientAddress ?? 'an unknown address'}; an owner changes its source ranges with oup token from` }
+                      : { kind: 'invalid', reason: 'unknown Account token' },
             );
         }
         return ok({ kind: 'account-token', ...found.value });
@@ -787,7 +806,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const identity: Result<Caller, AuthError> | undefined =
             token !== undefined
                 ? token.startsWith(ACCOUNT_TOKEN_PREFIX)
-                    ? await accountTokenCaller(token)
+                    ? await accountTokenCaller(token, clientAddressOf(c.req.header('x-forwarded-for')))
                     : await authenticate(token)
                 : cookie?.value !== undefined
                   ? await cookie.verify(cookie.value)
@@ -799,6 +818,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             if (identity.error.kind === 'unavailable') {
                 deps.log?.({ msg: 'cannot verify tokens', error: identity.error.reason });
                 return c.json({ error: 'cannot verify tokens now' }, 503);
+            }
+            if (identity.error.kind === 'address') {
+                return c.json({ error: identity.error.reason }, 403);
             }
             return c.json({ error: identity.error.kind === 'expired' ? identity.error.reason : 'invalid token' }, 401);
         }
@@ -1397,7 +1419,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }
-        const created = await createAccountToken(pool, accountId, { name: input.data.name, role: input.data.role ?? null, expiresAt: input.data.expiresAt });
+        const ranges = await normalizedRanges(pool, input.data.sourceRanges ?? []);
+        if (!ranges.ok) {
+            return c.json({ error: ranges.error }, 400);
+        }
+        const created = await createAccountToken(pool, accountId, { name: input.data.name, role: input.data.role ?? null, expiresAt: input.data.expiresAt, sourceRanges: ranges.value });
         if (!created.ok) {
             return created.error.kind === 'name-taken' ? c.json(tokenNameTaken(created.error.name), 409) : c.json(notFound, 404);
         }
@@ -1415,7 +1441,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }
-        const changed = await updateAccountToken(pool, accountId, tokenId, input.data);
+        const ranges = input.data.sourceRanges === undefined ? undefined : await normalizedRanges(pool, input.data.sourceRanges);
+        if (ranges !== undefined && !ranges.ok) {
+            return c.json({ error: ranges.error }, 400);
+        }
+        const changed = await updateAccountToken(pool, accountId, tokenId, { ...input.data, ...(ranges === undefined ? {} : { sourceRanges: ranges.value }) });
         if (!changed.ok) {
             return changed.error.kind === 'name-taken' ? c.json(tokenNameTaken(changed.error.name), 409) : c.json(notFound, 404);
         }
