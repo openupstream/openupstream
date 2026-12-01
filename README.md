@@ -3,27 +3,31 @@
 Open source cloud infrastructure, hosted in the EU or self-hosted on your
 servers.
 
-openupstream gives your apps Postgres, object storage, static sites and
-containers behind one routing table, with a dashboard, an API and a CLI
+openupstream gives your apps Postgres, object storage, static sites,
+containers and Front Functions behind one routing table, with a dashboard, an API and a CLI
 (`oup`). There are two ways to use it:
 
 - **Hosted by us, in the EU.** [openupstream.com](https://openupstream.com)
-  is multi-region: it runs in three sites in three regions of Germany
-  (Falkenstein, the Frankfurt region and Nuremberg), at three hosting
-  providers. Your data stays in the EU, and losing any one site or
-  provider does not stop your databases or buckets. You pay for what you configure, per CPU-hour and
-  GB-hour, not per plan.
+  runs your databases, services and functions in two regions of Germany
+  at two providers (Falkenstein at Hetzner, the Frankfurt region at
+  OVHcloud); a third site in Nuremberg (netcup) keeps a third copy of
+  your buckets. Your data stays in the EU, and losing any one region or
+  provider does not stop your databases or buckets. Deploys and platform
+  updates cause no downtime, and services are always on, with no cold
+  starts. You pay for what you configure, per CPU-hour and GB-hour, with
+  no plan or seat fees; the website
+  [compares the prices](https://openupstream.com/#prices-compared) with
+  US platforms.
 - **Self-hosted, anywhere.** The whole platform is in this repository, and
   the hosted service runs this code. Install it on your own servers, in
   any country and at any provider, and pay only for the hardware. See
   [Self-hosting](#self-hosting) for what it needs.
 
 > **Status: you can self-host it today; the hosted service is not open
-> yet.** Postgres, object storage, static sites and containers run on our
-> test clusters, on Hetzner Cloud VMs and on a machine at home, and you can
-> install them the same way. Front Functions are new and not yet run on a
-> cluster. Nobody runs openupstream in production yet, so expect rough
-> edges. To hear when the
+> yet.** Postgres, object storage, static sites, containers and Front
+> Functions run on our test clusters, on Hetzner Cloud VMs and on a
+> machine at home, and you can install them the same way. Nobody runs
+> openupstream in production yet, so expect rough edges. To hear when the
 > hosted service opens, [join the waitlist](https://openupstream.com/waitlist).
 > The [build order](ARCHITECTURE.md#build-order) says what is done and
 > what comes next.
