@@ -26,5 +26,9 @@ create table account_token_trust_rules (
 -- Down Migration
 
 drop table account_token_trust_rules;
-delete from account_tokens where expires_at is null;
+-- Tokens for CI end, as if revoked, rather than go: their Postgres roles
+-- keep pointing at them while the Databases operator drops them.
+delete from account_token_secrets s using account_tokens t where s.account_token_id = t.id and t.expires_at is null;
+update database_roles r set dropped_at = now() from account_tokens t where r.account_token_id = t.id and t.expires_at is null and r.dropped_at is null;
+update account_tokens set expires_at = now(), revoked_at = coalesce(revoked_at, now()) where expires_at is null;
 alter table account_tokens alter column expires_at set not null;

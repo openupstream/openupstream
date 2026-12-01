@@ -95,8 +95,11 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   15 minutes. It prints the token's id, which is not a secret: set it as
   `OUP_ACCOUNT_TOKEN_ID` in the CI job (below). For GitHub, the owner's
   numeric id is looked up and kept, so the name taken over by someone else
-  later matches nothing. `oup token trust <name> --github … ` replaces its
-  rule. It cannot be rolled; `oup token delete` stops it.
+  later matches nothing. Without `--branch` or `--environment` every
+  workflow of the repository may deploy, `pull_request_target` ones too:
+  name one unless that is meant. `oup token trust <name> --github …`
+  replaces its rule, and ends secrets exchanged before. It cannot be
+  rolled; `oup token delete` stops it.
 - `oup token grant <name> read|write|owner --database <name> [--project <name|id>]`
   and `oup token revoke <name> --database <name>`: a token's access to one
   Database of the linked Project, as for a Member, e.g. `read` for a BI
@@ -437,7 +440,9 @@ needs `permissions: id-token: write`; elsewhere put an ID token whose
 audience is the API's origin (`https://console.openupstream.com`) into
 `OUP_ID_TOKEN`, in GitLab CI with
 `id_tokens: { OUP_ID_TOKEN: { aud: https://console.openupstream.com } }`.
-Otherwise set `OUP_API_KEY` instead of signing in: to an Account token's
+Each command exchanges anew, and its secret works 15 minutes: a single
+command that runs longer, such as `oup pg proxy` or `oup logs -f`, loses
+access then. Otherwise set `OUP_API_KEY` instead of signing in: to an Account token's
 secret (`oup token create --expires`), which belongs to the Account and
 keeps working when the person who made it leaves, or to a madAuth API key
 of your own; it wins over `OUP_ACCOUNT_TOKEN_ID`.

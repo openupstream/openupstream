@@ -425,7 +425,11 @@ export interface TrustRule {
     issuer: CiIssuer;
     /** `owner/repo` on GitHub, the project's path on GitLab.com; lowercase. */
     repository: string;
-    /** null: any branch, tags and pull requests included. */
+    /**
+     * null: any branch, tags and pull requests included, and every workflow
+     * of the repository, `pull_request_target` ones too; name a branch or an
+     * environment unless every workflow there may deploy.
+     */
     branch: string | null;
     /** null: with or without an environment. */
     environment: string | null;

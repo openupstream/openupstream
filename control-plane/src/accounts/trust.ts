@@ -11,7 +11,7 @@
  * PyPI's trusted publishers do.
  */
 import { CI_ISSUERS, type CiIssuer, type TrustRule, type TrustRuleInput } from '@openupstream/sdk';
-import { type JWTVerifyGetKey, createRemoteJWKSet, errors, jwtVerify } from 'jose';
+import { type JWTPayload, type JWTVerifyGetKey, createRemoteJWKSet, decodeJwt, errors, jwtVerify } from 'jose';
 import { type Result, err, ok } from '../result.js';
 
 /** How long the secret an exchange hands out works. */
@@ -50,10 +50,18 @@ export interface CiTokenDeps {
 
 const string = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
 
+/** decodeJwt only throws; this answers undefined for what is no JWT, as cli/src/json.ts does for JSON. */
+const decodeUnverified = (token: string): JWTPayload | undefined => {
+    try {
+        return decodeJwt(token);
+    } catch {
+        return undefined;
+    }
+};
+
 /** The issuer an unverified token claims, to pick its keys; the signature check confirms it. */
 const issuerOf = (token: string): CiIssuer | undefined => {
-    const payload = token.split('.')[1];
-    const iss = payload === undefined ? undefined : string((JSON.parse(Buffer.from(payload, 'base64url').toString('utf8') || '{}') as Record<string, unknown>)['iss']);
+    const iss = string(decodeUnverified(token)?.iss);
     return CI_ISSUERS.find((issuer) => ISSUERS[issuer].iss === iss);
 };
 
@@ -85,13 +93,7 @@ export const claimsOf = (issuer: CiIssuer, payload: Readonly<Record<string, unkn
 
 /** Checks an ID token's issuer, signature, audience and lifetime, and reads its claims. */
 export async function verifyCiToken(token: string, audience: string, deps: Pick<CiTokenDeps, 'keys'>): Promise<Result<CiClaims, CiTokenError>> {
-    const issuer = (() => {
-        try {
-            return issuerOf(token);
-        } catch {
-            return undefined;
-        }
-    })();
+    const issuer = issuerOf(token);
     if (issuer === undefined) {
         return err({ kind: 'invalid', reason: `not an ID token of ${CI_ISSUERS.map((name) => ISSUERS[name].iss).join(' or ')}` });
     }

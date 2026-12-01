@@ -254,6 +254,8 @@ export async function updateAccountToken(
                     return err({ kind: 'has-secret' });
                 }
                 await writeTrustRules(client, tokenId, patch.trustRules);
+                // A run the new rules no longer name keeps nothing it exchanged before.
+                await client.query('delete from account_token_secrets where account_token_id = $1', [tokenId]);
             }
             const dropped = await dropUncovered(client, tokenId);
             const token = await tokenById(client, accountId, tokenId);

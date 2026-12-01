@@ -35,7 +35,9 @@ it trusts the runs of `acme/shop` on `main`, which exchange their GitHub
 ID token for a secret valid 15 minutes. It prints the token's id, which is
 not a secret; put it into the workflow as `token-id`. Add `--environment
 production` to trust only jobs in that GitHub environment, so its
-protection rules (reviewers, branches) hold before a deploy. The
+protection rules (reviewers, branches) hold before a deploy. Without
+`--branch` or `--environment` every workflow of the repository may
+deploy, including `pull_request_target` ones that run code from forks. The
 repository owner's numeric id is kept too: if the account were deleted and
 its name registered by someone else, their runs would match nothing.
 `oup token trust github-deploy --github acme/shop --branch release`

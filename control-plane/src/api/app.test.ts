@@ -1161,6 +1161,10 @@ describe('Trust rules for CI (decision 234)', () => {
         const changed = await call('PATCH', `${tokensPath()}/${token.id}`, 'tess', { trustRules: [{ issuer: 'github', repository: 'acme/shop' }] });
         assert.equal(changed.status, 200);
         assert.equal(((await changed.json()) as AccountToken).trustRules[0]?.repository, 'acme/shop');
+        const before = ((await (await exchange(token.id, run)).json()) as { secret: string }).secret;
+        assert.equal((await api.request('/v1/projects', { headers: { authorization: `Bearer ${before}` } })).status, 200);
+        await call('PATCH', `${tokensPath()}/${token.id}`, 'tess', { trustRules: [{ issuer: 'github', repository: 'acme/shop', branch: 'main' }] });
+        assert.equal((await api.request('/v1/projects', { headers: { authorization: `Bearer ${before}` } })).status, 401, 'new rules end what was exchanged before');
         const secret = ((await (await exchange(token.id, run)).json()) as { secret: string }).secret;
         assert.equal((await api.request('/v1/projects', { headers: { authorization: `Bearer ${secret}` } })).status, 200);
         assert.equal((await call('DELETE', `${tokensPath()}/${token.id}`, 'tess')).status, 204);
