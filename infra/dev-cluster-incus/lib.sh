@@ -109,7 +109,7 @@ stop_all() {
 }
 start_all() { for site in "${SITES[@]}"; do incus start "$(instance "$site")" 2>/dev/null || true; done; }
 
-# The host lease (decision 207): one Incus profile on the host, created by
+# The host lease (decision 208): one Incus profile on the host, created by
 # whoever has the host to itself for a load test (lease.sh,
 # load-test-cluster.sh). Its config names the holder (the load test
 # cluster's name, e.g. pr-212) and when the lease expires (seconds since

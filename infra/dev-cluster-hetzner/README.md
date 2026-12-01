@@ -66,7 +66,7 @@ When done:
 ### A cluster per branch
 
 Several clusters can exist at once, so sessions that work on different
-branches never share one (decision 207). Give each the pull request's name:
+branches never share one (decision 208). Give each the pull request's name:
 
 ```bash
 NAME=pr-212 ./up.sh

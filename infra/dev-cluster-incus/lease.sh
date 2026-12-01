@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The host lease (ARCHITECTURE.md, decision 207): a load test needs the
+# The host lease (ARCHITECTURE.md, decision 208): a load test needs the
 # Incus host to itself, so whoever runs one holds the lease, and the other
 # clusters on the host stay stopped meanwhile. One holder at a time.
 # load-test-cluster.sh takes and releases it; by hand:

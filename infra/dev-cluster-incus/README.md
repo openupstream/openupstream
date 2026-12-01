@@ -171,7 +171,7 @@ cluster without it.
 
 A load test needs the host to itself: the long-lived cluster's apps would
 show in its numbers, and the host has no memory for a second cluster of
-the same size beside it (decision 207). So the long-lived cluster is
+the same size beside it (decision 208). So the long-lived cluster is
 stopped for that time and the test gets three VMs of its own, at the same
 sizes, with any commit (a branch, or `origin/main` to measure `main`):
 

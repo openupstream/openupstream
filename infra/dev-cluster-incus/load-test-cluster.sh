@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A cluster for a load test, with the Incus host to itself (ARCHITECTURE.md,
-# decision 207). The long-lived cluster takes only `main` (decision 176)
+# decision 208). The long-lived cluster takes only `main` (decision 176)
 # and carries apps whose own work would show in the numbers, so a load
 # test gets three VMs of its own at the long-lived cluster's sizes, takes
 # any commit (a branch, or origin/main), and is deleted afterwards.

@@ -24,7 +24,7 @@
 # `openupstream`, where TopoLVM puts the Databases' volumes (infra/topolvm);
 # on the real servers it is their NVMe.
 #
-# Several clusters can exist at once, one per branch (decision 207): NAME
+# Several clusters can exist at once, one per branch (decision 208): NAME
 # (e.g. pr-212, after the pull request) is part of every resource's name
 # and label, and of the domains to install with, so sessions that work at
 # the same time never touch each other's cluster. Without NAME it is the

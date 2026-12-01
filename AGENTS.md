@@ -148,7 +148,7 @@ throwaway dev cluster is the exception: once the maintainer has agreed to a
 test session, create it, run the tests on it and destroy it without asking
 per command.
 
-- **A branch gets a cluster of its own** (decision 207), so sessions that
+- **A branch gets a cluster of its own** (decision 208), so sessions that
   work at the same time never share one: a Hetzner dev cluster named after
   the pull request (`NAME=pr-<number> ./up.sh` in
   `infra/dev-cluster-hetzner`, `issue-<number>` before a pull request

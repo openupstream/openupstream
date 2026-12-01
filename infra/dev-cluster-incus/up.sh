@@ -54,7 +54,7 @@ QUORUM_MEMORY=${QUORUM_MEMORY:-4GiB}
 ROOT_SIZE=${ROOT_SIZE:-60GiB}
 VOLUME_SIZE=${VOLUME_SIZE:-40GiB}
 
-# Starting VMs during someone's load test would spoil it (decision 207).
+# Starting VMs during someone's load test would spoil it (decision 208).
 refuse_during_lease
 
 [[ ${#SITES[@]} -eq 3 ]] ||
