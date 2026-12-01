@@ -46,7 +46,9 @@ Secrets it names and its Variables.
   To run what the tag points at now, deploy again.
 - An image the registry does not have, or will not serve with your
   credentials, is refused at once and nothing changes.
-- A rollout starts the new container before it stops the old one. A new
+- A rollout starts the new containers before it stops the old ones, all
+  replicas at once: for a moment twice as many run, and hold twice the
+  connections to your Database. You pay for the replicas you set. A new
   container gets requests within a second of its port accepting
   connections, so open the port only when your app is ready to serve. One
   that does not open it within 5 minutes is restarted.
