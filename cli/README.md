@@ -320,8 +320,9 @@ oup site deploy dist --bucket my-site
 - `oup usage [--instances] [--json]`: what the Project's Resources use
   now of what they were given: CPU (the last two minutes' average), memory
   and storage per Postgres server, Service, Job and Bucket, and below each
-  Postgres server its Databases with their own size (the server's storage
-  also holds the WAL and Postgres's own databases). `--instances` adds
+  Postgres server its Databases with their own size, its WAL (Postgres's
+  write-ahead log) and the rest of its storage (Postgres's own databases,
+  temporary files, the filesystem). `--instances` adds
   every running copy below its Resource, with its Site, its state and its
   restarts; `--json` prints what the API answers. This is the use right
   now, not what is billed.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Bucket, Job, Service } from '@openupstream/sdk';
 import type { PodInfo } from '../kube.js';
 import { err, ok } from '../result.js';
-import { type ProjectRows, cpuQuery, databaseSizeQuery, diskQuery, measure, memoryQuery, usageOf } from './live.js';
+import { type ProjectRows, cpuQuery, databaseSizeQuery, diskQuery, measure, memoryQuery, usageOf, walQuery } from './live.js';
 
 const PROJECT = '10000000-0000-4000-8000-000000000001';
 const DB = '20000000-0000-4000-8000-000000000001';
@@ -70,6 +70,10 @@ const measurements = {
         // A PgBouncer exports no database sizes; one would not count.
         [`db-${DB}-pooler-7fc97584bb-8ppj5`, new Map([['main', 999_000_000]])],
     ]),
+    walBytes: new Map([
+        [`db-${DB}-1`, 160_000_000],
+        [`db-${DB}-2`, 176_000_000],
+    ]),
 };
 
 test('each Resource with its instances, summed; a Database\'s disk is its fullest instance', () => {
@@ -88,7 +92,10 @@ test('each Resource with its instances, summed; a Database\'s disk is its fulles
     assert.deepEqual(db?.storageBytes, { used: 310_000_000, allocated: 10 * 2 ** 30 });
     // Each Database's own size, on its fullest Postgres instance.
     assert.deepEqual(db?.databases, [{ id: DB, name: 'main', storageBytes: 121_000_000 }]);
+    // Its WAL, on its fullest instance (decision 207).
+    assert.equal(db?.walBytes, 176_000_000);
     assert.equal(svc?.databases, undefined);
+    assert.equal(svc?.walBytes, undefined);
 
     assert.deepEqual(
         svc?.instances.map((instance) => [instance.name, instance.state, instance.restarts, instance.startedAt, instance.memoryBytes]),
@@ -128,6 +135,7 @@ test('without measurements the instances are listed and nothing is used; a Datab
     ]);
     assert.deepEqual(db?.storageBytes, { used: null, allocated: 10 * 2 ** 30 });
     assert.deepEqual(db?.databases, [{ id: DB, name: 'main', storageBytes: null }]);
+    assert.equal(db?.walBytes, null);
     assert.deepEqual(svc?.instances, []);
     assert.deepEqual(svc?.memoryBytes, { used: null, allocated: 2 * 256 * 2 ** 20 });
     assert.equal(assets?.storageBytes.used, null);
@@ -184,7 +192,8 @@ test('the queries are asked for the Project\'s namespace; a volume\'s figure is 
     };
     const dedicated = await measure(prometheus('persistentvolumeclaim'), PROJECT, 'dedicated');
     assert.ok(dedicated.ok);
-    assert.deepEqual(asked, [cpuQuery(NAMESPACE), memoryQuery(NAMESPACE), diskQuery(NAMESPACE, 'dedicated'), databaseSizeQuery(NAMESPACE)]);
+    assert.deepEqual(asked, [cpuQuery(NAMESPACE), memoryQuery(NAMESPACE), diskQuery(NAMESPACE, 'dedicated'), databaseSizeQuery(NAMESPACE), walQuery(NAMESPACE)]);
+    assert.equal(walQuery(NAMESPACE), `max by (pod) (cnpg_collector_pg_wal{namespace="${NAMESPACE}", value="size"})`);
     assert.deepEqual([...dedicated.value.diskBytes], [[`db-${DB}-1`, 7]]);
     assert.deepEqual([...dedicated.value.cpuCores], [[`db-${DB}-1`, 7]]);
     assert.match(diskQuery(NAMESPACE, 'dedicated'), /^max by \(persistentvolumeclaim\) \(kubelet_volume_stats_used_bytes\{namespace="project-1/);

@@ -1457,6 +1457,13 @@ export interface ResourceUsage {
     instances: Instance[];
     /** A Postgres server's Databases, oldest first, each with its own size (decision 206; SDK 0.17.0). Absent for other kinds. */
     databases?: DatabaseStorage[];
+    /**
+     * A Postgres server's write-ahead log (`pg_wal`) on its fullest
+     * instance; null: not measured (decision 207; SDK 0.18.0). What is left
+     * of its storage beyond its Databases and the WAL holds Postgres's own
+     * databases, temporary files and the filesystem. Absent for other kinds.
+     */
+    walBytes?: number | null;
 }
 
 export interface ProjectUsage {

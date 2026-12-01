@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ResourceUsage } from '@openupstream/sdk';
-import { databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, groupByServer, resizeOf, serversOf, usedShare } from './usage';
+import { databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, formatStorageSplit, groupByServer, resizeOf, serversOf, storageSplitOf, usedShare } from './usage';
 
 test('bytes in the largest unit, CPU in CPUs', () => {
     assert.deepEqual([0, 512, 1024, 138_092_544, 2 ** 30, 1.5 * 2 ** 30, 250 * 2 ** 30, 2 ** 50].map(formatBytes), ['0 B', '512 B', '1.0 KB', '132 MB', '1.0 GB', '1.5 GB', '250 GB', '1024 TB']);
@@ -107,4 +107,33 @@ test("a Database's own size from its server's usage, null when not measured (dec
     const { databases: _, ...older } = server;
     assert.equal(databaseStorageOf(older, 'a'), null);
     assert.equal(databaseStorageOf(undefined, 'a'), null);
+});
+
+test("a Postgres server's storage split into its Databases, WAL and the rest (decision 207)", () => {
+    const MB = 2 ** 20;
+    const server: ResourceUsage = {
+        kind: 'postgres_server',
+        id: 's',
+        name: 'main',
+        cpuMillicores: { used: null, allocated: null },
+        memoryBytes: { used: null, allocated: null },
+        storageBytes: { used: 691 * MB, allocated: 3 * 2 ** 30 },
+        instances: [],
+        databases: [
+            { id: 'a', name: 'main', storageBytes: 12 * MB },
+            { id: 'b', name: 'auth', storageBytes: 8 * MB },
+        ],
+        walBytes: 577 * MB,
+    };
+    const split = storageSplitOf(server);
+    assert.deepEqual(split, { databases: 20 * MB, wal: 577 * MB, other: 94 * MB });
+    assert.equal(formatStorageSplit(split!), '20.0 MB Databases · 577 MB WAL · 94.0 MB other');
+    // Figures from different instances never make the rest negative.
+    assert.equal(storageSplitOf({ ...server, walBytes: 700 * MB })?.other, 0);
+    // Not all of it measured, or an API before decision 207: no split.
+    assert.equal(storageSplitOf({ ...server, walBytes: null }), undefined);
+    assert.equal(storageSplitOf({ ...server, storageBytes: { used: null, allocated: 3 * 2 ** 30 } }), undefined);
+    assert.equal(storageSplitOf({ ...server, databases: [{ id: 'a', name: 'main', storageBytes: null }] }), undefined);
+    const { walBytes: _, ...older } = server;
+    assert.equal(storageSplitOf(older), undefined);
 });

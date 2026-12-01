@@ -76,7 +76,8 @@ What it does now:
     203): the newest 50 events from `/events`, each with its time,
     Resource and instance, what happened and Kubernetes' message.
   - Databases: a card per Postgres server (decision 196) with its sizes,
-    Site, usage and resize, and its Databases inside, each with its state,
+    Site, usage (its storage split into Databases, WAL and the rest,
+    decision 207) and resize, and its Databases inside, each with its state,
     its own size (decision 206), connection details and delete; create a Database with a server of its
     own (name, memory, storage, Site) or on an existing server
   - Services: list with state, image and digest; deploy (name, image,
