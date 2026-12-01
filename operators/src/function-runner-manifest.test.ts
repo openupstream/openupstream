@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { parseAllDocuments } from 'yaml';
 import { COMPONENTS_PORT, CONTROL_PLANE_NAME, PLATFORM, projectNamespace } from '@openupstream/sdk';
 import { RUNNER_CONFIG_KEY, RUNNER_CONFIG_SECRET, RUNNER_NAMESPACE, RUNNER_POD_LABELS } from './functions/manifests.js';
-import { EGRESS_EXCEPT_V4, EGRESS_EXCEPT_V6, INGRESS_NAMESPACE, INGRESS_POD_LABELS, INGRESS_POD_PORTS, LABELS } from './kubernetes.js';
+import { EGRESS_EXCEPT_V4, EGRESS_EXCEPT_V6, INGRESS_NAMESPACE, INGRESS_POD_LABELS, INGRESS_POD_PORTS, LABELS, MONITORING_NAMESPACE, PROMETHEUS_POD_LABELS } from './kubernetes.js';
 import { FUNCTION_RUNNER, GARAGE_WEB } from './routes/manifests.js';
 
 // The Functions runner's manifest (infra/function-runner) copies what a
@@ -83,4 +83,20 @@ test('the manifest leaves the runner configuration to platform.sh and the operat
     const service = manifests.find((m) => m.kind === 'Service');
     assert.equal(`${service?.metadata.name}.${service?.metadata.namespace}.svc.cluster.local`, FUNCTION_RUNNER.host);
     assert.deepEqual((service?.spec['ports'] as { port: number }[])[0]?.port, FUNCTION_RUNNER.port);
+});
+
+test("only Prometheus's pods reach the runner's metrics port, which is not the request port (decision 218)", () => {
+    const deployment = manifests.find((m) => m.kind === 'Deployment') as unknown as {
+        spec: { template: { spec: { containers: { env: { name: string; value: string }[]; ports: { name: string; containerPort: number }[] }[] } } };
+    };
+    const container = deployment.spec.template.spec.containers[0];
+    const metricsPort = container?.ports.find((p) => p.name === 'metrics')?.containerPort;
+    assert.equal(metricsPort, 9090);
+    assert.equal(container?.env.find((e) => e.name === 'METRICS_LISTEN')?.value, `0.0.0.0:${metricsPort}`);
+    assert.notEqual(container?.env.find((e) => e.name === 'LISTEN')?.value, `0.0.0.0:${metricsPort}`);
+    const ingress = policy('metrics-from-prometheus').ingress ?? [];
+    assert.equal(ingress.length, 1);
+    assert.equal(namespaceOf(ingress[0]?.from?.[0]), MONITORING_NAMESPACE);
+    assert.deepEqual(ingress[0]?.from?.[0]?.podSelector?.matchLabels, PROMETHEUS_POD_LABELS);
+    assert.deepEqual(ingress[0]?.ports?.map((p) => p.port), [metricsPort]);
 });

@@ -7,6 +7,7 @@
 mod config;
 mod egress;
 mod fetch;
+mod metrics;
 mod output;
 mod send;
 
@@ -87,6 +88,8 @@ struct Runner {
     /// Whether a configuration has loaded: the pod is ready only then, so a
     /// rollout never replaces a working pod with one that knows no Function.
     loaded: AtomicBool,
+    /// Each Function's requests and CPU milliseconds, for metering.
+    metrics: Arc<metrics::Metrics>,
 }
 
 /// Counts one of something (a request, a connection) until dropped.
@@ -117,11 +120,13 @@ struct Stamp {
 fn main() -> Result<(), String> {
     let config_path = PathBuf::from(std::env::var("FUNCTIONS_CONFIG").map_err(|_| "FUNCTIONS_CONFIG is not set")?);
     let listen = std::env::var("LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+    // Unset: no metrics are served.
+    let metrics_listen = std::env::var("METRICS_LISTEN").ok();
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
-    runtime.block_on(serve(config_path, listen))
+    runtime.block_on(serve(config_path, listen, metrics_listen))
 }
 
-async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
+async fn serve(config_path: PathBuf, listen: String, metrics_listen: Option<String>) -> Result<(), String> {
     let mut engine_config = wasmtime::Config::new();
     engine_config.epoch_interruption(true);
     let engine = Engine::new(&engine_config).map_err(|e| e.to_string())?;
@@ -140,7 +145,13 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
         in_flight: Arc::new(AtomicUsize::new(0)),
         connections: Arc::new(AtomicUsize::new(0)),
         loaded: AtomicBool::new(false),
+        metrics: Arc::new(metrics::Metrics::default()),
     });
+    if let Some(address) = metrics_listen {
+        let listener = TcpListener::bind(&address).await.map_err(|e| format!("cannot listen on {address}: {e}"))?;
+        log(serde_json::json!({ "msg": "serving metrics", "address": address }));
+        tokio::spawn(metrics::serve(listener, runner.metrics.clone()));
+    }
 
     let ticker = runner.engine.clone();
     std::thread::spawn(move || loop {
@@ -286,6 +297,10 @@ fn reload(runner: &Runner, text: &str, parsed: Result<config::Config, String>, l
         })
         .collect();
     log(serde_json::json!({ "msg": "configuration loaded", "functions": functions.len() }));
+    // A Function no longer configured drops its series.
+    let named: Vec<(String, Option<String>)> =
+        functions.iter().map(|(id, loaded)| (id.clone(), loaded.config.project_id.clone())).collect();
+    runner.metrics.keep(&named);
     *runner.node_addresses.write().expect("lock") = Arc::new(config.node_addresses);
     *runner.functions.write().expect("lock") = Arc::new(functions);
     runner.loaded.store(true, Ordering::SeqCst);
@@ -386,10 +401,15 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
     let outparam = store.data_mut().http().new_response_outparam(sender);
     let (incoming, outparam) = match (incoming, outparam) {
         (Ok(incoming), Ok(outparam)) => (incoming, outparam),
-        _ => return plain(StatusCode::BAD_REQUEST, "Bad request.\n"),
+        _ => {
+            runner.metrics.request(&id, function.config.project_id.as_deref(), 0);
+            return plain(StatusCode::BAD_REQUEST, "Bad request.\n");
+        }
     };
     let pre = function.pre.clone();
     let deadline = Duration::from_millis(function.config.timeout_ms);
+    let metrics = runner.metrics.clone();
+    let project = function.config.project_id.clone();
     let task = tokio::spawn(async move {
         let run = async {
             let proxy = pre.instantiate_async(&mut store).await?;
@@ -402,6 +422,8 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
             Err(_) => Outcome::TimedOut,
         };
         drop(store);
+        // Every outcome is a request, billed with the ticks it ran through.
+        metrics.request(&id, project.as_deref(), cpu_ticks.load(Ordering::Relaxed));
         log(serde_json::json!({
             "msg": "request",
             "function": id,

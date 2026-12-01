@@ -68,8 +68,13 @@ spec:
           env:
             - {name: FUNCTIONS_CONFIG, value: /config/functions.json}
             - {name: LISTEN, value: "0.0.0.0:8080"}
+            # Each Function's requests and CPU ms for metering (decision
+            # 218), scraped by Prometheus (PodMonitor function-runner in
+            # infra/monitoring/scrape.yaml); never on the request port.
+            - {name: METRICS_LISTEN, value: "0.0.0.0:9090"}
           ports:
             - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
           # Ready once a configuration has loaded; alive while it answers.
           readinessProbe:
             httpGet: {path: /healthz, port: http}
@@ -143,6 +148,24 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
       ports:
         - {port: 8080, protocol: TCP}
+---
+# Only Prometheus's pods reach the metrics port, as the control plane's
+# (metrics-from-prometheus in control-plane/deploy/control-plane.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-from-prometheus
+  namespace: function-runner
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: function-runner}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+      ports:
+        - {port: 9090, protocol: TCP}
 ---
 # Where the runner connects: DNS, Garage's website endpoint (a Function's
 # Bucket origins), the control plane's components port (the runner's own

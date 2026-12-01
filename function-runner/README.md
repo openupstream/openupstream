@@ -12,7 +12,8 @@ of its own. Traefik sends a Function's Route here with the Function's id in
 `function-runner-config`, which the Functions operator writes: it carries
 the Functions' Secrets), read again within 2 s whenever its text or one of
 the components it names changes; `LISTEN` the address, default
-`0.0.0.0:8080`.
+`0.0.0.0:8080`; `METRICS_LISTEN` the address of the metrics listener
+(below), none when unset.
 
 ```json
 {
@@ -82,6 +83,24 @@ to the log after it, one JSON line each with the Function's id; past 64 KiB
 each the rest is dropped and counted (`droppedBytes`), never an error for
 the function.
 
+## Metrics
+
+On `METRICS_LISTEN`, never on the request port, `GET /metrics` serves two
+counters per Function in Prometheus's text format, which metering bills by
+(decisions 211 and 218):
+
+```
+oup_function_requests_total{function="<id>",project="<projectId>"} 1204
+oup_function_cpu_ms_total{function="<id>",project="<projectId>"} 18311
+```
+
+A request is counted when its instance is done, whatever its outcome (an
+answer, a failure, a used-up budget, a timeout), with the 1 ms ticks it
+ran through (the `cpuMs` of its `request` log line). A request for an
+unknown Function is not counted. `project` is the Function's `projectId`,
+left out when it has none. Every configured Function has its series from
+0, and one removed from the configuration drops them.
+
 On SIGTERM it stops accepting connections, and each open one closes after
 the response in flight (keep-alive ends); it exits once they are all gone,
 after 25 s at most.
@@ -93,7 +112,9 @@ function-runner/Dockerfile .`) builds a distroless image that runs as uid
 65532; the Images workflow publishes it as `ghcr.io/openupstream/function-runner`.
 [`infra/function-runner/function-runner.yaml`](../infra/function-runner/function-runner.yaml)
 runs it in the namespace `function-runner`, two replicas in two compute
-Sites under gVisor, with NetworkPolicies that admit only Traefik and let
+Sites under gVisor, with NetworkPolicies that admit only Traefik to the
+request port and only Prometheus to the metrics port (9090, scraped by the
+PodMonitor `function-runner` in `infra/monitoring/scrape.yaml`) and let
 it reach DNS, Garage's website endpoint, the control plane's components
 port, customer Projects' pods, Traefik's pods and the internet without the
 private ranges; the Functions operator adds the nodes' addresses on 80 and

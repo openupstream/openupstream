@@ -19,7 +19,8 @@ const TITLES: Readonly<Record<string, string>> = {
 
 export const alertTitle = (name: string): string => TITLES[name] ?? name;
 
-const KINDS: Readonly<Record<ResourceKind, { readonly label: string; readonly section: SectionId }>> = {
+/** A Function has no customer alerts and no section of the dashboard yet. */
+const KINDS: Readonly<Partial<Record<ResourceKind, { readonly label: string; readonly section: SectionId }>>> = {
     database: { label: 'Database', section: 'databases' },
     postgres_server: { label: 'Postgres server', section: 'databases' },
     service: { label: 'Service', section: 'services' },
