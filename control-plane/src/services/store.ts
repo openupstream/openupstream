@@ -96,7 +96,7 @@ const toService = (row: Row): Service => ({
     preDeployJobId: row.pre_deploy_job_id,
     preDeploy: row.pre_deploy_state === null ? null : { state: row.pre_deploy_state, runId: row.pre_deploy_run },
     publicHostname: row.public_hostname,
-    privateUrl: servicePrivateUrl({ name: row.name, port: row.port }),
+    privateUrl: servicePrivateUrl({ name: row.name, port: row.port, projectId: row.project_id }),
     createdAt: row.created_at.toISOString(),
 });
 

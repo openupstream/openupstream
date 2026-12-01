@@ -2659,12 +2659,11 @@ Decisions table once it is settled.
     (`docs/runbooks/recover-control-plane.md`).
 
 42. ~~**A private address per Service**~~ (decision 182). Settled by
-    decision 233: `http://<service name>:<port>` inside the Project. Before:
-    Services of one
-    Project reach each other only through a public hostname and Traefik,
-    though `project-isolation` and `service-egress` already let their pods
-    connect within the namespace, and each Service with a port has a
-    Kubernetes Service `svc-<id>`, an id no customer knows. Candidates: a
+    decision 233: `http://<service name>:<port>` inside the Project. Until
+    then Services of one Project reached each other only through a public
+    hostname and Traefik, though `project-isolation` and `service-egress`
+    already let their pods connect within the namespace, and each Service
+    with a port had a Kubernetes Service `svc-<id>` only. Candidates were: a
     name per Service inside its Project (`http://<service>`, as Compose,
     Render's private network and Railway's `<service>.railway.internal`
     give), against keeping one way in, through the ingress, which meters

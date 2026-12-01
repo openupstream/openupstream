@@ -158,13 +158,14 @@ export const isReservedServiceName = (name: string): boolean =>
  * other Services and its Jobs reach it at `http://<name>:<port>` (decision
  * 233): their DNS search list resolves the name in their own namespace
  * only. A worker (no port) has none, and neither has a Service made before
- * the reserved names with one of them.
+ * the reserved names with one of them, nor one in the platform's own
+ * Project, whose namespace holds the control plane's Kubernetes Services.
  */
-export const servicePrivateName = (service: Pick<Service, 'name' | 'port'>): string | undefined =>
-    service.port === null || isReservedServiceName(service.name) ? undefined : service.name;
+export const servicePrivateName = (service: Pick<Service, 'name' | 'port' | 'projectId'>): string | undefined =>
+    service.port === null || isReservedServiceName(service.name) || service.projectId === PLATFORM.project.id ? undefined : service.name;
 
 /** Where its Project's Services and Jobs reach a Service without it being public (decision 233); null when it has no private name. */
-export const servicePrivateUrl = (service: Pick<Service, 'name' | 'port'>): string | null =>
+export const servicePrivateUrl = (service: Pick<Service, 'name' | 'port' | 'projectId'>): string | null =>
     servicePrivateName(service) === undefined ? null : `http://${service.name}:${service.port}`;
 
 /** The Job's CronJob, in its Project's namespace; its runs are Kubernetes Jobs named after it. */

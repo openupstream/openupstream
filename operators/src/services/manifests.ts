@@ -222,7 +222,7 @@ const kubernetesServices = (row: ServiceRow): KubeObject[] => {
     if (port === null) {
         return [];
     }
-    const privateName = servicePrivateName(row.service);
+    const privateName = servicePrivateName({ name: row.service.name, port, projectId: row.project.id });
     return [serviceObjectName(row.service), ...(privateName === undefined ? [] : [privateName])].map((name) => kubernetesService(row, port, name));
 };
 

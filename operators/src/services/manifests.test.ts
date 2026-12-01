@@ -539,6 +539,12 @@ test("a Service's private name is a Kubernetes Service of its own name to its po
     assert.equal(byName?.metadata.labels?.['openupstream.io/service-id'], '22222222-2222-4222-8222-222222222222', 'pruned and held with its Service');
 
     assert.deepEqual(services([row({ port: null })]), [], 'a worker has neither');
+    const platform = { ...row(), project: { ...project, id: '00000000-0000-4000-8000-000000000002' } };
+    assert.deepEqual(
+        services([platform]).map((o) => o.metadata.name),
+        ['svc-22222222-2222-4222-8222-222222222222'],
+        "none in the platform's Project: its namespace holds the control plane's own Services",
+    );
     for (const name of ['garage-web', 'function-runner', 'database-tunnel', 'svc-x', 'db-x']) {
         assert.deepEqual(
             services([row({ name })]).map((o) => o.metadata.name),
