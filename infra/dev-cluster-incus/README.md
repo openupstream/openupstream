@@ -113,9 +113,16 @@ to run unless the checkout is a commit of `origin/main` without
 uncommitted changes, and `platform.sh` unless the images' commit
 (`IMAGE_TAG`) is one too. Apps on it (`projectmatch-test`) then never run
 on a control plane that `main` does not have, and no session's deploy
-undoes another's. To try a branch, use a cluster of its own: the
-[Hetzner dev cluster](../dev-cluster-hetzner/README.md) or a
-[single node](../dev-cluster/README.md#a-single-node).
+undoes another's. To try a branch, use a cluster of its own: a
+[Hetzner dev cluster](../dev-cluster-hetzner/README.md#a-cluster-per-branch)
+named after it, or a [single node](../dev-cluster/README.md#a-single-node).
+Only a load test puts a second cluster on this host, with the host to
+itself (see [Load tests](#load-tests)).
+
+While a load test holds the host lease the cluster is stopped, so an
+update fails until the test's `down` has started it again; `up.sh`,
+`snapshot.sh create` and `restore` and `power.sh start` refuse by
+themselves.
 
 A change to the nodes' setup (`infra/node/sysctl.sh`,
 `infra/swap/setup.sh`, gVisor) reaches running VMs only through `./up.sh`
@@ -161,6 +168,64 @@ kubectl -n openupstream-system create configmap deploy-source --from-literal=bra
 
 Deleting that ConfigMap lifts the rule; `DEPLOY_BRANCH= ./up.sh` creates a
 cluster without it.
+
+## Load tests
+
+A load test needs the host to itself: the long-lived cluster's apps would
+show in its numbers, and the host has no memory for a second cluster of
+the same size beside it (decision 208). So the long-lived cluster is
+stopped for that time and the test gets three VMs of its own, at the same
+sizes, with any commit (a branch, or `origin/main` to measure `main`):
+
+```bash
+INCUS_REMOTE=um790 ./load-test-cluster.sh up pr-212
+```
+
+```bash
+export KUBECONFIG=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/infra/dev-cluster-incus/.state-pr-212/kubeconfig
+```
+
+```bash
+PLATFORM_DOMAIN=pr-212.home.dev.example.com CUSTOMER_DOMAIN=pr-212.home.dev.example.app ../dev-cluster/install-multi-node.sh
+```
+
+```bash
+INCUS_REMOTE=um790 PLATFORM_DOMAIN=pr-212.home.dev.example.com CUSTOMER_DOMAIN=pr-212.home.dev.example.app ./load-test-cluster.sh down pr-212
+```
+
+`up` takes the host lease, stops the long-lived cluster (`power.sh stop`:
+its Databases hibernated, then all three VMs; nothing is lost, its apps
+are down) and creates `oup-pr-212-site-1` to `-3` with `up.sh`, without
+the `deploy-source` mark. Their state is in the main checkout's
+`.state-pr-212`. The domains are the long-lived cluster's with the name in
+front; the cluster issues Let's Encrypt staging certificates, the
+multi-node default, so `curl` needs `-k`. `down` deletes the VMs, volumes,
+state and DNS records (`SKIP_DNS=1` leaves DNS alone), starts the
+long-lived cluster, wakes its Databases and releases the lease; run again
+after a failure, it finishes what is left.
+
+The host lease has one holder at a time. It is the Incus profile
+`oup-host-lease` on the host, with the holder and the expiry in its
+config: creating a profile fails when it exists, so taking it is atomic
+from every machine that reaches the host, and it is there while every
+cluster is stopped.
+
+```bash
+INCUS_REMOTE=um790 ./lease.sh show
+```
+
+A second session's `up` gets "held by pr-212 until …" and exit code 3
+(`WAIT_MINUTES=60` tries every minute for an hour instead). While it is
+held, `up.sh`, `snapshot.sh create` and `restore` and `power.sh start`
+refuse for every other cluster. It lasts `LEASE_HOURS` (default 3); `./lease.sh renew pr-212`
+extends it. Nobody takes over an expired lease silently: `take` then exits
+with 4 and names the holder, whose VMs may still be there and the
+long-lived cluster stopped, and `./load-test-cluster.sh down <holder>`
+(with its domains, or `SKIP_DNS=1`) puts the host back. Ask before doing that to a lease that has not
+expired.
+
+`power.sh stop` and `start` also serve a change of the VMs' sizes
+(`incus config set <vm> limits.memory=…` applies at the next start).
 
 ## Snapshots
 

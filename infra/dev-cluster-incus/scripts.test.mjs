@@ -14,13 +14,24 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const stubs = mkdtempSync(join(tmpdir(), 'dev-cluster-incus-stubs-'));
 
-// incus: every call goes to $STUB_LOG; `snapshot show` and `storage volume
+// incus: every call goes to $STUB_LOG; the host lease is a file (below); `snapshot show` and `storage volume
 // snapshot show` fail for the names in MISSING_STUB; a call containing
 // FAIL_STUB fails.
 writeFileSync(
     join(stubs, 'incus'),
     `#!/usr/bin/env bash
 echo "incus $*" >>"$STUB_LOG"
+# The host lease is the file $LEASE_STUB, when set: a profile that POST
+# creates only once, PUT replaces, DELETE removes and GET prints.
+if [[ -n \${LEASE_STUB:-} && "$*" == query*profiles* ]]; then
+  case "$*" in
+    "query -X POST -d "*) [[ ! -e $LEASE_STUB ]] || exit 1; printf '%s' "$5" >"$LEASE_STUB" ;;
+    "query -X PUT -d "*) printf '%s' "$5" >"$LEASE_STUB" ;;
+    "query -X DELETE "*) rm "$LEASE_STUB" ;;
+    *) cat "$LEASE_STUB" 2>/dev/null || exit 1 ;;
+  esac
+  exit 0
+fi
 case "$*" in
   "query "*) printf '{"status":"%s"}\\n' "\${STATUS_STUB:-Stopped}" ;;
   "snapshot show "* | "storage volume snapshot show "*)
@@ -230,4 +241,93 @@ test('down.sh with SKIP_DNS deletes the VMs and the compute volumes', () => {
     assert.ok(calls(log).includes('delete --force oup-site-3'), log);
     assert.ok(calls(log).includes('storage volume delete default oup-site-2-lvm'), log);
     assert.ok(!calls(log).some((call) => call.includes('site-3-lvm')), log);
+});
+
+const leaseFile = () => join(mkdtempSync(join(tmpdir(), 'incus-lease-')), 'lease');
+const tempState = () => mkdtempSync(join(tmpdir(), 'incus-state-'));
+
+test('the host lease has one holder at a time, who can take it again and release it', () => {
+    const env = { LEASE_STUB: leaseFile() };
+    assert.equal(run('./lease.sh show', env).stdout, 'free\n');
+    assert.equal(run('./lease.sh take pr-1', env).status, 0);
+    assert.match(run('./lease.sh show', env).stdout, /^pr-1 until /);
+    const second = run('./lease.sh take pr-2', env);
+    assert.equal(second.status, 3);
+    assert.match(second.stderr, /held by pr-1 until/);
+    assert.equal(run('./lease.sh take pr-1', env).status, 0, 'taking it again renews it');
+    assert.equal(run('./lease.sh release pr-2', env).status, 1);
+    assert.equal(run('./lease.sh release pr-1', env).status, 0);
+    assert.equal(run('./lease.sh release pr-1', env).status, 0, 'a free lease needs no release');
+    assert.equal(run('./lease.sh take pr-2', env).status, 0);
+});
+
+test('an expired lease is not taken over: its holder\'s cluster is removed first', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATE: stubs };
+    assert.equal(run('./lease.sh take pr-1', { ...env, LEASE_HOURS: '-1' }).status, 0);
+    assert.match(run('./lease.sh show', env).stdout, /\(expired\)/);
+    const taken = run('./lease.sh take pr-2', env);
+    assert.equal(taken.status, 4);
+    assert.match(taken.stderr, /load-test-cluster\.sh down pr-1/);
+    assert.equal(run('SKIP_DNS=1 ./load-test-cluster.sh down pr-1', { ...env, TEST_STATE: tempState() }).status, 0);
+    assert.equal(run('./lease.sh take pr-2', env).status, 0);
+});
+
+test('the lease keeps the other clusters\' VMs stopped', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig };
+    run('./lease.sh take pr-7', env);
+    for (const command of ['./up.sh', './snapshot.sh create before', './power.sh start']) {
+        const refused = run(command, env);
+        assert.equal(refused.status, 1, command);
+        assert.match(refused.stderr, /leased to pr-7 until .* for a load test/);
+        assert.doesNotMatch(refused.log, /incus (start|stop|init)/, command);
+    }
+    assert.equal(run('./power.sh start', { ...env, LEASE_HOLDER: 'pr-7' }).status, 0, 'the holder gives the host back');
+    for (const command of ['./snapshot.sh list', './snapshot.sh delete before']) assert.equal(run(command, env).status, 0, command);
+    run('./lease.sh release pr-7', env);
+    assert.equal(run('./power.sh start', env).status, 0);
+});
+
+test('a snapshot under way when a load test takes the host does not start the VMs again', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig };
+    run('./lease.sh take pr-7', env);
+    const { stderr, log } = run('source ./lib.sh; start_all; wake', env);
+    assert.match(stderr, /not starting the VMs: the host is leased to pr-7/);
+    assert.doesNotMatch(log, /incus start|kubectl/);
+});
+
+test('lease.sh says so when the host does not answer, instead of reading the lease as free', () => {
+    for (const command of ['./lease.sh show', './lease.sh release pr-1', './lease.sh take pr-1']) {
+        const { status, stderr } = run(command, { LEASE_STUB: leaseFile(), FAIL_STUB: 'query /1.0' });
+        assert.equal(status, 1, command);
+        assert.match(stderr, /does not answer/);
+    }
+});
+
+test('load-test-cluster.sh up takes the lease, then stops the long-lived cluster before it creates VMs', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATUS_STUB: 'Running', WAIT_SECONDS: '0', TEST_STATE: tempState(), STATE: stubs };
+    // The stubbed VMs never stop or report an address, so the run gives up
+    // on the way: what counts is the order before it.
+    const { log } = run('./load-test-cluster.sh up pr-7', env);
+    const order = log.trim().split('\n').filter((call) => /^incus (stop|init)/.test(call) || call.includes('-X POST'));
+    assert.match(order[0], /-X POST/);
+    assert.deepEqual(order.slice(1, 4).sort(), ['incus stop oup-site-1', 'incus stop oup-site-2', 'incus stop oup-site-3']);
+    assert.match(run('./lease.sh show', env).stdout, /^pr-7 until/);
+    const held = run('./load-test-cluster.sh up pr-8', env);
+    assert.equal(held.status, 3);
+    assert.doesNotMatch(held.log, /incus (stop|init)/);
+});
+
+test('load-test-cluster.sh down deletes its VMs, starts the long-lived cluster and releases the lease last', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, TEST_STATE: tempState(), STATE: stubs };
+    run('./lease.sh take pr-7', env);
+    const other = run('SKIP_DNS=1 ./load-test-cluster.sh down pr-9', env);
+    assert.equal(other.status, 1);
+    assert.doesNotMatch(other.log, /incus delete/);
+    const { status, log } = run('SKIP_DNS=1 ./load-test-cluster.sh down pr-7', env);
+    assert.equal(status, 0);
+    const order = log.trim().split('\n').filter((call) => /^incus (delete|start|query -X DELETE)/.test(call));
+    assert.deepEqual(order.slice(0, 3), ['incus delete --force oup-pr-7-site-1', 'incus delete --force oup-pr-7-site-2', 'incus delete --force oup-pr-7-site-3']);
+    assert.deepEqual(order.slice(3, 6), ['incus start oup-site-1', 'incus start oup-site-2', 'incus start oup-site-3']);
+    assert.match(order.at(-1), /^incus query -X DELETE \/1\.0\/profiles\/oup-host-lease/);
+    assert.equal(run('./lease.sh show', env).stdout, 'free\n');
 });

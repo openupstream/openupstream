@@ -67,3 +67,33 @@ It deletes the DNS records in both zones (through `../dev-cluster/dns-delete-all
 `PLATFORM_DOMAIN` and `CUSTOMER_DOMAIN` if you set others), the VMs and
 their volumes, the firewall, the SSH key and `.state/`. Backups the session wrote stay in the
 bucket; Buckets lived on the VMs and are gone with them.
+
+### A cluster per branch
+
+Several clusters can exist at once, so sessions that work on different
+branches never share one (decision 208). Give each the pull request's name:
+
+```bash
+NAME=pr-212 ./up.sh
+```
+
+```bash
+PLATFORM_DOMAIN=pr-212.dev.openupstream.com CUSTOMER_DOMAIN=pr-212.dev.openupstream.app ../dev-cluster/install-multi-node.sh
+```
+
+The servers, volumes, firewall and SSH key are then named
+`oup-dev-pr-212…` and carry the label `cluster=oup-dev-pr-212` beside
+`openupstream=dev`, and the firewall applies to that cluster's servers
+only. `up.sh` prints the install command with the domains, and writes the
+name into `.state/`, so `./down.sh` in the same checkout deletes this
+cluster, its DNS records under those domains, and nothing of another one.
+From another checkout, `NAME=pr-212 ./down.sh` does the same without the
+waitlist's record, and leaves that checkout's own `.state/` alone. The checkout takes the branch's commit: the Images
+workflow builds every pushed branch.
+
+Each cluster bills by the hour until it is deleted. To see every dev
+cluster and its age:
+
+```bash
+hcloud server list --selector openupstream=dev -o columns=name,age,labels
+```

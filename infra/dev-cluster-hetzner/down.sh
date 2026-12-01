@@ -1,27 +1,64 @@
 #!/usr/bin/env bash
-# Deletes everything up.sh created (servers, their volumes, firewall, SSH
-# key, local state) and the DNS records that ../dev-cluster/ingress.sh and
-# garage.sh created, and the one platform.sh created for the waitlist
-# (SIGNUP=closed; read from the cluster, or WAITLIST_DOMAIN).
+# Deletes everything up.sh created for this checkout's cluster (servers,
+# their volumes, firewall, SSH key, local state) and the DNS records that
+# ../dev-cluster/ingress.sh and garage.sh created, and the one platform.sh
+# created for the waitlist (SIGNUP=closed; read from the cluster, or
+# WAITLIST_DOMAIN). Which cluster that is, up.sh wrote into .state/; another
+# session's cluster, with another name, is left alone. To delete a cluster
+# from another checkout, give NAME (or PREFIX and the domains) as for
+# up.sh: this checkout's .state then stays, unless it is that cluster's.
 set -euo pipefail
 
 cd "$(dirname "$0")"
-PREFIX=${PREFIX:-oup-dev}
+STATE_PREFIX=$(cat .state/prefix 2>/dev/null || true)
+NAME=${NAME:-}
+PREFIX=${PREFIX:-}
+if [[ -z $NAME && -z $PREFIX ]]; then
+  # This checkout's cluster; one made before up.sh wrote the name is oup-dev.
+  PREFIX=${STATE_PREFIX:-oup-dev}
+  NAME=$(cat .state/name 2>/dev/null || true)
+elif [[ -z $PREFIX ]]; then
+  PREFIX=oup-dev-$NAME
+elif [[ -z $NAME && $PREFIX == oup-dev-* ]]; then
+  NAME=${PREFIX#oup-dev-}
+fi
+# .state is used and removed only when it is this cluster's: naming another
+# cluster here leaves this checkout's own alone.
+OWN_STATE=0
+[[ ! -d .state || ${STATE_PREFIX:-oup-dev} != "$PREFIX" ]] || OWN_STATE=1
 LABEL="openupstream=dev"
+SELECTORS=("$LABEL,cluster=$PREFIX")
+# A cluster made before the cluster label existed carries the first only.
+[[ $PREFIX != oup-dev ]] || SELECTORS+=("$LABEL,!cluster")
+# A named cluster was installed on domains with its name in front (up.sh
+# prints them); without them the default cluster's records would go.
+if [[ -n $NAME ]]; then
+  export PLATFORM_DOMAIN=${PLATFORM_DOMAIN:-$NAME.dev.openupstream.com}
+  export CUSTOMER_DOMAIN=${CUSTOMER_DOMAIN:-$NAME.dev.openupstream.app}
+elif [[ $PREFIX != oup-dev && ( -z ${PLATFORM_DOMAIN:-} || -z ${CUSTOMER_DOMAIN:-} ) ]]; then
+  echo "set PLATFORM_DOMAIN and CUSTOMER_DOMAIN as $PREFIX was installed: the defaults are the cluster oup-dev's" >&2
+  exit 1
+fi
 # The DNS records first: they point at the servers' addresses. It never
 # fails, so a failure there cannot keep the servers running (and billing).
-KUBECONFIG=$PWD/.state/kubeconfig ../dev-cluster/dns-delete-all.sh || true
-for name in $(hcloud server list --selector "$LABEL" -o noheader -o columns=name); do
-  echo "deleting $name"
-  hcloud server delete "$name" >/dev/null
-done
-# Detached with their servers; a volume left behind would bill on.
-for name in $(hcloud volume list --selector "$LABEL" -o noheader -o columns=name); do
-  echo "deleting volume $name"
-  hcloud volume delete "$name" >/dev/null
+kubeconfig=
+[[ $OWN_STATE == 0 ]] || kubeconfig=$PWD/.state/kubeconfig
+KUBECONFIG=$kubeconfig ../dev-cluster/dns-delete-all.sh || true
+for selector in "${SELECTORS[@]}"; do
+  for name in $(hcloud server list --selector "$selector" -o noheader -o columns=name); do
+    echo "deleting $name"
+    hcloud server delete "$name" >/dev/null
+  done
+  # Detached with their servers; a volume left behind would bill on.
+  for name in $(hcloud volume list --selector "$selector" -o noheader -o columns=name); do
+    echo "deleting volume $name"
+    hcloud volume delete "$name" >/dev/null
+  done
 done
 hcloud firewall describe "$PREFIX" >/dev/null 2>&1 && hcloud firewall delete "$PREFIX" >/dev/null
 hcloud ssh-key describe "$PREFIX" >/dev/null 2>&1 && hcloud ssh-key delete "$PREFIX" >/dev/null
-rm -rf .state
-hcloud server list --selector "$LABEL"
+[[ $OWN_STATE == 0 ]] || rm -rf .state
+# What is left of every dev cluster, this one and others: each bills by
+# the hour.
+hcloud server list --selector "$LABEL" -o columns=name,age,labels
 hcloud volume list --selector "$LABEL"

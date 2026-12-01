@@ -24,14 +24,30 @@
 # `openupstream`, where TopoLVM puts the Databases' volumes (infra/topolvm);
 # on the real servers it is their NVMe.
 #
+# Several clusters can exist at once, one per branch (decision 208): NAME
+# (e.g. pr-212, after the pull request) is part of every resource's name
+# and label, and of the domains to install with, so sessions that work at
+# the same time never touch each other's cluster. Without NAME it is the
+# one cluster `oup-dev` on the default domains.
+#
 # Needs: hcloud with an active context, kubectl, ssh, curl, openssl, jq.
-# Writes: .state/ (SSH key, k3s token, kubeconfig), gitignored.
+# Writes: .state/ (SSH key, k3s token, kubeconfig, the name), gitignored;
+# it is this checkout's, so delete the cluster from the checkout that made it.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 STATE=.state
-PREFIX=${PREFIX:-oup-dev}
+NAME=${NAME:-}
+# A label value and a server name: at most 63 characters with the prefix
+# and the Site in front and behind, ending in a letter or digit.
+[[ -z $NAME || ( $NAME =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ && ${#NAME} -le 30 ) ]] ||
+  { echo "NAME takes up to 30 lowercase letters, digits and hyphens, e.g. pr-212" >&2; exit 1; }
+PREFIX=${PREFIX:-oup-dev${NAME:+-$NAME}}
+# Every resource carries both labels: the first finds all dev clusters, the
+# second this one.
 LABEL="openupstream=dev"
+CLUSTER_LABEL="cluster=$PREFIX"
+SELECTOR="$LABEL,$CLUSTER_LABEL"
 SERVER_TYPE=${SERVER_TYPE:-cpx32}
 IMAGE=${IMAGE:-ubuntu-24.04}
 K3S_VERSION=${K3S_VERSION:-v1.36.5+k3s1}
@@ -48,13 +64,20 @@ location() { # site → its Hetzner Cloud location
 
 mkdir -p "$STATE"
 chmod 700 "$STATE"
+# down.sh reads them, so it deletes this cluster and no other.
+if [[ -f $STATE/prefix && $(cat "$STATE/prefix") != "$PREFIX" ]]; then
+  echo "this checkout's .state belongs to the cluster $(cat "$STATE/prefix"), not $PREFIX: delete that one first (./down.sh)" >&2
+  exit 1
+fi
+echo "$PREFIX" >"$STATE/prefix"
+echo "$NAME" >"$STATE/name"
 SSH=(ssh -i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" -o ConnectTimeout=10)
 
 [[ -f $STATE/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N '' -C "$PREFIX" -f "$STATE/id_ed25519"
 [[ -f $STATE/token ]] || openssl rand -hex 32 >"$STATE/token"
 
 hcloud ssh-key describe "$PREFIX" >/dev/null 2>&1 ||
-  hcloud ssh-key create --name "$PREFIX" --public-key-from-file "$STATE/id_ed25519.pub" --label "$LABEL" >/dev/null
+  hcloud ssh-key create --name "$PREFIX" --public-key-from-file "$STATE/id_ed25519.pub" --label "$LABEL" --label "$CLUSTER_LABEL" >/dev/null
 
 for site in "${SITES[@]}"; do
   name="$PREFIX-$site"
@@ -62,7 +85,7 @@ for site in "${SITES[@]}"; do
   echo "creating $name in $(location "$site")"
   hcloud server create --name "$name" --type "$SERVER_TYPE" --image "$IMAGE" \
     --location "$(location "$site")" --ssh-key "$PREFIX" \
-    --label "$LABEL" --label "site=$site" >/dev/null
+    --label "$LABEL" --label "$CLUSTER_LABEL" --label "site=$site" >/dev/null
 done
 
 ip() { hcloud server ip "$PREFIX-$1"; }
@@ -86,12 +109,13 @@ cat >"$STATE/firewall.json" <<EOF
 ]
 EOF
 hcloud firewall describe "$PREFIX" >/dev/null 2>&1 ||
-  hcloud firewall create --name "$PREFIX" --label "$LABEL" >/dev/null
+  hcloud firewall create --name "$PREFIX" --label "$LABEL" --label "$CLUSTER_LABEL" >/dev/null
 hcloud firewall replace-rules "$PREFIX" --rules-file "$STATE/firewall.json" >/dev/null
-# Applied by label, so it also covers servers created on a re-run.
+# Applied by this cluster's labels, so it also covers servers created on a
+# re-run, and no other cluster's.
 hcloud firewall describe "$PREFIX" -o json |
-  jq -e --arg label "$LABEL" '.applied_to[]? | select(.label_selector.selector == $label)' >/dev/null ||
-  hcloud firewall apply-to-resource "$PREFIX" --type label_selector --label-selector "$LABEL" >/dev/null
+  jq -e --arg label "$SELECTOR" '.applied_to[]? | select(.label_selector.selector == $label)' >/dev/null ||
+  hcloud firewall apply-to-resource "$PREFIX" --type label_selector --label-selector "$SELECTOR" >/dev/null
 
 for node_ip in "${IPS[@]}"; do
   until "${SSH[@]}" "root@$node_ip" true 2>/dev/null; do sleep 3; done
@@ -103,7 +127,7 @@ for i in 0 1; do
   site=${SITES[$i]}
   name="$PREFIX-$site"
   hcloud volume describe "$name" >/dev/null 2>&1 ||
-    hcloud volume create --name "$name" --size "$VOLUME_GB" --server "$name" --label "$LABEL" >/dev/null
+    hcloud volume create --name "$name" --size "$VOLUME_GB" --server "$name" --label "$LABEL" --label "$CLUSTER_LABEL" >/dev/null
   device=$(hcloud volume describe "$name" -o json | jq -r .linux_device)
   until "${SSH[@]}" "root@${IPS[$i]}" test -b "$device"; do sleep 2; done
   echo "volume group on $site ($device)"
@@ -170,6 +194,10 @@ chmod 600 "$STATE/kubeconfig"
 KUBECONFIG=$STATE/kubeconfig kubectl wait --for=condition=Ready node --all --timeout=5m
 KUBECONFIG=$STATE/kubeconfig kubectl apply -f ../gvisor/runtimeclass.yaml >/dev/null
 echo "export KUBECONFIG=$PWD/$STATE/kubeconfig"
-echo "then: ../dev-cluster/install-multi-node.sh"
+if [[ -n $NAME ]]; then
+  echo "then: PLATFORM_DOMAIN=$NAME.dev.openupstream.com CUSTOMER_DOMAIN=$NAME.dev.openupstream.app ../dev-cluster/install-multi-node.sh"
+else
+  echo "then: ../dev-cluster/install-multi-node.sh"
+fi
 echo "The API server is on $FIRST (${SITES[0]}); switch the kubeconfig to"
 echo "another node's IP before switching that Site off."
