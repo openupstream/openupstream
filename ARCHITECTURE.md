@@ -3356,7 +3356,16 @@ Decisions table once it is settled.
     Built: the GitHub Action `actions/deploy` with its script, tested
     with a fake `oup` (`npm test`), and the workflow `deploy-action.yml`,
     which runs the action's build and push in GitHub Actions on every
-    change to it; the website's page "Deploy from Git".
+    change to it; the website's page "Deploy from Git". Run 2026-12-01:
+    in GitHub Actions the action built `examples/Dockerfile` and pushed
+    `ghcr.io/openupstream/deploy-action-test:<sha>@<digest>` (an OCI
+    index); on a Hetzner dev cluster (`pr-250`) its script with the real
+    `oup` refused a Service that did not exist (`no Service nope`), then
+    gave an existing Job and Service an image pinned as `<tag>@<digest>`,
+    the Job first, both keeping their Variables and sizes, and the pod ran
+    that digest. The composite action has not deployed from GitHub to a
+    cluster: that needs an Account token of a reachable installation in a
+    secret.
 
 ### After v1: ProjectMatch
 
