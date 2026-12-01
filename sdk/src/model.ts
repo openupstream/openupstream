@@ -1036,7 +1036,7 @@ export interface ServiceDetails extends Service {
 }
 
 /**
- * Limits of a Function (decisions 159, 211 and 215), the runner's
+ * Limits of a Function (decisions 159, 211 and 216), the runner's
  * (`function-runner/src/config.rs`), and of its component: a
  * WebAssembly component of at most `maxComponentBytes`.
  */

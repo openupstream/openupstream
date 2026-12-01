@@ -67,7 +67,7 @@ deletes it all.
    ingress hostname, which gets them a certificate of their own.
 6. **Secrets**: encrypted key-value store injected as environment variables.
    Each Service, Job and Function names the Secrets it reads and carries
-   its plain settings as Variables (decisions 170 and 215); a Secret that
+   its plain settings as Variables (decisions 170 and 216); a Secret that
    none names reaches no container.
 7. **Log stream**: a live tail of a Service's or job's output.
 8. **Front Functions** (Functions for short, decision 212): code of the

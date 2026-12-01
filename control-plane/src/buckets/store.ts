@@ -99,7 +99,7 @@ export async function createBucket(
 /**
  * Marks the Bucket deleted, unless a Route still serves it (ARCHITECTURE.md,
  * "Routing and domains") or a Function names it as an origin (decision
- * 215). The Bucket's row is locked first, and both are checked in a
+ * 216). The Bucket's row is locked first, and both are checked in a
  * separate statement after that: creating a Route or a Function holds a
  * share lock on the row, so one committed while this waited is seen.
  */

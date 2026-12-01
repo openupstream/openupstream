@@ -1267,7 +1267,7 @@ and the code say Function.
   checks the address after the DNS lookup and lets it reach the nodes'
   own addresses on 80 and 443 only (decision 105).
 - Its environment is the Secrets and Variables it names, as for a Service
-  (decisions 170 and 215), written into its own Kubernetes Secret
+  (decisions 170 and 216), written into its own Kubernetes Secret
   `fn-<id>-env`; a request's stdout and stderr go to the runner's log,
   marked with the Function's id.
 - The runner reads its Functions from a JSON file (a ConfigMap) and again

@@ -459,7 +459,7 @@ waits for a role is `held` in the operators' rows. These two are the
 only times the control plane connects to a customer's Database.
 
 `src/secrets/render.ts` writes, for each Service, Job and Function that
-names Secrets (decisions 170 and 215; the rules are in
+names Secrets (decisions 170 and 216; the rules are in
 `src/environment/rules.ts`), the values it names into a Kubernetes Secret
 of its own (`svc-<id>-env`, `job-<id>-env`, `fn-<id>-env`) in the
 Project's namespace, records the version of those
