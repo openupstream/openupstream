@@ -825,7 +825,7 @@ function hetznerDown(env) {
     mkdirSync(join(root, 'dev-cluster'));
     copyFileSync(join(here, '..', 'dev-cluster-hetzner', 'down.sh'), join(root, 'dev-cluster-hetzner', 'down.sh'));
     writeFileSync(join(root, 'dev-cluster', 'dns-delete-all.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
-    return run(`bash ${join(root, 'dev-cluster-hetzner', 'down.sh')}`, env);
+    return run(`bash '${join(root, 'dev-cluster-hetzner', 'down.sh')}'`, env);
 }
 
 test('down.sh removes every label selector from the firewall before deleting it, then the SSH key', () => {
