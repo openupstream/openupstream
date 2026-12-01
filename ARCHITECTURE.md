@@ -2775,16 +2775,17 @@ Decisions table once it is settled.
    ConfigMap picked up after 47 s (the kubelet's sync), a deleted pod gone
    in 6 s. Not yet run under gVisor or on a dev cluster. Next: the
    Function in the
-   control plane (`POST …/functions` with its component, limits and
-   origins, the component kept in a platform Bucket by digest, a Route
+   control plane (`POST …/functions` with its component, limits within
+   the runner's maxima, whose file refuses a single one out of range,
+   and origins, the component kept in a platform Bucket by digest, a Route
    targeting a Function); the Functions operator writing the runner's
    ConfigMap with each Function's Secrets and the nodes' addresses, the
    components, an IngressRoute and Middleware per Route, website access
    for origin Buckets, and the runner's NetworkPolicy additions (the
    nodes' addresses on 80 and 443 only, a Project's Services it names as
    origins, admitted by a policy in that Project's namespace); metering
-   (decision 211: the runner's counters and two usage units); the log stream; `oup function deploy`, the SDK and the
-   dashboard; then ProjectMatch's site on the Incus dev cluster behind
+   (decision 211: the runner's counters and two usage units); the log
+   stream; `oup function deploy`, the SDK and the dashboard; then ProjectMatch's site on the Incus dev cluster behind
    `site-router`.
 9. Updates without downtime (decisions 160–163). PodDisruptionBudgets
    built, and `docs/runbooks/node-maintenance.md` run once on the Incus dev

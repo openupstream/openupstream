@@ -70,8 +70,8 @@ deletes it all.
    settings as Variables (decision 170); a Secret that none names reaches
    no container.
 7. **Log stream**: a live tail of a Service's or job's output.
-8. **Front Functions** (Functions for short, decision 212): code of the customer's that answers a Route's requests
-   itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
+8. **Front Functions** (Functions for short, decision 212): code of the
+   customer's that answers a Route's requests itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
    component (`wasi:http/proxy`, from Rust, Go, JavaScript, Python and
    more) that may rewrite, redirect, answer, call the Project's Buckets
    and Services by name and the internet, and read or write bodies. Each
