@@ -103,7 +103,8 @@ spec:
           # two replicas of 2 GiB, one per compute Site; more memory or
           # replicas when FunctionRunnerFull fires.
           resources:
-            requests: {cpu: 100m, memory: 128Mi}
+            # Requested in full, so the node holds the pool for it.
+            requests: {cpu: 100m, memory: 2Gi}
             limits: {memory: 2Gi}
           securityContext:
             allowPrivilegeEscalation: false

@@ -89,11 +89,12 @@ test("the runner's memory pool fits below its memory limit, with room for the ru
     const deployment = manifests.find((m) => m.kind === 'Deployment') as unknown as {
         spec: {
             replicas: number;
-            template: { spec: { containers: { env: { name: string; value: string }[]; resources: { limits: { memory: string } } }[] } };
+            template: { spec: { containers: { env: { name: string; value: string }[]; resources: { limits: { memory: string }; requests: { memory: string } } }[] } };
         };
     };
     const container = deployment.spec.template.spec.containers[0];
     assert.equal(container?.resources.limits.memory, '2Gi');
+    assert.equal(container?.resources.requests.memory, '2Gi', 'requested in full, so the node holds the pool');
     assert.equal(container?.env.find((e) => e.name === 'MEMORY_POOL_MB')?.value, '1536');
     assert.equal(deployment.spec.replicas, 2, 'one replica per compute Site, not scaled');
 });

@@ -1363,7 +1363,8 @@ and the code say Function.
   that sets `x-oup-function`.
 - Customers use them like Services: `oup function deploy <name>
   <file.wasm>` uploads the component and creates the Function or changes
-  what differs (`--memory`, `--cpu-ms`, `--timeout-ms`, `--concurrency`, `--origin`, and
+  what differs (`--memory`, `--cpu-ms`, `--timeout-ms`, `--concurrency`,
+  `--origin`, and
   the environment flags of `oup service deploy`), `oup function list`,
   `show`, `delete` and `logs`, and `oup route add <address> --function
   <name>`; the SDK's `uploadFunctionComponent` (the raw bytes as
