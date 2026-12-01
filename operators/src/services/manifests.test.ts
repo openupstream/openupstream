@@ -143,7 +143,7 @@ test('a stopFirst Service stops its old pods before new ones start (decision 161
             spec: { strategy: unknown };
         };
     assert.deepEqual(deployment('stopFirst').spec.strategy, { type: 'Recreate' });
-    assert.deepEqual(deployment('overlap').spec.strategy, { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } });
+    assert.deepEqual(deployment('overlap').spec.strategy, { type: 'RollingUpdate', rollingUpdate: { maxSurge: '100%', maxUnavailable: 0 } }, 'every new pod starts at once, no old one stops before');
     assert.deepEqual(deployment().spec.strategy, deployment('overlap').spec.strategy, 'a row from before decision 161 overlaps');
     const version = (d: ReturnType<typeof deployment>) => d.metadata.annotations['openupstream.io/spec-version'];
     assert.equal(version(deployment('overlap')), version(deployment()), 'overlap leaves the version as it was');
