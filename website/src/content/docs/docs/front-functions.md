@@ -8,6 +8,12 @@ requests of a Route with your own code, a WebAssembly component. What it
 offers and what it leaves out is on the
 [Front Functions product page](/front-functions/).
 
+:::note
+The `oup function` commands and the SDK's Function methods come with the
+next releases of `oup` and `@openupstream/sdk`; until then, use the
+[HTTP API](/docs/reference/api/).
+:::
+
 ## Build a component
 
 A Function is a WebAssembly component of the `wasi:http/proxy` world
