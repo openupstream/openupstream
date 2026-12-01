@@ -21,8 +21,8 @@ A GB is 2^30 bytes.
 
 ## Prices
 
-Usage is billed by the hour; a month is counted as 730 hours. Prices are
-net. VAT is added as your country's law requires; the right-hand column
+Usage is billed by the hour. The monthly figures assume 730 hours, the
+average month; a month of 31 days has 744. Prices are net. VAT is added as your country's law requires; the right-hand column
 shows the price with German VAT (19%).
 
 | Unit | Net | With 19% VAT |
@@ -44,7 +44,7 @@ CPU that comes with its memory and 14 days of point-in-time restore.
 ## Example: a production app
 
 A web app with one Service, a production Database and a Bucket, at the
-smallest sizes and the defaults:
+default sizes, over a month of 730 hours:
 
 | Resource | Size | Net per month |
 | --- | --- | --- |
@@ -54,7 +54,9 @@ smallest sizes and the defaults:
 | | 250 millicores CPU, burst 2× | €2.19 |
 | Bucket | 1 GB stored | €0.02 |
 | | 10 GB egress | €0.10 |
-| **Total** | | **€9.82 net, €11.69 with 19% VAT** |
+| **Total** | | **€9.81 net, €11.67 with 19% VAT** |
+
+Each line is rounded to the cent; the total is not.
 
 The Database survives the loss of a Site: its standby takes over. A
 single replica restarts in the other Site when its own fails, so the app
