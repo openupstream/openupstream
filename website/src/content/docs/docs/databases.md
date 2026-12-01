@@ -42,7 +42,7 @@ Database.
 | When a Site fails | the standby takes over | down until its Site is back |
 | Backups | continuous, point-in-time restore of the last 14 days | none: its data is lost with its server |
 | Read URL (`DATABASE_READ_URL_<NAME>`) | the standby | does not answer: there is no standby |
-| Price | production prices | lower prices |
+| Price ([Prices](/docs/billing/#prices)) | €0.030 per GB-hour of memory, €0.20 per GB-month of storage, net | €0.010 per GB-hour, €0.03 per GB-month, net |
 
 A development server is for tests, e2e runs and staging. To give one a
 copy of production data, restore a production Database into it:

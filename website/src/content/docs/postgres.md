@@ -76,7 +76,9 @@ Per Postgres server, by memory (GB-hours of the configured size, which
 includes the CPU that comes with it) and storage (GB-hours). Production
 and development servers each have prices of their own. A production
 server's standby and backups are included in the unit price, and
-Databases sharing a server cost nothing extra.
+Databases sharing a server cost nothing extra. The smallest production
+server, 256 MB and 1 GB, costs €5.68 net a month; see
+[Prices](/docs/billing/#prices).
 
 ## How to use it
 

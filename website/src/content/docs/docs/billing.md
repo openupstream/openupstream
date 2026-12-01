@@ -1,11 +1,11 @@
 ---
 title: Usage and billing
-description: The four billed units (memory, CPU, storage and egress), what each Resource is billed for, and how to see what a Project uses now.
+description: The four billed units (memory, CPU, storage and egress), their prices, what a production app costs, what each Resource is billed for, and how to see what a Project uses now.
 ---
 
 :::note
-The hosted service does not invoice yet, and unit prices are not published.
-This page describes how usage is counted.
+The hosted service does not invoice yet. The prices below are what it
+will charge once it does.
 :::
 
 ## Units
@@ -18,6 +18,48 @@ This page describes how usage is counted.
 | Egress, in GB | Bytes sent to the internet in HTTP responses, for your Domains and Buckets. |
 
 A GB is 2^30 bytes.
+
+## Prices
+
+Usage is billed by the hour; a month is counted as 730 hours. Prices are
+net. VAT is added as your country's law requires; the right-hand column
+shows the price with German VAT (19%).
+
+| Unit | Net | With 19% VAT |
+| --- | --- | --- |
+| Postgres memory, production server | €0.030 per GB-hour (€21.90 per GB-month) | €0.0357 (€26.06) |
+| Postgres storage, production server | €0.20 per GB-month | €0.238 |
+| Postgres memory, development server | €0.010 per GB-hour (€7.30 per GB-month) | €0.0119 (€8.69) |
+| Postgres storage, development server | €0.03 per GB-month | €0.0357 |
+| Memory of Services and Jobs | €0.010 per GB-hour (€7.30 per GB-month) | €0.0119 (€8.69) |
+| CPU, burst 1× | €0.010 per CPU-hour (€7.30 per CPU-month) | €0.0119 (€8.69) |
+| CPU, burst 2× (the default) | €0.012 per CPU-hour (€8.76 per CPU-month) | €0.0143 (€10.42) |
+| CPU, burst 4× | €0.020 per CPU-hour (€14.60 per CPU-month) | €0.0238 (€17.37) |
+| Bucket storage | €0.020 per GB-month | €0.0238 |
+| Egress | €0.010 per GB | €0.0119 |
+
+A production server's price includes its standby in a second Site, the
+CPU that comes with its memory and 14 days of point-in-time restore.
+
+## Example: a production app
+
+A web app with one Service, a production Database and a Bucket, at the
+smallest sizes and the defaults:
+
+| Resource | Size | Net per month |
+| --- | --- | --- |
+| Postgres server, production | 256 MB memory | €5.48 |
+| | 1 GB storage | €0.20 |
+| Service, one replica | 256 MB memory | €1.83 |
+| | 250 millicores CPU, burst 2× | €2.19 |
+| Bucket | 1 GB stored | €0.02 |
+| | 10 GB egress | €0.10 |
+| **Total** | | **€9.82 net, €11.69 with 19% VAT** |
+
+The Database survives the loss of a Site: its standby takes over. A
+single replica restarts in the other Site when its own fails, so the app
+is down meanwhile; with `--replicas 2` it runs in both Sites, for €4.02
+net (€4.78 with VAT) more a month.
 
 ## Per Resource
 
