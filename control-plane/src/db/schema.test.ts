@@ -249,6 +249,92 @@ describe('Routes', () => {
     });
 });
 
+describe('Functions (decision 216)', () => {
+    const component = async (projectId: string, fill = 'a'): Promise<string> => {
+        const digest = `sha256:${fill.repeat(64)}`;
+        await db.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, $2, '\\x0061736d0d000100', 8)`, [projectId, digest]);
+        return digest;
+    };
+    const createFunction = (projectId: string, digest: string, limits: { memory?: number; cpu?: number; timeout?: number } = {}) =>
+        insert('insert into functions (project_id, name, component_digest, memory_mb, cpu_ms, timeout_ms) values ($1, $2, $3, $4, $5, $6)', [
+            projectId,
+            unique('f'),
+            digest,
+            limits.memory ?? 64,
+            limits.cpu ?? 50,
+            limits.timeout ?? 30000,
+        ]);
+    const origin = (functionId: string, projectId: string, name: string, target: { bucketId?: string; serviceId?: string }) =>
+        db.pool.query('insert into function_origins (function_id, project_id, name, bucket_id, service_id) values ($1, $2, $3, $4, $5)', [
+            functionId,
+            projectId,
+            name,
+            target.bucketId ?? null,
+            target.serviceId ?? null,
+        ]);
+
+    test("a Function runs a component of its own Project, within the runner's limits", async () => {
+        const { projectId } = await newProject();
+        const { projectId: theirs } = await newProject();
+        const digest = await component(projectId);
+        const theirDigest = await component(theirs, 'b');
+        await createFunction(projectId, digest);
+        await rejectsWith(createFunction(projectId, theirDigest), FOREIGN_KEY_VIOLATION);
+        for (const limits of [{ memory: 0 }, { memory: 513 }, { cpu: 0 }, { cpu: 60001 }, { timeout: 0 }, { timeout: 60001 }]) {
+            await rejectsWith(createFunction(projectId, digest, limits), CHECK_VIOLATION);
+        }
+        await createFunction(projectId, digest, { memory: 512, cpu: 60000, timeout: 60000 });
+        await rejectsWith(db.pool.query('delete from function_components where project_id = $1', [projectId]), FOREIGN_KEY_VIOLATION);
+        await rejectsWith(
+            db.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, 'md5:x', '\\x00', 1)`, [projectId]),
+            CHECK_VIOLATION,
+        );
+    });
+
+    test("an origin is one Bucket or Service of the Function's Project, which then cannot be deleted", async () => {
+        const { projectId } = await newProject();
+        const { projectId: theirs } = await newProject();
+        const functionId = await createFunction(projectId, await component(projectId));
+        const bucketId = await createBucket(projectId);
+        const serviceId = await createService(projectId);
+        await origin(functionId, projectId, 'site', { bucketId });
+        await origin(functionId, projectId, 'api', { serviceId });
+        await rejectsWith(origin(functionId, projectId, 'both', { bucketId, serviceId }), CHECK_VIOLATION);
+        await rejectsWith(origin(functionId, projectId, 'none', {}), CHECK_VIOLATION);
+        await rejectsWith(origin(functionId, projectId, 'site', { bucketId }), UNIQUE_VIOLATION);
+        await rejectsWith(origin(functionId, projectId, 'Not.A.Label', { bucketId }), CHECK_VIOLATION);
+        await rejectsWith(origin(functionId, projectId, 'theirs', { bucketId: await createBucket(theirs) }), FOREIGN_KEY_VIOLATION);
+        await rejectsWith(origin(functionId, theirs, 'claimed', { serviceId: await createService(theirs) }), FOREIGN_KEY_VIOLATION);
+
+        await rejectsWith(db.pool.query('delete from buckets where id = $1', [bucketId]), FOREIGN_KEY_VIOLATION);
+        await rejectsWith(db.pool.query('delete from services where id = $1', [serviceId]), FOREIGN_KEY_VIOLATION);
+        await rejectsWith(db.pool.query('update services set port = null where id = $1', [serviceId]), 'OUORG');
+        await db.pool.query('delete from functions where id = $1', [functionId]);
+        await db.pool.query('delete from services where id = $1', [serviceId]);
+    });
+
+    test('a Route may target a Function of its Project, which then cannot be deleted; deleting the Project removes all of it', async () => {
+        const { projectId } = await newProject();
+        const domainId = await createDefaultDomain(projectId);
+        const functionId = await createFunction(projectId, await component(projectId));
+        await origin(functionId, projectId, 'site', { bucketId: await createBucket(projectId) });
+        const route = (target: { functionId?: string; bucketId?: string }) =>
+            db.pool.query('insert into routes (project_id, domain_id, path_prefix, function_id, bucket_id) values ($1, $2, $3, $4, $5)', [
+                projectId,
+                domainId,
+                unique('/p'),
+                target.functionId ?? null,
+                target.bucketId ?? null,
+            ]);
+        await rejectsWith(route({ functionId, bucketId: await createBucket(projectId) }), CHECK_VIOLATION);
+        await route({ functionId });
+        await rejectsWith(db.pool.query('delete from functions where id = $1', [functionId]), FOREIGN_KEY_VIOLATION);
+        await db.pool.query('delete from projects where id = $1', [projectId]);
+        assert.equal(await count('functions', projectId), 0);
+        assert.equal(await count('function_components', projectId), 0);
+    });
+});
+
 describe('Resources', () => {
     test('Bucket names are unique across all Projects', async () => {
         const { projectId: a } = await newProject();

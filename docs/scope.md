@@ -66,9 +66,9 @@ deletes it all.
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
 6. **Secrets**: encrypted key-value store injected as environment variables.
-   Each Service and Job names the Secrets it reads and carries its plain
-   settings as Variables (decision 170); a Secret that none names reaches
-   no container.
+   Each Service, Job and Function names the Secrets it reads and carries
+   its plain settings as Variables (decisions 170 and 216); a Secret that
+   none names reaches no container.
 7. **Log stream**: a live tail of a Service's or job's output.
 8. **Front Functions** (Functions for short, decision 212): code of the
    customer's that answers a Route's requests itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
@@ -78,8 +78,12 @@ deletes it all.
    request runs in a fresh instance with its own memory limit, CPU budget
    and deadline (at most 60 s), in one shared runner (decision 159).
    Billed by requests and CPU time, memory included (decision 211).
-   Designed, the runner built; the API, `oup function` and metering are
-   not built yet.
+   Built: the runner, and the API (decision 216): a component is uploaded
+   by its bytes (at most 32 MiB) and a Function names it, its limits, the
+   Buckets and Services it reaches and its Secrets and Variables; a Route
+   may target it. Not built yet: the Functions operator that gives them
+   to the runner, `oup function`, the SDK's methods, the dashboard and
+   metering.
 9. **Keys**: encryption keys that never leave the platform. A Service or
    Job encrypts and decrypts small values (up to 4096 bytes) through a
    call, with a permission per Service for each direction, so the Service

@@ -112,7 +112,9 @@ const target = (route: Route, buckets: readonly Pick<Bucket, 'id' | 'name'>[], s
     const to = route.target;
     return to.kind === 'bucket'
         ? `Bucket ${buckets.find((bucket) => bucket.id === to.bucketId)?.name ?? '(gone)'}${to.spaFallback ? ' (single-page app)' : ''}`
-        : `Service ${services.find((service) => service.id === to.serviceId)?.name ?? '(gone)'}`;
+        : to.kind === 'service'
+          ? `Service ${services.find((service) => service.id === to.serviceId)?.name ?? '(gone)'}`
+          : `Function ${to.functionId}`;
 };
 
 /** Every Route as `hostname/path  ->  target`, Domain after Domain; a Domain that is not verified says so, since nothing is served at it. */

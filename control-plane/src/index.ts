@@ -7,10 +7,12 @@
  * (src/cleanup.ts) and renders the Projects' Secrets, whose key only it
  * holds (src/secrets/render.ts).
  *
- * Three HTTP servers: the public API on PORT (src/api) and the internal API
+ * Its HTTP servers: the public API on PORT (src/api) and the internal API
  * for the operators on INTERNAL_PORT (src/internal), the Site checks for
- * Prometheus on METRICS_PORT (src/metrics); while SIGNUP=closed a
- * fourth, the waitlist on WAITLIST_PORT (src/waitlist). At startup it applies
+ * Prometheus on METRICS_PORT (src/metrics), the key API on KEYS_PORT
+ * (src/keys), Functions' components for the runner on COMPONENTS_PORT
+ * (src/functions/components.ts); while SIGNUP=closed also the waitlist on
+ * WAITLIST_PORT (src/waitlist). At startup it applies
  * pending migrations and seeds the platform's own rows. Settings:
  * src/config.ts.
  */
@@ -25,6 +27,8 @@ import { removeUser } from './accounts/members.js';
 import { getAccountRecord, liftHold, placeHold } from './accounts/store.js';
 import { s3BackupStore } from './backups.js';
 import { cleanupPass } from './cleanup.js';
+import { createComponentsApp } from './functions/components.js';
+import { listFunctionRows, readComponent } from './functions/store.js';
 import { growthBlockedMetrics, growthPass, readGrowthSettings } from './databases/growth.js';
 import { forgetDroppedRoles, revokeApiKey } from './databases/roles.js';
 import { prometheusAlertsClient, prometheusClient } from './prometheus.js';
@@ -146,6 +150,7 @@ async function main(): Promise<void> {
         routesCallers: config.value.routesCallers,
         servicesCallers: config.value.servicesCallers,
         jobsCallers: config.value.jobsCallers,
+        functionsCallers: config.value.functionsCallers,
         madauthCallers: config.value.madauthCallers,
         listDatabaseRows: () => listDatabaseRows(pool, config.value.customerDomain),
         listDomainRoutings: () => listDomainRoutings(pool),
@@ -157,6 +162,7 @@ async function main(): Promise<void> {
             const site = await sites();
             return site.ok && site.value.default !== undefined ? ok(await listJobRows(pool, site.value.default)) : err('cannot read the default Site');
         },
+        listFunctionRows: () => listFunctionRows(pool),
         getAccount: (id) => getAccountRecord(pool, id),
         accountUsage: (accountId, month) => accountUsage(pool, accountId, month),
         placeHold: (accountId, reason) => placeHold(pool, accountId, reason),
@@ -255,6 +261,11 @@ async function main(): Promise<void> {
               })
             : '');
     const metrics = serve({ fetch: createMetricsApp(sites, moreMetrics).fetch, port: config.value.metricsPort });
+    // Functions' components for the runner (decision 216); only its namespace reaches this port.
+    const components = serve({
+        fetch: createComponentsApp({ readComponent: (projectId, digest) => readComponent(pool, projectId, digest) }).fetch,
+        port: config.value.componentsPort,
+    });
 
     const { waitlist } = config.value;
     const waitlistServer =
@@ -276,6 +287,7 @@ async function main(): Promise<void> {
         internalPort: config.value.internalPort,
         metricsPort: config.value.metricsPort,
         keysPort: config.value.keysPort,
+        componentsPort: config.value.componentsPort,
         allowedCallers: [...config.value.allowedCallers],
         billingCallers: [...config.value.billingCallers],
         newAccountHolds: config.value.newAccountHolds,
@@ -292,6 +304,7 @@ async function main(): Promise<void> {
         keys.close();
         clearInterval(limitedFlush);
         metrics.close();
+        components.close();
         waitlistServer?.close();
     });
     const defaultSite = async () => {

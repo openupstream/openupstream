@@ -27,6 +27,8 @@ test('a complete environment, with defaults for the rest', () => {
     assert.equal(config.value.internalPort, 8081);
     assert.equal(config.value.metricsPort, 8083);
     assert.equal(config.value.keysPort, 8084);
+    assert.equal(config.value.componentsPort, 8085);
+    assert.deepEqual(config.value.functionsCallers, new Set(['system:serviceaccount:openupstream-system:functions-operator']));
     assert.equal(config.value.backup.endpoint, 'https://nbg1.your-objectstorage.com');
     assert.equal(config.value.backup.retention, '30 days');
     assert.deepEqual(config.value.auth, { issuer: env.AUTH_ISSUER, madauthUrl: env.MADAUTH_URL });

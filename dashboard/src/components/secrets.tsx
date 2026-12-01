@@ -34,7 +34,7 @@ export function Secrets(props: { readonly secrets: readonly Secret[]; readonly o
                                     <code>{secret.name}</code>
                                 </td>
                                 <td>{new Date(secret.updatedAt).toLocaleString()}</td>
-                                <td>{secret.usedBy.length === 0 ? <small>unused: no container gets it</small> : secret.usedBy.map((user) => `${user.kind === 'service' ? 'Service' : 'Job'} ${user.name}`).join(', ')}</td>
+                                <td>{secret.usedBy.length === 0 ? <small>unused: no container gets it</small> : secret.usedBy.map((user) => `${user.kind === 'service' ? 'Service' : user.kind === 'job' ? 'Job' : 'Function'} ${user.name}`).join(', ')}</td>
                                 <td>
                                     <button
                                         type="button"

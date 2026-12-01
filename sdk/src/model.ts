@@ -1035,6 +1035,100 @@ export interface ServiceDetails extends Service {
     overridden: string[];
 }
 
+/**
+ * Limits of a Function (decisions 159, 211 and 216), the runner's
+ * (`function-runner/src/config.rs`), and of its component: a
+ * WebAssembly component of at most `maxComponentBytes`.
+ */
+export const FUNCTION_LIMITS = {
+    minMemoryMb: 1,
+    maxMemoryMb: 512,
+    defaultMemoryMb: 64,
+    minCpuMs: 1,
+    maxCpuMs: 60_000,
+    defaultCpuMs: 50,
+    minTimeoutMs: 1,
+    maxTimeoutMs: 60_000,
+    defaultTimeoutMs: 30_000,
+    maxComponentBytes: 32 * 1024 * 1024,
+    maxOrigins: 64,
+} as const;
+
+/** A component's digest: `sha256:` and the hex SHA-256 of its bytes. */
+export const FUNCTION_COMPONENT_DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * A component uploaded to a Project (`POST …/function-components`, the
+ * raw bytes as `application/wasm`): what a Function names by its digest.
+ * The same bytes uploaded again are the same component. One that no
+ * Function names is deleted a day after its upload.
+ */
+export interface FunctionComponent {
+    digest: string;
+    sizeBytes: number;
+}
+
+/** A Bucket or Service of its Project that a Function reaches at `http://<name>/`. */
+export interface FunctionOrigin {
+    /** The Bucket's or Service's name. */
+    name: string;
+    kind: 'bucket' | 'service';
+    id: Id;
+}
+
+/**
+ * A Function, which customers know as a Front Function (decisions 159 and
+ * 212): a WebAssembly component of the `wasi:http/proxy` world that
+ * answers the requests of the Routes that target it, run by the shared
+ * runner with a fresh instance per request.
+ */
+export interface FunctionResource {
+    id: Id;
+    projectId: Id;
+    /** DNS label, unique within the Project. */
+    name: string;
+    /** The digest of the component it runs. */
+    component: string;
+    /** That component's size in bytes. */
+    sizeBytes: number;
+    /** The memory one request's instance may use. */
+    memoryMb: number;
+    /** The CPU one request may use, in 1 ms ticks its guest runs through. */
+    cpuMs: number;
+    /** The deadline of one whole response. */
+    timeoutMs: number;
+    /** The Buckets and Services it reaches by name, by name. */
+    origins: FunctionOrigin[];
+    /** The Project's Secrets it reads, by name, each an environment variable (decision 170). */
+    secrets: string[];
+    /** Its plain settings, environment variables anyone who may read the Project can see. */
+    variables: Record<string, string>;
+    createdAt: Timestamp;
+    updatedAt: Timestamp;
+}
+
+/** Creates a Function running a component uploaded to the Project before. */
+export interface FunctionInput {
+    name: string;
+    /** The digest `POST …/function-components` answered. */
+    component: string;
+    /** Default FUNCTION_LIMITS.defaultMemoryMb. */
+    memoryMb?: number;
+    /** Default FUNCTION_LIMITS.defaultCpuMs. */
+    cpuMs?: number;
+    /** Default FUNCTION_LIMITS.defaultTimeoutMs. */
+    timeoutMs?: number;
+    /** Names of the Project's Buckets and Services (one with a port); default none. */
+    origins?: string[];
+    /** Names of Secrets of the Project; default none. An unknown name is refused. */
+    secrets?: string[];
+    /** Default none. */
+    variables?: Record<string, string>;
+}
+
+/** Changes a Function; its name stays. Each list or map replaces the whole one. */
+export type FunctionPatch = Partial<Omit<FunctionInput, 'name'>>;
+
 /** Limits of a Job, checked by the API; memory and CPU as for a Service. */
 export const JOB_LIMITS = {
     minMemoryMb: SERVICE_LIMITS.minMemoryMb,
@@ -1264,8 +1358,8 @@ export interface Secret {
     name: string;
     createdAt: Timestamp;
     updatedAt: Timestamp;
-    /** The Services and Jobs that name it: only their containers get it, and a change restarts those Services. Empty: unused. */
-    usedBy: { kind: 'service' | 'job'; id: Id; name: string }[];
+    /** The Services, Jobs and Functions that name it: only they get it, and a change restarts those Services. Empty: unused. */
+    usedBy: { kind: 'service' | 'job' | 'function'; id: Id; name: string }[];
 }
 
 export interface SecretInput {
@@ -1445,11 +1539,12 @@ export const PATH_PREFIX = /^(\/|(\/[A-Za-z0-9._~-]+)+)$/;
 
 export type RouteTarget =
     | { kind: 'bucket'; bucketId: Id; spaFallback: boolean }
-    | { kind: 'service'; serviceId: Id };
+    | { kind: 'service'; serviceId: Id }
+    | { kind: 'function'; functionId: Id };
 
 /**
- * One entry under a Domain: everything below `pathPrefix` goes to a Bucket or
- * a Service of the Domain's Project.
+ * One entry under a Domain: everything below `pathPrefix` goes to a Bucket,
+ * a Service or a Function of the Domain's Project.
  */
 export interface Route {
     id: Id;
@@ -1465,7 +1560,7 @@ export interface Route {
  * Bucket the prefix is stripped: `/docs/a.html` on the Route `/docs` serves
  * the object `a.html`. With `spaFallback`, a path with no object serves
  * `index.html` with status 200; every Route to one Bucket has the same
- * `spaFallback`. A Service gets the path unchanged.
+ * `spaFallback`. A Service and a Function get the path unchanged.
  */
 export type RouteInput =
     | {
@@ -1477,6 +1572,11 @@ export type RouteInput =
           pathPrefix: string;
           /** The Service gets the request with its path as it came, prefix included. */
           serviceId: Id;
+      }
+    | {
+          pathPrefix: string;
+          /** The Function gets the request with its path as it came, prefix included. */
+          functionId: Id;
       };
 
 /** `database` for usage before decision 189; a Postgres server's since. */

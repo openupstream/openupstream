@@ -372,6 +372,51 @@ test("a deleted Project's row waits for its Buckets too", async () => {
     assert.equal((await db.pool.query('select 1 from projects where id = $1', [projectId])).rowCount, 0);
 });
 
+/** A component of the Project uploaded `age` ago (a Postgres interval); its digest. */
+const insertComponent = async (age: string, fill: string): Promise<string> => {
+    const digest = `sha256:${fill.repeat(64)}`;
+    await db.pool.query(
+        `insert into function_components (project_id, digest, bytes, size_bytes, created_at) values ($1, $2, '\\x0061736d0d000100', 8, now() - $3::interval)`,
+        [projectId, digest, age],
+    );
+    return digest;
+};
+const componentRow = async (digest: string) =>
+    (await db.pool.query('select 1 from function_components where project_id = $1 and digest = $2', [projectId, digest])).rowCount === 1;
+
+test('a component no Function names goes a day after its upload; one a Function names stays (decision 216)', async () => {
+    const { deps } = fakes();
+    const logs: Record<string, unknown>[] = [];
+    const unused = await insertComponent('25 hours', 'a');
+    const fresh = await insertComponent('23 hours', 'b');
+    const named = await insertComponent('30 days', 'c');
+    await db.pool.query(`insert into functions (project_id, name, component_digest) values ($1, 'router', $2)`, [projectId, named]);
+    await cleanupPass(deps(logs));
+    assert.equal(await componentRow(unused), false);
+    assert.ok(await componentRow(fresh), 'uploaded less than a day ago');
+    assert.ok(await componentRow(named), 'a Function runs it');
+    assert.ok(logs.some((entry) => entry['msg'] === 'cleanup: unused Function components deleted' && entry['count'] === 1));
+});
+
+test("a deleted Project's Bucket is purged although its Function still names it as an origin", async () => {
+    const { storage, removed, deps } = fakes();
+    const bucket = await createBucket(storage, `fo-${projectId.slice(0, 8)}`);
+    const digest = await insertComponent('1 hour', 'd');
+    const { rows } = await db.pool.query<{ id: string }>(`insert into functions (project_id, name, component_digest) values ($1, 'edge', $2) returning id`, [projectId, digest]);
+    await db.pool.query(`insert into function_origins (function_id, project_id, name, bucket_id) values ($1, $2, 'site', $3)`, [rows[0]?.id, projectId, bucket]);
+    await db.pool.query(
+        `with p as (update projects set deleted_at = now() where id = $1 returning id, deleted_at),
+         d as (update databases d set deleted_at = p.deleted_at - interval '8 days' from p where d.project_id = p.id),
+         s as (update postgres_servers s set deleted_at = p.deleted_at - interval '8 days' from p where s.project_id = p.id)
+         update buckets b set deleted_at = p.deleted_at from p where b.project_id = p.id`,
+        [projectId],
+    );
+    await cleanupPass(deps());
+    assert.equal(await bucketRow(bucket), false);
+    assert.ok(removed.includes(`Namespace project-${projectId}`));
+    assert.equal((await db.pool.query('select 1 from functions where project_id = $1', [projectId])).rowCount, 0, 'gone with its Project');
+});
+
 test('retention in days, as the DatabaseConfig writes it', () => {
     assert.equal(retentionInterval('30d'), '30 days');
     assert.equal(retentionInterval('7d'), '7 days');

@@ -1266,8 +1266,10 @@ and the code say Function.
   and no sockets, its only way out the runner's outgoing HTTP, which
   checks the address after the DNS lookup and lets it reach the nodes'
   own addresses on 80 and 443 only (decision 105).
-- Its environment is the Project's Secrets; a request's stdout and stderr
-  go to the runner's log, marked with the Function's id.
+- Its environment is the Secrets and Variables it names, as for a Service
+  (decisions 170 and 216), written into its own Kubernetes Secret
+  `fn-<id>-env`; a request's stdout and stderr go to the runner's log,
+  marked with the Function's id.
 - The runner reads its Functions from a JSON file (a ConfigMap) and again
   when it changes; a component that fails to load keeps its last version,
   and Functions running the same component share one compilation.
@@ -1278,11 +1280,24 @@ and the code say Function.
   `function_cpu_ms`, the ticks its guest ran through, from counters the
   runner keeps per Function; memory and wall time are included, the
   response bytes are egress. Not built yet.
+- The API (decision 216): `POST …/function-components` takes the
+  component's bytes (`application/wasm`, at most 32 MiB, refused unless
+  its preamble is a component's) and keeps them per Project, by their
+  SHA-256, in the control plane's Database; `…/functions` creates a
+  Function naming a component by digest, its limits (checked against the
+  runner's maxima), its origins and its Secrets and Variables. Origins are
+  kept by foreign key, so a Bucket or Service a Function names is not
+  deleted, and a Service keeps its port; an origin Bucket is served by
+  Garage's website endpoint while a Route or a Function uses it. The
+  Functions operator reads every Function from `GET /internal/v1/functions`
+  (`FunctionRow`) and the runner fetches components from the control
+  plane's port 8085, open to the namespace `function-runner` only. A
+  component no Function names is deleted a day after its upload.
 - Built: the runner, its image and manifests (`infra/function-runner`,
-  installed by `platform.sh` in the namespace `function-runner`), and
+  installed by `platform.sh` in the namespace `function-runner`),
   `examples/functions/site-router` (ProjectMatch's CloudFront Function,
-  ported), tested by `function-runner/test.sh`. Not built: the rest of
-  Build order 8.
+  ported), tested by `function-runner/test.sh`, and the API above. Not
+  built: the rest of Build order 8.
 
 ### Keys
 
@@ -1380,11 +1395,12 @@ grants and their newest calls), the demo app `keys` and the guide
   its Routes; the default Domain goes only with its Project.
 - A Route sends a path prefix (`/` or `/a/b`, no trailing slash) to a Bucket,
   optionally with SPA fallback, to a Service or to a Function (decision
-  159, not built yet). A Service and a Function get the path as it came,
+  159; the Route is stored since decision 216, served once the Functions
+  operator is built). A Service and a Function get the path as it came,
   prefix included (#93); only a Bucket's prefix is stripped.
   Like the platform's own routes, Traefik gives up connecting to a
   Service's pod after 1 s and retries GET and HEAD on another; the longer
-  prefix always wins, whatever the method (explicit rule priorities). A Bucket or Service that a
+  prefix always wins, whatever the method (explicit rule priorities). A Bucket, Service or Function that a
   Route of one of the Project's Domains still targets cannot be deleted (a
   public Service's own Route goes with it); deleting a Domain deletes its
   Routes, and deleting a Project deletes its Domains at once, so nothing of
@@ -1456,7 +1472,9 @@ grants and their newest calls), the demo app `keys` and the guide
   same egress applies to a Job's runs (`job-egress`). One part of the
   control plane is allowed too: its pods on the key API's port, 8084
   (decision 168), which the platform Project's namespace admits from
-  Project namespaces (`key-api-from-projects`). The nodes' own
+  Project namespaces (`key-api-from-projects`). Its components port,
+  8085 (decision 216), admits the namespace `function-runner` alone
+  (`components-from-function-runner`), never a Project's. The nodes' own
   addresses, where the Kubernetes API, kubelet and etcd listen, are left
   out too and allowed on TCP 80 and 443 only (decision 105): the Services
   and Jobs operators list the Nodes on every pass and watch them, so a
@@ -1530,8 +1548,9 @@ grants and their newest calls), the demo app `keys` and the guide
   names Secrets and the delete of a Secret take the same lock of the
   Project (an advisory lock), so a Secret cannot go between a
   definition's check and its write.
-- The control plane writes one Kubernetes `Secret` per Service and per Job
-  that names Secrets, `svc-<id>-env` and `job-<id>-env`, in the Project's
+- The control plane writes one Kubernetes `Secret` per Service, Job and
+  Function that names Secrets, `svc-<id>-env`, `job-<id>-env` and
+  `fn-<id>-env` (decision 216), in the Project's
   namespace, with the values that definition names: right after
   every change through the API (of a Secret, or of a definition's list),
   and again every 30 s on one replica (an
@@ -2160,6 +2179,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 213 | How invitations (decision 142) are built. The control plane sends their e-mails itself, through SES with madAuth's send-only key as `MAIL_FROM` (`MAIL=ses`, or `log` on a dev cluster; without it inviting answers 503), linking to the dashboard's `/invitations#<token>` page. The token travels in request bodies only: `POST /v1/invitations/lookup`, which needs no sign-in and shows the Account, the inviting owner and the role or grants so someone new can sign up with the address filled in; `accept` and `decline`, which need a session or `oup login` with the invited address. The e-mail is sent after the row is stored, and a refused e-mail deletes the row and its count (a refused resend puts the old token back), so an owner never sees an invitation that went nowhere. The limits count e-mails in `invitation_mails`, under a lock on the Account's row: 20 a day per Account, one an hour per address across all Accounts. The sidecar asks `GET /internal/v1/invited/{sha256}` with the hex SHA-256 of the lowercased address, and refuses when the control plane does not answer. The dashboard and `oup member invite` invite with a role; grants alone go through the API | the madAuth sidecar sending them (it has the mail settings, but the control plane holds the invitation); a token in the URL path or query (server and proxy logs keep it); an invite shown as sent while its e-mail failed; the per-address limit per Account (a recipient could be mailed by every Account once an hour); the address in the internal URL (logs, and it is personal data); allowing sign-up when the control plane is unreachable | the invitation's state and the token's hash live in the control plane's Database, so the e-mail goes out where the row is written and a failure undoes it at once; the token is the only secret, so nothing that logs URLs may see it; GitHub and Vercel likewise show the invitation before sign-in and only let the invited address accept. Costs: the control plane needs the SES key (it had it for the waitlist), and an address invited by several Accounts in one hour waits for the second e-mail |
 | 214 | How Account tokens' source ranges and expiry warning (decision 144) are built. Ranges: `sourceRanges` on a token, at most 20 CIDR blocks (`cidr[]`), a single address stored as `/32` or `/128`, a range with bits set beyond its prefix refused with the range meant; empty means anywhere. The check runs in the query that finds the token (`inet <<= any(...)`), after the secret matched, so an unknown secret learns nothing about the ranges; outside them the request is 403, the tunnel's ForwardAuth included. The client's address is the last entry of `X-Forwarded-For`: Traefik keeps no such header from a client it does not trust and appends the address it saw, and ForwardAuth passes the client's along; a request without one is refused. Checked on the Incus dev cluster (2026-12-01, Traefik's access log): API requests from the LAN arrive with the client's own address through the hostPorts, while a customer pod calling its own app through the node's ingress shows the pod network's gateway (`10.42.0.1`), so a token used from inside the platform matches that, not its node. Warning: a cleanup step claims each token that expires within 14 days (`expiry_warned_for`, set in the claim itself, so it is sent once per expiry) and e-mails every owner through the control plane's `MAIL`; a token whose expiry was set less than 14 days ahead (`expiry_set_at`, at creation and each roll) gets none, and one none of whose e-mails went out is claimed again by the next pass. `oup token from <name> <range>…\|anywhere`, `--from` on `oup token create`, and a From column on the dashboard | the leftmost `X-Forwarded-For` entry (any client can write it) or `X-Real-Ip` (ForwardAuth may not carry it); allowing a token without a known address; ranges checked before the secret; a warning for every token, also those made to last a week; warning the Member who created the token (it belongs to the Account, and that Member may have left); a second warning a day before | the address Traefik itself saw is the only one nobody else can set, as only Traefik reaches the API (decision 89); failing closed keeps a leaked token useless off its ranges. GitHub's and Fly's IP allow lists and AWS's `aws:SourceIp` condition work the same way. A short expiry is a choice, and its warning would be noise; owners are who can roll it. Costs: a token used from a pod inside the platform needs `10.42.0.0/16` in its ranges, and once an address a request came through could be a proxy in front of Traefik (Open question 2's front), it has to send PROXY protocol for the ranges to keep working |
 | 215 | The waitlist belongs to the website ([ADR-0021](docs/adr/0021-website-owns-waitlist.md)): the form (`/waitlist/`), the privacy notice and the Impressum are pages of `website/`, a Bucket behind a Route like any other site. Every page asks the public `GET /v1/signup` (`{signup: open\|closed}`, any origin) of the console it was built for (`CONSOLE_URL`) and shows "Join the waitlist" or "Create an account". The form posts to the control plane's waitlist under `/waitlist` of the platform domain, which keeps the answers, the confirm and remove pages and the e-mails; it runs with `SIGNUP=closed` and needs `WEBSITE_URL` and `MAIL`. The consent text is `control-plane/src/waitlist/consent.ts`, built into the site, and the form sends its version, which must match. The Impressum is the text file `IMPRINT_FILE` at build time (`WEBSITE_IMPRINT` in CI). Supersedes decision 132 and the waitlist's host of decision 123; `WAITLIST_DOMAIN`, `WAITLIST_URL`, `WAITLIST_IMPRINT`, `WAITLIST_MAIL` and `WEBSITE_PROJECT_ID` are gone | a waitlist setting per website deploy or per Bucket; `WAITLIST_DOMAIN` alone, independent of `SIGNUP`; a Route target "waitlist" any Project could use; the form posting with a script; the Impressum committed as a page | blocking sign-ups is madAuth's and storing addresses needs a server, so only the switch and the pages can move: reading `SIGNUP` keeps one switch, and the site never says the opposite of the console; a deploy flag could. The website is then one Bucket with one URL, on any Domain, with no host claim, Route priorities or second certificate; opening sign-up needs no deploy. A plain form keeps the waitlist working without script. Costs: the answer pages are on the console's host, not the website's; the site is built per installation (`CONSOLE_URL`); a page shows the waitlist for a moment before an open answer arrives, and also when the API is down; site and control plane must be deployed with the same consent text; the Impressum is a build setting, not a file in the repository |
+| 216 | How the Function API (decision 159, Build order 8 step 3) is built. A component is uploaded on its own, `POST /v1/projects/{id}/function-components` with its raw bytes (`application/wasm`, at most 32 MiB, refused unless its first 8 bytes are a component's: a core module gets a 400 that names `wasm32-wasip2`), and kept per Project in the control plane's Database, keyed by `sha256:<hex>` of its bytes (`function_components`, so the same bytes again are the same row); a Function names it by digest. A component no Function names is deleted a day after its upload. A Function has `memoryMb` 1–512 (default 64), `cpuMs` and `timeoutMs` 1–60000 (defaults 50 and 30000), the runner's own ranges, checked by the API and the schema; at most 64 origins, names of the Project's Buckets and Services (a Service with a port), kept by foreign key in `function_origins`, so a named Bucket or Service is not deleted (409 naming the Functions) and the Service keeps its port; an origin Bucket gets Garage website access in the transaction that names it and keeps it while a Route or a Function uses it. Its environment is the Secrets and Variables it names, as for a Service (decision 170), in its own Kubernetes Secret `fn-<id>-env`; this replaces ADR-0010's "the Project's Secrets". A Route may target it (`routes.function_id`, `target: {kind: 'function', functionId}`), and a routed Function is not deleted. The Functions operator reads `GET /internal/v1/functions` (`FUNCTIONS_CALLERS`, a long-poll); the runner fetches components from a port of the control plane of their own, 8085, without credentials, which only the namespace `function-runner` reaches. Upload and creation need a role, as for a Service; a Hold refuses both ([ADR-0010](docs/adr/0010-functions.md)) | the component in a platform Bucket by digest (ADR-0010's plan and Build order 8's); an OCI registry (the components as artifacts, as wasmCloud and Spin do); the component inline in the create call, base64 in JSON; a Function getting all of the Project's Secrets; origins as plain names checked when the runner's file is written | one transaction writes the Function's row and makes sure its component is there, so no Function ever names a component that is missing or half-written, and no orphan object needs a cleanup across two systems; the components are backed up and restored with the control plane's Database, with nothing else to restore; and the control plane needs no credentials to a platform Bucket, nor the runner any to fetch from one. An upload of its own keeps the create call JSON and lets a digest be reused across Functions and retries; base64 adds a third to 32 MiB. Naming Secrets per Function keeps what one definition reads out of another's reach, as decision 170 does for containers. Foreign keys make a dangling origin impossible, where a name checked later would break a running Function. Costs: every component's bytes in the Database, its WAL and its backups (32 MiB at most per upload, kept a day when unused); a 32 MiB cap, above which a component needs a Bucket after all; the current Routes operator skips Routes to Functions until the Functions operator serves them (`functionRoutes` apart from `routes` in `DomainRouting`) |
 
 ## Open questions
 
@@ -2783,12 +2803,16 @@ Decisions table once it is settled.
    and a Project's Service: a Function served through its Garage origin,
    the Service and other namespaces refused by the policies, a changed
    ConfigMap picked up after 47 s (the kubelet's sync), a deleted pod gone
-   in 6 s. Not yet run under gVisor or on a dev cluster. Next: the
-   Function in the
-   control plane (`POST …/functions` with its component, limits within
-   the runner's maxima, whose file refuses a single one out of range,
-   and origins, the component kept in a platform Bucket by digest, a Route
-   targeting a Function); the Functions operator writing the runner's
+   in 6 s. Not yet run under gVisor or on a dev cluster. Step 3 done
+   locally (2026-12-01): the Function in the control plane (decision 216):
+   components uploaded by their bytes and kept per Project by digest in
+   the control plane's Database, `…/functions` with limits within the
+   runner's maxima, origins kept by foreign key, Secrets and Variables
+   named per Function, a Route targeting a Function, website access for
+   origin Buckets, `GET /internal/v1/functions` for the operator and the
+   components port 8085 for the runner; tested against Postgres in the
+   control plane's tests, not yet on a cluster. Next: the Functions
+   operator writing the runner's
    ConfigMap with each Function's Secrets and the nodes' addresses, the
    components, an IngressRoute and Middleware per Route, website access
    for origin Buckets, and the runner's NetworkPolicy additions (the
