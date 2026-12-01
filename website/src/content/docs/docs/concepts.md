@@ -113,6 +113,9 @@ production are separate Projects.
   of one Account. They talk through their public Routes.
 - A Project's Services and Jobs reach its Databases directly, and get
   their URLs and the Secrets they name as environment variables.
+- A Project's Services and Jobs reach each of its Services at a private
+  address, `http://<name>:<port>`, without the Service being public; see
+  [Services](/docs/services/#call-another-service-of-the-project).
 
 ## CPU
 

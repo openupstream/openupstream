@@ -94,6 +94,12 @@ export function ServiceCard(props: {
                         </a>
                     </>
                 )}
+                {service.privateUrl !== null && (
+                    <>
+                        <br />
+                        Inside the Project at <code>{service.privateUrl}</code>
+                    </>
+                )}
                 {[namedSummary(service.databases), preDeploySummary(service, props.jobs), environmentSummary(service)].flatMap((line) =>
                     line === undefined
                         ? []

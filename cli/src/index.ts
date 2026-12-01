@@ -1066,6 +1066,9 @@ async function serviceDeploy(
     } else if (existing?.publicHostname != null) {
         console.log(`  no longer public: https://${existing.publicHostname} goes`);
     }
+    if (deployed.value.privateUrl !== null && plan.kind === 'create') {
+        console.log(`  inside the Project at ${deployed.value.privateUrl}`);
+    }
     if (flags['no-wait'] === true) {
         return;
     }

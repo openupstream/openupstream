@@ -56,8 +56,10 @@ test("a Project's namespace and NetworkPolicies first, then each Service's Deplo
             'NetworkPolicy service-egress',
             'Deployment svc-22222222-2222-4222-8222-222222222222',
             'Service svc-22222222-2222-4222-8222-222222222222',
+            'Service api',
             'Deployment svc-33333333-3333-4333-8333-333333333333',
             'Service svc-33333333-3333-4333-8333-333333333333',
+            'Service worker',
         ],
     );
 });
@@ -268,7 +270,7 @@ test('two or more replicas get a PodDisruptionBudget that lets a drain stop one 
         planServices([row({ replicas: 2 })], NODE_BLOCKS)
             .filter((o) => o.metadata.labels?.['openupstream.io/service-id'] !== undefined)
             .map((o) => o.kind),
-        ['Deployment', 'PodDisruptionBudget', 'Service'],
+        ['Deployment', 'PodDisruptionBudget', 'Service', 'Service'],
     );
     const budget = planServices([row({ replicas: 2 })], NODE_BLOCKS).find((o) => o.kind === 'PodDisruptionBudget');
     assert.equal(budget?.metadata.name, name);
@@ -343,7 +345,7 @@ test('a Service with a grant on a Key runs as a ServiceAccount of its own with a
     assert.equal(plainPod['volumes'], undefined);
 
     const granted = planServices([{ ...row(), keyAccess: true }], NODE_BLOCKS);
-    assert.deepEqual(granted.map((o) => o.kind), ['Namespace', 'NetworkPolicy', 'NetworkPolicy', 'ServiceAccount', 'Deployment', 'Service'], 'the ServiceAccount before the pods that run as it');
+    assert.deepEqual(granted.map((o) => o.kind), ['Namespace', 'NetworkPolicy', 'NetworkPolicy', 'ServiceAccount', 'Deployment', 'Service', 'Service'], 'the ServiceAccount before the pods that run as it');
     const account = granted.find((o) => o.kind === 'ServiceAccount');
     assert.deepEqual([account?.metadata.name, account?.metadata.namespace, account?.['automountServiceAccountToken']], [name, namespace, false]);
     assert.equal(account?.metadata.labels?.['openupstream.io/component'], 'services', 'so a withdrawn grant prunes it');
@@ -522,4 +524,35 @@ test("only the Services that name a Database can connect to its pods: the kind's
     const { kube, removed } = fakeKube([{ apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy', namespace, name: gone }]);
     await reconcileServices(kube, [{ ...api, databases: [main] }, worker, bare], NODE_BLOCKS);
     assert.deepEqual(removed, [`NetworkPolicy ${gone}`]);
+});
+
+test("a Service's private name is a Kubernetes Service of its own name to its pods, on its port (decision 233)", () => {
+    const services = (rows: ServiceRow[]) => planServices(rows, NODE_BLOCKS).filter((o) => o.kind === 'Service');
+    const [byId, byName] = services([row()]);
+    assert.equal(byName?.metadata.name, 'api');
+    assert.equal(byName?.metadata.namespace, namespace);
+    assert.deepEqual(byName?.['spec'], byId?.['spec'], 'the same pods and port as svc-<id>');
+    assert.deepEqual(byName?.['spec'], {
+        selector: { 'openupstream.io/service-id': '22222222-2222-4222-8222-222222222222' },
+        ports: [{ name: 'http', port: 8080, targetPort: 'http', protocol: 'TCP' }],
+    });
+    assert.equal(byName?.metadata.labels?.['openupstream.io/service-id'], '22222222-2222-4222-8222-222222222222', 'pruned and held with its Service');
+
+    assert.deepEqual(services([row({ port: null })]), [], 'a worker has neither');
+    for (const name of ['garage-web', 'function-runner', 'database-tunnel', 'svc-x', 'db-x']) {
+        assert.deepEqual(
+            services([row({ name })]).map((o) => o.metadata.name),
+            ['svc-22222222-2222-4222-8222-222222222222'],
+            `${name} is the platform's own: never applied over`,
+        );
+    }
+});
+
+test("a deleted Service's private name goes with it, and one that loses its port loses the name", async () => {
+    const { kube, removed } = fakeKube([
+        { apiVersion: 'v1', kind: 'Service', namespace, name: 'gone' },
+        { apiVersion: 'v1', kind: 'Service', namespace, name: 'api' },
+    ]);
+    await reconcileServices(kube, [row({ port: null })], NODE_BLOCKS);
+    assert.deepEqual(removed.sort(), ['Service api', 'Service gone']);
 });

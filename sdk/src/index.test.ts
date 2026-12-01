@@ -2,7 +2,7 @@ import { after, before, describe, mock, test } from 'node:test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import assert from 'node:assert/strict';
-import { OpenUpstreamClient, SITE_ID, componentPath, errorMessage, functionEnvSecret, ingressRouteName, isFunctionRows, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
+import { OpenUpstreamClient, SITE_ID, componentPath, errorMessage, functionEnvSecret, ingressRouteName, isFunctionRows, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, servicePrivateName, servicePrivateUrl, isReservedServiceName, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
 
 test('client defaults to the production API', () => {
     const client = new OpenUpstreamClient({ token: 'x' });
@@ -312,4 +312,18 @@ test("a Function's names and rows (decision 216)", () => {
     const { concurrency: _concurrency, ...withoutConcurrency } = row;
     assert.ok(!isFunctionRows([withoutConcurrency]), 'a row without its concurrency (decision 227)');
     assert.ok(!isFunctionRows(row));
+});
+
+test("a Service's private address is its name and port; a worker and a name the platform uses have none (decision 233)", () => {
+    assert.equal(servicePrivateUrl({ name: 'api', port: 8080 }), 'http://api:8080');
+    assert.equal(servicePrivateName({ name: 'api', port: 8080 }), 'api');
+    assert.equal(servicePrivateUrl({ name: 'api', port: null }), null);
+    for (const name of ['function-runner', 'garage-web', 'database-tunnel', 'svc-a', 'db-1']) {
+        assert.ok(isReservedServiceName(name), name);
+        assert.equal(servicePrivateName({ name, port: 8080 }), undefined);
+        assert.equal(servicePrivateUrl({ name, port: 8080 }), null);
+    }
+    for (const name of ['svc', 'db', 'database', 'services', 'garage', 'web']) {
+        assert.ok(!isReservedServiceName(name), name);
+    }
 });

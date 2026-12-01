@@ -10,7 +10,9 @@
  * Per Service: a Deployment `svc-<id>` running the image pinned by digest
  * under the `gvisor` RuntimeClass, with a disk limit and a bandwidth limit
  * (decisions 121 and 122), and a Kubernetes Service of the same name, which
- * the Routes operator sends its Routes to. A Service with two or more
+ * the Routes operator sends its Routes to, and one named after the Service
+ * itself, at which the Project's other Services and its Jobs reach it
+ * (`http://<name>:<port>`, decision 233). A Service with two or more
  * replicas also gets a PodDisruptionBudget of the same name, so draining a
  * node for maintenance stops one of its pods at a time (decision 160).
  *
@@ -32,6 +34,7 @@ import {
     type ServiceRow,
     serviceEnvSecret,
     serviceObjectName,
+    servicePrivateName,
     serviceSpecVersion,
 } from '@openupstream/sdk';
 import type { KubeObject } from '../kube.js';
@@ -198,11 +201,12 @@ const deployment = (row: ServiceRow): KubeObject => {
     };
 };
 
-const kubernetesService = (row: ServiceRow, port: number): KubeObject => ({
+/** `svc-<id>`, which Routes go to, and under the Service's own name its private address inside the Project (decision 233). */
+const kubernetesService = (row: ServiceRow, port: number, name: string): KubeObject => ({
     apiVersion: 'v1',
     kind: 'Service',
     metadata: {
-        name: serviceObjectName(row.service),
+        name,
         namespace: projectNamespace(row.project.id),
         labels: { ...labels(row.project.id), [SERVICE_ID_LABEL]: row.service.id },
     },
@@ -211,6 +215,16 @@ const kubernetesService = (row: ServiceRow, port: number): KubeObject => ({
         ports: [{ name: 'http', port, targetPort: 'http', protocol: 'TCP' }],
     },
 });
+
+/** None for a worker; else `svc-<id>` and, unless the platform uses the Service's name itself, one of that name. */
+const kubernetesServices = (row: ServiceRow): KubeObject[] => {
+    const { port } = row.service;
+    if (port === null) {
+        return [];
+    }
+    const privateName = servicePrivateName(row.service);
+    return [serviceObjectName(row.service), ...(privateName === undefined ? [] : [privateName])].map((name) => kubernetesService(row, port, name));
+};
 
 /**
  * Lets a drain evict one pod of a Service with two or more replicas at a
@@ -239,7 +253,7 @@ const disruptionBudget = (row: ServiceRow): KubeObject => ({
  * per Database its Services name, then `service-egress`), then
  * each Service's ServiceAccount when it has a grant on a Key, its
  * Deployment, its PodDisruptionBudget when it has two or more replicas and,
- * when it has a port, its Kubernetes Service.
+ * when it has a port, its Kubernetes Services (`svc-<id>` and its private name).
  */
 export function planServices(rows: readonly ServiceRow[], nodes: NodeBlocks): KubeObject[] {
     const projects = [...new Map(rows.map((row) => [row.project.id, row.project])).values()];
@@ -256,7 +270,7 @@ export function planServices(rows: readonly ServiceRow[], nodes: NodeBlocks): Ku
             ...(row.keyAccess === true ? [keyServiceAccount(row.project.id, serviceObjectName(row.service), { ...labels(row.project.id), [SERVICE_ID_LABEL]: row.service.id })] : []),
             deployment(row),
             ...(row.service.replicas < 2 ? [] : [disruptionBudget(row)]),
-            ...(row.service.port === null ? [] : [kubernetesService(row, row.service.port)]),
+            ...kubernetesServices(row),
         ]),
     ];
 }

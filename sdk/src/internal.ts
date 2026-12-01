@@ -137,6 +137,36 @@ export const PROJECT_REGISTRY_AUTH = 'project-registry-auth';
 /** The Service's Deployment and Kubernetes Service, in its Project's namespace. */
 export const serviceObjectName = (service: Pick<Service, 'id'>): string => `svc-${service.id}`;
 
+/**
+ * The Kubernetes Services the platform itself keeps in a Project's
+ * namespace, by name or by the start of it: the Buckets' and Functions'
+ * ExternalName Services of the Routes operator, the database tunnel's,
+ * each Service's own (`svc-<id>`) and a Database's (`db-<id>-rw`, its
+ * Poolers'). A Service's private name is a Kubernetes Service of its own
+ * name next to these (decision 233), so no Service may be named like one.
+ * A new platform Service in a Project's namespace is added here.
+ */
+export const RESERVED_SERVICE_NAMES: readonly string[] = ['function-runner', 'garage-web', DATABASE_TUNNEL];
+export const RESERVED_SERVICE_NAME_PREFIXES: readonly string[] = ['svc-', 'db-'];
+
+/** Whether a Service's name is one the platform uses in a Project's namespace (decision 233). */
+export const isReservedServiceName = (name: string): boolean =>
+    RESERVED_SERVICE_NAMES.includes(name) || RESERVED_SERVICE_NAME_PREFIXES.some((prefix) => name.startsWith(prefix));
+
+/**
+ * The Kubernetes Service named after a Service, by which the Project's
+ * other Services and its Jobs reach it at `http://<name>:<port>` (decision
+ * 233): their DNS search list resolves the name in their own namespace
+ * only. A worker (no port) has none, and neither has a Service made before
+ * the reserved names with one of them.
+ */
+export const servicePrivateName = (service: Pick<Service, 'name' | 'port'>): string | undefined =>
+    service.port === null || isReservedServiceName(service.name) ? undefined : service.name;
+
+/** Where its Project's Services and Jobs reach a Service without it being public (decision 233); null when it has no private name. */
+export const servicePrivateUrl = (service: Pick<Service, 'name' | 'port'>): string | null =>
+    servicePrivateName(service) === undefined ? null : `http://${service.name}:${service.port}`;
+
 /** The Job's CronJob, in its Project's namespace; its runs are Kubernetes Jobs named after it. */
 export const jobObjectName = (job: Pick<Job, 'id'>): string => `job-${job.id}`;
 
