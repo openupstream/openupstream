@@ -65,15 +65,16 @@ export function AccountPage({ userId }: { readonly userId: string }) {
     }, [accountId, role]);
     useEffect(() => void refresh(), [refresh]);
 
-    /** Runs a change, then loads again; a refusal is shown instead. */
-    const change = async (run: (client: OpenUpstreamClient) => Promise<ApiResult<unknown>>) => {
+    /** Runs a change, then loads again; a refusal is shown instead. Resolves to whether it was done. */
+    const change = async (run: (client: OpenUpstreamClient) => Promise<ApiResult<unknown>>): Promise<boolean> => {
         const result = await run(await api());
         if (!result.ok) {
             setProblem(refused(result.error));
-            return;
+            return false;
         }
         // The Accounts too: the caller's own role may be what changed.
         await Promise.all([refresh(), accounts.refresh()]);
+        return true;
     };
 
     if (accounts.accounts === undefined) {
@@ -168,8 +169,8 @@ function Members(props: {
     readonly members: readonly Member[];
     readonly userId: string;
     readonly owner: boolean;
-    readonly onRole: (member: Member, role: MemberRole | null) => Promise<void>;
-    readonly onRemove: (member: Member) => Promise<void>;
+    readonly onRole: (member: Member, role: MemberRole | null) => Promise<unknown>;
+    readonly onRemove: (member: Member) => Promise<unknown>;
 }) {
     const { members, owner } = props;
     return (
@@ -250,7 +251,7 @@ function Members(props: {
     );
 }
 
-function Tokens(props: { readonly tokens: readonly AccountToken[]; readonly owner: boolean; readonly onDelete: (token: AccountToken) => Promise<void> }) {
+function Tokens(props: { readonly tokens: readonly AccountToken[]; readonly owner: boolean; readonly onDelete: (token: AccountToken) => Promise<unknown> }) {
     const { tokens, owner } = props;
     if (tokens.length === 0) {
         return <p>No Account tokens yet.</p>;
@@ -301,9 +302,10 @@ function Tokens(props: { readonly tokens: readonly AccountToken[]; readonly owne
 function Invitations(props: {
     readonly invitations: readonly Invitation[];
     readonly members: readonly Member[];
-    readonly onInvite: (email: string, role: MemberRole) => Promise<void>;
-    readonly onResend: (invitation: Invitation) => Promise<void>;
-    readonly onRevoke: (invitation: Invitation) => Promise<void>;
+    /** Resolves to whether the invitation was sent. */
+    readonly onInvite: (email: string, role: MemberRole) => Promise<boolean>;
+    readonly onResend: (invitation: Invitation) => Promise<unknown>;
+    readonly onRevoke: (invitation: Invitation) => Promise<unknown>;
 }) {
     const [email, setEmail] = useState('');
     const [role, setRole] = useState<MemberRole>('developer');
@@ -368,9 +370,12 @@ function Invitations(props: {
                         return;
                     }
                     setBusy(true);
-                    void props.onInvite(email.trim(), role).finally(() => {
+                    void props.onInvite(email.trim(), role).then((sent) => {
                         setBusy(false);
-                        setEmail('');
+                        // Kept when refused, so it can be sent again later.
+                        if (sent) {
+                            setEmail('');
+                        }
                     });
                 }}
             >

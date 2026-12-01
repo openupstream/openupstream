@@ -2,7 +2,7 @@
 
 import type { InvitationView } from '@openupstream/sdk';
 import { useEffect, useState } from 'react';
-import { INVITATION_TOKEN_KEY, invitationReach, invitationTokenFrom, sameAddress, storageOf } from '../lib/accounts';
+import { CHOSEN_ACCOUNT_KEY, INVITATION_TOKEN_KEY, invitationReach, invitationTokenFrom, sameAddress, storageOf } from '../lib/accounts';
 import { api, publicApi, refused, signIn, signOut, useUser } from '../lib/session';
 
 type Looked = { readonly kind: 'loading' } | { readonly kind: 'shown'; readonly view: InvitationView } | { readonly kind: 'problem'; readonly message: string };
@@ -71,6 +71,10 @@ export function InvitationPage() {
         }
         // Out of the address and the browser, so the used link is kept nowhere.
         forget();
+        if (accept && result.value !== undefined) {
+            // The Account pages show the one just joined, also to a Member of others.
+            storageOf(() => window.localStorage)?.setItem(CHOSEN_ACCOUNT_KEY, result.value.accountId);
+        }
         window.history.replaceState(null, '', '/invitations');
         window.location.assign(accept ? '/account' : '/');
     };

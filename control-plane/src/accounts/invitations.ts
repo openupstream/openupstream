@@ -195,11 +195,14 @@ export async function resendInvitation(
             if (limit !== undefined) {
                 return err(limit);
             }
-            await client.query(`update invitations set token_hash = $2, expires_at = now() + make_interval(days => $3) where id = $1`, [
-                invitationId,
-                tokenHash,
-                INVITATION_DAYS,
-            ]);
+            // Again under the lock: a revocation since the first read leaves nothing to resend.
+            const updated = await client.query(
+                `update invitations set token_hash = $2, expires_at = now() + make_interval(days => $3) where id = $1 and state = 'pending'`,
+                [invitationId, tokenHash, INVITATION_DAYS],
+            );
+            if (updated.rowCount !== 1) {
+                return err('not-found' as const);
+            }
             await recordMail(client, accountId, before.email);
             const { rows } = await client.query<InvitationRow>(`${SELECT} where i.id = $1`, [invitationId]);
             return ok({ invitation: toInvitation(rows[0] as InvitationRow), before: { tokenHash: before.token_hash, expiresAt: before.expires_at } });
