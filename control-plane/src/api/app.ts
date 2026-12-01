@@ -335,7 +335,7 @@ const projectInput = z.strictObject({
     name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
 });
 
-/** A Postgres major a server can be created with or upgraded to (decision 216). */
+/** A Postgres major a server can be created with or upgraded to (decision 220). */
 const postgresVersion = z
     .int()
     .refine(isPostgresVersion, `one of ${POSTGRES_VERSIONS.join(', ')}`)
@@ -410,7 +410,7 @@ const databasePatch = z
         postgresVersion: postgresVersion.optional(),
     })
     .refine((patch) => Object.keys(patch).length > 0, 'memoryMb, storageGb, autoGrow, maxStorageGb, tier or postgresVersion')
-    // An upgrade takes the server down for minutes (decision 216): on its own, so a resize is never held up by it.
+    // An upgrade takes the server down for minutes (decision 220): on its own, so a resize is never held up by it.
     .refine((patch) => patch.postgresVersion === undefined || Object.keys(patch).length === 1, 'postgresVersion on its own, not with another change');
 
 const bucketInput = z.strictObject({
@@ -646,7 +646,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     /**
      * The archive of the source's server that holds `targetTime` (archiveAt,
-     * decision 216), once its backups are checked to reach it; or the
+     * decision 220), once its backups are checked to reach it; or the
      * response refusing the restore.
      */
     const checkArchive = async (
@@ -1804,7 +1804,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     });
 
     /**
-     * Upgrades a Postgres server to a newer major (decision 216): the
+     * Upgrades a Postgres server to a newer major (decision 220): the
      * operator gives its Cluster the new major's image, and CloudNativePG
      * runs `pg_upgrade` with every instance down. Only from `ready`, so not
      * during another upgrade, a restore or a resize; never down. The same

@@ -56,12 +56,12 @@ export interface ClusterStatus {
     /**
      * The major its data directory was last run with
      * (`status.pgDataImageInfo.majorVersion`): below the server's while
-     * CloudNativePG upgrades it (decision 216); undefined before it first ran.
+     * CloudNativePG upgrades it (decision 220); undefined before it first ran.
      */
     readonly runningVersion?: number | undefined;
 }
 
-/** CloudNativePG's phase while `pg_upgrade` runs (decision 216). */
+/** CloudNativePG's phase while `pg_upgrade` runs (decision 220). */
 export const MAJOR_UPGRADE_PHASE = 'Upgrading Postgres major version';
 
 /**
@@ -299,7 +299,7 @@ export const stateOf = (
     status: ClusterStatus | undefined,
     wanted?: { readonly memoryMb: number; readonly storageGb: number; readonly tier?: PostgresTier; readonly postgresVersion?: number },
 ): DatabaseState => {
-    // Asked for, or under way: every instance is down meanwhile (decision 216).
+    // Asked for, or under way: every instance is down meanwhile (decision 220).
     const upgrading =
         status?.phase === MAJOR_UPGRADE_PHASE ||
         (status?.runningVersion !== undefined && wanted?.postgresVersion !== undefined && status.runningVersion < wanted.postgresVersion);
@@ -603,7 +603,7 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
             if (!result.ok) {
                 return result.error.status === NOT_FOUND ? ok(undefined) : err(result.error.message);
             }
-            // One ObjectStore per server, each major's archive under a server name of its own (decision 216).
+            // One ObjectStore per server, each major's archive under a server name of its own (decision 220).
             const window = result.value.status?.serverRecoveryWindow?.[serverName];
             return ok({
                 firstRecoverabilityPoint: dateOf(window?.firstRecoverabilityPoint),

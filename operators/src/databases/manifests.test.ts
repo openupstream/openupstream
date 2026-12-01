@@ -795,7 +795,7 @@ test('the ScheduledBackup waits until every instance pod runs the plugin, so its
     assert.ok(manifests(undefined).scheduledBackup !== undefined, 'a new server: at once, as before');
 });
 
-test("a server runs its major's image; a major the DatabaseConfig has no image for is refused (decision 216)", () => {
+test("a server runs its major's image; a major the DatabaseConfig has no image for is refused (decision 220)", () => {
     assert.equal(manifestsFor({ postgresVersion: 18 }).cluster.spec.imageName, config.postgresImages['18']);
     assert.equal(manifestsFor({ postgresVersion: 19 }).cluster.spec.imageName, config.postgresImages['19']);
     assert.deepEqual(errorsFor({ postgresVersion: 16 }), [{ kind: 'no-image', postgresVersion: 16 }]);
@@ -809,7 +809,7 @@ test('a DatabaseConfig needs an image for every major a server can be created wi
     assert.match(databaseConfigProblem({ ...config, postgresImages: undefined } as unknown as DatabaseConfig) ?? '', /17, 18, 19 missing/);
 });
 
-test('an upgraded server archives under a name of its major, with the image; one never upgraded keeps its Cluster name (decision 216)', () => {
+test('an upgraded server archives under a name of its major, with the image; one never upgraded keeps its Cluster name (decision 220)', () => {
     const upgraded = databaseManifests(project, { ...database, postgresVersion: 18, archiveVersion: 17 }, config);
     assert.ok(upgraded.ok);
     assert.equal(upgraded.value.cluster.spec.imageName, config.postgresImages['18']);

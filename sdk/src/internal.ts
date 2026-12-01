@@ -156,7 +156,7 @@ export const backupPrefix = (projectId: Id, databaseId: Id): string =>
 
 /**
  * The server name its backups of `version` are archived under in its
- * ObjectStore (Barman's `serverName`, decision 216): the Cluster's name for
+ * ObjectStore (Barman's `serverName`, decision 220): the Cluster's name for
  * the major it was created with (`archiveVersion`), `<cluster>-pg<major>`
  * for each major it was upgraded to. `pg_upgrade` makes a new system with
  * timeline 1, whose WAL would mix with, and could overwrite, the old

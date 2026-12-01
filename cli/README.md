@@ -114,7 +114,7 @@ oup site deploy dist --bucket my-site
   a Database with its primary in the Site (default: the installation's
   default Site, see `oup sites`) and a standby in another one, 256 MB and
   1 GB unless told otherwise. `--postgres-version` picks the server's
-  Postgres major, 17, 18 or 19, by default 18 (decision 216). `--tier development` (or `dev`), for tests
+  Postgres major, 17, 18 or 19, by default 18 (decision 220). `--tier development` (or `dev`), for tests
   and staging, runs one instance in the Site with no standby and no
   backups, at a lower price: it is down while its Site is, its data is
   lost with its server, and its read URL does not answer (decision 201). Its
@@ -136,7 +136,7 @@ oup site deploy dist --bucket my-site
   oldest base backup and at least 5 minutes in the past (WAL reaches the
   archive up to that late). The copy runs the major of the backups it
   reads: a time before the source's latest upgrade gives a server on the
-  old major (decision 217).
+  old major (decision 221).
 - `oup pg resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]`:
   storage only grows, online; more memory is given to the running
   instances without a restart, less memory restarts the two instances
@@ -147,7 +147,7 @@ oup site deploy dist --bucket my-site
   until the Database is ready again, unless `--no-wait`; a change of the
   growth settings alone takes effect at once.
 - `oup pg upgrade <name> <major> [--no-wait]`: upgrades the Database's
-  Postgres server to a newer major with `pg_upgrade` (decision 217): every
+  Postgres server to a newer major with `pg_upgrade` (decision 221): every
   Database on the server is down for minutes, there is no way back, and
   point-in-time restore to before it comes from the old major's backups
   for 14 days. Waits until the server is ready again and says whether it

@@ -312,7 +312,7 @@ export interface LiveCluster {
 
 /**
  * Whether the server's Cluster runs an older major than the row asks for:
- * CloudNativePG's upgrade is asked for or under way (decision 216).
+ * CloudNativePG's upgrade is asked for or under way (decision 220).
  */
 export const isUpgrading = (database: Pick<Database, 'postgresVersion'>, live: LiveCluster | undefined): boolean =>
     live?.runningVersion !== undefined && live.runningVersion < postgresVersionOf(database);
@@ -530,7 +530,7 @@ export function databaseConfigProblem(config: Partial<DatabaseConfig>): string |
 /** Platform settings that are the same for every Database. */
 export interface DatabaseConfig {
     /**
-     * The Postgres image of each major (decision 216), by the major as a
+     * The Postgres image of each major (decision 220), by the major as a
      * string, pinned by digest: one for every major in POSTGRES_VERSIONS,
      * and one for an older major servers still run. A new digest of a
      * major is its next minor release, which restarts its servers.
@@ -636,13 +636,13 @@ const validate = (project: Project, database: Database, roles: readonly (Databas
 
 /**
  * A server's Postgres major: absent from a control plane before decision
- * 216, whose servers all ran 17.
+ * 220, whose servers all ran 17.
  */
 export const postgresVersionOf = (database: Pick<Database, 'postgresVersion'>): number => (database as Partial<Database>).postgresVersion ?? 17;
 
 /** What the operator knows of a server beyond its Database row: the major archived under its Cluster's name. */
 export interface ArchiveOf {
-    /** Absent: its postgresVersion (a control plane before decision 216). */
+    /** Absent: its postgresVersion (a control plane before decision 220). */
     readonly archiveVersion?: number;
 }
 
@@ -711,7 +711,7 @@ const clusterFor = (
     metadata: meta,
     spec: {
         instances: instancesFor(config.layout, database.tier).database,
-        // A newer major than the running one is CloudNativePG's offline in-place upgrade (decision 216).
+        // A newer major than the running one is CloudNativePG's offline in-place upgrade (decision 220).
         imageName: image,
         ...PRIMARY_RESTART,
         ...RESIZE_IN_PLACE,
@@ -781,7 +781,7 @@ const clusterFor = (
                       {
                           name: BARMAN_CLOUD_PLUGIN,
                           isWALArchiver: true,
-                          // Each major archives under a name of its own, changed with the image (decision 216).
+                          // Each major archives under a name of its own, changed with the image (decision 220).
                           parameters: { barmanObjectName: meta.name, ...(archiveNameOf(database) === meta.name ? {} : { serverName: archiveNameOf(database) }) },
                       },
                   ],
@@ -902,7 +902,7 @@ export interface RestoreSource {
     readonly targetTime?: string | undefined;
     /**
      * The source's archive that holds the target time (archiveServerName,
-     * decision 216); absent: the one under the source's Cluster name.
+     * decision 220); absent: the one under the source's Cluster name.
      */
     readonly serverName?: string | undefined;
 }
@@ -1050,7 +1050,7 @@ export function databaseManifests(
         // A ScheduledBackup takes its first base backup when it is created, so not before the
         // instances run the plugin: one made while a development server's pods restarted to
         // become production failed, and the next was a week away (Incus, 2026-11-30).
-        // Nor while an upgrade runs: created again once it is done, it takes the new major's first base backup (decision 216).
+        // Nor while an upgrade runs: created again once it is done, it takes the new major's first base backup (decision 220).
         ...(isDevelopment(database) || live?.backupReady === false || isUpgrading(database, live) ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
     });
 }

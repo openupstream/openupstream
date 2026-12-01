@@ -1,4 +1,4 @@
-// What follows a major upgrade (decision 216): finished, failed and undone,
+// What follows a major upgrade (decision 220): finished, failed and undone,
 // and the old archives deleted after the retention window.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';

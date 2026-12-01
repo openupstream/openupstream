@@ -1792,7 +1792,7 @@ describe('Databases', () => {
         recoveryWindows.delete(`db-${source.id}`);
     });
 
-    test('created on a Postgres major, upgraded only up and only when ready, restored on the major of the time (decision 216)', async () => {
+    test('created on a Postgres major, upgraded only up and only when ready, restored on the major of the time (decision 220)', async () => {
         const post = (body: object) => call('POST', `/v1/projects/${projectId}/databases`, 'alice', { memoryMb: 256, storageGb: 1, ...body });
         const fresh = (await (await post({ name: 'fresh' })).json()) as DatabaseDetails;
         assert.equal(fresh.postgresVersion, DEFAULT_POSTGRES_VERSION);

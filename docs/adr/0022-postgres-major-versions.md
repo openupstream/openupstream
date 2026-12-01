@@ -4,7 +4,7 @@ Date: 2026-12-01
 Status: accepted
 
 Decided on 2026-12-01 while working independently (the maintainer's
-request, skill `work-independently`). Decisions 216 and 217 in
+request, skill `work-independently`). Decisions 220 and 221 in
 `ARCHITECTURE.md` index it. It builds decision 162 and changes one part
 of it: a new server no longer always gets the newest major. It settles
 Open question 12.
@@ -49,7 +49,7 @@ The facts this decision rests on (2026-12-01):
 
 ## Decision
 
-**Decision 216: which majors, and the choice.**
+**Decision 220: which majors, and the choice.**
 
 1. A new Postgres server is created on a major the customer picks:
    `postgresVersion` in the API (`POST …/databases`), `--postgres-version`
@@ -84,7 +84,7 @@ The facts this decision rests on (2026-12-01):
 7. The platform's own servers stay on 17 (a fixed row in the SDK); upgrading
    them is a runbook's step when 17 approaches its end.
 
-**Decision 217: the upgrade.**
+**Decision 221: the upgrade.**
 
 1. `PATCH …/postgres-servers/{id}` (or `…/databases/{id}`) with
    `postgresVersion`, `oup pg upgrade <name> <major>`, `oup pg server

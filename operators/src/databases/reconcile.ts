@@ -213,7 +213,7 @@ export function planDatabases(
             if (isDevelopment(row.server ?? {})) {
                 return [scheduledBackup, { apiVersion: 'postgresql.cnpg.io/v1', kind: 'Pooler', namespace, name: readPoolerName(row.database) }];
             }
-            // Removed for an upgrade and created again after it, for the new major's first base backup (decision 216).
+            // Removed for an upgrade and created again after it, for the new major's first base backup (decision 220).
             return isUpgrading(row.database, liveOf(row)) ? [scheduledBackup] : [];
         }),
     };
@@ -353,7 +353,7 @@ export async function reconcileDatabases(
     const applyChain = async (chain: ApplyChain) => {
         const results: { ref: ObjectRef; result: Result<void, KubeError> }[] = [];
         for (const object of chain) {
-            // A ScheduledBackup too: without the Clusters it is not known whether one upgrades (decision 217).
+            // A ScheduledBackup too: without the Clusters it is not known whether one upgrades (decision 221).
             const held = (object.kind === 'Cluster' || object.kind === 'ScheduledBackup') && !clusters.ok;
             results.push({ ref: refOf(object), result: held ? err(clusters.error) : await kube.apply(object, { dryRun }) });
         }

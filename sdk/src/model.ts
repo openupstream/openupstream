@@ -510,7 +510,7 @@ export const DEFAULT_POSTGRES_TIER: PostgresTier = 'production';
 
 /**
  * The Postgres major versions a new server can be created with, oldest
- * first (decision 216). A server keeps its major until its customer
+ * first (decision 220). A server keeps its major until its customer
  * upgrades it to a newer one; minor versions come with the platform's
  * image. A major leaves this list before its end of life, and servers
  * still on it are upgraded after notice (decision 162).
@@ -521,7 +521,7 @@ export type PostgresVersion = (typeof POSTGRES_VERSIONS)[number];
 /**
  * A new server's major when the request names none: the newest one that
  * has had its first minor release (x.1), so not a major in its first
- * weeks (decision 216).
+ * weeks (decision 220).
  */
 export const DEFAULT_POSTGRES_VERSION: PostgresVersion = 18;
 
@@ -547,7 +547,7 @@ export interface Database {
     maxStorageGb: number | null;
     /** Its server's tier (decision 201). */
     tier: PostgresTier;
-    /** Its server's Postgres major version (decision 216). */
+    /** Its server's Postgres major version (decision 220). */
     postgresVersion: number;
     createdAt: Timestamp;
     /** Set when the Database started as a copy of another one. */
@@ -585,7 +585,7 @@ export interface PostgresServer {
     tier: PostgresTier;
     /**
      * The Postgres major version it runs, or is being upgraded to (decision
-     * 216): one of POSTGRES_VERSIONS, or an older one it was created with.
+     * 220): one of POSTGRES_VERSIONS, or an older one it was created with.
      */
     postgresVersion: number;
     /**
@@ -678,7 +678,7 @@ export interface DatabaseInput {
     /** Its server's tier (decision 201); default `production`. */
     tier?: PostgresTier;
     /**
-     * Its server's Postgres major version (decision 216); default
+     * Its server's Postgres major version (decision 220); default
      * DEFAULT_POSTGRES_VERSION. A restore takes its source's and refuses
      * another.
      */
@@ -719,7 +719,7 @@ export interface DatabasePatch {
      */
     tier?: PostgresTier;
     /**
-     * Upgrades the server to this newer major (decision 216), with
+     * Upgrades the server to this newer major (decision 220), with
      * CloudNativePG's offline `pg_upgrade`: every Database on it is down for
      * minutes, the server reads `upgrading` meanwhile. No way back: a
      * downgrade is refused. Point-in-time restore reaches back only to the
@@ -731,7 +731,7 @@ export interface DatabasePatch {
 /**
  * - `provisioning`: being created, or not yet seen by the operator
  * - `resizing`: its Cluster does not have the size or tier (decision 201) the Database asks for yet
- * - `upgrading`: its server is being upgraded to a newer Postgres major (decision 216); down meanwhile
+ * - `upgrading`: its server is being upgraded to a newer Postgres major (decision 220); down meanwhile
  * - `ready`: both instances healthy
  * - `degraded`: running, but not every instance is healthy (e.g. during a
  *   failover)

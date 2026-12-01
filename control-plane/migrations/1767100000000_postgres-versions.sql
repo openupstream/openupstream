@@ -1,6 +1,6 @@
 -- Up Migration
 
--- A Postgres server's major version (decision 216). Every server so far
+-- A Postgres server's major version (decision 220). Every server so far
 -- runs 17, the one image the platform had. `archive_version` is the major
 -- whose backups are archived under the Cluster's own name; each major it is
 -- upgraded to archives under `<cluster>-pg<major>`, since pg_upgrade starts

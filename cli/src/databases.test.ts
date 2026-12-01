@@ -102,7 +102,7 @@ test('--tier: production or development, also prod and dev; nothing else (decisi
     assert.equal(tierFrom('staging').ok, false);
 });
 
-test('--postgres-version: a major number, which the API checks; nothing else (decision 216)', () => {
+test('--postgres-version: a major number, which the API checks; nothing else (decision 220)', () => {
     assert.deepEqual(postgresVersionFrom(undefined), { ok: true, version: undefined });
     assert.deepEqual(postgresVersionFrom('18'), { ok: true, version: 18 });
     assert.deepEqual(postgresVersionFrom('20'), { ok: true, version: 20 }, 'a major this CLI does not know yet');

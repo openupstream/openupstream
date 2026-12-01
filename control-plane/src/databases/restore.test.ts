@@ -38,7 +38,7 @@ describe('checkRestore', () => {
         assert.equal(checkRestore(deleted, window, new Date(beforeDelete.getTime() + 1000), now).ok, false);
     });
 
-    test('a target before the upgrade ends at the upgrade, and says so (decision 216)', () => {
+    test('a target before the upgrade ends at the upgrade, and says so (decision 220)', () => {
         const upgradedAt = new Date('2026-11-05T12:00:00Z');
         const latest = new Date(upgradedAt.getTime() - ARCHIVE_DELAY_MS);
         assert.equal(checkRestore(live, window, latest, now, { to: 18, endsAt: upgradedAt }).ok, true);
@@ -51,7 +51,7 @@ describe('checkRestore', () => {
     });
 });
 
-describe('archiveAt (decision 216)', () => {
+describe('archiveAt (decision 220)', () => {
     const id = '11111111-1111-4111-8111-111111111111';
     const upgradedAt = new Date('2026-11-05T12:00:00Z');
     const upgraded = { id, postgresVersion: 18, archiveVersion: 17, previousPostgresVersion: 17, upgradedAt };

@@ -59,7 +59,7 @@ type Loaded = {
     readonly databases: readonly DatabaseDetails[];
     /** The Postgres servers' names by id (decision 189); empty from a control plane without the route (then a server is named after a Database on it). */
     readonly serverNames: ReadonlyMap<string, string>;
-    /** Each server's latest upgrade that failed (decision 216), by the server's id. */
+    /** Each server's latest upgrade that failed (decision 220), by the server's id. */
     readonly failedUpgrades: ReadonlyMap<string, NonNullable<PostgresServer['failedUpgrade']>>;
     readonly services: readonly ServiceDetails[];
     readonly jobs: readonly JobDetails[];
@@ -889,7 +889,7 @@ function DatabaseForm(props: {
     );
 }
 
-/** Upgrading a server to a newer Postgres major (decision 216): which one, and what it costs, before it starts. */
+/** Upgrading a server to a newer Postgres major (decision 220): which one, and what it costs, before it starts. */
 function UpgradeForm(props: { readonly name: string; readonly current: number; readonly databases: number; readonly onUpgrade: (version: PostgresVersion) => Promise<string | undefined> }) {
     const choices = upgradeChoices(props.current);
     const [version, setVersion] = useState<PostgresVersion | undefined>(choices.at(-1));

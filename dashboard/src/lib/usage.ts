@@ -124,7 +124,7 @@ export const TIER_CHOICES: readonly { readonly tier: PostgresTier; readonly labe
     { tier: 'development', label: 'Development: one instance, no backups' },
 ];
 
-/** The majors a new server can have (decision 216), newest first, as the create form offers them. */
+/** The majors a new server can have (decision 220), newest first, as the create form offers them. */
 export const VERSION_CHOICES: readonly { readonly version: PostgresVersion; readonly label: string }[] = [...POSTGRES_VERSIONS]
     .reverse()
     .map((version) => ({ version, label: `Postgres ${version}${version === DEFAULT_POSTGRES_VERSION ? ' (default)' : ''}` }));

@@ -17,11 +17,11 @@
  *    with whatever still runs there: its Services, Jobs and database
  *    tunnel. Its rows stay for the steps below;
  * 2. once the retention window has passed, deletes its backups from the
- *    bucket (every major's archive, decision 216), then its ObjectStore, then its row. Until then it can be
+ *    bucket (every major's archive, decision 220), then its ObjectStore, then its row. Until then it can be
  *    restored into a new Database; an unfinished restore from it, created
  *    within RESTORE_GRACE, holds this back, so its recovery still finds the
  *    archive. Before that, each pass follows the Postgres servers' major
- *    upgrades (databases/upgrades.ts, decision 217: finished, a failed one
+ *    upgrades (databases/upgrades.ts, decision 221: finished, a failed one
  *    undone, the old major's archive deleted the retention window later),
  *    and records the restores whose Cluster has
  *    had a ready instance (decision 108): from then on the operator renders
@@ -255,7 +255,7 @@ async function purgeExpiredDatabases(deps: CleanupDeps): Promise<void> {
         [deps.retention, RESTORE_GRACE],
     );
     for (const row of rows) {
-        // The archive under the Cluster's name, and one for each major it was upgraded to (decision 216).
+        // The archive under the Cluster's name, and one for each major it was upgraded to (decision 220).
         const upgradeArchives = oldArchiveNames(row, row.last_version + 1, row.archive_version).slice(1);
         let deleted = await deps.backups.deletePrefix(backupPrefix(row.project_id, row.id));
         for (const serverName of upgradeArchives) {

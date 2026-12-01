@@ -376,7 +376,7 @@ test('a production Cluster without its ScheduledBackup gets one only once its in
     assert.equal(await applies(true), true);
 });
 
-test('an upgrading server loses its ScheduledBackup until its Cluster runs the new major (decision 216)', () => {
+test('an upgrading server loses its ScheduledBackup until its Cluster runs the new major (decision 220)', () => {
     const row: DatabaseRow = {
         project,
         database: { ...orders, postgresVersion: 18 },

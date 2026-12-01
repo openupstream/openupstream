@@ -1,5 +1,5 @@
 /**
- * What follows a Postgres server's major upgrade (decision 216), one step
+ * What follows a Postgres server's major upgrade (decision 220), one step
  * of each cleanup pass:
  *
  * 1. an upgrade whose Cluster runs the new major is recorded as finished;

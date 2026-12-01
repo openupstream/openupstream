@@ -139,7 +139,7 @@ test("a Postgres server's storage split into its Databases, WAL and the rest (de
     assert.equal(storageSplitOf(older), undefined);
 });
 
-test('a new server offers every major, newest first, the default marked; an upgrade only newer ones (decision 216)', () => {
+test('a new server offers every major, newest first, the default marked; an upgrade only newer ones (decision 220)', () => {
     assert.deepEqual(
         VERSION_CHOICES.map((choice) => choice.label),
         [...POSTGRES_VERSIONS].reverse().map((version) => `Postgres ${version}${version === DEFAULT_POSTGRES_VERSION ? ' (default)' : ''}`),

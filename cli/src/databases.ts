@@ -57,7 +57,7 @@ export function tierFrom(flag: string | undefined): { ok: true; tier: PostgresTi
 }
 
 /**
- * The major `--postgres-version` names (decision 216), e.g. `18`;
+ * The major `--postgres-version` names (decision 220), e.g. `18`;
  * undefined without the flag. Which majors the platform has is the API's to
  * say, so a number this CLI does not know yet still goes through.
  */

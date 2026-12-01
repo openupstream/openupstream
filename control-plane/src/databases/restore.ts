@@ -21,7 +21,7 @@ import type { RestoreSourceRecord } from './store.js';
  */
 export const ARCHIVE_DELAY_MS = 5 * 60_000;
 
-/** A source server's majors as far as its archives go (decision 216). */
+/** A source server's majors as far as its archives go (decision 220). */
 export interface SourceVersions {
     readonly id: string;
     readonly postgresVersion: number;
@@ -44,7 +44,7 @@ export interface Archive {
 
 /**
  * Which archive holds `targetTime`: point-in-time recovery does not cross
- * a major upgrade (decision 216), so a time before the latest upgrade is
+ * a major upgrade (decision 220), so a time before the latest upgrade is
  * restored from the previous major's archive, into a server on that major,
  * while that archive is kept; otherwise the current one.
  */

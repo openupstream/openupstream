@@ -238,7 +238,7 @@ export interface RestoreSourceRecord {
     readonly id: string;
     readonly serverId: string;
     readonly deletedAt: Date | undefined;
-    /** Its server's majors (decision 216), by the server's id. */
+    /** Its server's majors (decision 220), by the server's id. */
     readonly server: SourceVersions;
 }
 
@@ -279,7 +279,7 @@ export async function updateServer(pool: pg.Pool, projectId: string, serverId: s
 
 /**
  * Asks for the live server's upgrade from `from` to the newer major `to`
- * (decision 216); false when it is gone or no longer on `from`. The
+ * (decision 220); false when it is gone or no longer on `from`. The
  * previous major's archive stays restorable until the cleanup deletes it,
  * the retention window after this.
  */

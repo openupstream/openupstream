@@ -180,7 +180,7 @@ test('a deleted Database loses its running objects at once, keeps its backups un
     assert.equal(await row(databaseId), undefined);
 });
 
-test('the backups of a deleted server that was upgraded go with every major it archived (decision 216)', async () => {
+test('the backups of a deleted server that was upgraded go with every major it archived (decision 220)', async () => {
     const { prefixes, deps } = fakes();
     // Created on 17, upgraded to 18, then a try at 19 that failed.
     await db.pool.query(

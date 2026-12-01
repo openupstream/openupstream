@@ -17,7 +17,7 @@
  *   oup pg create <name> --server <server>   a new Database on an existing Postgres server
  *   oup pg restore <source> <name> [--time <RFC 3339>] …   a new Database as a copy of <source>
  *   oup pg resize <name> [--memory <MB>] [--storage <GB>]   storage only grows
- *   oup pg upgrade <name> <major>   its server to a newer Postgres major (decision 216)
+ *   oup pg upgrade <name> <major>   its server to a newer Postgres major (decision 220)
  *   oup pg proxy <name> [--access read|write|owner] [--port <n>]   the Database on this machine
  *   oup pg server list | show <name> | resize <name> … | upgrade <name> <major> | delete <name> | restore <server> --name <new>   the Postgres servers (decision 189)
  *   oup service list | show <name> | delete <name>
@@ -846,7 +846,7 @@ async function pgProxy(
 
 /** Until the Database is ready; every state it passes through is reported once. */
 /**
- * Waits until the upgraded Database is ready again (decision 216): on the
+ * Waits until the upgraded Database is ready again (decision 220): on the
  * new major, or, when pg_upgrade failed, on the old one, which is then said.
  */
 async function waitUpgraded(client: OpenUpstreamClient, projectId: string, databaseId: string, name: string, to: number): Promise<void> {

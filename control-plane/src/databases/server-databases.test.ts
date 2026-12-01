@@ -167,7 +167,7 @@ test('a restored server copies every Database the source held at the time, with 
             memoryMb: 512,
             storageGb: 2,
             tier: 'production',
-            // As if the source had been upgraded to 19 since: the time is in its archive of 18 (decision 216).
+            // As if the source had been upgraded to 19 since: the time is in its archive of 18 (decision 220).
             archive: { serverName: `db-${main.serverId}`, version: 18 },
         },
         held.map((source) => ({ source, id: randomUUID(), sealedPassword: undefined })),

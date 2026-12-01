@@ -101,7 +101,7 @@ export interface RestoreSourceServer extends SourceVersions {
     readonly deletedAt: Date | undefined;
 }
 
-/** A server's majors as its archives need them (decision 216), from `postgres_servers s`. */
+/** A server's majors as its archives need them (decision 220), from `postgres_servers s`. */
 export const VERSION_COLUMNS = `s.postgres_version, s.archive_version, s.upgraded_at,
        case when s.old_archives_deleted_at is null then s.previous_postgres_version end as previous_postgres_version`;
 
