@@ -180,6 +180,20 @@ test('a deleted Database loses its running objects at once, keeps its backups un
     assert.equal(await row(databaseId), undefined);
 });
 
+test('the backups of a deleted server that was upgraded go with every major it archived (decision 216)', async () => {
+    const { prefixes, deps } = fakes();
+    // Created on 17, upgraded to 18, then a try at 19 that failed.
+    await db.pool.query(
+        `update postgres_servers set postgres_version = 18, archive_version = 17, previous_postgres_version = 17, upgraded_at = now() - interval '1 day',
+                upgrade_finished_at = now(), failed_upgrade_version = 19, failed_upgrade_at = now() where id = $1`,
+        [databaseId],
+    );
+    await ageDeletion(databaseId, '8 days', true);
+    await cleanupPass(deps());
+    const namespace = `project-${projectId}`;
+    assert.deepEqual(prefixes, [`${namespace}/db-${databaseId}/`, `${namespace}/db-${databaseId}-pg18/`, `${namespace}/db-${databaseId}-pg19/`]);
+});
+
 test('an unfinished restore keeps its source from being purged; a ready instance finishes it', async () => {
     const { prefixes, deps } = fakes();
     await ageDeletion(databaseId, '8 days', true);

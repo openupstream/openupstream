@@ -5,7 +5,7 @@ import { BARMAN_CLOUD_PLUGIN, type DatabaseConfig } from './manifests.js';
 import { platformRecoveryManifests } from './recovery.js';
 
 const config: DatabaseConfig = {
-    postgresImage: 'ghcr.io/openupstream/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000',
+    postgresImages: { '17': 'postgres:17@sha256:'.padEnd(80, '0'), '18': 'postgres:18@sha256:'.padEnd(80, '0'), '19': 'postgres:19@sha256:'.padEnd(80, '0') },
     storageClass: 'topolvm-provisioner',
     backup: { bucket: 'openupstream-backups', prefix: 'new-cluster', credentialsSecret: 'backup-s3', retention: '30d', schedule: '0 0 3 * * *' },
 };

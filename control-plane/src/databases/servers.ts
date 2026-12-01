@@ -11,6 +11,7 @@ import { inTransaction } from '../db/transaction.js';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { type Result, err, ok } from '../result.js';
 import type pg from 'pg';
+import type { Archive, SourceVersions } from './restore.js';
 
 interface ServerRow {
     id: string;
@@ -22,6 +23,9 @@ interface ServerRow {
     auto_grow: boolean;
     max_storage_gb: number | null;
     tier: PostgresTier;
+    postgres_version: number;
+    failed_upgrade_version: number | null;
+    failed_upgrade_at: Date | null;
     created_at: Date;
     databases: { id: string; name: string }[];
 }
@@ -36,11 +40,15 @@ const toServer = (row: ServerRow): PostgresServer => ({
     autoGrow: row.auto_grow,
     maxStorageGb: row.max_storage_gb,
     tier: row.tier,
+    postgresVersion: row.postgres_version,
+    ...(row.failed_upgrade_version === null || row.failed_upgrade_at === null
+        ? {}
+        : { failedUpgrade: { postgresVersion: row.failed_upgrade_version, at: row.failed_upgrade_at.toISOString() } }),
     createdAt: row.created_at.toISOString(),
     databases: row.databases,
 });
 
-const SELECT = `select s.id, s.project_id, s.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.tier, s.created_at,
+const SELECT = `select s.id, s.project_id, s.name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.tier, s.postgres_version, s.failed_upgrade_version, s.failed_upgrade_at, s.created_at,
        coalesce((select json_agg(json_build_object('id', d.id, 'name', d.name) order by d.created_at, d.id)
                  from databases d where d.server_id = s.id and d.deleted_at is null), '[]'::json) as databases
 from postgres_servers s`;
@@ -83,7 +91,7 @@ export async function deleteServer(pool: pg.Pool, projectId: string, id: string)
 }
 
 /** A server that can be restored from: in the Project, live or deleted (its row stays until its backups go). */
-export interface RestoreSourceServer {
+export interface RestoreSourceServer extends SourceVersions {
     readonly id: string;
     readonly name: string;
     readonly homeSite: Site;
@@ -93,13 +101,33 @@ export interface RestoreSourceServer {
     readonly deletedAt: Date | undefined;
 }
 
+/** A server's majors as its archives need them (decision 216), from `postgres_servers s`. */
+export const VERSION_COLUMNS = `s.postgres_version, s.archive_version, s.upgraded_at,
+       case when s.old_archives_deleted_at is null then s.previous_postgres_version end as previous_postgres_version`;
+
+export interface VersionRow {
+    postgres_version: number;
+    archive_version: number;
+    upgraded_at: Date | null;
+    previous_postgres_version: number | null;
+}
+
+export const versionsOf = (id: string, row: VersionRow): SourceVersions => ({
+    id,
+    postgresVersion: row.postgres_version,
+    archiveVersion: row.archive_version,
+    previousPostgresVersion: row.previous_postgres_version ?? undefined,
+    upgradedAt: row.upgraded_at ?? undefined,
+});
+
 export async function getRestoreSourceServer(pool: pg.Pool, projectId: string, id: string): Promise<RestoreSourceServer | undefined> {
-    const { rows } = await pool.query<{ id: string; name: string; home_site: Site; memory_mb: number; storage_gb: number; tier: PostgresTier; deleted_at: Date | null }>(
-        'select id, name, home_site, memory_mb, storage_gb, tier, deleted_at from postgres_servers where id = $1 and project_id = $2',
+    const { rows } = await pool.query<{ id: string; name: string; home_site: Site; memory_mb: number; storage_gb: number; tier: PostgresTier; deleted_at: Date | null } & VersionRow>(
+        `select s.id, s.name, s.home_site, s.memory_mb, s.storage_gb, s.tier, s.deleted_at, ${VERSION_COLUMNS}
+         from postgres_servers s where s.id = $1 and s.project_id = $2`,
         [id, projectId],
     );
     return rows.map((row) => ({
-        id: row.id,
+        ...versionsOf(row.id, row),
         name: row.name,
         homeSite: row.home_site,
         memoryMb: row.memory_mb,
@@ -137,6 +165,8 @@ export interface ServerRestoreInput {
     readonly autoGrow?: boolean;
     readonly maxStorageGb?: number | null;
     readonly tier: PostgresTier;
+    /** The source's archive holding the target time (archiveAt): the copy runs its major. */
+    readonly archive: Archive;
 }
 
 export type ServerRestoreError = { readonly kind: 'name-taken'; readonly name: string } | { readonly kind: 'held' };
@@ -166,11 +196,12 @@ export async function restoreServer(
             async (client) => {
                 await client.query(
                     `insert into postgres_servers (id, project_id, name, home_site, memory_mb, storage_gb, auto_grow, max_storage_gb,
-                                                   restore_source_id, restore_target_time, layout, initdb_name, cleanup, retired_postgres_names, tier)
+                                                   restore_source_id, restore_target_time, layout, initdb_name, cleanup, retired_postgres_names, tier,
+                                                   postgres_version, archive_version, restore_server_name)
                      select $1, $2, $3, $4, $5, $6, coalesce($7, true), $8, s.id, $10, s.layout, s.initdb_name, s.cleanup,
                             -- A Database deleted after the target time is in the copy, alive: its name is not retired there.
                             array(select unnest(s.retired_postgres_names) except select unnest($11::text[])),
-                            $12
+                            $12, $13, $13, $14
                      from postgres_servers s where s.id = $9`,
                     [
                         first.id,
@@ -185,6 +216,8 @@ export async function restoreServer(
                         input.targetTime ?? null,
                         copies.flatMap((copy) => (copy.source.postgresName === null ? [] : [copy.source.postgresName])),
                         input.tier,
+                        input.archive.version,
+                        input.archive.serverName,
                     ],
                 );
                 for (const copy of copies) {

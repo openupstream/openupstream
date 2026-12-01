@@ -91,15 +91,15 @@ name.
 | Route | |
 | --- | --- |
 | `GET /v1/projects/{id}/databases` | the Databases, with their state and connection details, no passwords |
-| `POST /v1/projects/{id}/databases` | `{name, memoryMb, storageGb, homeSite?, tier?, autoGrow?, maxStorageGb?}` for a Database with a server of its own; `{name, server}` for one on an existing server; with `restoreFrom: {databaseId, targetTime?}` a restore |
+| `POST /v1/projects/{id}/databases` | `{name, memoryMb, storageGb, homeSite?, tier?, postgresVersion?, autoGrow?, maxStorageGb?}` for a Database with a server of its own (`postgresVersion`: 17, 18 or 19, default 18); `{name, server}` for one on an existing server; with `restoreFrom: {databaseId, targetTime?}` a restore |
 | `GET /v1/projects/{id}/databases/{id}` | one Database |
-| `PATCH /v1/projects/{id}/databases/{id}` | `{memoryMb?, storageGb?, tier?, autoGrow?, maxStorageGb?}`: resizes its server |
+| `PATCH /v1/projects/{id}/databases/{id}` | `{memoryMb?, storageGb?, tier?, autoGrow?, maxStorageGb?}`: resizes its server; `{postgresVersion}` alone upgrades it to a newer major (down for minutes, no way back) |
 | `DELETE /v1/projects/{id}/databases/{id}` | deletes it, and its server with its last Database |
 | `POST /v1/projects/{id}/databases/{id}/proxy` | `{access?: read\|write\|owner}`: your own Postgres role and the tunnel `oup pg proxy` uses |
 | `GET /v1/projects/{id}/postgres-servers` | the Postgres servers, with their Databases |
 | `GET /v1/projects/{id}/postgres-servers/{id}` | one server |
 | `POST /v1/projects/{id}/postgres-servers` | `{name, restoreFrom: {serverId, targetTime?}}`: a new server as a copy of another, with every Database it held |
-| `PATCH /v1/projects/{id}/postgres-servers/{id}` | resizes the server, as for a Database |
+| `PATCH /v1/projects/{id}/postgres-servers/{id}` | resizes or upgrades the server, as for a Database |
 | `DELETE /v1/projects/{id}/postgres-servers/{id}` | deletes the server with every Database on it |
 
 ### Buckets, Domains and Routes

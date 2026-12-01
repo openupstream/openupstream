@@ -24,6 +24,7 @@ import {
     archivesWal,
     databaseManifests,
     isDevelopment,
+    isUpgrading,
     liveClusterOf,
     podsRunPlugin,
     restoredDatabaseManifests,
@@ -84,13 +85,14 @@ const uniqueBy = <T>(items: readonly T[], key: (item: T) => string): T[] => [
 const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluster | undefined): Result<DatabaseManifests, RestoreError[]> => {
     const restore = row.database.restoredFrom;
     const roles = row.roles ?? [];
+    const database = { ...row.database, ...(row.server?.archiveVersion === undefined ? {} : { archiveVersion: row.server.archiveVersion }) };
     return restore === undefined || row.restoring !== true
-        ? databaseManifests(row.project, row.database, config, roles, live, row.appCredentials === true, row.cleanup === true)
+        ? databaseManifests(row.project, database, config, roles, live, row.appCredentials === true, row.cleanup === true)
         : restoredDatabaseManifests(
               row.project,
-              row.database,
+              database,
               config,
-              { database: { id: restore.databaseId, projectId: row.project.id }, targetTime: restore.targetTime },
+              { database: { id: restore.databaseId, projectId: row.project.id }, targetTime: restore.targetTime, serverName: row.server?.restoringFrom?.serverName },
               roles,
               live,
               row.appCredentials === true,
@@ -103,23 +105,33 @@ const serverManifestsFor = (members: readonly DatabaseRow[], config: DatabaseCon
     const head = members.find((member) => member.database.id === member.server?.id) ?? (members[0] as DatabaseRow);
     const server = head.server;
     // The source server's archive (ADR-0015 section 5), else, from a control plane before, the source Database's.
-    const restore =
+    const restore: { readonly databaseId: string; readonly targetTime?: string; readonly serverName?: string } | undefined =
         server?.restoringFrom !== undefined
-            ? { databaseId: server.restoringFrom.serverId, ...(server.restoringFrom.targetTime === undefined ? {} : { targetTime: server.restoringFrom.targetTime }) }
+            ? {
+                  databaseId: server.restoringFrom.serverId,
+                  ...(server.restoringFrom.targetTime === undefined ? {} : { targetTime: server.restoringFrom.targetTime }),
+                  ...(server.restoringFrom.serverName === undefined ? {} : { serverName: server.restoringFrom.serverName }),
+              }
             : head.database.restoredFrom;
     if (server === undefined || server.initdbName === undefined) {
         return err([{ kind: 'invalid-name' as const, field: 'database.postgresName' as const, value: '' }]);
     }
     return serverManifests(
         head.project,
-        { id: server.id, name: server.name, initdbName: server.initdbName, retiredPostgresNames: server.retiredPostgresNames },
+        {
+            id: server.id,
+            name: server.name,
+            initdbName: server.initdbName,
+            retiredPostgresNames: server.retiredPostgresNames,
+            ...(server.archiveVersion === undefined ? {} : { archiveVersion: server.archiveVersion }),
+        },
         members.map((member) => ({ database: member.database, roles: member.roles ?? [], appCredentials: member.appCredentials === true })),
         config,
         live,
         head.cleanup === true,
         restore === undefined || (head.restoring !== true && server.restoringFrom === undefined)
             ? undefined
-            : { database: { id: restore.databaseId, projectId: head.project.id }, targetTime: restore.targetTime },
+            : { database: { id: restore.databaseId, projectId: head.project.id }, targetTime: restore.targetTime, serverName: restore.serverName },
     );
 };
 
@@ -195,12 +207,14 @@ export function planDatabases(
         invalid: [...results, ...serverResults].flatMap(({ row, result }) =>
             result.ok ? [] : [{ databaseId: row.database.id, errors: result.error }],
         ),
-        unwanted: rows.filter((row) => isDevelopment(row.server ?? {})).flatMap((row): ObjectRef[] => {
+        unwanted: rows.flatMap((row): ObjectRef[] => {
             const namespace = projectNamespace(row.project.id);
-            return [
-                { apiVersion: 'postgresql.cnpg.io/v1', kind: 'ScheduledBackup', namespace, name: clusterName({ id: row.server?.id ?? row.database.id }) },
-                { apiVersion: 'postgresql.cnpg.io/v1', kind: 'Pooler', namespace, name: readPoolerName(row.database) },
-            ];
+            const scheduledBackup: ObjectRef = { apiVersion: 'postgresql.cnpg.io/v1', kind: 'ScheduledBackup', namespace, name: clusterName({ id: row.server?.id ?? row.database.id }) };
+            if (isDevelopment(row.server ?? {})) {
+                return [scheduledBackup, { apiVersion: 'postgresql.cnpg.io/v1', kind: 'Pooler', namespace, name: readPoolerName(row.database) }];
+            }
+            // Removed for an upgrade and created again after it, for the new major's first base backup (decision 216).
+            return isUpgrading(row.database, liveOf(row)) ? [scheduledBackup] : [];
         }),
     };
 }

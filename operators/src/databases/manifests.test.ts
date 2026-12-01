@@ -14,6 +14,7 @@ import {
     databaseManifests,
     PLUGIN_SIDECAR,
     archivesWal,
+    isUpgrading,
     liveClusterOf,
     podsRunPlugin,
     restoredDatabaseManifests,
@@ -35,6 +36,7 @@ const database: Database = {
     name: 'orders',
     homeSite: 'hetzner-fsn1',
     tier: 'production',
+    postgresVersion: 17,
     memoryMb: 512,
     storageGb: 10,
     autoGrow: true,
@@ -43,7 +45,7 @@ const database: Database = {
 };
 
 const config: DatabaseConfig = {
-    postgresImage: 'ghcr.io/openupstream/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000',
+    postgresImages: { '17': 'postgres:17@sha256:'.padEnd(80, '0'), '18': 'postgres:18@sha256:'.padEnd(80, '0'), '19': 'postgres:19@sha256:'.padEnd(80, '0') },
     storageClass: 'topolvm-provisioner',
     backup: { bucket: 'openupstream-backups', prefix: 'c1', credentialsSecret: 'backup-s3', retention: '30d', schedule: '0 0 3 * * *' },
 };
@@ -98,7 +100,7 @@ test('a Database runs as a Cluster of two instances', () => {
     assert.equal(cluster.apiVersion, 'postgresql.cnpg.io/v1');
     assert.equal(cluster.kind, 'Cluster');
     assert.equal(cluster.spec.instances, 2);
-    assert.equal(cluster.spec.imageName, config.postgresImage);
+    assert.equal(cluster.spec.imageName, config.postgresImages['17']);
 });
 
 test('the two instances never share a Site', () => {
@@ -791,4 +793,52 @@ test('the ScheduledBackup waits until every instance pod runs the plugin, so its
     assert.equal(manifests({ backupReady: false }).scheduledBackup, undefined);
     assert.ok(manifests({ backupReady: true }).scheduledBackup !== undefined);
     assert.ok(manifests(undefined).scheduledBackup !== undefined, 'a new server: at once, as before');
+});
+
+test("a server runs its major's image; a major the DatabaseConfig has no image for is refused (decision 216)", () => {
+    assert.equal(manifestsFor({ postgresVersion: 18 }).cluster.spec.imageName, config.postgresImages['18']);
+    assert.equal(manifestsFor({ postgresVersion: 19 }).cluster.spec.imageName, config.postgresImages['19']);
+    assert.deepEqual(errorsFor({ postgresVersion: 16 }), [{ kind: 'no-image', postgresVersion: 16 }]);
+    const { postgresVersion: _absent, ...before } = database;
+    assert.equal(manifestsFor(before as Database).cluster.spec.imageName, config.postgresImages['17'], 'from a control plane before: 17');
+});
+
+test('a DatabaseConfig needs an image for every major a server can be created with', () => {
+    const { '19': _missing, ...images } = config.postgresImages;
+    assert.match(databaseConfigProblem({ ...config, postgresImages: images }) ?? '', /postgresImages needs an image .*19 missing/);
+    assert.match(databaseConfigProblem({ ...config, postgresImages: undefined } as unknown as DatabaseConfig) ?? '', /17, 18, 19 missing/);
+});
+
+test('an upgraded server archives under a name of its major, with the image; one never upgraded keeps its Cluster name (decision 216)', () => {
+    const upgraded = databaseManifests(project, { ...database, postgresVersion: 18, archiveVersion: 17 }, config);
+    assert.ok(upgraded.ok);
+    assert.equal(upgraded.value.cluster.spec.imageName, config.postgresImages['18']);
+    assert.deepEqual(upgraded.value.cluster.spec.plugins?.[0]?.parameters, { barmanObjectName: `db-${database.id}`, serverName: `db-${database.id}-pg18` });
+    const created = databaseManifests(project, { ...database, postgresVersion: 18, archiveVersion: 18 }, config);
+    assert.ok(created.ok);
+    assert.deepEqual(created.value.cluster.spec.plugins?.[0]?.parameters, { barmanObjectName: `db-${database.id}` });
+});
+
+test('no ScheduledBackup while the Cluster runs an older major: made again afterwards, it takes the new major its first base backup', () => {
+    const upgrading = databaseManifests(project, { ...database, postgresVersion: 18, archiveVersion: 17 }, config, [], { runningVersion: 17, backupReady: true });
+    assert.ok(upgrading.ok);
+    assert.equal(upgrading.value.scheduledBackup, undefined);
+    const done = databaseManifests(project, { ...database, postgresVersion: 18, archiveVersion: 17 }, config, [], { runningVersion: 18, backupReady: true });
+    assert.ok(done.ok);
+    assert.equal(done.value.scheduledBackup?.spec.immediate, true);
+    assert.equal(isUpgrading({ postgresVersion: 18 }, undefined), false, 'a new Cluster');
+});
+
+test("a restore reads the source's archive of the major that holds its target time", () => {
+    const result = restoredDatabaseManifests(project, { ...restoredDatabase, postgresVersion: 17 }, config, { ...source, serverName: `db-${database.id}` });
+    assert.ok(result.ok);
+    assert.deepEqual(result.value.cluster.spec.externalClusters?.[0]?.plugin?.parameters, { barmanObjectName: `db-${database.id}`, serverName: `db-${database.id}` });
+    const later = restoredDatabaseManifests(project, { ...restoredDatabase, postgresVersion: 18 }, config, { ...source, serverName: `db-${database.id}-pg18` });
+    assert.ok(later.ok);
+    assert.equal(later.value.cluster.spec.imageName, config.postgresImages['18']);
+    assert.deepEqual(later.value.cluster.spec.externalClusters?.[0]?.plugin?.parameters, { barmanObjectName: `db-${database.id}`, serverName: `db-${database.id}-pg18` });
+});
+
+test("the major a Cluster's data directory runs, from its status", () => {
+    assert.deepEqual(liveClusterOf({ status: { pgDataImageInfo: { image: 'x', majorVersion: 17 } } }), { runningVersion: 17 });
 });

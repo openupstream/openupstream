@@ -17,8 +17,9 @@
  *   oup pg create <name> --server <server>   a new Database on an existing Postgres server
  *   oup pg restore <source> <name> [--time <RFC 3339>] …   a new Database as a copy of <source>
  *   oup pg resize <name> [--memory <MB>] [--storage <GB>]   storage only grows
+ *   oup pg upgrade <name> <major>   its server to a newer Postgres major (decision 216)
  *   oup pg proxy <name> [--access read|write|owner] [--port <n>]   the Database on this machine
- *   oup pg server list | show <name> | resize <name> … | delete <name> | restore <server> --name <new>   the Postgres servers (decision 189)
+ *   oup pg server list | show <name> | resize <name> … | upgrade <name> <major> | delete <name> | restore <server> --name <new>   the Postgres servers (decision 189)
  *   oup service list | show <name> | delete <name>
  *   oup service deploy <name> --image <ref> [--port … | --no-port] …
  *   oup service logs <name> [--tail <n>] [-f] [--timestamps]
@@ -59,6 +60,9 @@ import {
     CPU_BURSTS,
     type CpuBurst,
     SERVICE_ROLLOUTS,
+    POSTGRES_VERSIONS,
+    DEFAULT_POSTGRES_VERSION,
+    type PostgresVersion,
     type ServiceRollout,
     DEFAULT_API_URL,
     type Account,
@@ -99,7 +103,7 @@ import {
     strayFlag,
 } from './jobs.js';
 import { formatLogEntry, parseTail } from './logs.js';
-import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore, tierFrom } from './databases.js';
+import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore, postgresVersionFrom, tierFrom } from './databases.js';
 import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunning } from './services.js';
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
@@ -139,16 +143,18 @@ const USAGE = `usage:
   oup token delete <name> [--account <name|id>]
   oup pg list
   oup pg show <name>
-  oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--max-storage <GB> | --no-auto-grow] [--no-wait]
+  oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--postgres-version <major>] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg create <name> --server <server> [--no-wait]
   oup pg create <name> --server-name <new server> … (names the server created with it)
   oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--tier …] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]
+  oup pg upgrade <name> <major> [--no-wait]
   oup pg delete <name>
   oup pg proxy <name> [--access read|write|owner] [--port <n>]
   oup pg server list
   oup pg server show <name>
   oup pg server resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow]
+  oup pg server upgrade <name> <major>
   oup pg server delete <name>
   oup pg server restore <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development]
   oup service list
@@ -226,6 +232,11 @@ has a standby in another Site and point-in-time backups. Changing the tier
 with pg resize adds or removes the standby.
 pg resize grows the storage online; a new memory size restarts the
 instances one after the other (writes pause for seconds).
+--postgres-version picks the Postgres major of the new server (${POSTGRES_VERSIONS.join(', ')}; default
+${DEFAULT_POSTGRES_VERSION}); minor versions are updated for you. pg upgrade moves the server to a
+newer major with pg_upgrade: every Database on it is down for minutes, there
+is no way back, and point-in-time restore reaches back to before the upgrade
+only from the backups of the old major, into a server on that major.
 pg proxy reaches the Database from this machine while it runs: it listens on
 127.0.0.1:5432 (--port for another) and prints the URL to connect with. You
 log in with a Postgres role of your own: --access read (the default) reads
@@ -465,10 +476,11 @@ const PG_FLAGS = {
     list: [],
     show: [],
     delete: [],
-    create: ['memory', 'storage', 'site', 'tier', 'no-wait', 'max-storage', 'no-auto-grow', 'server', 'server-name'],
+    create: ['memory', 'storage', 'site', 'tier', 'postgres-version', 'no-wait', 'max-storage', 'no-auto-grow', 'server', 'server-name'],
     restore: ['memory', 'storage', 'site', 'tier', 'no-wait', 'time', 'max-storage', 'no-auto-grow'],
     resize: ['memory', 'storage', 'tier', 'no-wait', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'],
     proxy: ['access', 'port'],
+    upgrade: ['no-wait'],
 } as const satisfies Record<string, readonly string[]>;
 
 /**
@@ -495,8 +507,13 @@ async function pgServer(args: string[]): Promise<void> {
             tier: { type: 'string' },
         },
     });
-    const [name] = positionals;
-    if (verb === undefined || !['list', 'show', 'resize', 'delete', 'restore'].includes(verb) || (verb !== 'list' && name === undefined)) {
+    const [name, major] = positionals;
+    if (
+        verb === undefined ||
+        !['list', 'show', 'resize', 'upgrade', 'delete', 'restore'].includes(verb) ||
+        (verb !== 'list' && name === undefined) ||
+        (verb === 'upgrade' && major === undefined)
+    ) {
         return fail(USAGE);
     }
     const sizing = ['memory', 'storage', 'tier', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'];
@@ -549,6 +566,21 @@ async function pgServer(args: string[]): Promise<void> {
                       `Restoring ${name} into ${restored.value.name}: ${restored.value.databases.map((database) => database.name).join(', ')} (${restored.value.tier}, ${restored.value.memoryMb} MB, ${restored.value.storageGb} GB). oup pg list shows when they are ready.`,
                   )
                 : fail(restored.error.message);
+        }
+        case 'upgrade': {
+            const server = found();
+            const version = postgresVersionFrom(major);
+            if (!version.ok || version.version === undefined) {
+                return fail(`oup pg server upgrade takes a major version such as ${POSTGRES_VERSIONS.join(', ')}, not ${major ?? ''}`);
+            }
+            const upgraded = await client.updatePostgresServer(project.id, server.id, { postgresVersion: version.version });
+            return upgraded.ok
+                ? console.log(
+                      upgraded.value.postgresVersion === server.postgresVersion
+                          ? `${name} runs Postgres ${server.postgresVersion} already.`
+                          : `Upgrading ${name} from Postgres ${server.postgresVersion} to ${upgraded.value.postgresVersion}: its Databases (${server.databases.map((database) => database.name).join(', ')}) are down for minutes. oup pg server show ${name} says when it is ready.`,
+                  )
+                : fail(upgraded.error.message);
         }
         case 'delete': {
             const server = found();
@@ -607,6 +639,7 @@ async function pg(args: string[]): Promise<void> {
             server: { type: 'string' },
             'server-name': { type: 'string' },
             tier: { type: 'string' },
+            'postgres-version': { type: 'string' },
         },
     });
     if (verb === undefined || !Object.hasOwn(PG_FLAGS, verb)) {
@@ -618,7 +651,7 @@ async function pg(args: string[]): Promise<void> {
         return fail(`oup pg ${verb} does not take --${stray}`);
     }
     const [name, second] = positionals;
-    if ((verb !== 'list' && name === undefined) || (verb === 'restore' && second === undefined)) {
+    if ((verb !== 'list' && name === undefined) || ((verb === 'restore' || verb === 'upgrade') && second === undefined)) {
         return fail(USAGE);
     }
     if (values.site !== undefined && !isSite(values.site)) {
@@ -636,6 +669,10 @@ async function pg(args: string[]): Promise<void> {
         return fail(tier.reason);
     }
     const tierInput = tier.tier === undefined ? {} : { tier: tier.tier };
+    const version = postgresVersionFrom(verb === 'upgrade' ? second : values['postgres-version']);
+    if (!version.ok) {
+        return fail(verb === 'upgrade' ? `oup pg upgrade takes a major version such as ${POSTGRES_VERSIONS.join(', ')}, not ${second ?? ''}` : version.reason);
+    }
     const { client, project } = await inProject(values.project);
     const databases = await client.listDatabases(project.id);
     if (!databases.ok) {
@@ -660,6 +697,19 @@ async function pg(args: string[]): Promise<void> {
         }
         case 'proxy':
             return pgProxy(client, project, found(), values.access, values.port);
+        case 'upgrade': {
+            const database = found();
+            const to = version.version as PostgresVersion;
+            const upgraded = await client.updateDatabase(project.id, database.id, { postgresVersion: to });
+            if (!upgraded.ok) {
+                return fail(upgraded.error.message);
+            }
+            if (database.postgresVersion === to) {
+                return console.log(`${name} runs Postgres ${to} already.`);
+            }
+            console.log(`Upgrading the Postgres server of ${name} from ${database.postgresVersion} to ${to}: its Databases are down for minutes.`);
+            return values['no-wait'] === true ? undefined : waitUpgraded(client, project.id, database.id, name as string, to);
+        }
         case 'resize': {
             const database = found();
             if (memoryMb === undefined && storageGb === undefined && tier.tier === undefined && Object.keys(growth.settings).length === 0) {
@@ -710,6 +760,7 @@ async function pg(args: string[]): Promise<void> {
                               storageGb: storageGb ?? DATABASE_DEFAULTS.storageGb,
                               ...(homeSite === undefined ? {} : { homeSite }),
                               ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
+                              ...(version.version === undefined ? {} : { postgresVersion: version.version }),
                           },
                       }
                     : planRestore(databases.value, {
@@ -729,7 +780,9 @@ async function pg(args: string[]): Promise<void> {
             }
             const { name: createdName, memoryMb: mb, storageGb: gb, homeSite: site, id } = created.value;
             const placement = created.value.tier === 'development' ? `development, one instance in ${site}, no backups` : `primary in ${site}`;
-            console.log(`${verb === 'create' ? 'Created' : 'Restoring into'} ${createdName}: ${mb} MB, ${gb} GB (grows ${growthOf(created.value)}), ${placement}`);
+            console.log(
+                `${verb === 'create' ? 'Created' : 'Restoring into'} ${createdName}: Postgres ${created.value.postgresVersion}, ${mb} MB, ${gb} GB (grows ${growthOf(created.value)}), ${placement}`,
+            );
             if (values['no-wait'] === true) {
                 return;
             }
@@ -792,6 +845,24 @@ async function pgProxy(
 }
 
 /** Until the Database is ready; every state it passes through is reported once. */
+/**
+ * Waits until the upgraded Database is ready again (decision 216): on the
+ * new major, or, when pg_upgrade failed, on the old one, which is then said.
+ */
+async function waitUpgraded(client: OpenUpstreamClient, projectId: string, databaseId: string, name: string, to: number): Promise<void> {
+    const ready = await waitUntil(() => client.getDatabase(projectId, databaseId), (database) => database.state === 'ready', {
+        timeoutMs: 60 * 60_000,
+        intervalMs: 5_000,
+        report: (state) => console.log(`  ${state}`),
+    });
+    if (!ready.ok) {
+        return fail(`${name} is not ready: ${ready.error}`);
+    }
+    return ready.value.postgresVersion === to
+        ? console.log(`${name} runs Postgres ${to}. Run ANALYZE: pg_upgrade does not carry the planner's statistics over.`)
+        : fail(`the upgrade failed: ${name} runs Postgres ${ready.value.postgresVersion} again, its data as before`);
+}
+
 async function waitReady(client: OpenUpstreamClient, projectId: string, databaseId: string, name: string): Promise<void> {
     // A restore first fetches the base backup and replays WAL; a new memory size restarts both instances.
     const ready = await waitUntil(() => client.getDatabase(projectId, databaseId), (database) => database.state === 'ready', {

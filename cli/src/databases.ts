@@ -2,7 +2,7 @@
  * `oup pg`: Databases of the linked Project (ARCHITECTURE.md, "Postgres" and
  * "Backups"). Pure helpers; index.ts does the calls.
  */
-import { DATABASE_MIN_MEMORY_MB, type DatabaseDetails, type DatabaseInput, type PostgresServer, type PostgresTier, type Site, UUID } from '@openupstream/sdk';
+import { DATABASE_MIN_MEMORY_MB, type DatabaseDetails, type DatabaseInput, POSTGRES_VERSIONS, type PostgresServer, type PostgresTier, type PostgresVersion, type Site, UUID } from '@openupstream/sdk';
 
 /** What `oup pg create` gives a Database for the flags left out. */
 export const DATABASE_DEFAULTS = { memoryMb: DATABASE_MIN_MEMORY_MB, storageGb: 1 } as const;
@@ -56,20 +56,37 @@ export function tierFrom(flag: string | undefined): { ok: true; tier: PostgresTi
     return tier === undefined ? { ok: false, reason: `--tier takes production or development, not ${flag}` } : { ok: true, tier };
 }
 
+/**
+ * The major `--postgres-version` names (decision 216), e.g. `18`;
+ * undefined without the flag. Which majors the platform has is the API's to
+ * say, so a number this CLI does not know yet still goes through.
+ */
+export function postgresVersionFrom(flag: string | undefined): { ok: true; version: PostgresVersion | undefined } | { ok: false; reason: string } {
+    if (flag === undefined) {
+        return { ok: true, version: undefined };
+    }
+    return /^[1-9][0-9]?$/.test(flag)
+        ? { ok: true, version: Number(flag) as PostgresVersion }
+        : { ok: false, reason: `--postgres-version takes a major version such as ${POSTGRES_VERSIONS.join(', ')}, not ${flag}` };
+}
+
+/** A server's major as the tables show it: `PG 18`. */
+export const versionLabel = (version: number): string => `PG ${version}`;
+
 export const formatDatabases = (databases: readonly DatabaseDetails[]): string[] =>
     databases.map((database) => {
         const restored =
             database.restoredFrom === undefined
                 ? ''
                 : `  restored from ${database.restoredFrom.databaseId}${database.restoredFrom.targetTime === undefined ? '' : ` at ${database.restoredFrom.targetTime}`}`;
-        return `${database.name.padEnd(24)} ${database.state.padEnd(12)} ${database.homeSite.padEnd(13)} ${database.tier.padEnd(11)} ${String(database.memoryMb).padStart(6)} MB ${String(database.storageGb).padStart(4)} GB  ${growthOf(database).padEnd(14)}${restored}`;
+        return `${database.name.padEnd(24)} ${database.state.padEnd(12)} ${database.homeSite.padEnd(13)} ${database.tier.padEnd(11)} ${versionLabel(database.postgresVersion).padEnd(5)} ${String(database.memoryMb).padStart(6)} MB ${String(database.storageGb).padStart(4)} GB  ${growthOf(database).padEnd(14)}${restored}`;
     });
 
-/** One line per Postgres server (decision 189): name, Home site, tier, memory and storage, growth, and its Databases. */
+/** One line per Postgres server (decision 189): name, Home site, tier, Postgres major, memory and storage, growth, and its Databases. */
 export const formatServers = (servers: readonly PostgresServer[]): string[] =>
     servers.map(
         (server) =>
-            `${server.name.padEnd(24)} ${server.homeSite.padEnd(13)} ${server.tier.padEnd(11)} ${String(server.memoryMb).padStart(6)} MB ${String(server.storageGb).padStart(4)} GB  ${growthOf(server).padEnd(14)}${server.databases.map((database) => database.name).join(', ')}`,
+            `${server.name.padEnd(24)} ${server.homeSite.padEnd(13)} ${server.tier.padEnd(11)} ${versionLabel(server.postgresVersion).padEnd(5)} ${String(server.memoryMb).padStart(6)} MB ${String(server.storageGb).padStart(4)} GB  ${growthOf(server).padEnd(14)}${server.databases.map((database) => database.name).join(', ')}`,
     );
 
 export interface RestoreFlags {

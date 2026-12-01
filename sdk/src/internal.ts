@@ -154,6 +154,20 @@ export const RUN_TRIGGER_LABEL = 'openupstream.io/trigger';
 export const backupPrefix = (projectId: Id, databaseId: Id): string =>
     `${projectNamespace(projectId)}/${clusterName({ id: databaseId })}/`;
 
+/**
+ * The server name its backups of `version` are archived under in its
+ * ObjectStore (Barman's `serverName`, decision 216): the Cluster's name for
+ * the major it was created with (`archiveVersion`), `<cluster>-pg<major>`
+ * for each major it was upgraded to. `pg_upgrade` makes a new system with
+ * timeline 1, whose WAL would mix with, and could overwrite, the old
+ * major's in one folder.
+ */
+export const archiveServerName = (server: Pick<Database, 'id'>, version: number, archiveVersion: number): string =>
+    version === archiveVersion ? clusterName(server) : `${clusterName(server)}-pg${version}`;
+
+/** The folder under the backup bucket of one server's archive under `serverName` (archiveServerName). */
+export const archivePrefix = (projectId: Id, serverName: string): string => `${projectNamespace(projectId)}/${serverName}/`;
+
 /** Ids are lowercase UUIDs, as Postgres prints them; usable in DNS names. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -565,8 +579,14 @@ export interface RowServer {
     readonly initdbName?: string;
     /** The names of its deleted Databases, whose roles are kept absent. */
     readonly retiredPostgresNames: readonly string[];
-    /** The server it is a copy of, while that restore has not finished: its archive is read (ADR-0015 section 5). */
-    readonly restoringFrom?: { readonly serverId: Id; readonly targetTime?: string };
+    /**
+     * The server it is a copy of, while that restore has not finished: its
+     * archive is read (ADR-0015 section 5), under `serverName`
+     * (archiveServerName; absent: the source's Cluster name).
+     */
+    readonly restoringFrom?: { readonly serverId: Id; readonly targetTime?: string; readonly serverName?: string };
+    /** The major whose backups are archived under the Cluster's own name (archiveServerName); absent: its postgresVersion. */
+    readonly archiveVersion?: number;
     /** Decision 201; absent from a control plane before tiers: `production`. */
     readonly tier?: PostgresTier;
 }
@@ -601,6 +621,8 @@ export const PLATFORM = {
         autoGrow: true,
         maxStorageGb: null,
         tier: 'production',
+        // The platform's own servers stay on the major they were made with; upgrading one is a runbook's step.
+        postgresVersion: 17,
         createdAt: '2026-10-17T00:00:00Z',
     },
     authDatabase: {
@@ -613,6 +635,7 @@ export const PLATFORM = {
         autoGrow: true,
         maxStorageGb: null,
         tier: 'production',
+        postgresVersion: 17,
         createdAt: '2026-10-17T00:00:00Z',
     },
     /** The billing service's state; seeded only where a billing service runs (BILLING_CALLERS). */
@@ -626,6 +649,7 @@ export const PLATFORM = {
         autoGrow: true,
         maxStorageGb: null,
         tier: 'production',
+        postgresVersion: 17,
         createdAt: '2026-10-20T00:00:00Z',
     },
 } as const satisfies {

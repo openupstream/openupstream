@@ -17,10 +17,13 @@
  *    with whatever still runs there: its Services, Jobs and database
  *    tunnel. Its rows stay for the steps below;
  * 2. once the retention window has passed, deletes its backups from the
- *    bucket, then its ObjectStore, then its row. Until then it can be
+ *    bucket (every major's archive, decision 216), then its ObjectStore, then its row. Until then it can be
  *    restored into a new Database; an unfinished restore from it, created
  *    within RESTORE_GRACE, holds this back, so its recovery still finds the
- *    archive. Before that, each pass records the restores whose Cluster has
+ *    archive. Before that, each pass follows the Postgres servers' major
+ *    upgrades (databases/upgrades.ts, decision 217: finished, a failed one
+ *    undone, the old major's archive deleted the retention window later),
+ *    and records the restores whose Cluster has
  *    had a ready instance (decision 108): from then on the operator renders
  *    their Cluster without the source's ObjectStore, which CloudNativePG's
  *    Barman Cloud plugin would otherwise need for every reconcile, failover
@@ -40,9 +43,10 @@ import { tokenExpiryMessage } from './accounts/token-mail.js';
 import type { Message } from './mail.js';
 import type { Result } from './result.js';
 import { deleteOldInvitations } from './accounts/invitations.js';
-import { backupPrefix, clusterName, databaseAdminSecret, databaseAppSecret, databaseAppVerifierSecret, poolerName, projectNamespace, readPoolerName } from '@openupstream/sdk';
+import { archivePrefix, backupPrefix, clusterName, databaseAdminSecret, databaseAppSecret, databaseAppVerifierSecret, poolerName, projectNamespace, readPoolerName } from '@openupstream/sdk';
 import type pg from 'pg';
 import type { BackupStore } from './backups.js';
+import { oldArchiveNames, upgradesPass } from './databases/upgrades.js';
 import type { ObjectStorage } from './garage.js';
 import type { ControlPlaneKube, ObjectRef } from './kube.js';
 import { dropExpiredTokenRoles } from './accounts/tokens.js';
@@ -242,8 +246,8 @@ async function recordFinishedRestores(deps: CleanupDeps): Promise<void> {
 }
 
 async function purgeExpiredDatabases(deps: CleanupDeps): Promise<void> {
-    const { rows } = await deps.pool.query<DeletedDatabase>(
-        `select id, project_id from postgres_servers d
+    const { rows } = await deps.pool.query<DeletedDatabase & { last_version: number; archive_version: number }>(
+        `select id, project_id, greatest(postgres_version, failed_upgrade_version) as last_version, archive_version from postgres_servers d
          where objects_removed_at is not null and deleted_at < now() - $1::interval
            and not exists (select 1 from postgres_servers r where r.restore_source_id = d.id
                            and r.restore_finished_at is null and r.created_at > now() - $2::interval)
@@ -251,7 +255,12 @@ async function purgeExpiredDatabases(deps: CleanupDeps): Promise<void> {
         [deps.retention, RESTORE_GRACE],
     );
     for (const row of rows) {
-        const deleted = await deps.backups.deletePrefix(backupPrefix(row.project_id, row.id));
+        // The archive under the Cluster's name, and one for each major it was upgraded to (decision 216).
+        const upgradeArchives = oldArchiveNames(row, row.last_version + 1, row.archive_version).slice(1);
+        let deleted = await deps.backups.deletePrefix(backupPrefix(row.project_id, row.id));
+        for (const serverName of upgradeArchives) {
+            deleted = deleted.ok ? await deps.backups.deletePrefix(archivePrefix(row.project_id, serverName)) : deleted;
+        }
         if (!deleted.ok) {
             deps.log({ msg: 'cleanup: cannot delete backups', database: row.id, error: deleted.error });
             continue;
@@ -349,6 +358,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     await removeDeletedDatabases(deps);
     await removeDeletedNamespaces(deps);
     await recordFinishedRestores(deps);
+    await upgradesPass(deps);
     await purgeExpiredDatabases(deps);
     await purgeDeletedBuckets(deps);
     await grantBucketKeyOwners(deps);

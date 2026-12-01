@@ -1,4 +1,4 @@
-import { DATABASE_MIN_MEMORY_MB, DNS_LABEL, type Database, type Measured, type PostgresTier, type ResourceUsage } from '@openupstream/sdk';
+import { DATABASE_MIN_MEMORY_MB, DEFAULT_POSTGRES_VERSION, DNS_LABEL, type Database, type Measured, POSTGRES_VERSIONS, type PostgresTier, type PostgresVersion, type ResourceUsage } from '@openupstream/sdk';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
@@ -123,6 +123,17 @@ export const TIER_CHOICES: readonly { readonly tier: PostgresTier; readonly labe
     { tier: 'production', label: 'Production: standby in another Site, backups' },
     { tier: 'development', label: 'Development: one instance, no backups' },
 ];
+
+/** The majors a new server can have (decision 216), newest first, as the create form offers them. */
+export const VERSION_CHOICES: readonly { readonly version: PostgresVersion; readonly label: string }[] = [...POSTGRES_VERSIONS]
+    .reverse()
+    .map((version) => ({ version, label: `Postgres ${version}${version === DEFAULT_POSTGRES_VERSION ? ' (default)' : ''}` }));
+
+/** The majors a server on `current` can be upgraded to, oldest first: none newer, none. */
+export const upgradeChoices = (current: number): PostgresVersion[] => POSTGRES_VERSIONS.filter((version) => version > current);
+
+/** A server's major as its card says it. */
+export const versionLabel = (version: number): string => `Postgres ${version}`;
 
 /** Where a server runs, as its card says it. */
 export const placementOf = (server: { readonly tier: PostgresTier }): string =>

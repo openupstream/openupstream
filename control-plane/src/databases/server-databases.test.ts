@@ -159,7 +159,17 @@ test('a restored server copies every Database the source held at the time, with 
     const restored = await restoreServer(
         db.pool,
         projectId,
-        { name: 'copy', source: main.serverId, targetTime: at.toISOString(), homeSite: 'hetzner-fsn1', memoryMb: 512, storageGb: 2, tier: 'production' },
+        {
+            name: 'copy',
+            source: main.serverId,
+            targetTime: at.toISOString(),
+            homeSite: 'hetzner-fsn1',
+            memoryMb: 512,
+            storageGb: 2,
+            tier: 'production',
+            // As if the source had been upgraded to 19 since: the time is in its archive of 18 (decision 216).
+            archive: { serverName: `db-${main.serverId}`, version: 18 },
+        },
         held.map((source) => ({ source, id: randomUUID(), sealedPassword: undefined })),
     );
     assert.ok(restored.ok);
@@ -173,7 +183,9 @@ test('a restored server copies every Database the source held at the time, with 
             ['gone', gone.value.id, true, true],
         ],
     );
-    assert.deepEqual(rows[0]?.server?.restoringFrom, { serverId: main.serverId, targetTime: at.toISOString() });
+    assert.deepEqual(rows[0]?.server?.restoringFrom, { serverId: main.serverId, targetTime: at.toISOString(), serverName: `db-${main.serverId}` });
+    assert.equal(restored.value.postgresVersion, 18, "the archive's major");
+    assert.equal(rows[0]?.server?.archiveVersion, 18);
     assert.deepEqual(rows[0]?.server?.retiredPostgresNames, [], "'gone' was alive then");
     assert.equal(rows[0]?.server?.initdbName, 'main');
 });

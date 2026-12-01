@@ -25,6 +25,7 @@ const database = (id: string, name: string, overrides: Partial<Database> = {}): 
     autoGrow: true,
     maxStorageGb: null,
     tier: 'production',
+    postgresVersion: 17,
     createdAt: '2026-10-17T00:00:00Z',
     ...overrides,
 });
@@ -33,7 +34,7 @@ const orders = database('5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44', 'orders');
 const invoices = database('7a2e4b55-1c3d-4e6f-8a9b-0c1d2e3f4a5b', 'invoices');
 
 const config: DatabaseConfig = {
-    postgresImage: 'ghcr.io/openupstream/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000',
+    postgresImages: { '17': 'postgres:17@sha256:'.padEnd(80, '0'), '18': 'postgres:18@sha256:'.padEnd(80, '0'), '19': 'postgres:19@sha256:'.padEnd(80, '0') },
     storageClass: 'topolvm-provisioner',
     backup: { bucket: 'openupstream-backups', prefix: 'c1', credentialsSecret: 'backup-s3', retention: '30d', schedule: '0 0 3 * * *' },
 };
@@ -370,4 +371,22 @@ test('a production Cluster without its ScheduledBackup gets one only once its in
     };
     assert.equal(await applies(false), false, 'pods from before the plugin');
     assert.equal(await applies(true), true);
+});
+
+test('an upgrading server loses its ScheduledBackup until its Cluster runs the new major (decision 216)', () => {
+    const row: DatabaseRow = {
+        project,
+        database: { ...orders, postgresVersion: 18 },
+        server: { id: orders.id, name: 'orders', layout: 'app', retiredPostgresNames: [], tier: 'production', archiveVersion: 17 },
+    };
+    const key = `project-${project.id}/db-${orders.id}`;
+    const during = planDatabases([row], config, credentials, undefined, new Map([[key, { runningVersion: 17 }]]));
+    assert.deepEqual(during.databases.map(kinds), [['ObjectStore', 'Cluster', 'Pooler', 'Pooler']]);
+    assert.deepEqual(during.unwanted.map((ref) => `${ref.kind}/${ref.name}`), [`ScheduledBackup/db-${orders.id}`]);
+    const cluster = during.databases[0]?.find((object) => object.kind === 'Cluster') as unknown as { spec: { imageName: string; plugins: { parameters: Record<string, string> }[] } };
+    assert.equal(cluster.spec.imageName, config.postgresImages['18']);
+    assert.equal(cluster.spec.plugins[0]?.parameters['serverName'], `db-${orders.id}-pg18`);
+    const after = planDatabases([row], config, credentials, undefined, new Map([[key, { runningVersion: 18, backupReady: true }]]));
+    assert.deepEqual(after.databases.map(kinds), [['ObjectStore', 'Cluster', 'Pooler', 'Pooler', 'ScheduledBackup']]);
+    assert.deepEqual(after.unwanted, []);
 });

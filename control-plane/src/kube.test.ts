@@ -15,6 +15,14 @@ test('a Database is resizing until its Cluster asks for the sizes of its row', (
     assert.equal(stateOf({ ...healthy, readyInstances: 0 }, { ...wanted, storageGb: 10 }), 'provisioning');
 });
 
+test('a server is upgrading while its Cluster runs an older major than its row, or says so (decision 216)', () => {
+    assert.equal(stateOf({ ...healthy, runningVersion: 17 }, { ...wanted, postgresVersion: 18 }), 'upgrading', 'asked for, not started');
+    assert.equal(stateOf({ ...healthy, readyInstances: 0, ready: false, runningVersion: 17, phase: 'Upgrading Postgres major version' }, wanted), 'upgrading');
+    assert.equal(stateOf({ ...healthy, runningVersion: 18 }, { ...wanted, postgresVersion: 18 }), 'ready');
+    assert.equal(stateOf(healthy, { ...wanted, postgresVersion: 18 }), 'ready', 'a Cluster that states no major is not upgrading');
+    assert.equal(stateOf(undefined, { ...wanted, postgresVersion: 18 }), 'provisioning');
+});
+
 test('sizes the Cluster does not state, or in another form, never read as resizing', () => {
     assert.equal(stateOf({ instances: 2, readyInstances: 2, ready: true }, wanted), 'ready');
     assert.equal(stateOf({ ...healthy, storageGb: quantityIn('5G', 'Gi') }, { ...wanted, storageGb: 10 }), 'ready');
