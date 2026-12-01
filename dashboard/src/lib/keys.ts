@@ -13,23 +13,21 @@ export const grantLabel = (grant: Pick<KeyGrant, 'holder' | 'name' | 'access'>):
 /** Who made a call: the Service's or Job's name then, its id if the name could not be read. */
 export const callerLabel = (call: Pick<KeyCall, 'holder' | 'holderName' | 'holderId'>): string => `${call.holder === 'service' ? 'Service' : 'Job'} ${call.holderName ?? call.holderId}`;
 
-/** How a call ended; a `rate-limited` record stands for a minute's calls above the limit. */
-export const outcomeLabel = (call: Pick<KeyCall, 'outcome' | 'calls'>): string => {
-    switch (call.outcome) {
-        case 'ok':
-            return 'ok';
-        case 'forbidden':
-            return 'refused: no grant';
-        case 'pending-deletion':
-            return 'refused: Key pending deletion';
-        case 'invalid':
-            return 'invalid request';
-        case 'cannot-decrypt':
-            return 'could not decrypt';
-        case 'rate-limited':
-            return `rate limited (${call.calls} ${call.calls === 1 ? 'call' : 'calls'})`;
-    }
+const outcomeText: Record<Exclude<KeyCall['outcome'], 'rate-limited'>, string> = {
+    ok: 'ok',
+    forbidden: 'refused: no grant',
+    'pending-deletion': 'refused: Key pending deletion',
+    invalid: 'invalid request',
+    'cannot-decrypt': 'could not decrypt',
 };
+
+/** How a call ended. A record stands for the equal calls of a minute: their number when there were several, and always for the calls above the rate limit. */
+export const outcomeLabel = (call: Pick<KeyCall, 'outcome' | 'calls'>): string =>
+    call.outcome === 'rate-limited'
+        ? `rate limited (${call.calls} ${call.calls === 1 ? 'call' : 'calls'})`
+        : call.calls > 1
+          ? `${outcomeText[call.outcome]} (${call.calls} calls)`
+          : outcomeText[call.outcome];
 
 /** Whether a call is one to look at: anything but a served one. */
 export const callNeedsLook = (call: Pick<KeyCall, 'outcome'>): boolean => call.outcome !== 'ok';

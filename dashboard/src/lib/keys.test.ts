@@ -22,6 +22,8 @@ test('a call names its caller as it was called then, and how it ended', () => {
     );
     assert.equal(outcomeLabel({ outcome: 'rate-limited', calls: 4980 }), 'rate limited (4980 calls)');
     assert.equal(outcomeLabel({ outcome: 'rate-limited', calls: 1 }), 'rate limited (1 call)');
+    assert.equal(outcomeLabel({ outcome: 'ok', calls: 1200 }), 'ok (1200 calls)', 'the equal calls of a minute are one record');
+    assert.equal(outcomeLabel({ outcome: 'forbidden', calls: 2 }), 'refused: no grant (2 calls)');
     assert.equal(callNeedsLook({ outcome: 'ok' }), false);
     assert.equal(callNeedsLook({ outcome: 'cannot-decrypt' }), true);
 });

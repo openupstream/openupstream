@@ -1,22 +1,50 @@
 /**
- * The record of the key API's calls (ARCHITECTURE.md, decision 169): one
- * row per call of a Service or Job on a Key of its Project, kept
- * KEY_CALL_RETENTION_DAYS days, and one row per minute for the calls a
- * caller made above the rate limit.
+ * The record of the key API's calls (ARCHITECTURE.md, decisions 169 and
+ * 232): the calls of a Service or Job on a Key of its Project, kept
+ * KEY_CALL_RETENTION_DAYS days. Equal calls within a minute (the same
+ * caller, operation, outcome, Key version and context) are one row with
+ * their number, so a Service that calls 20 times a second with one
+ * context writes a row a minute, not 1200. The calls a caller made above
+ * the rate limit are one row per minute too.
  */
+import { createHash } from 'node:crypto';
 import { KEY_CALL_LIMITS, type KeyCall } from '@openupstream/sdk';
 import type { CallOutcome, KeyOperation, RecordedCall } from './api.js';
 import type { Db } from '../secrets/store.js';
 import type { KeyCaller } from './store.js';
 
-/** A call's row; the Service's or Job's name is read as it is now, and kept. */
+/** What tells two contexts apart in the unique index: the SHA-256 of the entries in name order, empty for no context. */
+export const contextHash = (context: Readonly<Record<string, string>> | null): Buffer =>
+    context === null
+        ? Buffer.alloc(0)
+        : createHash('sha256')
+              .update(JSON.stringify(Object.entries(context).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))))
+              .digest();
+
+/**
+ * A call's row, or one more on the row of the equal calls of this minute.
+ * The Service's or Job's name is read as it is at the minute's first call,
+ * and kept.
+ */
 export async function recordKeyCall(db: Db, call: RecordedCall): Promise<void> {
     await db.query(
-        `insert into key_calls (key_id, key_version, holder, holder_id, holder_name, operation, outcome, calls, context)
+        `insert into key_calls (key_id, key_version, holder, holder_id, holder_name, operation, outcome, calls, context, context_hash, minute)
          values ($1, $2, $3, $4,
                  ${call.caller.holder === 'service' ? '(select name from services where id = $4)' : '(select name from jobs where id = $4)'},
-                 $5, $6, $7, $8)`,
-        [call.keyId, call.version, call.caller.holder, call.caller.id, call.operation, call.outcome, call.calls, call.context === null ? null : JSON.stringify(call.context)],
+                 $5, $6, $7, $8, $9, date_trunc('minute', now()))
+         on conflict (key_id, holder_id, operation, outcome, coalesce(key_version, 0), context_hash, minute)
+         do update set calls = key_calls.calls + excluded.calls`,
+        [
+            call.keyId,
+            call.version,
+            call.caller.holder,
+            call.caller.id,
+            call.operation,
+            call.outcome,
+            call.calls,
+            call.context === null ? null : JSON.stringify(call.context),
+            contextHash(call.context),
+        ],
     );
 }
 
@@ -60,7 +88,7 @@ export async function listKeyCalls(db: Db, projectId: string, keyId: string, lim
     return rows.map(toCall);
 }
 
-/** Rows one delete statement of the purge takes, and statements per pass: a busy Key ages out millions of rows a day. */
+/** Rows one delete statement of the purge takes, and statements per pass: a Key called with a context of its own each time still ages out up to millions of rows a day. */
 export const PURGE_BATCH = 10_000;
 export const PURGE_BATCHES = 20;
 

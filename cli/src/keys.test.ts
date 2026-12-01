@@ -70,11 +70,13 @@ test('a line per call says when, who, what, how it ended, the version and the co
             { ...base, at: '2026-11-28T22:10:05.123Z', holder: 'job', holderName: 'apply', operation: 'decrypt', outcome: 'ok', version: 2, context: { user: '42' } },
             { ...base, at: '2026-11-28T22:10:04.000Z', holder: 'service', holderName: 'api', operation: 'decrypt', outcome: 'forbidden', version: null, context: null },
             { ...base, at: '2026-11-28T22:09:00.000Z', holder: 'service', holderName: null, operation: 'encrypt', outcome: 'rate-limited', version: null, context: null, calls: 4980 },
+            { ...base, at: '2026-11-28T22:08:00.000Z', holder: 'service', holderName: 'api', operation: 'encrypt', outcome: 'ok', version: 2, context: null, calls: 1200 },
         ]),
         [
             '2026-11-28 22:10:05  job apply                    decrypt  ok v2  {"user":"42"}',
             '2026-11-28 22:10:04  service api                  decrypt  forbidden',
             '2026-11-28 22:09:00  service s1                   encrypt  rate-limited ×4980',
+            '2026-11-28 22:08:00  service api                  encrypt  ok ×1200 v2',
         ],
     );
 });

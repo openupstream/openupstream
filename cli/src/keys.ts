@@ -43,13 +43,13 @@ export const grantHolder = (service: string | undefined, job: string | undefined
 
 /**
  * One line per call, newest first as the API lists them: when, who, what,
- * how it ended, the Key's version and the context. A `rate-limited` line
- * stands for a minute's calls above the limit.
+ * how it ended, the Key's version and the context. A line stands for the
+ * equal calls of a minute, with their number when there were several.
  */
 export const formatKeyCalls = (calls: readonly KeyCall[]): string[] =>
     calls.map((call) => {
         const who = `${call.holder} ${call.holderName ?? call.holderId}`;
-        const outcome = call.outcome === 'rate-limited' ? `rate-limited ×${call.calls}` : call.outcome;
+        const outcome = call.calls > 1 || call.outcome === 'rate-limited' ? `${call.outcome} ×${call.calls}` : call.outcome;
         const version = call.version === null ? '' : ` v${call.version}`;
         const context = call.context === null ? '' : `  ${JSON.stringify(call.context)}`;
         return `${call.at.slice(0, 19).replace('T', ' ')}  ${who.padEnd(28)} ${call.operation.padEnd(8)} ${outcome}${version}${context}`;

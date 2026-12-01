@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import type { RecordedCall } from './api.js';
-import { limitedCalls, listKeyCalls, purgeOldKeyCalls, recordKeyCall } from './calls.js';
+import { contextHash, limitedCalls, listKeyCalls, purgeOldKeyCalls, recordKeyCall } from './calls.js';
 import { type KeyCaller, createKey, keyForCall } from './store.js';
 
 let db: TestDatabase;
@@ -70,6 +70,49 @@ test("a call is recorded with who, what, how it ended and its context, under the
     // The name stays once the Service is gone.
     await db.pool.query('delete from services where id = $1', [api.id]);
     assert.equal((await listKeyCalls(db.pool, projectId, keyId, 100))?.[1]?.holderName, 'api');
+});
+
+test('equal calls within a minute are one record with their number; another context, version, operation, outcome or caller is its own (decision 232)', async () => {
+    const { projectId, keyId, api, apply } = await setup();
+    const same = { context: { user: '42', tenant: 'a' } };
+    for (const _ of [1, 2, 3]) {
+        await recordKeyCall(db.pool, call(api, keyId, same));
+    }
+    // The order of a context's entries does not make it another one.
+    await recordKeyCall(db.pool, call(api, keyId, { context: { tenant: 'a', user: '42' } }));
+    await recordKeyCall(db.pool, call(api, keyId, { ...same, calls: 6 }));
+    const others: Partial<RecordedCall>[] = [
+        { context: { user: '43', tenant: 'a' } },
+        { context: null },
+        { ...same, version: 2 },
+        { ...same, operation: 'decrypt' },
+        { ...same, outcome: 'forbidden', version: null },
+    ];
+    for (const other of others) {
+        await recordKeyCall(db.pool, call(api, keyId, other));
+    }
+    await recordKeyCall(db.pool, call(apply, keyId, same));
+    const calls = (await listKeyCalls(db.pool, projectId, keyId, 100)) ?? [];
+    const equal = calls.filter((entry) => entry.holderId === api.id && entry.operation === 'encrypt' && entry.outcome === 'ok' && entry.version === 1 && entry.context?.['user'] === '42');
+    // One row, or two when the minute turned between the calls.
+    assert.ok(equal.length <= 2, `${equal.length} rows`);
+    assert.equal(equal.reduce((sum, entry) => sum + entry.calls, 0), 10);
+    assert.ok(calls.length - equal.length >= others.length + 1, 'every other call has a record of its own');
+
+    // A row of the release before (neither column set) is left alone and never joined.
+    await db.pool.query(`insert into key_calls (key_id, key_version, holder, holder_id, operation, outcome) values ($1, 1, 'service', $2, 'encrypt', 'ok'), ($1, 1, 'service', $2, 'encrypt', 'ok')`, [keyId, api.id]);
+    await recordKeyCall(db.pool, call(api, keyId, { context: null }));
+    assert.equal((await db.pool.query('select 1 from key_calls where key_id = $1 and minute is null', [keyId])).rowCount, 2);
+});
+
+test('a context hash tells contexts apart whatever the order of their entries', () => {
+    const hex = (context: Record<string, string> | null) => contextHash(context).toString('hex');
+    assert.equal(hex(null), '');
+    assert.equal(hex({ a: '1', b: '2' }).length, 64);
+    assert.equal(hex({ a: '1', b: '2' }), hex({ b: '2', a: '1' }));
+    assert.notEqual(hex({ a: '1', b: '2' }), hex({ a: '12', b: '' }));
+    assert.notEqual(hex({}), hex(null));
+    assert.notEqual(hex({ a: 'b' }), hex({ b: 'a' }));
 });
 
 test('a listing has a limit and continues before a call', async () => {
