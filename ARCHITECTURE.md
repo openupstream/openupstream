@@ -1330,10 +1330,11 @@ and the code say Function.
   `examples/functions/site-router` (ProjectMatch's CloudFront Function,
   ported), tested by `function-runner/test.sh`, the API above, the
   Functions operator and Routes to Functions (decision 217), metering
-  (decision 218), run end to end on a Hetzner dev cluster (2026-12-01: the site-router example
-  in front of a Bucket from both Sites, the counters scraped and Traefik's
-  name for a Function's Route matched by the meter). Not built: the log stream,
-  `oup function`, the SDK's methods and the dashboard.
+  (decision 218), run end to end on a Hetzner dev cluster (2026-12-01:
+  the site-router example in front of a Bucket from both Sites, the
+  counters scraped and Traefik's name for a Function's Route matched by
+  the meter). Not built: the log stream, `oup function`, the SDK's
+  methods and the dashboard.
 
 ### Keys
 
