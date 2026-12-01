@@ -59,9 +59,12 @@ export const storageSplitOf = (usage: ResourceUsage): StorageSplit | undefined =
     return { databases, wal, other: Math.max(0, used - databases - wal) };
 };
 
-/** `20.3 MB Databases · 577 MB WAL · 94.0 MB other`. */
-export const formatStorageSplit = (split: StorageSplit): string =>
-    `${formatBytes(split.databases)} Databases · ${formatBytes(split.wal)} WAL · ${formatBytes(split.other)} other`;
+/** `20.3 MB Databases`, `577 MB WAL`, `94.0 MB other`: each part, which a line break must not split. */
+export const storageSplitParts = (split: StorageSplit): readonly string[] => [
+    `${formatBytes(split.databases)} Databases`,
+    `${formatBytes(split.wal)} WAL`,
+    `${formatBytes(split.other)} other`,
+];
 
 /** A Database's own size from its server's usage (decision 206); null: not measured, or an API before it. */
 export const databaseStorageOf = (usage: ResourceUsage | undefined, databaseId: string): number | null =>
