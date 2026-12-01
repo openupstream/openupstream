@@ -13,7 +13,9 @@ of its own. Traefik sends a Function's Route here with the Function's id in
 the Functions' Secrets), read again within 2 s whenever its text or one of
 the components it names changes; `LISTEN` the address, default
 `0.0.0.0:8080`; `METRICS_LISTEN` the address of the metrics listener
-(below), none when unset.
+(below), none when unset; `MEMORY_POOL_MB` the memory pool of the
+admission below (1536 in the manifest), no memory guard when unset (the
+tests); anything but a positive whole number stops the runner at start.
 
 ```json
 {
@@ -26,6 +28,7 @@ the components it names changes; `LISTEN` the address, default
       "memoryMb": 64,
       "cpuMs": 50,
       "timeoutMs": 30000,
+      "concurrency": 10,
       "env": { "SITE_RULES": "{…}" },
       "origins": {
         "site": { "address": "garage.garage.svc.cluster.local:3902", "host": "<bucket>" },
@@ -55,6 +58,22 @@ the components it names changes; `LISTEN` the address, default
   `timeoutMs` (1–60000, default 30000) apply to each request. The CPU
   budget counts the 1 ms ticks the guest runs through; waiting on the
   network costs at most one tick per wait.
+- `concurrency` (1–100, default 10) is how many of the Function's requests
+  run at once in this runner (decision 227). Admission comes before an
+  instance is made: one more request is answered at once `429 Too Many
+  Requests` with `Retry-After: 1` and a plain-text body naming the limit.
+  Then each request reserves its Function's `memoryMb` from
+  `MEMORY_POOL_MB`, and one that does not fit is answered `503 Service
+  Unavailable` with `Retry-After: 1`, the runner's own capacity, not the
+  customer's limit. Neither runs, neither is a request in the counters
+  below; each is counted as a refusal and logged
+  (`{"msg":"refused","function":…,"reason":"concurrency","running":…,"concurrency":…}`,
+  or `"reason":"runner-full"` with `memoryMb`, `reservedMb` and `poolMb`).
+  Both reservations are held until the request's instance is done, and
+  released whatever its outcome (an answer, a failure, a timeout, a
+  panic). A Function's count of running requests survives a reload, so a
+  changed configuration applies its new `concurrency` to the requests
+  that come next.
 - `origins` are the Project's Buckets and Services. The function reaches
   one at `http://<name>/…`; the runner connects to `address` over plain HTTP
   and sends `host` (the name when absent) as the `Host` header, which is
@@ -76,7 +95,9 @@ the components it names changes; `LISTEN` the address, default
 
 Answers of its own, without `x-oup-function`: `GET /healthz` is 200 once a
 configuration has loaded and 503 before (readiness), `GET /livez` always
-200 (liveness). With it: 404 for an unknown Function, 502 when the function
+200 (liveness). With it: 404 for an unknown Function, 429 past its
+`concurrency` and 503 when the memory pool is full (both with
+`Retry-After: 1`), 502 when the function
 fails (a trap, its CPU budget or memory used up) before answering, 504 when
 it passes its deadline before answering. A request's stdout and stderr go
 to the log after it, one JSON line each with the Function's id; past 64 KiB
@@ -87,17 +108,22 @@ the function.
 
 On `METRICS_LISTEN`, never on the request port, `GET /metrics` serves two
 counters per Function in Prometheus's text format, which metering bills by
-(decisions 211 and 218):
+(decisions 211 and 218), and its refusals (decision 227):
 
 ```
 oup_function_requests_total{function="<id>",project="<projectId>"} 1204
 oup_function_cpu_ms_total{function="<id>",project="<projectId>"} 18311
+oup_function_refused_total{function="<id>",project="<projectId>",reason="concurrency"} 3
+oup_function_refused_total{function="<id>",project="<projectId>",reason="runner-full"} 0
 ```
 
 A request is counted when its instance is done, whatever its outcome (an
 answer, a failure, a used-up budget, a timeout), with the 1 ms ticks it
 ran through (the `cpuMs` of its `request` log line). A request for an
-unknown Function is not counted. `project` is the Function's `projectId`,
+unknown Function is not counted, nor one refused by admission, which
+counts in `oup_function_refused_total` instead (the platform alert
+`FunctionRunnerFull` in `infra/monitoring/rules.yaml` fires on any
+`runner-full`). `project` is the Function's `projectId`,
 left out when it has none. Every configured Function has its series from
 0, and one removed from the configuration drops them.
 
@@ -112,7 +138,8 @@ function-runner/Dockerfile .`) builds a distroless image that runs as uid
 65532; the Images workflow publishes it as `ghcr.io/openupstream/function-runner`.
 [`infra/function-runner/function-runner.yaml`](../infra/function-runner/function-runner.yaml)
 runs it in the namespace `function-runner`, two replicas in two compute
-Sites under gVisor, with NetworkPolicies that admit only Traefik to the
+Sites under gVisor, each with a 2 GiB memory limit and `MEMORY_POOL_MB`
+1536 (decision 227), with NetworkPolicies that admit only Traefik to the
 request port and only Prometheus to the metrics port (9090, scraped by the
 PodMonitor `function-runner` in `infra/monitoring/scrape.yaml`) and let
 it reach DNS, Garage's website endpoint, the control plane's components
@@ -142,7 +169,8 @@ docker run --rm -v "$PWD/..":/repo -w /repo rust:1-bookworm bash -c 'rustup targ
 `test.sh` builds the example [`site-router`](../examples/functions/site-router)
 (ProjectMatch's CloudFront Function, ported) and the test function
 [`misbehave`](tests/guests/misbehave), which loops, allocates 256 MB,
-sleeps past its deadline and calls private addresses, then runs the unit
+sleeps past its deadline (which the admission tests use to hold
+requests) and calls private addresses, then runs the unit
 tests and `tests/runner.rs` against the built binary, with stand-ins for a
 Bucket's website endpoint and the control plane's components port.
 

@@ -79,7 +79,10 @@ deletes it all.
    more) that may rewrite, redirect, answer, call the Project's Buckets
    and Services by name and the internet, and read or write bodies. Each
    request runs in a fresh instance with its own memory limit, CPU budget
-   and deadline (at most 60 s), in one shared runner (decision 159).
+   and deadline (at most 60 s), in one shared runner (decision 159), and
+   at most its `concurrency` of a Function's requests (default 10, at most
+   100) run at once per Site; one more is answered 429 with `Retry-After`,
+   not billed (decision 227).
    Billed by requests and CPU time, memory included (decision 211).
    Built: the runner, and the API (decision 216): a component is uploaded
    by its bytes (at most 32 MiB) and a Function names it, its limits, the
@@ -92,7 +95,9 @@ deletes it all.
    deploy`, `list`, `show`, `delete`, `logs` and `oup route add
    --function`, the SDK's methods and the dashboard's Functions section,
    which shows and deletes (a component is deployed with `oup`). Run end
-   to end on a dev cluster.
+   to end on a dev cluster. Admission per Function (decision 227): the
+   concurrency limit and the runner's memory guard (503 when full, an
+   alert of ours), built and tested locally, not yet on a cluster.
 9. **Keys**: encryption keys that never leave the platform. A Service or
    Job encrypts and decrypts small values (up to 4096 bytes) through a
    call, with a permission per Service for each direction, so the Service

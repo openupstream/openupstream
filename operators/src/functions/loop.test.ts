@@ -17,6 +17,7 @@ const row: FunctionRow = {
     memoryMb: 64,
     cpuMs: 50,
     timeoutMs: 30000,
+    concurrency: 10,
     secrets: ['TOKEN'],
     variables: {},
     envVersion: 'v1',

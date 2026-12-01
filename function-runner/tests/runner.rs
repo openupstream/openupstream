@@ -34,6 +34,10 @@ impl Runner {
     }
 
     fn start_with_text(config: &str) -> Runner {
+        Runner::start_with_env(config, &[])
+    }
+
+    fn start_with_env(config: &str, env: &[(&str, &str)]) -> Runner {
         let directory = std::env::temp_dir().join(format!("function-runner-test-{}", free_port()));
         std::fs::create_dir_all(&directory).unwrap();
         let config_path = directory.join("functions.json");
@@ -44,6 +48,7 @@ impl Runner {
             .env("FUNCTIONS_CONFIG", &config_path)
             .env("LISTEN", address.to_string())
             .env("METRICS_LISTEN", metrics.to_string())
+            .envs(env.iter().copied())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -582,4 +587,101 @@ fn counts_each_functions_requests_and_cpu_on_the_metrics_port_only() {
     }
     assert!(!runner.scrape("/metrics").body().contains("misbehave"));
     assert_eq!(runner.metric(r#"oup_function_requests_total{function="site"}"#), 1, "the others keep their counts");
+}
+
+/// Starts `count` requests of `path` to `function` on threads of their own.
+fn in_background(runner: &Runner, function: &str, path: &str, count: usize) -> Vec<std::thread::JoinHandle<String>> {
+    (0..count)
+        .map(|_| {
+            let (address, function, path) = (runner.address, function.to_string(), path.to_string());
+            std::thread::spawn(move || {
+                let mut stream = TcpStream::connect(address).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                write!(stream, "GET {path} HTTP/1.1\r\nHost: x\r\nx-oup-function: {function}\r\nConnection: close\r\n\r\n").unwrap();
+                let mut raw = String::new();
+                stream.read_to_string(&mut raw).unwrap();
+                raw
+            })
+        })
+        .collect()
+}
+
+/// Waits until `series` reaches `value` (a request is counted once its
+/// instance is done), then returns what it is.
+fn metric_at_least(runner: &Runner, series: &str, value: u64) -> u64 {
+    let start = Instant::now();
+    while runner.metric(series) < value && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    runner.metric(series)
+}
+
+#[test]
+fn refuses_requests_past_a_functions_concurrency_with_429() {
+    let mut config = config(origin());
+    config["functions"]["misbehave"]["concurrency"] = serde_json::json!(2);
+    config["functions"]["misbehave"]["timeoutMs"] = serde_json::json!(2000);
+    let runner = Runner::start(&config);
+    let requests = r#"oup_function_requests_total{function="misbehave"}"#;
+    let refused = r#"oup_function_refused_total{function="misbehave",reason="concurrency"}"#;
+    runner.wait_for(|log| log.contains("\"configuration loaded\""), "the configuration");
+    assert!(runner.scrape("/metrics").body().contains(&format!("{refused} 0\n")), "the refusals' series starts at 0");
+
+    let sleeping = in_background(&runner, "misbehave", "/sleep", 2);
+    std::thread::sleep(Duration::from_millis(500));
+    let third = runner.get("misbehave", "/env");
+    assert_eq!(third.status, 429, "{third:?}");
+    assert_eq!(third.header("retry-after").as_deref(), Some("1"));
+    assert!(third.body().contains("at most 2 at once"), "{third:?}");
+    assert_eq!(runner.get("site", "/").status, 200, "another Function runs regardless");
+    runner.wait_for(
+        |log| log.contains(r#""concurrency":2,"function":"misbehave","msg":"refused","reason":"concurrency","running":2"#),
+        "the refusal in the log",
+    );
+
+    for answer in sleeping.into_iter().map(|t| t.join().unwrap()) {
+        assert!(answer.starts_with("HTTP/1.1 504"), "both ran to their deadline: {answer}");
+    }
+    assert_eq!(runner.get("misbehave", "/env").body(), "hi", "a new request runs once they are done");
+    assert_eq!(metric_at_least(&runner, requests, 3), 3, "the refused request is not billed");
+    assert_eq!(runner.metric(refused), 1);
+    assert_eq!(runner.metric(r#"oup_function_refused_total{function="misbehave",reason="runner-full"}"#), 0);
+}
+
+#[test]
+fn refuses_requests_past_the_memory_pool_with_503_and_releases_it() {
+    let mut config = config(origin());
+    // 32 MB each of a 48 MB pool: one at a time.
+    config["functions"]["big"] = config["functions"]["misbehave"].clone();
+    config["functions"]["big"]["memoryMb"] = serde_json::json!(64);
+    let runner = Runner::start_with_env(&config.to_string(), &[("MEMORY_POOL_MB", "48")]);
+    let requests = r#"oup_function_requests_total{function="misbehave"}"#;
+    let full = r#"oup_function_refused_total{function="misbehave",reason="runner-full"}"#;
+    runner.wait_for(|log| log.contains("\"configuration loaded\""), "the configuration");
+
+    let big = runner.get("big", "/env");
+    assert_eq!(big.status, 503, "64 MB never fits a 48 MB pool: {big:?}");
+    assert_eq!(big.header("retry-after").as_deref(), Some("1"));
+    assert_eq!(runner.metric(r#"oup_function_refused_total{function="big",reason="runner-full"}"#), 1);
+    assert_eq!(runner.metric(r#"oup_function_requests_total{function="big"}"#), 0, "not billed");
+
+    let sleeping = in_background(&runner, "misbehave", "/sleep", 1);
+    std::thread::sleep(Duration::from_millis(300));
+    let second = runner.get("misbehave", "/env");
+    assert_eq!(second.status, 503, "32 + 32 MB is past the pool: {second:?}");
+    assert_eq!(second.header("retry-after").as_deref(), Some("1"));
+    runner.wait_for(
+        |log| log.contains(r#""function":"misbehave","memoryMb":32,"msg":"refused","poolMb":48,"reason":"runner-full","reservedMb":32"#),
+        "the refusal in the log",
+    );
+    assert!(sleeping.into_iter().next().unwrap().join().unwrap().starts_with("HTTP/1.1 504"));
+
+    // Each of these needs the whole pool, so each finds what the one before
+    // held released: after a timeout, a used-up CPU budget, memory and an answer.
+    assert_eq!(runner.get("misbehave", "/spin").status, 502);
+    assert_eq!(runner.get("misbehave", "/grow").status, 502);
+    assert_eq!(runner.get("misbehave", "/env").body(), "hi");
+    assert_eq!(metric_at_least(&runner, requests, 4), 4, "the refused request is not billed");
+    assert_eq!(runner.metric(full), 1);
+    assert_eq!(runner.metric(r#"oup_function_refused_total{function="misbehave",reason="concurrency"}"#), 0);
 }

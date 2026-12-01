@@ -96,7 +96,8 @@ Traefik already implements is configured, not reimplemented.
   `fn-<id>-env` and the nodes' addresses into the runner's configuration
   (`function-runner/README.md`): per Function its component by digest and
   Project, which the runner fetches from the control plane's components
-  port into `/components/<project id>/<hex>.wasm`, its limits, its
+  port into `/components/<project id>/<hex>.wasm`, its limits and its
+  `concurrency` (decision 227), its
   environment (the Secrets' values, a Variable winning over a Secret of
   the same name, as in a Service's container) and its origins (a Bucket
   through Garage's website endpoint with its name as Host, a Service at

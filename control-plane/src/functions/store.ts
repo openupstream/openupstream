@@ -83,6 +83,7 @@ interface Row {
     memory_mb: number;
     cpu_ms: number;
     timeout_ms: number;
+    concurrency: number;
     secret_names: string[];
     variables: Record<string, string>;
     origins: FunctionOrigin[];
@@ -91,7 +92,7 @@ interface Row {
 }
 
 /** The columns toFunction reads, of `functions f` joined with `function_components c`. */
-const COLUMNS = `f.id, f.project_id, f.name, f.component_digest, c.size_bytes, f.memory_mb, f.cpu_ms, f.timeout_ms, f.secret_names, f.variables,
+const COLUMNS = `f.id, f.project_id, f.name, f.component_digest, c.size_bytes, f.memory_mb, f.cpu_ms, f.timeout_ms, f.concurrency, f.secret_names, f.variables,
     coalesce(
         (select json_agg(json_build_object('name', o.name, 'kind', case when o.bucket_id is null then 'service' else 'bucket' end,
                                            'id', coalesce(o.bucket_id, o.service_id)) order by o.name)
@@ -109,6 +110,7 @@ const toFunction = (row: Row): FunctionResource => ({
     memoryMb: row.memory_mb,
     cpuMs: row.cpu_ms,
     timeoutMs: row.timeout_ms,
+    concurrency: row.concurrency,
     origins: row.origins,
     secrets: row.secret_names,
     variables: row.variables,
@@ -226,6 +228,7 @@ export interface FunctionRecord {
     readonly memoryMb: number;
     readonly cpuMs: number;
     readonly timeoutMs: number;
+    readonly concurrency: number;
     readonly origins: readonly string[];
     readonly secrets: readonly string[];
     readonly variables: Readonly<Record<string, string>>;
@@ -266,9 +269,19 @@ export async function createFunction(
             }
             const inserted = await unlessCodes<pg.QueryResult<{ id: string }>, CreateFunctionError>(
                 client.query<{ id: string }>(
-                    `insert into functions (project_id, name, component_digest, memory_mb, cpu_ms, timeout_ms, secret_names, variables)
-                     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-                    [projectId, record.name, record.component, record.memoryMb, record.cpuMs, record.timeoutMs, [...record.secrets], JSON.stringify(record.variables)],
+                    `insert into functions (project_id, name, component_digest, memory_mb, cpu_ms, timeout_ms, concurrency, secret_names, variables)
+                     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+                    [
+                        projectId,
+                        record.name,
+                        record.component,
+                        record.memoryMb,
+                        record.cpuMs,
+                        record.timeoutMs,
+                        record.concurrency,
+                        [...record.secrets],
+                        JSON.stringify(record.variables),
+                    ],
                 ),
                 {
                     [UNIQUE_VIOLATION]: { kind: 'name-taken', name: record.name },
@@ -304,6 +317,7 @@ const COLUMN_OF = {
     memoryMb: 'memory_mb',
     cpuMs: 'cpu_ms',
     timeoutMs: 'timeout_ms',
+    concurrency: 'concurrency',
     secrets: 'secret_names',
     variables: 'variables',
 } as const;
@@ -432,6 +446,7 @@ interface OperatorRow {
     memory_mb: number;
     cpu_ms: number;
     timeout_ms: number;
+    concurrency: number;
     secret_names: string[];
     variables: Record<string, string>;
     env_version: string;
@@ -448,7 +463,7 @@ interface OperatorRow {
  */
 export async function listFunctionRows(pool: pg.Pool): Promise<FunctionRow[]> {
     const { rows } = await pool.query<OperatorRow>(
-        `select f.id, f.project_id, f.component_digest, f.memory_mb, f.cpu_ms, f.timeout_ms, f.secret_names, f.variables,
+        `select f.id, f.project_id, f.component_digest, f.memory_mb, f.cpu_ms, f.timeout_ms, f.concurrency, f.secret_names, f.variables,
                 coalesce(f.env_version, '') as env_version,
                 coalesce(
                     (select json_agg(
@@ -473,6 +488,7 @@ export async function listFunctionRows(pool: pg.Pool): Promise<FunctionRow[]> {
         memoryMb: row.memory_mb,
         cpuMs: row.cpu_ms,
         timeoutMs: row.timeout_ms,
+        concurrency: row.concurrency,
         secrets: row.secret_names,
         variables: row.variables,
         envVersion: row.env_version,

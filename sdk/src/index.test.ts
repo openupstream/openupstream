@@ -297,6 +297,7 @@ test("a Function's names and rows (decision 216)", () => {
         memoryMb: 64,
         cpuMs: 50,
         timeoutMs: 30000,
+        concurrency: 10,
         secrets: ['A'],
         variables: { B: '1' },
         envVersion: '',
@@ -308,5 +309,7 @@ test("a Function's names and rows (decision 216)", () => {
     assert.ok(isFunctionRows([row]));
     assert.ok(!isFunctionRows([{ ...row, origins: [{ name: 'api', kind: 'service', serviceId: 's' }] }]));
     assert.ok(!isFunctionRows([{ ...row, variables: { B: 1 } }]));
+    const { concurrency: _concurrency, ...withoutConcurrency } = row;
+    assert.ok(!isFunctionRows([withoutConcurrency]), 'a row without its concurrency (decision 227)');
     assert.ok(!isFunctionRows(row));
 });

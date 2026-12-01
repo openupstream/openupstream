@@ -16,6 +16,9 @@ pub const MAX_CPU_MS: u64 = 60_000;
 /// bounds how long a request holds its memory, which is not billed
 /// (decision 211).
 pub const MAX_TIMEOUT_MS: u64 = 60_000;
+/// Most requests of one Function that run at once in one runner replica
+/// (decision 227); beyond its `concurrency` a request is answered 429.
+pub const MAX_CONCURRENCY: u64 = 100;
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -52,6 +55,10 @@ pub struct FunctionConfig {
     pub cpu_ms: u64,
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
+    /// How many of the Function's requests run at once in this replica;
+    /// one more is answered 429 Too Many Requests without running.
+    #[serde(default = "default_concurrency")]
+    pub concurrency: u64,
     /// Environment of every instance: the Project's Secrets.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
@@ -81,6 +88,9 @@ const fn default_cpu_ms() -> u64 {
 const fn default_timeout_ms() -> u64 {
     30_000
 }
+const fn default_concurrency() -> u64 {
+    10
+}
 
 /// Parses and checks the configuration file's text.
 pub fn parse(text: &str) -> Result<Config, String> {
@@ -102,6 +112,7 @@ fn problems_of(id: &str, function: &FunctionConfig) -> Vec<String> {
         ("memoryMb", function.memory_mb, MAX_MEMORY_MB),
         ("cpuMs", function.cpu_ms, MAX_CPU_MS),
         ("timeoutMs", function.timeout_ms, MAX_TIMEOUT_MS),
+        ("concurrency", function.concurrency, MAX_CONCURRENCY),
     ];
     let limit_problems = limits
         .into_iter()
@@ -163,6 +174,7 @@ mod tests {
         let config = parse(r#"{"functions":{"f1":{"component":"/c/f1.wasm"}}}"#).unwrap();
         let function = &config.functions["f1"];
         assert_eq!((function.memory_mb, function.cpu_ms, function.timeout_ms), (64, 50, 30_000));
+        assert_eq!(function.concurrency, 10);
         assert!(function.origins.is_empty() && function.env.is_empty());
     }
 
@@ -192,6 +204,16 @@ mod tests {
         assert!(problems.contains("cpuMs 60001"), "{problems}");
         assert!(problems.contains("timeoutMs 60001"), "{problems}");
         assert!(problems.contains("\"my.site\""), "{problems}");
+    }
+
+    #[test]
+    fn reads_the_concurrency_and_refuses_it_out_of_range() {
+        let config = parse(r#"{"functions":{"f1":{"component":"/c.wasm","concurrency":100}}}"#).unwrap();
+        assert_eq!(config.functions["f1"].concurrency, 100);
+        for value in [0, 101] {
+            let problems = parse(&format!(r#"{{"functions":{{"f1":{{"component":"/c.wasm","concurrency":{value}}}}}}}"#)).unwrap_err();
+            assert!(problems.contains(&format!("concurrency {value} is not between 1 and 100")), "{problems}");
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@ const row: FunctionRow = {
     memoryMb: 64,
     cpuMs: 50,
     timeoutMs: 30000,
+    concurrency: 10,
     secrets: ['TOKEN', 'MODE'],
     variables: { MODE: 'from-variable', SITE_RULES: '{"a":"$HOME"}' },
     envVersion: 'v1',
@@ -37,6 +38,7 @@ test("the runner's configuration: the component by digest, limits, environment a
         memoryMb: 64,
         cpuMs: 50,
         timeoutMs: 30000,
+        concurrency: 10,
         // A Variable wins over a Secret of the same name, as `env` over `envFrom`; values go in as they are.
         env: { MODE: 'from-variable', SITE_RULES: '{"a":"$HOME"}', TOKEN: 's3cret' },
         origins: {
@@ -45,6 +47,8 @@ test("the runner's configuration: the component by digest, limits, environment a
         },
     });
     assert.deepEqual(config.functions[plain.id]?.env, {});
+    const limited = runnerConfig([{ ...plain, concurrency: 3 }], secrets, NODES).config.functions[plain.id];
+    assert.equal(limited?.concurrency, 3, "the Function's concurrency goes to the runner as it is (decision 227)");
 });
 
 test('a Function whose Secret is not written yet waits; one naming no Secret needs none', () => {

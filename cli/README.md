@@ -290,7 +290,7 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   a run's output, the newest run's without `<run>`; `-f` ends once the run
   has finished. Runs, and so their output, are kept a day.
 - `oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>]
-  [--timeout-ms <n>] [--origin <name>]… [--no-origins]`, and the flags for
+  [--timeout-ms <n>] [--concurrency <n>] [--origin <name>]… [--no-origins]`, and the flags for
   its Secrets and Variables as for a Service (no Databases): a Function, a
   Front Function, runs a WebAssembly component of the `wasi:http/proxy`
   world, built for `wasm32-wasip2` from
@@ -301,18 +301,23 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   a fresh instance with `--memory` (1 to 512 MB, default 64), a CPU budget
   of `--cpu-ms` (default 50; the milliseconds its code runs, not those it
   waits on the network) and a deadline of `--timeout-ms` (at most 60000,
-  default 30000). `--origin` names a Bucket or a Service (one with a port)
+  default 30000). At most `--concurrency` of its requests (1 to 100,
+  default 10) run at once in each Site; one more is answered `429 Too Many
+  Requests` with `Retry-After: 1` at once, without running and without
+  being billed, and `oup function logs` shows it. `--origin` names a Bucket or a Service (one with a port)
   of the Project, which it reaches at `http://<name>/`; the flags state the
   whole list, `--no-origins` empties it, and flags left out keep what the
   Function has. The runner has it within a minute; `oup route add <address>
   --function <name>` serves it.
-- `oup function list`, `oup function show <name>` (JSON, with its
+- `oup function list` (a line each: memory, CPU budget, timeout,
+  concurrency, component, origins), `oup function show <name>` (JSON, with its
   component's digest and size, limits, origins, Secrets and Variables),
   `oup function delete <name>` (refused while a Route goes to it).
 - `oup function logs <name> [--tail <n>] [-f | --follow] [--timestamps]`:
   a line per request, with its outcome (`done`, `failed: …`, `timed out`),
   its wall time and its CPU time, then each line the request wrote on
-  stdout or stderr (the first 64 KiB of each), and a component that does
+  stdout or stderr (the first 64 KiB of each), a request refused without
+  running (past its concurrency, or the runner full), and a component that does
   not load; the last 100 by default, with `-f` new ones for up to an hour.
   Nothing is kept beyond what the runner's log still holds.
 - `oup secret list` (names, each with the Services and Jobs that name it,

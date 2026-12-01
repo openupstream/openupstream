@@ -46,6 +46,13 @@ edge. In the API, in `oup` and in the SDK it is called a **Function**.
   not while it waits on the network; and a deadline for the whole
   response, 30 s by default and at most 60 s. A request past its budget
   fails, one past its deadline answers 504.
+- **At most 10 requests at once per site, by default.** Each Function has
+  a concurrency, 1 to 100, in each of our two compute sites. One more
+  request is answered at once with `429 Too Many Requests` and
+  `Retry-After: 1`, without running and without being billed; raise the
+  concurrency with `oup function deploy --concurrency`, or make slow
+  requests faster. A `503` with `Retry-After` means our runner is full,
+  which is ours to fix.
 - **A component of at most 32 MiB.**
 - **No files and no sockets.** A Function keeps nothing between requests;
   state belongs in a Bucket, or in a Service with a Database. Its only way
@@ -59,8 +66,9 @@ edge. In the API, in `oup` and in the SDK it is called a **Function**.
 
 ## Billing
 
-By requests (every request, whatever its outcome) and CPU time (the
-milliseconds its code runs). Memory and wall time are included. The
+By requests (every request that runs, whatever its outcome; one refused
+with 429 or 503 is not billed) and CPU time (the milliseconds its code
+runs). Memory and wall time are included. The
 response bytes are egress, as for any Route; what a Function fetches from
 its origins or the internet is not billed: €0.20 per million requests and
 €0.02 per million ms of CPU time, net ([Prices](/docs/billing/#prices)).

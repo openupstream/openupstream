@@ -255,14 +255,15 @@ describe('Functions (decision 216)', () => {
         await db.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, $2, '\\x0061736d0d000100', 8)`, [projectId, digest]);
         return digest;
     };
-    const createFunction = (projectId: string, digest: string, limits: { memory?: number; cpu?: number; timeout?: number } = {}) =>
-        insert('insert into functions (project_id, name, component_digest, memory_mb, cpu_ms, timeout_ms) values ($1, $2, $3, $4, $5, $6)', [
+    const createFunction = (projectId: string, digest: string, limits: { memory?: number; cpu?: number; timeout?: number; concurrency?: number } = {}) =>
+        insert('insert into functions (project_id, name, component_digest, memory_mb, cpu_ms, timeout_ms, concurrency) values ($1, $2, $3, $4, $5, $6, $7)', [
             projectId,
             unique('f'),
             digest,
             limits.memory ?? 64,
             limits.cpu ?? 50,
             limits.timeout ?? 30000,
+            limits.concurrency ?? 10,
         ]);
     const origin = (functionId: string, projectId: string, name: string, target: { bucketId?: string; serviceId?: string }) =>
         db.pool.query('insert into function_origins (function_id, project_id, name, bucket_id, service_id) values ($1, $2, $3, $4, $5)', [
@@ -280,10 +281,10 @@ describe('Functions (decision 216)', () => {
         const theirDigest = await component(theirs, 'b');
         await createFunction(projectId, digest);
         await rejectsWith(createFunction(projectId, theirDigest), FOREIGN_KEY_VIOLATION);
-        for (const limits of [{ memory: 0 }, { memory: 513 }, { cpu: 0 }, { cpu: 60001 }, { timeout: 0 }, { timeout: 60001 }]) {
+        for (const limits of [{ memory: 0 }, { memory: 513 }, { cpu: 0 }, { cpu: 60001 }, { timeout: 0 }, { timeout: 60001 }, { concurrency: 0 }, { concurrency: 101 }]) {
             await rejectsWith(createFunction(projectId, digest, limits), CHECK_VIOLATION);
         }
-        await createFunction(projectId, digest, { memory: 512, cpu: 60000, timeout: 60000 });
+        await createFunction(projectId, digest, { memory: 512, cpu: 60000, timeout: 60000, concurrency: 100 });
         await rejectsWith(db.pool.query('delete from function_components where project_id = $1', [projectId]), FOREIGN_KEY_VIOLATION);
         await rejectsWith(
             db.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, 'md5:x', '\\x00', 1)`, [projectId]),
