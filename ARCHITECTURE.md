@@ -1606,8 +1606,9 @@ grants and their newest calls), the demo app `keys` and the guide
   volume, or from Postgres's own sizes (databases and WAL) where the
   volumes are directories of the node's disk and report that disk's use;
   a Database's own size from Postgres's `pg_database_size` as
-  CloudNativePG exports it. A Bucket's bytes come from Garage. When Prometheus does not answer, the instances
-  are still listed and the answer says nothing was measured. The
+  CloudNativePG exports it. A Bucket's bytes come from Garage. When
+  Prometheus does not answer, the instances are still listed and the
+  answer says nothing was measured. The
   dashboard's Project page shows it, and `oup usage` prints it as a table
   (#136).
   Events have no foreign keys and carry the Account: the last hours of a
