@@ -1,5 +1,5 @@
 /**
- * The waitlist (ARCHITECTURE.md, decisions 86 and 214), while sign-up is
+ * The waitlist (ARCHITECTURE.md, decisions 86 and 215), while sign-up is
  * closed: it takes an e-mail address to tell when sign-up opens. The form
  * is a page of the website (`website/src/pages/waitlist.astro`), which
  * posts it here, to `/waitlist` on the platform domain; the answers, the

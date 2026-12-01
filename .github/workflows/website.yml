@@ -9,7 +9,7 @@ name: Website
 #   WEBSITE_BUCKET name where it goes; without them, as in a fork, the job
 #   is skipped;
 # - the repository variable WEBSITE_IMPRINT is the Impressum's text, which
-#   the build puts on /imprint/ (decision 214); the job fails without it;
+#   the build puts on /imprint/ (decision 215); the job fails without it;
 #   the site's waitlist form and sign-up link go to the hosted console,
 #   console.openupstream.com (website/src/lib/signup.ts);
 # - the job runs in the GitHub Environment `website`, which holds the

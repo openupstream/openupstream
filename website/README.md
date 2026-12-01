@@ -20,7 +20,7 @@ docs/self-hosting.md, "The website").
 
 The site belongs to one installation's console, `CONSOLE_URL` when it is
 built (`https://console.openupstream.com` by default), and offers what
-that console has (decision 214): every page asks `GET /api/v1/signup`
+that console has (decision 215): every page asks `GET /api/v1/signup`
 there, and shows "Join the waitlist" while sign-up is closed (also when
 no answer comes) and "Create an account" once it is open. Mark an element
 `data-when="closed"` or `data-when="open"` to show it in one case only

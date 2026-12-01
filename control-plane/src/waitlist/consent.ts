@@ -1,7 +1,7 @@
 /**
  * The waitlist's consent text and how long a confirmation link works, with
  * no imports: the website builds its waitlist form and privacy notice from
- * this file (ARCHITECTURE.md, decision 214), so the text a visitor ticks is
+ * this file (ARCHITECTURE.md, decision 215), so the text a visitor ticks is
  * the one stored with their address.
  */
 

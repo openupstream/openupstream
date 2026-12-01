@@ -187,7 +187,7 @@ test('a Route to a Service: its Kubernetes Service, path unchanged, GET and HEAD
     assert.ok(!planRoutes([routing], settings).some((o) => o.kind === 'ServersTransport'), 'only Projects with Routes to Services');
 });
 
-test("the waitlist's paths on the platform domain win over the dashboard's catch-all, and nothing else (decision 214)", () => {
+test("the waitlist's paths on the platform domain win over the dashboard's catch-all, and nothing else (decision 215)", () => {
     const manifest = readFileSync(new URL('../../../infra/ingress/waitlist-route.yaml', import.meta.url), 'utf8');
     const rules = manifest
         .split('    - match: ')

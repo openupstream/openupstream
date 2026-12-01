@@ -39,7 +39,7 @@ name.
 | 400 | The request is not valid. The answer names each field the API objected to. |
 | 401 | No token, or one that is not valid or has expired. |
 | 402 | The Account has a Hold, so it may not create a Resource or grow one now. The answer lists the Holds. |
-| 403 | Your role, grant or token does not allow it. |
+| 403 | Your role, grant or token does not allow it, or an Account token is used from an address outside its source ranges. |
 | 404 | No such thing, also for a Project of an Account you are not a Member of. |
 | 409 | It conflicts with what exists: a name that is taken, a Bucket a Route still serves, a Secret a Service still names. |
 | 410 | An invitation link that has expired. |
@@ -67,8 +67,8 @@ name.
 | `POST /v1/invitations/lookup` | `{token}`, from the link, no sign-in needed: who invites you to which Account, and with what |
 | `POST /v1/invitations/accept`, `…/decline` | `{token}`: accept signed in with the invited address, or decline |
 | `GET /v1/accounts/{id}/account-tokens` | the Account tokens, never their secrets |
-| `POST /v1/accounts/{id}/account-tokens` | `{name, role?, expiresAt}`: a new token, its secret in this answer only; owners only |
-| `PATCH /v1/accounts/{id}/account-tokens/{id}` | another name or role |
+| `POST /v1/accounts/{id}/account-tokens` | `{name, role?, expiresAt, sourceRanges?}`: a new token, its secret in this answer only; owners only. `sourceRanges`: up to 20 CIDR ranges or addresses it may be used from; a request from elsewhere gets 403 |
+| `PATCH /v1/accounts/{id}/account-tokens/{id}` | another name, role or `sourceRanges` (`[]`: from anywhere) |
 | `POST /v1/accounts/{id}/account-tokens/{id}/roll` | `{expiresAt}`: a new secret; the old one works for 24 hours more |
 | `PUT`, `DELETE /v1/accounts/{id}/account-tokens/{id}/grants/{databaseId}` | a token's grant on one Database, as for a Member |
 | `DELETE /v1/accounts/{id}/account-tokens/{id}` | revokes the token at once |

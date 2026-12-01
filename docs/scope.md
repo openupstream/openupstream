@@ -120,9 +120,9 @@ outside the platform the developer role or such access without belonging
 to a person: owners create them with an expiry of at most a year, roll
 their secret and revoke them. Owners invite people by e-mail with a role
 or with grants; the link works for 7 days, only for the invited address,
-and invited people may sign up while sign-up is closed.
-Designed, not built yet: Account tokens limited to source IP ranges, and
-an e-mail to the owners before a token expires.
+and invited people may sign up while sign-up is closed. An Account token
+can be limited to the addresses it is used from, and the owners get an
+e-mail 14 days before a token expires.
 
 ## Deliberately not offered
 

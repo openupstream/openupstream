@@ -1,5 +1,5 @@
 /**
- * Waitlist or sign-up (ARCHITECTURE.md, decision 214): the website offers
+ * Waitlist or sign-up (ARCHITECTURE.md, decision 215): the website offers
  * whichever the installation it belongs to has. It asks the API
  * (`GET /api/v1/signup` on the console's host, a public answer) in the
  * browser, so the one switch stays madAuth's SIGNUP and the site never

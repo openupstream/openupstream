@@ -37,7 +37,7 @@ export default defineConfig({
             description: 'Open source cloud infrastructure, hosted in the EU or self-hosted on your servers: Postgres, object storage, static sites and containers.',
             social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/openupstream/openupstream' }],
             editLink: { baseUrl: 'https://github.com/openupstream/openupstream/edit/main/website/' },
-            // Waitlist or sign-up, whichever the console at CONSOLE_URL has (src/lib/signup.ts, ARCHITECTURE.md decision 214).
+            // Waitlist or sign-up, whichever the console at CONSOLE_URL has (src/lib/signup.ts, ARCHITECTURE.md decision 215).
             head: [{ tag: 'script', content: signupScript(consoleUrl(process.env['CONSOLE_URL'])) }],
             customCss: ['./src/styles/signup.css'],
             // The validator knows the Markdown pages only; these three are pages of src/pages.

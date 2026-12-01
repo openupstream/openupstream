@@ -267,7 +267,7 @@ lowers nothing (decision 122). To try the payment-method gate without a
 billing service, set `NEW_ACCOUNT_HOLDS=payment-method` and
 `BILLING_CALLERS` to a ServiceAccount you lift Holds with (control-plane
 README, "Internal API"). To close sign-up as the hosted service does, with
-the waitlist (decision 214), set `SIGNUP=closed`, `WEBSITE_URL` to the
+the waitlist (decision 215), set `SIGNUP=closed`, `WEBSITE_URL` to the
 website whose form posts to it (a Bucket of a Project with a Route, built
 with `CONSOLE_URL=https://<platform domain>`; website/README.md), and
 `SIGNUP_ALLOW` to your own address, so you can still create users

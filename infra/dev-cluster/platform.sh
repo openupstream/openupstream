@@ -75,7 +75,7 @@ BILLING_CALLERS=${BILLING_CALLERS:-}
 # openupstream themselves. The hosted service sets SIGNUP=closed until it
 # can invoice: madAuth then refuses new users except the addresses and
 # @domains in SIGNUP_ALLOW, and the control plane serves the waitlist
-# under https://$PLATFORM_DOMAIN/waitlist (decision 214). Its form is a
+# under https://$PLATFORM_DOMAIN/waitlist (decision 215). Its form is a
 # page of the website at WEBSITE_URL (a Bucket of an ordinary Project,
 # https://openupstream.com for the hosted service), which also has the
 # privacy notice and the Impressum the waitlist's pages and e-mails link
@@ -246,7 +246,7 @@ if [[ $SIGNUP == closed ]]; then
 else
   kubectl delete -f "$ROOT/infra/ingress/waitlist-route.yaml" --ignore-not-found >/dev/null
 fi
-# Before decision 214 the waitlist had a host of its own with this
+# Before decision 215 the waitlist had a host of its own with this
 # certificate; its DNS record, if any, is left to remove in bunny.net.
 kubectl -n "$PLATFORM_NS" delete certificate waitlist --ignore-not-found >/dev/null
 

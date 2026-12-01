@@ -76,8 +76,13 @@ oup token grant metabase read --database main
 - `oup token roll` gives it a new secret and expiry and keeps the old
   secret working for 24 hours, so CI can be switched over. Its name,
   rights and Postgres roles stay, and an expired token works again.
-- `oup token list` shows each token's role, grants, expiry and last use,
-  never its secret.
+- `oup token from <name> <range>…` limits it to the addresses it is used
+  from, such as a BI service's published ones, and refuses it anywhere
+  else; `oup token from <name> anywhere` lifts that. `--from` on `create`
+  sets them at once.
+- The owners get an e-mail 14 days before a token expires.
+- `oup token list` shows each token's role, grants, expiry, last use and
+  where it may be used from, never its secret.
 - `oup token delete` revokes it at once and drops its Postgres roles.
 
 An **API key** belongs to you: it acts as you, in every Account you are a

@@ -73,9 +73,9 @@ export interface Config {
      * Database's disk use from Postgres (decision 124).
      */
     readonly databaseVolumes: 'dedicated' | 'shared';
-    /** SIGNUP, as madAuth has it (decision 86): `GET /v1/signup` tells the website (decision 214). */
+    /** SIGNUP, as madAuth has it (decision 86): `GET /v1/signup` tells the website (decision 215). */
     readonly signup: 'open' | 'closed';
-    /** The waitlist while sign-up is closed (decisions 86 and 214); undefined: not served. */
+    /** The waitlist while sign-up is closed (decisions 86 and 215); undefined: not served. */
     readonly waitlist?: WaitlistConfig;
     /** How the control plane's own e-mails, the invitations (decision 142), go out; undefined: none, inviting is refused. */
     readonly mail?: MailConfig;

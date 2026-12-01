@@ -82,7 +82,7 @@ Other names that are ours today and need yours:
 | The backup bucket | `infra/dev-cluster/database-config.json` (section 4) |
 | madAuth's public URL | `MADAUTH_ISSUER` in `infra/dev-cluster/platform.sh` (on the dev cluster `http://localhost:8787`) |
 | Our hostname (`console.openupstream.com`: the dashboard, madAuth under `/auth`, the API under `/api`) | decisions 67, 120 and 123; `PLATFORM_DOMAIN`, defaults in `infra/dev-cluster/lib.sh` |
-| The website (`https://openupstream.com`), whose form posts to the waitlist, only with `SIGNUP=closed` | decision 214; `WEBSITE_URL` for `infra/dev-cluster/platform.sh` (section 9) |
+| The website (`https://openupstream.com`), whose form posts to the waitlist, only with `SIGNUP=closed` | decision 215; `WEBSITE_URL` for `infra/dev-cluster/platform.sh` (section 9) |
 | The customer domain (`openupstream.app`), under which Buckets are reached | decision 68; `CUSTOMER_DOMAIN`, defaults in `infra/dev-cluster/lib.sh` |
 
 ## 3. Development clusters
@@ -637,7 +637,7 @@ and the sidecar lets every new user in (ARCHITECTURE.md, decision 86).
 To close it, as the hosted service does until it can invoice:
 
 1. **Have a website with the waitlist's form.** The form, the privacy
-   notice and the Impressum are pages of `website/` (decision 214), served
+   notice and the Impressum are pages of `website/` (decision 215), served
    from a Bucket of an ordinary Project: section 11 for the hosted
    service; for another installation, a Project, a Bucket and a Route on
    its default Domain, and the site built with
@@ -676,7 +676,7 @@ minute, with no new deploy. The addresses stay in the table `waitlist` of
 the control plane's Database: write to the confirmed ones once, then
 delete them, as the privacy notice promises.
 
-Installations from before decision 214 had the waitlist at a host of its
+Installations from before decision 215 had the waitlist at a host of its
 own (`WAITLIST_DOMAIN`): `platform.sh` deletes its certificate, and its
 DNS record is removed with
 `DNS_DOMAIN=<that host> DNS_NAMES=@ infra/dev-cluster/dns.sh --delete`,
@@ -736,7 +736,7 @@ sent at all.
 Only for the hosted service: `website/` is `openupstream.com`, with pages
 that name its hostnames. It is a Bucket of an ordinary Project behind a
 Route, with the waitlist's form, the privacy notice and the Impressum as
-pages of its own (ARCHITECTURE.md, decisions 130 and 214); it offers the
+pages of its own (ARCHITECTURE.md, decisions 130 and 215); it offers the
 waitlist or sign-up from what `GET /api/v1/signup` of
 `console.openupstream.com` answers. Unlike the sections above, these steps
 were written with the change and have not been done for the hosted

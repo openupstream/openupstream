@@ -4,7 +4,7 @@
 # different compute Sites (min(2, compute Sites), ADR-0007). Port 8080 is the public API, 8081 the internal API for the
 # operators, the billing service and madAuth's sidecar (never routed by
 # ingress), 8082 the waitlist while sign-up is closed (decisions 86 and
-# 214; only served with SIGNUP=closed, routed under /waitlist of the
+# 215; only served with SIGNUP=closed, routed under /waitlist of the
 # platform domain by infra/ingress/waitlist-route.yaml).
 #
 # The image is pinned by digest when applied (infra/dev-cluster/platform.sh).
