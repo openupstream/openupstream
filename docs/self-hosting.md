@@ -646,7 +646,8 @@ in with a password alone), then:
    setup" and "GitHub OAuth App setup"; for GitHub untick "Expire user
    access tokens"). Create it and its client secret yourself, then in the
    dashboard, as an admin, open "Sign-in providers" (next to "Platform"),
-   add the provider with its client ID and secret, and switch it on. The
+   add the provider with its client ID and secret, and switch it on with
+   the second factor `required` (step 5 sets that too). The
    secret goes into madAuth's database, encrypted, and nowhere else.
 5. **Switch the methods on**, with an API key of yours: in the dashboard,
    your menu, "API keys", create one with the scopes
@@ -666,8 +667,8 @@ in with a password alone), then:
 6. **Sign in again** and set up a passkey or the app when asked; your menu,
    "Sign-in methods", adds more and shows the recovery codes left. A user
    who lost every second factor needs an admin, who resets their sign-in
-   with madAuth's `POST /auth/admin/sign-in/reset` (or
-   `Madauth.admin.resetSignIn` in the browser's console); check that the
+   with madAuth's `POST /auth/admin/sign-in/reset` (`{"email": …}`, with an
+   admin API key with the scope `madauth:sign-in:reset`); check that the
    request comes from them first, since the address alone then gets the
    account back.
 
