@@ -5,15 +5,17 @@
 # operators, the billing service and madAuth's sidecar (never routed by
 # ingress), 8082 the waitlist while sign-up is closed (decisions 86 and
 # 215; only served with SIGNUP=closed, routed under /waitlist of the
-# platform domain by infra/ingress/waitlist-route.yaml).
+# platform domain by infra/ingress/waitlist-route.yaml), 8085 Functions'
+# components for the runner (decision 216).
 #
 # The image is pinned by digest when applied (infra/dev-cluster/platform.sh).
 # Needs the ConfigMap control-plane-config (AUTH_ISSUER,
 # MADAUTH_URL, BACKUP_BUCKET, BACKUP_PREFIX, BACKUP_RETENTION, GARAGE_ADMIN_URL,
 # GARAGE_S3_URL, CUSTOMER_DOMAIN, PLATFORM_DOMAIN; optionally PROMETHEUS_URL,
-# DATABASE_VOLUMES, NEW_ACCOUNT_HOLDS, BILLING_CALLERS and MADAUTH_CALLERS,
-# MAIL, MAIL_FROM and SES_REGION, and SIGNUP with WEBSITE_URL for the
-# waitlist), the backup credentials Secret
+# DATABASE_VOLUMES, NEW_ACCOUNT_HOLDS, BILLING_CALLERS, MADAUTH_CALLERS and
+# FUNCTIONS_CALLERS (default: the ServiceAccount functions-operator in
+# openupstream-system), MAIL, MAIL_FROM and SES_REGION, and SIGNUP with
+# WEBSITE_URL for the waitlist), the backup credentials Secret
 # backup-s3, which the Databases operator copies into this namespace, the
 # Secret garage-admin with Garage's admin token (infra/dev-cluster/garage.sh),
 # the Secret secrets-kek with the key-encryption key for Secrets
@@ -197,6 +199,7 @@ spec:
             - {name: waitlist, containerPort: 8082}
             - {name: metrics, containerPort: 8083}
             - {name: keys, containerPort: 8084}
+            - {name: components, containerPort: 8085}
           readinessProbe:
             httpGet: {path: /v1/health, port: http}
             periodSeconds: 5
@@ -233,6 +236,7 @@ spec:
     - {name: internal, port: 8081, targetPort: internal}
     - {name: waitlist, port: 8082, targetPort: waitlist}
     - {name: keys, port: 8084, targetPort: keys}
+    - {name: components, port: 8085, targetPort: components}
 ---
 # The platform Project's namespace is isolated like every Project's (the
 # operators' NetworkPolicy project-isolation); this one also admits the
@@ -272,6 +276,25 @@ spec:
               - {key: openupstream.io/project-id, operator: Exists}
       ports:
         - {port: 8084, protocol: TCP}
+---
+# Functions' components (decision 216): the shared runner fetches the
+# component of each Function it runs, by Project and digest, on this port
+# only. It asks no credentials, so no other namespace may reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: components-from-function-runner
+  namespace: project-00000000-0000-4000-8000-000000000002
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: control-plane}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: function-runner}
+      ports:
+        - {port: 8085, protocol: TCP}
 ---
 # Prometheus reads the Site checks (ADR-0008) on the metrics port, and
 # nothing else of the control plane.

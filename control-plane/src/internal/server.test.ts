@@ -7,9 +7,11 @@ import {
     type AccountRecord,
     type DatabaseRow,
     type DomainRouting,
+    type FunctionRow,
     type JobRow,
     INTERNAL_ACCOUNTS_PATH,
     INTERNAL_DATABASES_PATH,
+    INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
     INTERNAL_ROUTES_PATH,
     INTERNAL_SERVICES_PATH,
@@ -17,6 +19,7 @@ import {
     internalApiKeyPath,
     internalUserPath,
     internalInvitedPath,
+    isFunctionRows,
     type ServiceRow,
 } from '@openupstream/sdk';
 import { err, ok } from '../result.js';
@@ -87,6 +90,24 @@ const jobRows: JobRow[] = [
         variables: {},
     },
 ];
+const functionsOperator = 'system:serviceaccount:openupstream-system:functions-operator';
+const functionRows: FunctionRow[] = [
+    {
+        id: '0b7c3f1e-2d4a-4c8b-9e6f-555555555555',
+        projectId: PLATFORM.project.id,
+        componentDigest: `sha256:${'b'.repeat(64)}`,
+        memoryMb: 64,
+        cpuMs: 50,
+        timeoutMs: 30000,
+        secrets: ['TOKEN'],
+        variables: { MODE: 'test' },
+        envVersion: '',
+        origins: [
+            { name: 'api', kind: 'service', serviceId: '0b7c3f1e-2d4a-4c8b-9e6f-333333333333', port: 8080 },
+            { name: 'shop-site', kind: 'bucket', bucketId: '77777777-7777-4777-8777-777777777777', bucketName: 'shop-site' },
+        ],
+    },
+];
 const madauthSidecar = 'system:serviceaccount:project-00000000-0000-4000-8000-000000000002:madauth';
 /** What the madAuth calls did, in order. */
 const madauthCalls: string[] = [];
@@ -127,6 +148,7 @@ before(async () => {
         routesCallers: new Set([routesOperator]),
         servicesCallers: new Set([servicesOperator]),
         jobsCallers: new Set([jobsOperator]),
+        functionsCallers: new Set([functionsOperator]),
         madauthCallers: new Set([madauthSidecar]),
         removeUser: async (subject) => void madauthCalls.push(`user ${subject}`),
         revokeApiKey: async (subject, keyId) => void madauthCalls.push(`key ${subject} ${keyId}`),
@@ -134,6 +156,7 @@ before(async () => {
         listDomainRoutings: async () => routings,
         listServiceRows: async () => (rowsFail ? err('cannot read the default Site') : ok(serviceRowsNow)),
         listJobRows: async () => (rowsFail ? err('cannot read the default Site') : ok(jobRows)),
+        listFunctionRows: async () => functionRows,
         listDatabaseRows: async () => {
             if (listFails) {
                 throw new Error('database down');
@@ -172,6 +195,24 @@ test('the databases operator gets every Database with its Project', async () => 
     const response = await get(operator);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), rows);
+});
+
+test('the Functions operator gets every Function with its origins, in the shape it checks; others get 403', async () => {
+    const response = await get(functionsOperator, INTERNAL_FUNCTIONS_PATH);
+    assert.equal(response.status, 200);
+    const body: unknown = await response.json();
+    assert.deepEqual(body, functionRows);
+    assert.ok(isFunctionRows(body));
+    const tag = response.headers.get('etag')?.replaceAll('"', '');
+    assert.equal(tag, rowsTag(functionRows));
+    // Unchanged rows: the long-poll answers 304 once it has waited.
+    assert.equal((await get(functionsOperator, `${INTERNAL_FUNCTIONS_PATH}?wait=${tag}`)).status, 304);
+    for (const caller of [operator, routesOperator, servicesOperator, jobsOperator]) {
+        assert.equal((await get(caller, INTERNAL_FUNCTIONS_PATH)).status, 403, caller);
+    }
+    assert.equal((await get(functionsOperator, INTERNAL_SERVICES_PATH)).status, 403);
+    assert.ok(!isFunctionRows([{ ...functionRows[0], origins: [{ name: 'x', kind: 'bucket' }] }]));
+    assert.ok(!isFunctionRows({}));
 });
 
 test('without a token: 401', async () => {

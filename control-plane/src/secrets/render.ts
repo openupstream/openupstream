@@ -10,7 +10,7 @@
  * writes every Project's, every interval, so a change whose write failed,
  * or that came before the Project had a namespace, arrives within one pass.
  */
-import { PROJECT_REGISTRY_AUTH, type RegistryAuth, databaseRoleSecret, jobEnvSecret, projectNamespace, serviceEnvSecret } from '@openupstream/sdk';
+import { PROJECT_REGISTRY_AUTH, type RegistryAuth, databaseRoleSecret, functionEnvSecret, jobEnvSecret, projectNamespace, serviceEnvSecret } from '@openupstream/sdk';
 import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
 import type { ControlPlaneKube, SecretManifest } from '../kube.js';
@@ -61,24 +61,32 @@ export const definitionSecretManifest = (projectId: string, name: string, names:
     );
 
 interface Definition {
-    kind: 'service' | 'job';
+    kind: 'service' | 'job' | 'function';
     id: string;
     secret_names: string[];
     version: string;
     env_version: string | null;
 }
 
+/** Each kind of definition's table and the name of its Kubernetes Secret. */
+const DEFINITION_TABLE = { service: 'services', job: 'jobs', function: 'functions' } as const;
+const envSecretOf = (definition: Pick<Definition, 'kind' | 'id'>): string =>
+    definition.kind === 'service' ? serviceEnvSecret(definition) : definition.kind === 'job' ? jobEnvSecret(definition) : functionEnvSecret(definition);
+
 /**
- * Every Service and Job of the Project with the Secrets it names and their
- * version: the names and each one's update time, no values. It changes when
- * the list or one of its Secrets does, and with it a Service rolls.
+ * Every Service, Job and Function of the Project with the Secrets it names
+ * and their version: the names and each one's update time, no values. It
+ * changes when the list or one of its Secrets does, and with it a Service
+ * rolls and the Functions operator reads the Function's values again.
  */
 const definitionsOf = async (pool: pg.Pool, projectId: string): Promise<Definition[]> => {
     const version = (t: string) => envVersionSql(`${t}.project_id`, `${t}.secret_names`);
     const { rows } = await pool.query<Definition>(
         `select 'service' as kind, s.id, s.secret_names, ${version('s')} as version, s.env_version from services s where s.project_id = $1
          union all
-         select 'job' as kind, j.id, j.secret_names, ${version('j')} as version, j.env_version from jobs j where j.project_id = $1`,
+         select 'job' as kind, j.id, j.secret_names, ${version('j')} as version, j.env_version from jobs j where j.project_id = $1
+         union all
+         select 'function' as kind, f.id, f.secret_names, ${version('f')} as version, f.env_version from functions f where f.project_id = $1`,
         [projectId],
     );
     return rows;
@@ -98,7 +106,7 @@ async function syncDefinitionSecrets(
     values: ReadonlyMap<string, string>,
 ): Promise<Result<'applied' | 'no-namespace', string>> {
     for (const definition of definitions) {
-        const name = definition.kind === 'service' ? serviceEnvSecret(definition) : jobEnvSecret(definition);
+        const name = envSecretOf(definition);
         if (definition.secret_names.length > 0) {
             const written = await deps.kube.applySecret(definitionSecretManifest(projectId, name, definition.secret_names, values));
             if (!written.ok || written.value === 'no-namespace') {
@@ -107,7 +115,7 @@ async function syncDefinitionSecrets(
             // Named again after a removal was queued: it stays. And the other way: a definition that was deleted or
             // stopped naming Secrets since this write read it had its Kubernetes Secret removed already, and this
             // write put it back, so it is queued again.
-            const table = definition.kind === 'service' ? 'services' : 'jobs';
+            const table = DEFINITION_TABLE[definition.kind];
             await deps.pool.query(
                 `with named as (select 1 from ${table} where id = $3 and cardinality(secret_names) > 0),
                       kept as (delete from env_secret_removals where project_id = $1 and name = $2 and exists (select 1 from named))
@@ -116,7 +124,7 @@ async function syncDefinitionSecrets(
             );
         }
         if (definition.env_version !== definition.version) {
-            await deps.pool.query(`update ${definition.kind === 'service' ? 'services' : 'jobs'} set env_version = $2 where id = $1`, [definition.id, definition.version]);
+            await deps.pool.query(`update ${DEFINITION_TABLE[definition.kind]} set env_version = $2 where id = $1`, [definition.id, definition.version]);
         }
     }
     const removals = await deps.pool.query<{ name: string }>('select name from env_secret_removals where project_id = $1 order by name', [projectId]);
@@ -272,6 +280,7 @@ export async function secretsPass(deps: SecretsDeps): Promise<void> {
            and (exists (select 1 from project_data_keys k where k.project_id = p.id)
                 or exists (select 1 from services s where s.project_id = p.id)
                 or exists (select 1 from jobs j where j.project_id = p.id)
+                or exists (select 1 from functions f where f.project_id = p.id)
                 or exists (select 1 from env_secret_removals r where r.project_id = p.id))
          order by p.id`,
     );

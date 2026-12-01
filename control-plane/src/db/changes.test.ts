@@ -105,13 +105,13 @@ test('a connection that fails or ends is made again, and counts as a change', as
     stop.abort();
 });
 
-test('every table the Databases, Services and Jobs rows are read from notifies', async () => {
+test("every table the Databases', Services', Jobs' and Functions' rows are read from notifies", async () => {
     const { rows } = await db.pool.query<{ table: string }>(
         `select c.relname as table from pg_trigger t join pg_class c on c.oid = t.tgrelid
          where t.tgfoid = 'notify_operator_rows'::regproc order by 1`,
     );
     assert.deepEqual(
         rows.map((row) => row.table),
-        ['database_roles', 'databases', 'definition_roles', 'jobs', 'key_grants', 'postgres_servers', 'projects', 'services'],
+        ['database_roles', 'databases', 'definition_roles', 'function_origins', 'functions', 'jobs', 'key_grants', 'postgres_servers', 'projects', 'services'],
     );
 });

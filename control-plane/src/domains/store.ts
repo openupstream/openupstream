@@ -15,7 +15,7 @@ import { unlessUnique } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
 import type { ObjectStorage } from '../garage.js';
 import { type Result, err, ok } from '../result.js';
-import { unserveIfUnrouted } from '../routes/store.js';
+import { unserveIfUnused } from '../routes/store.js';
 import type { TxtLookup } from './dns.js';
 
 /** Long enough that two Projects never draw the same hostname (36^8). */
@@ -194,7 +194,7 @@ export async function deleteDomain(
             const bucketIds = [...new Set(routes.rows.flatMap((route) => (route.bucket_id === null ? [] : [route.bucket_id])))].sort();
             const websiteErrors: string[] = [];
             for (const bucketId of bucketIds) {
-                const error = await unserveIfUnrouted(client, storage, bucketId);
+                const error = await unserveIfUnused(client, storage, bucketId);
                 if (error !== undefined) {
                     websiteErrors.push(error);
                 }

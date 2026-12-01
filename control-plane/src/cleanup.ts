@@ -6,8 +6,9 @@
  *    86), first, so a failing later step does not keep them, marks the
  *    Postgres roles of expired Account tokens to be dropped (decision 144),
  *    erases the Keys whose 7 days of pending deletion are over (decision
- *    167), and deletes the key API's records older than 30 days (decision
- *    169);
+ *    167), deletes the key API's records older than 30 days (decision
+ *    169), and deletes Functions' components no Function names that were
+ *    uploaded more than a day ago (decision 216);
  * 1. removes a deleted Database's Cluster, Pooler and ScheduledBackup (with
  *    the Cluster go its volumes); it records that only once the deletion is
  *    older than OPERATOR_GRACE, because an operator pass that fetched its
@@ -26,7 +27,9 @@
  *    Barman Cloud plugin would otherwise need for every reconcile, failover
  *    included;
  * 3. deletes a deleted Bucket's key, objects and Garage bucket, then its
- *    row (decision 82): unlike a Database, nothing of it is kept;
+ *    row (decision 82): unlike a Database, nothing of it is kept. A
+ *    Function of a deleted Project may still name it as an origin; that
+ *    origin goes with it;
  * 4. once a deleted Project has no Database or Bucket rows left, removes
  *    its namespace again (gone already, unless it was deleted before
  *    decision 188), then its row (which cascades to its Secrets and the
@@ -48,6 +51,7 @@ import type { ControlPlaneKube, ObjectRef } from './kube.js';
 import { dropExpiredTokenRoles } from './accounts/tokens.js';
 import { purgeOldKeyCalls } from './keys/calls.js';
 import { purgeDeletedKeys } from './keys/store.js';
+import { purgeUnusedComponents } from './functions/store.js';
 import { purgeUnconfirmed } from './waitlist/store.js';
 
 export interface CleanupDeps {
@@ -283,8 +287,13 @@ async function purgeDeletedBuckets(deps: CleanupDeps): Promise<void> {
             deps.log({ msg: 'cleanup: cannot delete Bucket from Garage', bucket: row.id, error: deleted.error });
             continue;
         }
-        // A Route that slipped past the delete's check would keep the row; it serves nothing now.
-        await deps.pool.query('with routes as (delete from routes where bucket_id = $1) delete from buckets where id = $1', [row.id]);
+        // A Route that slipped past the delete's check would keep the row; it serves nothing now. So would the
+        // origin of a Function in a deleted Project, whose Buckets are deleted while its Functions stay.
+        await deps.pool.query(
+            `with routes as (delete from routes where bucket_id = $1), origins as (delete from function_origins where bucket_id = $1)
+             delete from buckets where id = $1`,
+            [row.id],
+        );
         deps.log({ msg: 'cleanup: Bucket purged', bucket: row.id, objects: deleted.value });
     }
 }
@@ -339,6 +348,11 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     }
     // The key API's records are kept 30 days (decision 169).
     await purgeOldKeyCalls(deps.pool);
+    // A component no Function names goes a day after its upload (decision 216).
+    const components = await purgeUnusedComponents(deps.pool);
+    if (components > 0) {
+        deps.log({ msg: 'cleanup: unused Function components deleted', count: components });
+    }
     await warnOfExpiringTokens(deps);
     // Answered and expired invitations go 30 days later (decision 142).
     const invitations = await deleteOldInvitations(deps.pool);
