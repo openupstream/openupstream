@@ -54,7 +54,16 @@ for selector in "${SELECTORS[@]}"; do
     hcloud volume delete "$name" >/dev/null
   done
 done
-hcloud firewall describe "$PREFIX" >/dev/null 2>&1 && hcloud firewall delete "$PREFIX" >/dev/null
+# up.sh applies the firewall to this cluster's label selector, which
+# Hetzner counts as a use even once the servers are gone: deleting it
+# before removing every selector fails with resource_in_use.
+if firewall=$(hcloud firewall describe "$PREFIX" -o json 2>/dev/null); then
+  jq -r '.applied_to[]? | select(.type == "label_selector") | .label_selector.selector' <<<"$firewall" |
+    while read -r selector; do
+      hcloud firewall remove-from-resource "$PREFIX" --type label_selector --label-selector "$selector" >/dev/null
+    done
+  hcloud firewall delete "$PREFIX" >/dev/null
+fi
 hcloud ssh-key describe "$PREFIX" >/dev/null 2>&1 && hcloud ssh-key delete "$PREFIX" >/dev/null
 [[ $OWN_STATE == 0 ]] || rm -rf .state
 # What is left of every dev cluster, this one and others: each bills by
