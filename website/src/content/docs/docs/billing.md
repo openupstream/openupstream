@@ -45,8 +45,8 @@ with German VAT (19%).
 
 A production server's price includes its standby in a second Site, the
 CPU that comes with its memory (a quarter core per GB guaranteed on each
-instance, with no CPU limit, so it also uses idle cores) and 14 days of
-point-in-time restore.
+instance, with no CPU limit, so it also uses idle cores; see
+[CPU](/docs/concepts/#cpu)) and 14 days of point-in-time restore.
 
 ## Example: a production app
 

@@ -26,7 +26,7 @@ Bring a container image from any registry and run it in one of three ways:
   and has to succeed, before each of its rollouts.
 - **Idle cores.** A container is guaranteed the CPU you configure and
   uses idle cores of its server up to once, twice or four times that, as
-  you choose.
+  you choose ([how CPU is shared](/docs/concepts/#cpu)).
 - **Your Databases and Secrets in the environment.** `DATABASE_URL` for
   the Databases a Service names and the Secrets it names are there when
   the container starts; what it does not name is not.
