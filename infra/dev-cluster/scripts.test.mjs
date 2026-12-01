@@ -74,7 +74,8 @@ esac
 );
 // ssh: \`-G\` resolves the target to SSH_HOSTNAME_STUB (or its host part);
 // K3S_INSTALLED_STUB=1 makes \`test -x /usr/local/bin/k3s\` succeed; the
-// kubeconfig is k3s's own. Every remote command goes to $STUB_LOG.
+// kubeconfig is k3s's own. Every remote command goes to $STUB_LOG, and a
+// script piped to \`bash -s\` as \`script: sysctl\` or \`script: gvisor\`.
 writeFileSync(
     join(stubs, 'ssh'),
     `#!/usr/bin/env bash
@@ -85,7 +86,7 @@ case $args in
   *"test -x /usr/local/bin/k3s"*) [[ \${K3S_INSTALLED_STUB:-0} == 1 ]] ;;
   *"test -d /sys/kernel/security/apparmor"*) [[ \${APPARMOR_STUB:-1} == 1 ]] ;;
   *"apparmor_parser"*) echo "profile: $(grep -c '^profile cri-containerd.apparmor.d ')" >>"$STUB_LOG" ;;
-  *"bash -s"*) cat >/dev/null ;;
+  *"bash -s"*) script=$(cat); case $script in *fs.inotify*) echo "script: sysctl" ;; *runsc*) echo "script: gvisor" ;; esac >>"$STUB_LOG" ;;
   *"k3s kubectl get nodes"*) printf '%s' "\${EXTERNAL_IP_STUB:-}" ;;
   *"k3s.yaml"*) printf 'clusters:\n- cluster:\n    server: https://127.0.0.1:6443\n  name: default\n' ;;
 esac
@@ -642,7 +643,7 @@ test('k3s-single-node.sh installs gVisor before k3s, labelled as the compute and
     const { status, stderr, log, kubeconfig } = k3s({ SSH_HOSTNAME_STUB: 'mini.tailnet.ts.net' });
     assert.equal(status, 0, stderr);
     const lines = log.split('\n');
-    const gvisor = lines.findIndex((line) => line.endsWith('bash -s'));
+    const gvisor = lines.findIndex((line) => line === 'script: gvisor');
     const install = lines.findIndex((line) => line.includes('get.k3s.io'));
     assert.ok(gvisor >= 0 && install > gvisor, log);
     assert.match(lines[install], /--node-label topology.kubernetes.io\/zone=site-1/);
@@ -679,10 +680,10 @@ test('k3s-single-node.sh gives NODE_ADDRESS to k3s as the ExternalIP, the addres
 test('k3s-single-node.sh installs nothing on a machine that has k3s, unless REINSTALL=1', () => {
     const again = k3s({ K3S_INSTALLED_STUB: '1' });
     assert.equal(again.status, 0);
-    assert.doesNotMatch(again.log, /bash -s|get\.k3s\.io/);
+    assert.doesNotMatch(again.log, /script: gvisor|get\.k3s\.io/);
     assert.match(again.kubeconfig, /server: https:\/\/mini:6443/);
     const reinstall = k3s({ K3S_INSTALLED_STUB: '1', REINSTALL: '1' });
-    assert.match(reinstall.log, /bash -s/);
+    assert.match(reinstall.log, /script: gvisor/);
     assert.match(reinstall.log, /get\.k3s\.io/);
 });
 
@@ -710,6 +711,16 @@ test('the DatabaseConfig carries the layout, and a single node stores Databases 
     const backup = { ...original.backup, prefix: 'c1' };
     assert.deepEqual(config('multi-node'), { ...original, backup, layout: 'multi-node' });
     assert.deepEqual(config('single-node'), { ...original, backup, layout: 'single-node', storageClass: 'local-path' });
+});
+
+test('k3s-single-node.sh sets the kernel settings before k3s, on every run', () => {
+    const first = k3s({});
+    const lines = first.log.split('\n');
+    const sysctl = lines.indexOf('script: sysctl');
+    const install = lines.findIndex((line) => line.includes('get.k3s.io'));
+    assert.ok(sysctl >= 0 && sysctl < install, first.log);
+    const again = k3s({ K3S_INSTALLED_STUB: '1' });
+    assert.match(again.log, /^script: sysctl$/m);
 });
 
 test('k3s-single-node.sh refuses a NODE_ADDRESS that an installed k3s does not have, unless REINSTALL=1', () => {
