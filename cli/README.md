@@ -111,10 +111,11 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
 - `oup token delete <name>`: revokes the token at once and drops its
   Postgres roles. Changing tokens needs an owner with `oup login`; neither
   an API key nor a token can.
-- `oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--max-storage <GB> | --no-auto-grow] [--no-wait]`:
+- `oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--postgres-version <major>] [--max-storage <GB> | --no-auto-grow] [--no-wait]`:
   a Database with its primary in the Site (default: the installation's
   default Site, see `oup sites`) and a standby in another one, 256 MB and
-  1 GB unless told otherwise. `--tier development` (or `dev`), for tests
+  1 GB unless told otherwise. `--postgres-version` picks the server's
+  Postgres major, 17, 18 or 19, by default 18 (decision 220). `--tier development` (or `dev`), for tests
   and staging, runs one instance in the Site with no standby and no
   backups, at a lower price: it is down while its Site is, its data is
   lost with its server, and its read URL does not answer (decision 201). Its
@@ -134,7 +135,9 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   is restored by its id, which `oup pg delete` prints, within the backup
   retention window, with `--storage`. The time must lie after the source's
   oldest base backup and at least 5 minutes in the past (WAL reaches the
-  archive up to that late).
+  archive up to that late). The copy runs the major of the backups it
+  reads: a time before the source's latest upgrade gives a server on the
+  old major (decision 221).
 - `oup pg resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]`:
   storage only grows, online; more memory is given to the running
   instances without a restart, less memory restarts the two instances
@@ -144,7 +147,14 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   backups, keeping those taken. Waits
   until the Database is ready again, unless `--no-wait`; a change of the
   growth settings alone takes effect at once.
-- `oup pg list` (with each Database's tier and growth: `auto`, `auto ≤ 40 GB` or
+- `oup pg upgrade <name> <major> [--no-wait]`: upgrades the Database's
+  Postgres server to a newer major with `pg_upgrade` (decision 221): every
+  Database on the server is down for minutes, there is no way back, and
+  point-in-time restore to before it comes from the old major's backups
+  for 14 days. Waits until the server is ready again and says whether it
+  runs the new major (a failed `pg_upgrade` starts it again on the old
+  one, its data unchanged); run `ANALYZE` afterwards.
+- `oup pg list` (with each Database's tier, Postgres major as `PG 18` and growth: `auto`, `auto ≤ 40 GB` or
   `manual`), `oup pg show <name>` (JSON), `oup pg delete <name>`.
 - `oup pg create <name> --server <server> [--no-wait]`: a new Database on
   an existing Postgres server of the Project, sharing its sizes and
@@ -154,12 +164,13 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   a server keeps its name when the Database it was named after is
   deleted. A deleted Database's name is free again on its server once
   its database and roles are gone, a few minutes later.
-- `oup pg server list | show <name> | resize <name> … | delete <name>`:
+- `oup pg server list | show <name> | resize <name> … | upgrade <name> <major> | delete <name>`:
   the Project's Postgres servers, the running Postgres that holds its
   Databases and has their sizes, Home site and backups (decision 189). A
   Database comes with a server of its own of the same name; `resize`
   takes the flags of `oup pg resize` and resizes every Database on the
-  server; `delete` deletes the server with all its Databases; `restore
+  server; `upgrade` does what `oup pg upgrade` does, without waiting;
+  `delete` deletes the server with all its Databases; `restore
   <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage
   <GB>] [--site …] [--tier …]` makes a new server as a copy of it at that time (of its tier unless `--tier`), with
   every Database it held then, named `<name>-<new>`. A Database on a

@@ -43,10 +43,14 @@ impl Metrics {
         *counts = kept;
     }
 
-    /// One finished request of the Function, whatever its outcome.
+    /// One finished request of the Function, whatever its outcome. A
+    /// Function `keep` dropped meanwhile (deleted while the request ran) is
+    /// not counted, so its series does not come back.
     pub fn request(&self, id: &str, project: Option<&str>, cpu_ms: u64) {
         let mut counts = self.functions.lock().expect("lock");
-        let entry = counts.entry(id.to_string()).or_default();
+        let Some(entry) = counts.get_mut(id) else {
+            return;
+        };
         if let Some(project) = project {
             entry.project = Some(project.to_string());
         }
@@ -129,6 +133,9 @@ mod tests {
         assert!(text.contains("oup_function_cpu_ms_total{function=\"a\",project=\"p1\"} 7\n"), "{text}");
         assert!(text.contains("oup_function_requests_total{function=\"b\"} 0\n"), "{text}");
         metrics.keep(&[("b".into(), None)]);
+        assert!(!metrics.render().contains("function=\"a\""));
+        // A request of a dropped Function finishing afterwards brings nothing back.
+        metrics.request("a", Some("p1"), 5);
         assert!(!metrics.render().contains("function=\"a\""));
     }
 

@@ -18,6 +18,7 @@ import {
     isFunctionRows,
     type PostgresServer,
     type PostgresServerDetails,
+    DEFAULT_POSTGRES_VERSION,
     type Domain,
     type Grant,
     type JobDetails,
@@ -216,8 +217,8 @@ const kube: ControlPlaneKube = {
         return typeof resizing === 'string' ? err(resizing) : ok(resizing);
     },
     growVolumes: async () => ok([]),
-    readRecoveryWindow: async (_namespace, name) => {
-        const window = recoveryWindows.get(name);
+    readRecoveryWindow: async (_namespace, name, serverName = name) => {
+        const window = recoveryWindows.get(serverName);
         return typeof window === 'string' ? err(window) : ok(window);
     },
     readDeployment: async (_namespace, name) => ok(deployments.get(name)),
@@ -1796,6 +1797,59 @@ describe('Databases', () => {
         assert.equal((await restore('later', { databaseId: source.id })).status, 402, 'a Hold before the backup checks');
         assert.equal(await liftHold(db.pool, accountA, 'unpaid'), true);
         recoveryWindows.delete(`db-${source.id}`);
+    });
+
+    test('created on a Postgres major, upgraded only up and only when ready, restored on the major of the time (decision 220)', async () => {
+        const post = (body: object) => call('POST', `/v1/projects/${projectId}/databases`, 'alice', { memoryMb: 256, storageGb: 1, ...body });
+        const fresh = (await (await post({ name: 'fresh' })).json()) as DatabaseDetails;
+        assert.equal(fresh.postgresVersion, DEFAULT_POSTGRES_VERSION);
+        assert.equal((await post({ name: 'ancient', postgresVersion: 16 })).status, 400, 'not offered');
+        assert.equal((await post({ name: 'future', postgresVersion: 20 })).status, 400);
+        const created = await post({ name: 'old', postgresVersion: 17 });
+        assert.equal(created.status, 201);
+        const old = (await created.json()) as DatabaseDetails;
+        assert.equal(old.postgresVersion, 17);
+        const server = `/v1/projects/${projectId}/postgres-servers/${old.serverId}`;
+        assert.equal(((await (await call('GET', server, 'alice')).json()) as PostgresServerDetails).postgresVersion, 17);
+
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 18 })).status, 409, 'not ready: no Cluster yet');
+        const cluster = `db-${old.serverId}`;
+        clusters.set(cluster, { instances: 2, readyInstances: 2, ready: true, runningVersion: 17 });
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 18, memoryMb: 512 })).status, 400, 'on its own');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 16 })).status, 400);
+        const upgraded = await call('PATCH', `/v1/projects/${projectId}/databases/${old.id}`, 'alice', { postgresVersion: 18 });
+        assert.equal(upgraded.status, 200);
+        const during = (await upgraded.json()) as DatabaseDetails;
+        assert.deepEqual([during.postgresVersion, during.state], [18, 'upgrading'], 'the Cluster still runs 17');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 17 })).status, 400, 'no way back');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 19 })).status, 409, 'not during another');
+        clusters.set(cluster, { instances: 2, readyInstances: 0, ready: false, runningVersion: 17, phase: 'Upgrading Postgres major version' });
+        assert.equal(((await (await call('GET', server, 'alice')).json()) as PostgresServerDetails).state, 'upgrading');
+        clusters.set(cluster, { instances: 2, readyInstances: 2, ready: true, runningVersion: 18 });
+        assert.equal(((await (await call('GET', server, 'alice')).json()) as PostgresServerDetails).state, 'ready');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 18 })).status, 200, 'the same major changes nothing');
+
+        const hourAgo = new Date(Date.now() - 3_600_000);
+        await db.pool.query('update postgres_servers set upgraded_at = $2 where id = $1', [old.serverId, new Date(Date.now() - 30 * 60_000)]);
+        recoveryWindows.set(cluster, { firstRecoverabilityPoint: hourAgo, lastSuccessfulBackupTime: hourAgo });
+        recoveryWindows.set(`${cluster}-pg18`, { firstRecoverabilityPoint: new Date(Date.now() - 20 * 60_000), lastSuccessfulBackupTime: new Date() });
+        const before = await post({ name: 'before', restoreFrom: { databaseId: old.id, targetTime: new Date(Date.now() - 45 * 60_000).toISOString() } });
+        assert.equal(before.status, 201);
+        assert.equal(((await before.json()) as DatabaseDetails).postgresVersion, 17, 'from the archive of 17');
+        const beforeRow = (await listDatabaseRows(db.pool)).find((row) => row.database.name === 'before');
+        assert.equal(beforeRow?.server?.restoringFrom?.serverName, cluster);
+        const crossing = await post({ name: 'crossing', restoreFrom: { databaseId: old.id, targetTime: new Date(Date.now() - 29 * 60_000).toISOString() } });
+        assert.equal(crossing.status, 400, 'after the upgrade, before its first backup');
+        assert.match(((await crossing.json()) as { error: string }).error, /since its upgrade to Postgres 18/);
+        const close = await post({ name: 'close', restoreFrom: { databaseId: old.id, targetTime: new Date(Date.now() - 33 * 60_000).toISOString() } });
+        assert.match(((await close.json()) as { error: string }).error, /does not cross a major upgrade/);
+        const latest = await post({ name: 'latest-18', restoreFrom: { databaseId: old.id } });
+        assert.equal(((await latest.json()) as DatabaseDetails).postgresVersion, 18);
+        assert.equal((await post({ name: 'mismatch', postgresVersion: 19, restoreFrom: { databaseId: old.id } })).status, 400, 'a restore keeps the major');
+        assert.equal((await listDatabaseRows(db.pool)).find((row) => row.database.name === 'latest-18')?.server?.restoringFrom?.serverName, `${cluster}-pg18`);
+        clusters.delete(cluster);
+        recoveryWindows.delete(cluster);
+        recoveryWindows.delete(`${cluster}-pg18`);
     });
 
     test("cannot restore another Project's Database", async () => {

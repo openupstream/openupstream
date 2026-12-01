@@ -79,7 +79,9 @@ rules:
     verbs: [get]
   # A Job's state for the API: the spec version on its CronJob, whose
   # jobTemplate a One-off job copies (decision 95). Runs are Kubernetes Jobs
-  # the control plane starts, lists and stops in Project namespaces.
+  # the control plane starts, lists and stops in Project namespaces. The
+  # cleanup also lists CloudNativePG's `<primary>-major-upgrade` Jobs, to
+  # undo a failed upgrade (decision 221).
   - apiGroups: [batch]
     resources: [cronjobs]
     verbs: [get]

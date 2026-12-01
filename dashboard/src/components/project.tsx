@@ -11,6 +11,9 @@ import {
     type OpenUpstreamClient,
     type Project,
     type PostgresTier,
+    type PostgresVersion,
+    type PostgresServer,
+    DEFAULT_POSTGRES_VERSION,
     type ProjectAlerts,
     type ResourceEvent,
     type ProjectUsage,
@@ -24,7 +27,7 @@ import {
 } from '@openupstream/sdk';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api, refused } from '../lib/session';
-import { TIER_CHOICES, databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, groupByServer, placementOf, resizeOf } from '../lib/usage';
+import { TIER_CHOICES, VERSION_CHOICES, databaseNameProblem, upgradeChoices, versionLabel, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, groupByServer, placementOf, resizeOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
 import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
@@ -58,6 +61,8 @@ type Loaded = {
     readonly databases: readonly DatabaseDetails[];
     /** The Postgres servers' names by id (decision 189); empty from a control plane without the route (then a server is named after a Database on it). */
     readonly serverNames: ReadonlyMap<string, string>;
+    /** Each server's latest upgrade that failed (decision 220), by the server's id. */
+    readonly failedUpgrades: ReadonlyMap<string, NonNullable<PostgresServer['failedUpgrade']>>;
     readonly services: readonly ServiceDetails[];
     readonly jobs: readonly JobDetails[];
     readonly functions: readonly FunctionResource[];
@@ -99,6 +104,7 @@ const loadGranted = async (client: OpenUpstreamClient, project: Project): Promis
             granted: grantedDatabases(databases.value, grants),
             databases: databases.value,
             serverNames: new Map(),
+            failedUpgrades: new Map(),
             services: [],
             jobs: [],
             functions: [],
@@ -180,6 +186,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
                   project: project.value,
                   databases: databases.value,
                   serverNames: new Map(servers.ok ? servers.value.map((server) => [server.id, server.name]) : []),
+                  failedUpgrades: new Map(servers.ok ? servers.value.flatMap((server) => (server.failedUpgrade === undefined ? [] : [[server.id, server.failedUpgrade] as const])) : []),
                   services: services.value,
                   jobs: jobs.value,
                   functions: functions.ok ? functions.value : [],
@@ -260,7 +267,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     if (loaded.granted !== undefined) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
-    const { project, databases, serverNames, services, jobs, functions, secrets, keys, buckets, domains, routes, usage, alerts, events, sites } = loaded;
+    const { project, databases, serverNames, failedUpgrades, services, jobs, functions, secrets, keys, buckets, domains, routes, usage, alerts, events, sites } = loaded;
     const secretNames = secrets.map((secret) => secret.name);
     const databaseNames = databases.map((database) => database.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
@@ -341,6 +348,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                     name={server.name}
                                     databases={server.databases}
                                     usage={usageOf('postgres_server', server.id)}
+                                    failedUpgrade={failedUpgrades.get(server.id)}
                                     onResize={(patch) => change((client) => client.updatePostgresServer(project.id, server.id, patch))}
                                     onDelete={(database) => change((client) => client.deleteDatabase(project.id, database.id))}
                                 />
@@ -594,7 +602,7 @@ function Overview({
                         state: database.state,
                         alerts: firing.get(`postgres_server/${server.id}`),
                         // The sizes are the server's: a shared server says so instead of showing them once per Database.
-                        detail: server.databases.length === 1 ? `${database.memoryMb} MB memory, ${database.storageGb} GB storage` : `on the Postgres server ${server.name} with ${server.databases.length - 1} more`,
+                        detail: server.databases.length === 1 ? `${versionLabel(database.postgresVersion)}, ${database.memoryMb} MB memory, ${database.storageGb} GB storage` : `on the Postgres server ${server.name} with ${server.databases.length - 1} more`,
                     })),
                 )}
             />
@@ -694,11 +702,13 @@ function PostgresServerCard(props: {
     /** Its Databases, at least one: a server is deleted with its last. */
     readonly databases: readonly DatabaseDetails[];
     readonly usage: ResourceUsage | undefined;
-    readonly onResize: (patch: { memoryMb?: number; storageGb?: number; tier?: PostgresTier }) => Promise<string | undefined>;
+    readonly failedUpgrade: PostgresServer['failedUpgrade'];
+    readonly onResize: (patch: { memoryMb?: number; storageGb?: number; tier?: PostgresTier; postgresVersion?: PostgresVersion }) => Promise<string | undefined>;
     readonly onDelete: (database: DatabaseDetails) => Promise<string | undefined>;
 }) {
     const { name, databases, usage } = props;
     const [resizing, setResizing] = useState(false);
+    const [upgrading, setUpgrading] = useState(false);
     // The server's sizes and Site, which each of its Databases shows the same.
     const sizes = databases[0];
     const [tier, setTier] = useState<PostgresTier>(sizes?.tier ?? 'production');
@@ -723,10 +733,15 @@ function PostgresServerCard(props: {
                     >
                         {resizing ? 'Cancel' : 'Resize'}
                     </button>
+                    {upgradeChoices(sizes.postgresVersion).length > 0 && databases.every((database) => database.state === 'ready') && (
+                        <button type="button" className="link" onClick={() => setUpgrading(!upgrading)}>
+                            {upgrading ? 'Cancel' : 'Upgrade'}
+                        </button>
+                    )}
                 </span>
             </div>
             <small>
-                {sizes.memoryMb} MB memory, {sizes.storageGb} GB storage
+                {versionLabel(sizes.postgresVersion)}, {sizes.memoryMb} MB memory, {sizes.storageGb} GB storage
                 {sizes.autoGrow ? (sizes.maxStorageGb === null ? ', grows by itself' : `, grows by itself up to ${sizes.maxStorageGb} GB`) : ''}, {placementOf(sizes)} <SiteName id={sizes.homeSite} />
                 {databases.length > 1 ? `; shared by its ${databases.length} Databases` : ''}
             </small>
@@ -751,6 +766,25 @@ function PostgresServerCard(props: {
                 >
                     <TierField tier={tier} onChange={setTier} />
                 </SizesForm>
+            )}
+            {props.failedUpgrade !== undefined && (
+                <p role="alert">
+                    The upgrade to Postgres {props.failedUpgrade.postgresVersion} on {new Date(props.failedUpgrade.at).toLocaleString()} failed; the server runs Postgres {sizes.postgresVersion} again, with its data as before.
+                </p>
+            )}
+            {upgrading && (
+                <UpgradeForm
+                    name={name}
+                    current={sizes.postgresVersion}
+                    databases={databases.length}
+                    onUpgrade={async (postgresVersion) => {
+                        const refusal = await props.onResize({ postgresVersion });
+                        if (refusal === undefined) {
+                            setUpgrading(false);
+                        }
+                        return refusal;
+                    }}
+                />
             )}
             {usage !== undefined && <Usage usage={usage} />}
             <ul className="server-databases">
@@ -837,10 +871,11 @@ function DatabaseRow(props: {
 
 function DatabaseForm(props: {
     readonly existing: readonly DatabaseDetails[];
-    readonly onCreate: (input: { name: string; memoryMb: number; storageGb: number; homeSite?: string; tier: PostgresTier }) => Promise<string | undefined>;
+    readonly onCreate: (input: { name: string; memoryMb: number; storageGb: number; homeSite?: string; tier: PostgresTier; postgresVersion: PostgresVersion }) => Promise<string | undefined>;
 }) {
     const [name, setName] = useState('');
     const [tier, setTier] = useState<PostgresTier>('production');
+    const [postgresVersion, setPostgresVersion] = useState<PostgresVersion>(DEFAULT_POSTGRES_VERSION);
     // Empty: the default Site, until one is picked.
     const [picked, setPicked] = useState('');
     const homeSite = picked === '' ? defaultSiteOf(useSites()) : picked;
@@ -851,14 +886,14 @@ function DatabaseForm(props: {
                 memoryMb="512"
                 storageGb="10"
                 submit="Create Database"
-                resetOn={`${name} ${homeSite} ${tier}`}
+                resetOn={`${name} ${homeSite} ${tier} ${postgresVersion}`}
                 onSubmit={async (sizes) => {
                     const trimmed = name.trim();
                     const found = trimmed === '' ? 'Enter a name.' : databaseNameProblem(trimmed, props.existing);
                     if (found !== undefined) {
                         return found;
                     }
-                    const refusal = await props.onCreate({ name: trimmed, ...sizes, ...(homeSite === '' ? {} : { homeSite }), tier });
+                    const refusal = await props.onCreate({ name: trimmed, ...sizes, ...(homeSite === '' ? {} : { homeSite }), tier, postgresVersion });
                     if (refusal === undefined) {
                         setName('');
                     }
@@ -876,8 +911,63 @@ function DatabaseForm(props: {
                     </select>
                 </label>
                 <TierField tier={tier} onChange={setTier} />
+                <label>
+                    Postgres
+                    <select value={postgresVersion} onChange={(event) => setPostgresVersion(VERSION_CHOICES.find((choice) => String(choice.version) === event.target.value)?.version ?? postgresVersion)}>
+                        {VERSION_CHOICES.map((choice) => (
+                            <option key={choice.version} value={choice.version}>
+                                {choice.label}
+                            </option>
+                        ))}
+                    </select>
+                </label>
             </SizesForm>
         </>
+    );
+}
+
+/** Upgrading a server to a newer Postgres major (decision 220): which one, and what it costs, before it starts. */
+function UpgradeForm(props: { readonly name: string; readonly current: number; readonly databases: number; readonly onUpgrade: (version: PostgresVersion) => Promise<string | undefined> }) {
+    const choices = upgradeChoices(props.current);
+    const [version, setVersion] = useState<PostgresVersion | undefined>(choices.at(-1));
+    const [problem, setProblem] = useState<string | undefined>(undefined);
+    const [busy, setBusy] = useState(false);
+    if (version === undefined) {
+        return null;
+    }
+    return (
+        <form
+            onSubmit={(event) => {
+                event.preventDefault();
+                const every = props.databases > 1 ? `all ${props.databases} Databases on ${props.name}` : props.name;
+                if (!window.confirm(`Upgrade ${props.name} from Postgres ${props.current} to ${version}? ${every} will be down for minutes. There is no way back.`)) {
+                    return;
+                }
+                setBusy(true);
+                void props.onUpgrade(version).then((refusal) => {
+                    setProblem(refusal);
+                    setBusy(false);
+                });
+            }}
+        >
+            <label>
+                To
+                <select value={version} onChange={(event) => setVersion(choices.find((choice) => String(choice) === event.target.value) ?? version)}>
+                    {choices.map((choice) => (
+                        <option key={choice} value={choice}>
+                            Postgres {choice}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            <small>
+                Runs pg_upgrade: every Database on the server is down for minutes, and the standby is copied anew afterwards. There is no way back; a point in time before the upgrade can be restored from the old major's backups, into a new server on that major, for the backups' retention time. Run ANALYZE afterwards.
+            </small>
+            {problem !== undefined && <p role="alert">{problem}</p>}
+            <button type="submit" disabled={busy}>
+                Upgrade
+            </button>
+        </form>
     );
 }
 

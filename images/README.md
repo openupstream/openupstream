@@ -1,10 +1,10 @@
 # images
 
 Dockerfiles for the images openupstream builds itself. Everything else
-(Traefik, CloudNativePG, Garage, cert-manager) is used from upstream.
+(Traefik, CloudNativePG and its Postgres images, Garage, cert-manager) is
+used from upstream: Postgres runs CloudNativePG's `standard` image of each
+major, which has pgvector (decision 220).
 
-- `postgres/` — the Postgres image customer databases run: upstream CloudNativePG
-  image plus pgvector and the extensions we allow.
 - `pgbouncer/` — connection pooler per database.
 
 Images are published to `ghcr.io/openupstream/<name>`.
