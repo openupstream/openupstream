@@ -57,18 +57,75 @@ tools. Work from [`oup`](/docs/reference/cli/), the dashboard or the
 
 ## Why openupstream
 
-- **Your data stays in the EU.** The hosted service is multi-region: it
-  runs in three regions of Germany (Falkenstein, the Frankfurt region and
-  Nuremberg), at three hosting providers.
-- **One site can fail.** Databases and Buckets keep working, and so do
-  Services with two or more replicas. A Service with one replica restarts
-  in the other site.
+- **Your data stays in the EU.** Everything runs in Germany, at providers
+  with their own data centres there.
+- **Two regions, two providers.** Your Databases, Services and Functions
+  run in Falkenstein (Hetzner) and in the Frankfurt region (OVHcloud). A
+  third site in Nuremberg (netcup) keeps a third copy of your Buckets and
+  the deciding vote; backups go to Hetzner in Nuremberg. When a region
+  fails, Databases and Buckets keep working, and so do Services with two
+  or more replicas; a Service with one replica restarts in the other
+  region ([what happens when a Site fails](/docs/concepts/#when-a-site-fails)).
+- **Deploys without downtime.** A deploy starts the new version, sends it
+  requests once it is ready, and gives the old one time to finish its
+  requests ([rollouts](/docs/services/#images-and-rollouts)). Updates of
+  the platform and its servers do not stop your apps either. Only a
+  Service you set to stop first, for an app that must never run twice,
+  pauses for seconds.
+- **No cold starts.** Services and Databases are always on, so the first
+  request after a quiet night is as fast as any other. Neither scales to
+  zero and has to wake up.
+- **Production included in the price.** A production Postgres server's
+  price includes its standby in the other region, its CPU and 14 days of
+  point-in-time restore. The CPU you configure for a Service is
+  guaranteed, not a share of a core that others may be using
+  ([CPU](/docs/concepts/#cpu)).
+- **No plans, no seats.** You pay per hour for the memory, CPU and
+  storage you configure, and for egress. No plan, seat or workspace fees,
+  and a month under €1 is not charged ([prices](/docs/billing/#prices)).
 - **Open source.** The whole platform is in
   [one repository](https://github.com/openupstream/openupstream) under the
   AGPL. The hosted service runs this code, and you can
   [run it yourself](/docs/self-hosting/), anywhere.
 - **Few parts.** Five products and one routing table, each documented with
   what it does and what it does not do.
+
+## Prices compared
+
+List prices of 1 December 2026, before VAT, for a month of 730 hours.
+Ours are in euros, the others in US dollars, as each provider lists
+them (1 EUR = 1.0907 USD, the ECB's rate of that day). All our unit
+prices are on the [billing page](/docs/billing/#prices).
+
+| | openupstream | Render | Fly.io | Railway |
+| --- | --- | --- | --- | --- |
+| Postgres with a standby, 2 GB memory, 10 GB storage | **€45.80** | $86 | $74.80 | – |
+| Always-on Service, 1 CPU, 2 GB memory | **€23.36** | $25 | $33 (dedicated CPU), $13.39 (shared CPU) | $40 at full use |
+| Egress, per GB | **€0.01** | $0.15 | $0.02 | $0.05 |
+| Fee per workspace, per month | **none** | $0 (Hobby, one seat) or $25 (Pro) | – | $5 or $20, spent on usage |
+
+A dash means we did not compare it.
+
+- **Postgres.** Our price includes the standby in the other region and
+  14 days of point-in-time restore. Render bills the standby as a second
+  instance ([1c-2g](https://render.com/pricing), 2 × $40, and 2 × 10 GB
+  at $0.30, [high availability](https://render.com/docs/postgresql-high-availability)).
+  Fly.io's [Starter plan](https://fly.io/docs/mpg/) ($72, shared CPU)
+  includes high availability; storage is $0.28 per GB. Heroku offers high
+  availability from [Premium-0](https://www.heroku.com/pricing): 4 GB of
+  memory and 64 GB of storage for $200, €100.40 here.
+- **Services.** Our CPU is a guaranteed core that may also use idle
+  cores, up to twice it. Render's plan is
+  [1c-2g](https://render.com/pricing). Fly.io's
+  [performance-1x](https://fly.io/docs/about/pricing/) is a dedicated
+  core; its shared-cpu-2x guarantees a fraction of a core and costs less
+  than ours. [Railway](https://railway.com/pricing) bills what a Service
+  uses, $10 per GB and $20 per vCPU a month, so an idle one costs less
+  there.
+- **Egress.** Render includes 5 GB to 1 TB a month, depending on the
+  plan. Fly.io's price is for North America and Europe. AWS charges $0.09
+  per GB to the internet after 100 GB a month; Cloudflare R2 charges
+  nothing for egress.
 
 ## Not offered, on purpose
 
