@@ -4,12 +4,21 @@ import type { LegalPages } from '@openupstream/sdk';
 import { useEffect, useState } from 'react';
 import { publicApi } from '../lib/session';
 
-/** Asked once per page: the links don't change while it is open. */
+/**
+ * Asked once per page while the answer is definite (the links, or 404 for an
+ * installation without a website): they don't change while it is open. A
+ * failure is asked again by the next page that mounts.
+ */
 let asked: Promise<LegalPages | undefined> | undefined;
 const legalPages = (): Promise<LegalPages | undefined> =>
     (asked ??= publicApi()
         .legalPages()
-        .then((result) => (result.ok ? result.value : undefined)));
+        .then((result) => {
+            if (!result.ok && result.error.status !== 404) {
+                asked = undefined;
+            }
+            return result.ok ? result.value : undefined;
+        }));
 
 /**
  * The installation's privacy notice and Impressum on its website (decision
