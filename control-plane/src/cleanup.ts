@@ -8,7 +8,7 @@
  *    erases the Keys whose 7 days of pending deletion are over (decision
  *    167), deletes the key API's records older than 30 days (decision
  *    169), and deletes Functions' components no Function names that were
- *    uploaded more than a day ago (decision 215);
+ *    uploaded more than a day ago (decision 216);
  * 1. removes a deleted Database's Cluster, Pooler and ScheduledBackup (with
  *    the Cluster go its volumes); it records that only once the deletion is
  *    older than OPERATOR_GRACE, because an operator pass that fetched its
@@ -348,7 +348,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     }
     // The key API's records are kept 30 days (decision 169).
     await purgeOldKeyCalls(deps.pool);
-    // A component no Function names goes a day after its upload (decision 215).
+    // A component no Function names goes a day after its upload (decision 216).
     const components = await purgeUnusedComponents(deps.pool);
     if (components > 0) {
         deps.log({ msg: 'cleanup: unused Function components deleted', count: components });

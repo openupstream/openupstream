@@ -1,5 +1,5 @@
 /**
- * Serves Functions' components to the runner (decision 215) on its own
+ * Serves Functions' components to the runner (decision 216) on its own
  * port, COMPONENTS_PORT: `GET /components/<project id>/<digest>` answers
  * the bytes as `application/wasm`, anything else 404. No authentication:
  * a component is the customer's code, not a secret of theirs, and a

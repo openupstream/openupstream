@@ -242,7 +242,7 @@ export async function deleteRoute(
 
 /**
  * Turns the Bucket's website off in Garage if neither a Route nor a
- * Function (as an origin, decision 215) uses it any more, inside the
+ * Function (as an origin, decision 216) uses it any more, inside the
  * caller's transaction that deleted Routes to it or Functions' origins.
  * The Bucket's row stays locked until that commits, so a Route or Function
  * created for it meanwhile waits and sets the website again afterwards.

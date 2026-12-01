@@ -255,7 +255,7 @@ export type RoutedPath = Pick<Route, 'id' | 'pathPrefix'> &
     );
 
 /**
- * A Route to a Function (decision 215): Traefik sends it to the runner with
+ * A Route to a Function (decision 216): Traefik sends it to the runner with
  * a Middleware that names the Function in `x-oup-function`. Kept apart
  * from `routes`, so an operator that serves only Buckets and Services
  * reads the routing table as before.
@@ -274,7 +274,7 @@ export type FunctionRowOrigin =
 
 /**
  * One Function as the Functions operator needs it for the runner's
- * configuration (decisions 159 and 215). The component's bytes are at
+ * configuration (decisions 159 and 216). The component's bytes are at
  * `componentPath(projectId, componentDigest)` on the control plane's
  * COMPONENTS_PORT. What its definition names for its environment
  * (decision 170): the Secrets' names, whose values are in
@@ -351,7 +351,7 @@ export interface DomainRouting {
     readonly routes: readonly RoutedPath[];
     /**
      * Its Routes to Functions, longest prefix first; only when it has one,
-     * and absent from a control plane before decision 215. A Domain with
+     * and absent from a control plane before decision 216. A Domain with
      * only these has empty `routes`.
      */
     readonly functionRoutes?: readonly FunctionRoutedPath[];

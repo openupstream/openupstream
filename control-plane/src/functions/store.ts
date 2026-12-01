@@ -1,6 +1,6 @@
 /**
  * Functions of one Project and their components (ARCHITECTURE.md,
- * "Functions"; decisions 159 and 215; docs/adr/0010-functions.md), and
+ * "Functions"; decisions 159 and 216; docs/adr/0010-functions.md), and
  * every Function as the Functions operator gets it. Callers check first
  * that the Project is live and the caller's (projects/store.ts).
  *

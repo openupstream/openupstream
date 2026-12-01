@@ -249,7 +249,7 @@ describe('Routes', () => {
     });
 });
 
-describe('Functions (decision 215)', () => {
+describe('Functions (decision 216)', () => {
     const component = async (projectId: string, fill = 'a'): Promise<string> => {
         const digest = `sha256:${fill.repeat(64)}`;
         await db.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, $2, '\\x0061736d0d000100', 8)`, [projectId, digest]);

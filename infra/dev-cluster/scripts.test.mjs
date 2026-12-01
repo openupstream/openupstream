@@ -232,20 +232,11 @@ test('a cluster installed without an id gets one on the next step, its layout ke
     assert.match(stderr, /recorded the cluster id/);
 });
 
-test('platform.sh with SIGNUP=closed needs a waitlist host other than the platform domain, before it changes anything', () => {
-    for (const env of [{}, { WAITLIST_DOMAIN: 'dev.openupstream.com' }]) {
+test('platform.sh with SIGNUP=closed needs the website with the waitlist form, before it changes anything', () => {
+    for (const env of [{}, { WEBSITE_URL: 'openupstream.com' }, { WEBSITE_URL: 'https://openupstream.com/waitlist' }]) {
         const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), SIGNUP: 'closed', MAIL: 'log', ...env });
         assert.notEqual(status, 0);
-        assert.match(stderr, /SIGNUP=closed needs WAITLIST_DOMAIN.*dev\.openupstream\.com serves the dashboard/);
-        assert.equal(log, '');
-    }
-});
-
-test("platform.sh refuses a WEBSITE_PROJECT_ID that is not a Project's id, before it changes anything", () => {
-    for (const id of ['website', '7b0c1c0e-5d0a-4a43-9f3e']) {
-        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), WEBSITE_PROJECT_ID: id });
-        assert.notEqual(status, 0);
-        assert.match(stderr, /WEBSITE_PROJECT_ID must be the website Project's id/);
+        assert.match(stderr, /SIGNUP=closed needs WEBSITE_URL, the website with the waitlist form/);
         assert.equal(log, '');
     }
 });

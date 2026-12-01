@@ -1,0 +1,47 @@
+---
+// The privacy notice for the website and the waitlist (ARCHITECTURE.md,
+// decision 215); its version is the consent text's, which the waitlist
+// stores with each address.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { CONFIRM_WITHIN, CONSENT } from '../../../control-plane/src/waitlist/consent.ts';
+---
+
+<StarlightPage frontmatter={{ title: 'Privacy notice', description: 'What the openupstream website and its waitlist store, why, and your rights.' }}>
+    <p>This notice covers this website, with its product pages and documentation, and the waitlist. The hosted service itself is not open yet.</p>
+    <h2 id="responsible">Who is responsible</h2>
+    <p>The person named in the <a href="/imprint/">imprint</a> is the controller under the GDPR. Write to the address given there for anything below.</p>
+    <h2 id="waitlist">What we store, and why</h2>
+    <p>
+        When you join the waitlist, the form sends your e-mail address to our server at the dashboard's host, and we store it with when you asked, when you
+        confirmed, and which consent text you agreed to. We use the address for one purpose: to tell you when the hosted service opens for sign-up. The legal
+        basis is your consent (Art. 6(1)(a) GDPR); the timestamps are our record of it.
+    </p>
+    <p>
+        We send you an e-mail to confirm your address first. If you do not confirm within {CONFIRM_WITHIN}, we delete it. Once we have sent the e-mail that
+        sign-up is open, we delete the list.
+    </p>
+    <h2 id="withdrawing">Withdrawing your consent</h2>
+    <p>Every e-mail from the waitlist has a link that deletes your address at once. You can also write to us. Withdrawing does not affect what happened before.</p>
+    <h2 id="processors">Who else processes it</h2>
+    <ul>
+        <li>The list is stored in our database on rented servers in Germany (Hetzner and OVHcloud), with backups at Hetzner in Nuremberg.</li>
+        <li>
+            The e-mails are sent through Amazon Simple Email Service in its Frankfurt region, by Amazon Web Services EMEA SARL, Luxembourg, as our processor.
+            Amazon is a US group, so a transfer to the US cannot be ruled out; it is covered by the EU–US Data Privacy Framework and the EU standard contractual
+            clauses in AWS's data processing addendum.
+        </li>
+    </ul>
+    <h2 id="visiting">Visiting this website</h2>
+    <p>
+        Its pages set no cookies and load nothing from anyone else; each page asks our dashboard's server whether sign-up is open, to offer the waitlist or
+        sign-up. The pages keep your choice of a light or dark theme and the state of the navigation in your browser's own storage, so the pages look the same
+        on your next visit; neither is sent to us. To deliver the pages and protect them from abuse, our servers process your IP address, and the request is
+        written to our server logs (Art. 6(1)(f) GDPR).
+    </p>
+    <h2 id="rights">Your rights</h2>
+    <p>
+        You have the right to access, rectification, erasure, restriction of processing and data portability, and to object to processing based on legitimate
+        interests. You may also complain to a data protection supervisory authority.
+    </p>
+    <p>Version {CONSENT.version}</p>
+</StarlightPage>

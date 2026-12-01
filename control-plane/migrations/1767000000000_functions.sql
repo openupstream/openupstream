@@ -1,11 +1,11 @@
 -- Up Migration
 
--- Functions (ARCHITECTURE.md, "Functions"; decisions 159 and 215;
+-- Functions (ARCHITECTURE.md, "Functions"; decisions 159 and 216;
 -- docs/adr/0010-functions.md): a WebAssembly component of the Project
 -- that answers the requests of a Route itself.
 --
 -- A component is kept here, per Project, by the SHA-256 of its bytes
--- (decision 215): the Function's row and the component it names are
+-- (decision 216): the Function's row and the component it names are
 -- written in one transaction, and both are backed up with the control
 -- plane's Database. Uploading the same bytes again finds the same row. The
 -- cleanup deletes a component no Function names once it is a day old.

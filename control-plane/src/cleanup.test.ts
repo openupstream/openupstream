@@ -384,7 +384,7 @@ const insertComponent = async (age: string, fill: string): Promise<string> => {
 const componentRow = async (digest: string) =>
     (await db.pool.query('select 1 from function_components where project_id = $1 and digest = $2', [projectId, digest])).rowCount === 1;
 
-test('a component no Function names goes a day after its upload; one a Function names stays (decision 215)', async () => {
+test('a component no Function names goes a day after its upload; one a Function names stays (decision 216)', async () => {
     const { deps } = fakes();
     const logs: Record<string, unknown>[] = [];
     const unused = await insertComponent('25 hours', 'a');

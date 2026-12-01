@@ -238,7 +238,7 @@ test("a definition's Secrets and Variables are part of its spec version", () => 
     assert.equal(functionEnvSecret({ id: 'f' }), 'fn-f-env');
 });
 
-test("a Function's names and rows (decision 215)", () => {
+test("a Function's names and rows (decision 216)", () => {
     assert.equal(ingressRouteName('d', { kind: 'bucket', id: 'b' }), 'domain-d-bucket-b');
     assert.equal(ingressRouteName('d', { kind: 'service', id: 's' }), 'domain-d-svc-s');
     assert.equal(ingressRouteName('d', { kind: 'function', id: 'f' }), 'domain-d-fn-f');

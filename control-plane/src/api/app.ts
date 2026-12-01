@@ -207,10 +207,8 @@ export interface ApiDeps {
     readonly customerDomain: string;
     /** Our own hostnames (decision 67); neither it nor the customer domain can be claimed as a custom domain. */
     readonly platformDomain: string;
-    /** The waitlist's host, when it is served (decision 123): ours as well. */
-    readonly waitlistDomain?: string;
-    /** The one Project that may claim the waitlist's host, with the TXT proof like any claim: the website's (decision 132). */
-    readonly websiteProjectId?: string;
+    /** Whether madAuth lets anyone sign up (SIGNUP, decision 86), for the website's `GET /v1/signup` (decision 215); `open` when not given. */
+    readonly signup?: 'open' | 'closed';
     /** The platform's Prometheus, for what Resources use now (decision 124); without it nothing is measured. */
     readonly prometheus?: PrometheusQuery;
     /** The platform's Prometheus's alerts, for the customer alerts (decision 199); without it none are shown. */
@@ -818,6 +816,13 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     app.get('/v1/health', (c) => c.json({ ok: true }));
 
+    // Before the authentication: the website asks it to offer the waitlist or sign-up (decision 215), from its own origin.
+    app.get('/v1/signup', (c) => {
+        c.header('access-control-allow-origin', '*');
+        c.header('cache-control', 'public, max-age=60');
+        return c.json({ signup: deps.signup ?? 'open' });
+    });
+
     // Before the authentication below: the CLI asks this before it has a token.
     app.get('/v1/login', (c) => (deps.cliLogin === undefined ? c.json(notFound, 404) : c.json(deps.cliLogin)));
 
@@ -904,7 +909,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     const held = (c: Context<Env>, holds: string[]) =>
         c.json({ error: `this Account may not create Resources now: ${holds.join(', ')}`, holds }, 402);
 
-    /** A 409 for a Bucket or Service that Functions name as an origin (decision 215): they would lose it. */
+    /** A 409 for a Bucket or Service that Functions name as an origin (decision 216): they would lose it. */
     const namedAsOrigin = (c: Context<Env>, what: string, functions: readonly string[]) =>
         c.json(
             {
@@ -2258,9 +2263,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return c.json(invalid(input.error.issues), 400);
         }
         const { hostname } = input.data;
-        const ours = [deps.customerDomain, deps.platformDomain, ...(deps.waitlistDomain === undefined ? [] : [deps.waitlistDomain])];
-        const website = hostname === deps.waitlistDomain && project.id === deps.websiteProjectId;
-        if (isReserved(hostname, ours) && !website) {
+        if (isReserved(hostname, [deps.customerDomain, deps.platformDomain])) {
             return c.json({ error: `hostnames under ${deps.customerDomain} and ${deps.platformDomain} are the platform's` }, 400);
         }
         const created = await createCustomDomain(pool, project.id, hostname);
@@ -3152,7 +3155,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
     });
 
-    // Functions (decisions 159 and 215; docs/adr/0010-functions.md), which customers know as Front Functions:
+    // Functions (decisions 159 and 216; docs/adr/0010-functions.md), which customers know as Front Functions:
     // a component is uploaded first, by its bytes, and a Function names it by its digest. The Functions
     // operator turns the rows into the runner's configuration.
     app.post(

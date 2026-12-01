@@ -6,9 +6,9 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type pg from 'pg';
+import { CONFIRM_WITHIN } from './consent.js';
 
-/** How long a confirmation link works; an unconfirmed address is deleted after it. */
-export const CONFIRM_WITHIN = '48 hours';
+export { CONFIRM_WITHIN };
 
 /** At most one e-mail per address in this time, so nobody can use the form to flood a mailbox. */
 export const MAIL_AT_MOST_EVERY = '1 hour';

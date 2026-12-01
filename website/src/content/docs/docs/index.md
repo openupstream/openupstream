@@ -11,7 +11,7 @@ know before you choose it, is on the product pages:
 :::note[Status: self-host it today; the hosted service is not open yet]
 You can [install openupstream on your own servers](/docs/self-hosting/)
 today; to hear when the hosted service opens,
-[join the waitlist](/waitlist). The docs describe version 1 and say where
+[join the waitlist](/waitlist/). The docs describe version 1 and say where
 something is planned and not built.
 :::
 

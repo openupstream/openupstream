@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Deletes everything up.sh created for this checkout's cluster (servers,
 # their volumes, firewall, SSH key, local state) and the DNS records that
-# ../dev-cluster/ingress.sh and garage.sh created, and the one platform.sh
-# created for the waitlist (SIGNUP=closed; read from the cluster, or
-# WAITLIST_DOMAIN). Which cluster that is, up.sh wrote into .state/; another
+# ../dev-cluster/ingress.sh and garage.sh created. Which cluster that is,
+# up.sh wrote into .state/; another
 # session's cluster, with another name, is left alone. To delete a cluster
 # from another checkout, give NAME (or PREFIX and the domains) as for
 # up.sh: this checkout's .state then stays, unless it is that cluster's.

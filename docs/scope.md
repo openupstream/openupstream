@@ -78,7 +78,7 @@ deletes it all.
    request runs in a fresh instance with its own memory limit, CPU budget
    and deadline (at most 60 s), in one shared runner (decision 159).
    Billed by requests and CPU time, memory included (decision 211).
-   Built: the runner, and the API (decision 215): a component is uploaded
+   Built: the runner, and the API (decision 216): a component is uploaded
    by its bytes (at most 32 MiB) and a Function names it, its limits, the
    Buckets and Services it reaches and its Secrets and Variables; a Route
    may target it. Not built yet: the Functions operator that gives them

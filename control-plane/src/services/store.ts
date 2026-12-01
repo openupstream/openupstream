@@ -305,7 +305,7 @@ export type UpdateServiceError = 'not-found' | 'routed' | 'origin' | 'no-port';
  * The changed Service; `routed` when the change removes the port of a
  * Service a Route serves (its own hostname's too, unless it is made private
  * with the same change), `origin` when a Function names it as an origin
- * (decision 215), `no-port` when a Service without a port is made public.
+ * (decision 216), `no-port` when a Service without a port is made public.
  */
 export async function updateService(
     pool: pg.Pool,
@@ -415,7 +415,7 @@ const refusedBy = (error: unknown): DeleteServiceOutcome | undefined =>
 
 /**
  * A Service that a Route of one of the Project's Domains still targets, or
- * that a Function names as an origin (decision 215), is not deleted; its
+ * that a Function names as an origin (decision 216), is not deleted; its
  * own hostname goes with it (the foreign key cascades).
  */
 export async function deleteService(pool: pg.Pool, projectId: string, id: string): Promise<DeleteServiceOutcome> {
