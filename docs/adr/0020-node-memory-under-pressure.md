@@ -212,7 +212,8 @@ aggregate 275 ms on average before).
   is 128 (Ubuntu's default), and the node held about 154 inotify
   instances, most of them root's. Following a pod's logs goes through the
   same kubelet, so `oup logs -f` fails off and on too. Decision 205
-  raises the limits on every node (`infra/node/sysctl.sh`).
+  raises the limits on every node (`infra/node/sysctl.sh`); on this
+  cluster since 2026-12-01.
 
 ## Consequences
 
