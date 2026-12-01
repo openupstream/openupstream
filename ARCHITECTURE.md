@@ -2659,6 +2659,28 @@ Decisions table once it is settled.
     standby's replication slot and the archive), a cap on what a slot may
     hold, an alert when archiving fails.
 
+48. **MySQL/MariaDB and persistent volumes for Services** as later
+    products, either or both. Apps built on MySQL or on a writable disk,
+    such as WordPress (MySQL or MariaDB only; uploads, plugins and themes
+    written into `wp-content`), do not run well today: only Postgres is
+    offered, and a Service's 2 GiB of scratch disk is lost on every
+    deploy, restart and move to the other Site. Until then: a static
+    export to a Bucket, or MySQL at another provider with the uploads in
+    a Bucket.
+    - **Managed MySQL/MariaDB**, managed as Postgres is: a standby in the
+      other compute Site, failover, backups with point-in-time recovery.
+      Candidates: mariadb-operator, Oracle's MySQL Operator (InnoDB
+      Cluster), Percona's operators. Costs: a second database engine to
+      run, upgrade, back up, meter, bill and document.
+    - **Persistent volumes for Services**: a disk that survives restarts
+      and deploys, billed per GB. Costs: a volume lives in one Site
+      (TopoLVM, as the Databases' volumes, decision 109), so a Service
+      with one can neither move to the other Site when its own fails nor
+      run replicas in both, unless the volume is replicated across
+      providers (Longhorn, DRBD); and a deploy that starts the new pod
+      before stopping the old one (decision 146) needs a volume both can
+      mount at once, or the Service must stop first (decision 161).
+
 ## Build order
 
 0. Data model for Accounts and Projects, the routing table schema and the
