@@ -57,7 +57,7 @@ ServiceAccount, whose sidecar passes on deleted users and revoked API
 keys and asks whether an address is invited; `MAIL` for the invitations'
 e-mails (decision 142): `ses` with `MAIL_FROM`, `SES_REGION` and the
 send-only key in `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, or `log`;
-without it inviting answers 503; `WAITLIST_*` for the
+without it inviting answers 503; `SIGNUP` and `WEBSITE_URL` for the
 waitlist, see below). At startup it applies pending migrations, seeds the
 platform's own Account, Project and Database rows (`src/platform.ts`) and
 gives every Project without one its default Domain, then listens on `PORT`
@@ -65,7 +65,7 @@ gives every Project without one its default Domain, then listens on `PORT`
 Site checks for Prometheus, decision 153, why a Postgres server's storage
 will not grow, decision 199, and the Services' deploy times,
 decision 177, `src/services/deploy-times.ts`) and `KEYS_PORT` (8084, the key
-API, see below), and with `WAITLIST_URL` on `WAITLIST_PORT` (8082).
+API, see below), and with `SIGNUP=closed` on `WAITLIST_PORT` (8082).
 
 In the cluster it runs from the image built by `Dockerfile` (GitHub Actions
 pushes it to `ghcr.io/openupstream/control-plane`) with
@@ -74,8 +74,8 @@ Database. `infra/dev-cluster/platform.sh` bootstraps both.
 
 ## Public API
 
-`src/api/` (Hono, zod validation). Every route but `GET /v1/health` and
-`GET /v1/login` needs a madAuth credential as `Authorization: Bearer …`
+`src/api/` (Hono, zod validation). Every route but `GET /v1/health`,
+`GET /v1/signup` and `GET /v1/login` needs a madAuth credential as `Authorization: Bearer …`
 (`src/api/auth.ts`): a session token, verified against madAuth's JWKS
 (`MADAUTH_URL`, madAuth inside the cluster) for the issuer `AUTH_ISSUER`;
 an access token `oup login` got (`typ: at+jwt`, verified the same way, with
@@ -101,6 +101,7 @@ what the control plane sees.
 
 | Route | |
 | --- | --- |
+| `GET /v1/signup` | no token needed, any origin: `{signup: 'open' \| 'closed'}`, SIGNUP as madAuth has it; the website offers the waitlist or sign-up from it (decision 214) |
 | `GET /v1/login` | no token needed: `{issuer, clientId}`, where `oup login` signs in with the device grant; 404 without `CLI_CLIENT_ID` |
 | `GET /v1/admin/capacity` | how full the nodes are and who fills them (decision 183): `{measuredAt, measured, nodes, namespaces, largestDatabase, sites}`; each node with `ready`, `cpuMillicores` and `memoryBytes` as `{allocatable, requested, used}` (`used`: the whole machine, from node-exporter), each namespace (every live Project, each deleted one that still has pods, then the platform's) with its `project` (`{id, name, accountId, accountName, deletedAt}`, `deletedAt` set for a deleted Project, decision 188; or null), `platform`, `pods` and `{requested, used}` (its pods: the CPU agent, cAdvisor where the agent does not run, and the working set); `largestDatabase` counts the Ready compute nodes only; `used` is null where Prometheus has nothing or does not answer (`measured: false`). Only madAuth's role `admin`, signed in; 503 when the nodes or pods cannot be read |
 | `GET /v1/admin/platform` | the platform Account's Project, read-only (decision 164): `{account, project, databases, components, sites}`; each Database with its `state`, `failedOver` and `instances` (`{name, site, running, primary}`), the Deployments `control-plane`, `madauth`, `dashboard` with `state`, `replicas`, `availableReplicas` and `instances`, all read live from Kubernetes. Only madAuth's role `admin`, signed in: 403 for anyone else, an API key or an Account token; 503 when the nodes cannot be read |
@@ -227,31 +228,25 @@ addresses are not logged.
 
 ## Waitlist
 
-While sign-up on the hosted service is closed, `src/waitlist/` serves
-`openupstream.com`, a host of its own next to the platform domain
-(decisions 86 and 123): plain HTML, no script, no cookies, routed by
-`infra/ingress/waitlist-route.yaml`. It is
-on only with `WAITLIST_URL`, the page's public URL, which the e-mails link
-to; then it needs `WAITLIST_IMPRINT`, the Impressum as plain text, and
-`WAITLIST_MAIL`: `ses` (`MAIL_FROM`, `SES_REGION` and the send-only key in
-`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, madAuth's Secret
-`madauth-ses` in the cluster) or `log`.
-
-The form is at `/waitlist` and at `/`. Once the website is served at the
-host (decision 132), its Route has `/` and the ingress sends only
-`/waitlist…`, `/privacy` and `/imprint` here. `WEBSITE_PROJECT_ID` names
-the website's Project, the only one that may claim this host as a custom
-domain.
+While sign-up is closed (`SIGNUP=closed`, as madAuth has it), `src/waitlist/`
+serves the waitlist under `/waitlist` of the platform domain (decisions 86
+and 214): plain HTML, no script, no cookies, routed by
+`infra/ingress/waitlist-route.yaml`. Its form is a page of the website
+(`website/src/pages/waitlist.astro`), which posts here; the consent text
+both use is `src/waitlist/consent.ts`, so the text ticked is the one
+stored. It needs `WEBSITE_URL`, the website, whose pages have the form,
+the privacy notice and the Impressum its pages and e-mails link to, and
+`MAIL`. The website asks `GET /v1/signup` whether to offer the waitlist or
+sign-up.
 
 | Route | |
 | --- | --- |
-| `GET /waitlist`, `GET /` | coming soon, and the form |
-| `POST /waitlist` | `email`, `consent=yes` (form fields): stores the address as pending and mails a link to confirm; an address on the list already gets a link to remove it instead. At most one e-mail per address an hour; the answer is the same either way. 400 without consent or a valid address, 503 if the e-mail could not be sent |
+| `GET /waitlist` | redirects to the website's form |
+| `POST /waitlist` | `email`, `consent=yes`, `consent_version` (form fields): stores the address as pending and mails a link to confirm; an address on the list already gets a link to remove it instead. At most one e-mail per address an hour; the answer is the same either way. 400 without consent, with a `consent_version` other than the current text's or without a valid address (the form again), 503 if the e-mail could not be sent |
 | `GET /waitlist/confirm?token=` | a button that confirms; 404 for an unknown or expired token |
 | `POST /waitlist/confirm` | `token`: the address is on the list (`confirmed_at`) |
 | `GET /waitlist/remove?token=` | a button that removes |
 | `POST /waitlist/remove` | `token`: the address is deleted |
-| `GET /privacy`, `GET /imprint` | the privacy notice, the Impressum |
 
 The table `waitlist` keeps each address with the consent text's version
 and when it was asked for, mailed and confirmed; `waitlist_tokens` the

@@ -267,12 +267,11 @@ lowers nothing (decision 122). To try the payment-method gate without a
 billing service, set `NEW_ACCOUNT_HOLDS=payment-method` and
 `BILLING_CALLERS` to a ServiceAccount you lift Holds with (control-plane
 README, "Internal API"). To close sign-up as the hosted service does, with
-the waitlist at a host of its own (decision 123), set `SIGNUP=closed`,
-`WAITLIST_DOMAIN` to that host (e.g. `waitlist.dev.openupstream.com`; never
-the platform domain, which serves the dashboard),
-`IMPRINT_FILE` to a text file with an Impressum, and `SIGNUP_ALLOW` to your
-own address, so you can still create users (docs/self-hosting.md, "Sign-up
-and the waitlist").
+the waitlist (decision 214), set `SIGNUP=closed`, `WEBSITE_URL` to the
+website whose form posts to it (a Bucket of a Project with a Route, built
+with `CONSOLE_URL=https://<platform domain>`; website/README.md), and
+`SIGNUP_ALLOW` to your own address, so you can still create users
+(docs/self-hosting.md, "Sign-up and the waitlist").
 
 `monitoring.sh` is the platform's monitoring and runs in both install
 scripts before `platform.sh`, which points the control plane at its

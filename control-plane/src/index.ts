@@ -9,8 +9,8 @@
  *
  * Three HTTP servers: the public API on PORT (src/api) and the internal API
  * for the operators on INTERNAL_PORT (src/internal), the Site checks for
- * Prometheus on METRICS_PORT (src/metrics); with WAITLIST_URL a
- * fourth, the waitlist page on WAITLIST_PORT (src/waitlist). At startup it applies
+ * Prometheus on METRICS_PORT (src/metrics); while SIGNUP=closed a
+ * fourth, the waitlist on WAITLIST_PORT (src/waitlist). At startup it applies
  * pending migrations and seeds the platform's own rows. Settings:
  * src/config.ts.
  */
@@ -30,7 +30,7 @@ import { forgetDroppedRoles, revokeApiKey } from './databases/roles.js';
 import { prometheusAlertsClient, prometheusClient } from './prometheus.js';
 import { meteringPass } from './usage/meter.js';
 import { accountUsage } from './usage/store.js';
-import { configFrom } from './config.js';
+import { type MailConfig, configFrom } from './config.js';
 import { listDatabaseRows } from './databases/rows.js';
 import { txtLookup } from './domains/dns.js';
 import { ensureDefaultDomains } from './domains/store.js';
@@ -201,16 +201,16 @@ async function main(): Promise<void> {
     keys.listen(config.value.keysPort);
 
     // The control plane's own e-mails, the invitations (decision 142).
+    const mailSender = (mail: MailConfig) =>
+        mail.kind === 'ses'
+            ? sesSend(sesClient(mail.region), mail.from)
+            : // The dev cluster: the e-mail, with its links, goes to the log instead of a mailbox.
+              async (to: string, message: Message) => {
+                  log({ msg: 'e-mail (not sent: MAIL=log)', to, subject: message.subject, text: message.text });
+                  return ok(undefined);
+              };
     const { mail } = config.value;
-    const sendMail =
-        mail === undefined
-            ? undefined
-            : mail.kind === 'ses'
-              ? sesSend(sesClient(mail.region), mail.from)
-              : async (to: string, message: Message) => {
-                    log({ msg: 'e-mail (not sent: MAIL=log)', to, subject: message.subject, text: message.text });
-                    return ok(undefined);
-                };
+    const sendMail = mail === undefined ? undefined : mailSender(mail);
     const madauthKeys = keysFrom(auth.jwks === undefined ? { jwksUrl: new URL('/.well-known/jwks.json', auth.madauthUrl).href } : { jwks: auth.jwks });
     const sessions = sessionVerifier({ issuer: auth.issuer, keys: madauthKeys });
     const api = createApi({
@@ -229,8 +229,7 @@ async function main(): Promise<void> {
                   prometheusAlerts: prometheusAlertsClient(config.value.prometheusUrl, fetch, USAGE_PROMETHEUS_TIMEOUT_MS),
               }),
         databaseVolumes: config.value.databaseVolumes,
-        ...(config.value.waitlist === undefined ? {} : { waitlistDomain: new URL(config.value.waitlist.url).hostname }),
-        ...(config.value.websiteProjectId === undefined ? {} : { websiteProjectId: config.value.websiteProjectId }),
+        signup: config.value.signup,
         lookupTxt: txtLookup(),
         newAccountHolds: config.value.newAccountHolds,
         ...(auth.cliClientId === undefined ? {} : { cliLogin: { issuer: auth.issuer, clientId: auth.cliClientId } }),
@@ -264,16 +263,9 @@ async function main(): Promise<void> {
             : serve({
                   fetch: createWaitlistSite({
                       pool,
-                      url: waitlist.url,
-                      imprint: waitlist.imprint,
-                      sendMail:
-                          waitlist.mail.kind === 'ses'
-                              ? sesSend(sesClient(waitlist.mail.region), waitlist.mail.from)
-                              : // The dev cluster: the link goes to the log instead of a mailbox.
-                                async (to: string, message: Message) => {
-                                    log({ msg: 'waitlist e-mail (not sent: WAITLIST_MAIL=log)', to, subject: message.subject, text: message.text });
-                                    return ok(undefined);
-                                },
+                      url: `https://${config.value.platformDomain}`,
+                      websiteUrl: waitlist.websiteUrl,
+                      sendMail: mailSender(waitlist.mail),
                       log,
                   }).fetch,
                   port: waitlist.port,
@@ -289,7 +281,8 @@ async function main(): Promise<void> {
         newAccountHolds: config.value.newAccountHolds,
         usageAndMetering: config.value.prometheusUrl === undefined ? 'off (no PROMETHEUS_URL)' : config.value.prometheusUrl,
         storageAutoGrow: config.value.prometheusUrl === undefined ? 'off (no PROMETHEUS_URL)' : config.value.databaseVolumes === 'shared' ? 'off (DATABASE_VOLUMES=shared)' : 'on',
-        waitlist: waitlist === undefined ? 'off' : { url: waitlist.url, port: waitlist.port, mail: waitlist.mail.kind },
+        signup: config.value.signup,
+        waitlist: waitlist === undefined ? 'off' : { websiteUrl: waitlist.websiteUrl, port: waitlist.port, mail: waitlist.mail.kind },
     });
 
     process.once('SIGTERM', () => {

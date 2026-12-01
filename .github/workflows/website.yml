@@ -8,6 +8,10 @@ name: Website
 # - the repository variables WEBSITE_PROJECT (the Project's id) and
 #   WEBSITE_BUCKET name where it goes; without them, as in a fork, the job
 #   is skipped;
+# - the repository variable WEBSITE_IMPRINT is the Impressum's text, which
+#   the build puts on /imprint/ (decision 214); the job fails without it;
+#   the site's waitlist form and sign-up link go to the hosted console,
+#   console.openupstream.com (website/src/lib/signup.ts);
 # - the job runs in the GitHub Environment `website`, which holds the
 #   secret WEBSITE_API_KEY, an API key of a Member of that Project's
 #   Account, and accepts only the branch main;
@@ -20,6 +24,7 @@ on:
     paths:
       - website/**
       - cli/README.md
+      - control-plane/src/waitlist/consent.ts
       - dashboard/src/lib/docs.ts
       - package-lock.json
       - .github/workflows/website.yml
@@ -43,7 +48,13 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run build -w sdk -w cli -w website
+      - name: Build, with the Impressum
+        run: |
+          [[ -n $WEBSITE_IMPRINT ]] || { echo "set the repository variable WEBSITE_IMPRINT, the Impressum" >&2; exit 1; }
+          printf '%s\n' "$WEBSITE_IMPRINT" >"$RUNNER_TEMP/imprint.txt"
+          IMPRINT_FILE="$RUNNER_TEMP/imprint.txt" npm run build -w sdk -w cli -w website
+        env:
+          WEBSITE_IMPRINT: ${{ vars.WEBSITE_IMPRINT }}
       - name: Deploy to the Bucket
         run: node cli/dist/index.js site deploy website/dist --bucket "$WEBSITE_BUCKET"
         env:

@@ -187,22 +187,16 @@ test('a Route to a Service: its Kubernetes Service, path unchanged, GET and HEAD
     assert.ok(!planRoutes([routing], settings).some((o) => o.kind === 'ServersTransport'), 'only Projects with Routes to Services');
 });
 
-test("on the waitlist's host its own paths win over any Route, and every Route over its catch-all (decision 132)", () => {
+test("the waitlist's paths on the platform domain win over the dashboard's catch-all, and nothing else (decision 214)", () => {
     const manifest = readFileSync(new URL('../../../infra/ingress/waitlist-route.yaml', import.meta.url), 'utf8');
     const rules = manifest
         .split('    - match: ')
         .slice(1)
         .map((rule) => ({ match: rule.split('\n')[0] ?? '', priority: /^ {6}priority: (\d+)$/m.exec(rule)?.[1] }));
-    const own = rules.filter((rule) => rule.match.includes('PathPrefix(`/waitlist`) || Path(`/privacy`) || Path(`/imprint`)'));
-    const catchAll = rules.filter((rule) => !own.includes(rule));
-    assert.equal(own.length, 2);
-    assert.equal(catchAll.length, 2);
-    for (const rule of own) {
-        assert.ok(Number(rule.priority) > priorityOf(`/${'a'.repeat(10_000)}`, true), rule.match);
-    }
-    // Without a priority Traefik takes the rule's length, also for the longest hostname.
-    for (const rule of catchAll) {
+    assert.equal(rules.length, 2);
+    for (const rule of rules) {
+        // Without a priority Traefik takes the rule's length, far above the dashboard's 1 (platform-routes.yaml).
         assert.equal(rule.priority, undefined);
-        assert.ok(rule.match.replace('WAITLIST_DOMAIN', 'a'.repeat(253)).length < priorityOf('/', false), rule.match);
+        assert.ok(rule.match.startsWith('Host(`PLATFORM_DOMAIN`) && (Path(`/waitlist`) || PathPrefix(`/waitlist/`))'), rule.match);
     }
 });

@@ -1,0 +1,26 @@
+---
+// The Impressum (§ 5 DDG; ARCHITECTURE.md, decision 214): the text file
+// IMPRINT_FILE names when the site is built, kept out of the repository
+// like any installation's settings. The workflow that deploys the site
+// refuses to build without it; a build without it, as in CI, says so.
+import { readFileSync } from 'node:fs';
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+const file = process.env['IMPRINT_FILE'] ?? '';
+const text = file === '' ? undefined : readFileSync(file, 'utf8').trim();
+---
+
+<StarlightPage frontmatter={{ title: 'Imprint', description: 'Who runs openupstream and how to reach them (Impressum, § 5 DDG).' }}>
+    <p>Impressum, § 5 DDG</p>
+    {text === undefined ? <p>This build of the website was made without an Impressum (IMPRINT_FILE).</p> : <pre class="imprint">{text}</pre>}
+</StarlightPage>
+
+<style>
+    .imprint {
+        font: inherit;
+        white-space: pre-wrap;
+        background: none;
+        border: 0;
+        padding: 0;
+    }
+</style>
