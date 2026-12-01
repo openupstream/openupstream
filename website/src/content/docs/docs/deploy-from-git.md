@@ -55,7 +55,7 @@ jobs:
       contents: read
       packages: write # pushes the image to GHCR
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: openupstream/openupstream/actions/deploy@main
         with:
           api-key: ${{ secrets.OUP_API_KEY }}

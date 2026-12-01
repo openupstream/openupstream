@@ -100,9 +100,12 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         DEPLOYS: ${{ inputs.services != '' || inputs.jobs != '' }}
+        COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       run: |
         bash "$GITHUB_ACTION_PATH/deploy.sh" name >>"$GITHUB_OUTPUT"
         echo "deploys=$DEPLOYS" >>"$GITHUB_OUTPUT"
+        # A pull_request run's github.sha is GitHub's merge commit, on no branch: name the head.
+        echo "commit=$COMMIT" >>"$GITHUB_OUTPUT"
 
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       if: steps.name.outputs.deploys == 'true'
@@ -148,10 +151,10 @@ runs:
         target: ${{ inputs.target }}
         build-args: ${{ inputs.build-args }}
         push: true
-        tags: ${{ steps.name.outputs.repository }}:${{ github.sha }}
+        tags: ${{ steps.name.outputs.repository }}:${{ steps.name.outputs.commit }}
         labels: |
           org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          org.opencontainers.image.revision=${{ github.sha }}
+          org.opencontainers.image.revision=${{ steps.name.outputs.commit }}
         cache-from: ${{ inputs.cache == 'true' && format('type=gha,scope={0}', steps.name.outputs.repository) || '' }}
         cache-to: ${{ inputs.cache == 'true' && format('type=gha,mode=max,scope={0}', steps.name.outputs.repository) || '' }}
 
@@ -161,10 +164,11 @@ runs:
       env:
         REPOSITORY: ${{ steps.name.outputs.repository }}
         DIGEST: ${{ steps.build.outputs.digest }}
+        COMMIT: ${{ steps.name.outputs.commit }}
       run: |
         [[ $DIGEST == sha256:* ]] || { echo "::error::the build reported no digest" >&2; exit 1; }
-        echo "image=$REPOSITORY:$GITHUB_SHA@$DIGEST" >>"$GITHUB_OUTPUT"
-        echo "Pushed $REPOSITORY:$GITHUB_SHA@$DIGEST"
+        echo "image=$REPOSITORY:$COMMIT@$DIGEST" >>"$GITHUB_OUTPUT"
+        echo "Pushed $REPOSITORY:$COMMIT@$DIGEST"
 
     - name: Deploy
       if: steps.name.outputs.deploys == 'true'

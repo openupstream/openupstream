@@ -7,7 +7,7 @@ name: Deploy action
 # pulls), tagged with the commit. It names no Services or Jobs, so it
 # deploys nothing: there is no cluster to deploy to here. deploy.sh, which
 # the deploy step runs, is tested by `npm test` (actions/deploy/
-# deploy.test.mjs). Pull requests from forks get no token that can push.
+# deploy.test.mjs).
 
 on:
   push:
