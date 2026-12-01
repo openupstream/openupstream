@@ -2863,10 +2863,9 @@ Decisions table once it is settled.
     migration queued each Project's for removal, the limit of 512 KiB
     applies to the Secrets one Service or Job names instead of a whole
     Project, a Project holds at most 1000 Secrets, and the operators no
-    longer read it. Left: ProjectMatch's install, and
-    dropping the deletion of `project-secrets` the control plane still
-    does on every write (`control-plane/src/secrets/render.ts`) in the
-    release after.
+    longer read it. Its deletion on every write, for replicas of the
+    release before that wrote it once more during the rollout, went later
+    (2026-12-01). Left: ProjectMatch's install.
 12. Databases named per Service and Job, with a role of its own (decision
     173, [ADR-0014](docs/adr/0014-a-container-reaches-the-databases-its-definition-names.md)).
     Step 1, built (2026-11-29): the pre-deploy Job, which the maintainer
