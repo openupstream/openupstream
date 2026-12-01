@@ -35,6 +35,7 @@
  * Every step is idempotent and only recorded after it succeeded, so a failed
  * step is retried by the next pass.
  */
+import { deleteOldInvitations } from './accounts/invitations.js';
 import { backupPrefix, clusterName, databaseAdminSecret, databaseAppSecret, databaseAppVerifierSecret, poolerName, projectNamespace, readPoolerName } from '@openupstream/sdk';
 import type pg from 'pg';
 import type { BackupStore } from './backups.js';
@@ -330,6 +331,11 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     }
     // The key API's records are kept 30 days (decision 169).
     await purgeOldKeyCalls(deps.pool);
+    // Answered and expired invitations go 30 days later (decision 142).
+    const invitations = await deleteOldInvitations(deps.pool);
+    if (invitations > 0) {
+        deps.log({ msg: 'cleanup: old invitations deleted', count: invitations });
+    }
     await removeRunningObjects(deps);
     await removeDeletedDatabases(deps);
     await removeDeletedNamespaces(deps);

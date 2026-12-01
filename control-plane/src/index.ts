@@ -52,6 +52,7 @@ import { platformRowsMissing, seedPlatform } from './platform.js';
 import { type Message, sesClient, sesSend } from './mail.js';
 import { registryDeps } from './registry.js';
 import { err, ok } from './result.js';
+import { isInvited } from './accounts/invitations.js';
 import { listDomainRoutings } from './routes/store.js';
 import { secretsPass } from './secrets/render.js';
 import { deployMetrics, deployTimesPass } from './services/deploy-times.js';
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
             log({ msg: 'revoked API key recorded', droppedRoles: dropped.length });
             await forgetDroppedRoles(pool, kube, dropped, log);
         },
+        isInvited: (emailSha256Hex) => isInvited(pool, emailSha256Hex),
         changes,
         stop: stop.signal,
         log,
@@ -198,6 +200,17 @@ async function main(): Promise<void> {
     });
     keys.listen(config.value.keysPort);
 
+    // The control plane's own e-mails, the invitations (decision 142).
+    const { mail } = config.value;
+    const sendMail =
+        mail === undefined
+            ? undefined
+            : mail.kind === 'ses'
+              ? sesSend(sesClient(mail.region), mail.from)
+              : async (to: string, message: Message) => {
+                    log({ msg: 'e-mail (not sent: MAIL=log)', to, subject: message.subject, text: message.text });
+                    return ok(undefined);
+                };
     const madauthKeys = keysFrom(auth.jwks === undefined ? { jwksUrl: new URL('/.well-known/jwks.json', auth.madauthUrl).href } : { jwks: auth.jwks });
     const sessions = sessionVerifier({ issuer: auth.issuer, keys: madauthKeys });
     const api = createApi({
@@ -222,6 +235,7 @@ async function main(): Promise<void> {
         newAccountHolds: config.value.newAccountHolds,
         ...(auth.cliClientId === undefined ? {} : { cliLogin: { issuer: auth.issuer, clientId: auth.cliClientId } }),
         cookieSessions: sessions,
+        ...(sendMail === undefined ? {} : { sendMail }),
         authenticate: madauthAuthenticator(
             sessions,
             apiKeyVerifier(auth.madauthUrl),

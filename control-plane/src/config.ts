@@ -75,8 +75,39 @@ export interface Config {
     readonly databaseVolumes: 'dedicated' | 'shared';
     /** The waitlist page while hosted sign-up is closed (decision 86); undefined: not served. */
     readonly waitlist?: WaitlistConfig;
+    /** How the control plane's own e-mails, the invitations (decision 142), go out; undefined: none, inviting is refused. */
+    readonly mail?: MailConfig;
     /** The Project that may claim the waitlist's host as a custom domain, to serve the website there (decision 132). */
     readonly websiteProjectId?: string;
+}
+
+/** SES as `from` in `region`, with the send-only key in AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or the log (dev cluster, tests). */
+export type MailConfig = { readonly kind: 'ses'; readonly from: string; readonly region: string } | { readonly kind: 'log' };
+
+/**
+ * MAIL: `ses` (with MAIL_FROM and SES_REGION) or `log`, the same settings
+ * madAuth's sidecar takes; unset, the control plane sends no e-mail of its
+ * own. Problems are added to `problems`.
+ */
+function mailFrom(env: Env, problems: string[]): MailConfig | undefined {
+    switch (env['MAIL'] ?? '') {
+        case '':
+            return undefined;
+        case 'log':
+            return { kind: 'log' };
+        case 'ses': {
+            const from = env['MAIL_FROM'] ?? '';
+            const region = env['SES_REGION'] ?? '';
+            if (from === '' || region === '' || env['AWS_ACCESS_KEY_ID'] === undefined) {
+                problems.push('MAIL=ses needs MAIL_FROM, SES_REGION and AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY');
+                return undefined;
+            }
+            return { kind: 'ses', from, region };
+        }
+        default:
+            problems.push('MAIL must be ses, log or unset');
+            return undefined;
+    }
 }
 
 export interface WaitlistConfig {
@@ -194,6 +225,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         problems.push('CLEANUP_INTERVAL_SECONDS must be a number of seconds, at least 1');
     }
     const waitlist = waitlistFrom(env, problems);
+    const mail = mailFrom(env, problems);
     const websiteProjectId = env['WEBSITE_PROJECT_ID'] || undefined;
     if (websiteProjectId !== undefined && !UUID.test(websiteProjectId)) {
         problems.push('WEBSITE_PROJECT_ID must be the id of a Project');
@@ -241,6 +273,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         prometheusUrl: env['PROMETHEUS_URL'] || undefined,
         databaseVolumes: databaseVolumes === 'shared' ? 'shared' : 'dedicated',
         ...(waitlist === undefined ? {} : { waitlist }),
+        ...(mail === undefined ? {} : { mail }),
         ...(websiteProjectId === undefined ? {} : { websiteProjectId }),
     });
 }

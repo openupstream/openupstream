@@ -20,6 +20,7 @@ import {
     INTERNAL_ROUTES_PATH,
     INTERNAL_SERVICES_PATH,
     INTERNAL_USERS_PATH,
+    INTERNAL_INVITED_PATH,
     MADAUTH_ID,
     type ServiceRow,
     UUID,
@@ -58,6 +59,8 @@ export interface InternalApi {
     readonly removeUser: (subject: string) => Promise<void>;
     /** Drops a revoked API key's Postgres roles; nothing to do is no error. */
     readonly revokeApiKey: (subject: string, apiKeyId: string) => Promise<void>;
+    /** Whether the address, as the hex SHA-256 of its lowercased form, has a pending invitation (decision 142). */
+    readonly isInvited: (emailSha256Hex: string) => Promise<boolean>;
     /** Changes to the Databases', Services' and Jobs' rows, which a long-poll waits for (decision 178). */
     readonly changes: Changes;
     /** How long a long-poll waits at most before it answers 304; default 25 s. */
@@ -142,6 +145,7 @@ const holdPath = new RegExp(`^${INTERNAL_ACCOUNTS_PATH}/([^/]+)/holds/([^/]+)$`)
 const usagePath = new RegExp(`^${INTERNAL_ACCOUNTS_PATH}/([^/]+)/usage$`);
 const userPath = new RegExp(`^${INTERNAL_USERS_PATH}/([^/]+)$`);
 const apiKeyPath = new RegExp(`^${INTERNAL_USERS_PATH}/([^/]+)/api-keys/([^/]+)$`);
+const invitedPath = new RegExp(`^${INTERNAL_INVITED_PATH}/([0-9a-f]{64})$`);
 
 /** The route for a path, or undefined; malformed ids and reasons match nothing. */
 function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route | undefined {
@@ -235,6 +239,15 @@ function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route
                 await api.revokeApiKey(subject, keyId);
                 return { status: 204 };
             },
+        };
+    }
+    const invited = invitedPath.exec(path);
+    if (invited?.[1] !== undefined) {
+        const hash = invited[1];
+        return {
+            methods: ['GET'],
+            callers: api.madauthCallers,
+            handle: async () => ({ status: 200, body: { invited: await api.isInvited(hash) } }),
         };
     }
     return undefined;

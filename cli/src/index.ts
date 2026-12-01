@@ -7,6 +7,7 @@
  *   oup project list | create <name> [--account <name|id>] [--link]
  *   oup link <project>                       this directory's Project (.openupstream.json)
  *   oup member list | role <email> owner|developer|none | remove <email> | leave [--account <name|id>]
+ *   oup member invite <email> owner|developer | invitations | reinvite <email> | uninvite <email> [--account <name|id>]
  *   oup member grant <email> read|write|owner --database <name> | revoke <email> --database <name> [--project <name|id>]
  *   oup token list | create <name> --expires <days|date> [--developer] | role <name> developer|none | roll <name> --expires … | delete <name>
  *   oup token grant <name> read|write|owner --database <name> | revoke <name> --database <name> [--project <name|id>]
@@ -82,7 +83,7 @@ import { credentialsPath, readCredentials, removeCredentials, writeCredentials }
 import { deploy } from './deploy.js';
 import { discover, emailOf, startDeviceSignIn, waitForApproval } from './oidc.js';
 import { accountFor, findLink, formatProjects, projectFor, resolveProject, writeLink } from './project.js';
-import { LAST_OWNER_HINT, formatMembers, memberByEmail, parseGrantAccess, parseRole } from './members.js';
+import { LAST_OWNER_HINT, formatInvitations, formatMembers, invitationByEmail, memberByEmail, parseGrantAccess, parseInvitationRole, parseRole } from './members.js';
 import { formatTokens, parseExpiry, parseTokenRole, tokenByName } from './tokens.js';
 import {
     type DesiredJob,
@@ -125,6 +126,8 @@ const USAGE = `usage:
   oup member revoke <email> --database <name> [--project <name|id>]
   oup member remove <email> [--account <name|id>]
   oup member leave [--account <name|id>]
+  oup member invite <email> owner|developer [--account <name|id>]
+  oup member invitations | reinvite <email> | uninvite <email> [--account <name|id>]
   oup token list [--account <name|id>]
   oup token create <name> --expires <days|date> [--developer] [--account <name|id>]   (prints the secret once)
   oup token role <name> developer|none [--account <name|id>]
@@ -1597,7 +1600,7 @@ async function member(args: string[]): Promise<void> {
         options: { account: { type: 'string' }, database: { type: 'string' }, project: { type: 'string' } },
     });
     const [email, word, ...extra] = positionals;
-    const arity = { list: 0, leave: 0, remove: 1, role: 2, grant: 2, revoke: 1 }[verb ?? ''];
+    const arity = { list: 0, leave: 0, remove: 1, role: 2, grant: 2, revoke: 1, invite: 2, invitations: 0, reinvite: 1, uninvite: 1 }[verb ?? ''];
     if (arity === undefined || positionals.length !== arity || extra.length > 0) {
         return fail(USAGE);
     }
@@ -1618,6 +1621,9 @@ async function member(args: string[]): Promise<void> {
     }
     const refusal = (error: { status: number; message: string }) =>
         fail(error.status === 409 ? `${error.message}\n  ${LAST_OWNER_HINT}` : error.message);
+    if (verb === 'invite' || verb === 'invitations' || verb === 'reinvite' || verb === 'uninvite') {
+        return memberInvitations(client, account.value, verb, email ?? '', word);
+    }
     if (verb === 'leave') {
         const left = await client.removeMember(account.value.id, 'me');
         return left.ok ? console.log(`You left the Account ${account.value.name}.`) : refusal(left.error);
@@ -1652,6 +1658,43 @@ async function member(args: string[]): Promise<void> {
             ? `${changed.value.email} now has no role in ${account.value.name}, only their grants; their Postgres roles beyond those are dropped.`
             : `${changed.value.email} is now ${changed.value.role} of ${account.value.name}.`,
     );
+}
+
+/** `oup member invite|invitations|reinvite|uninvite`: invitations into the Account (decision 142), owners only. */
+async function memberInvitations(
+    client: OpenUpstreamClient,
+    account: Account,
+    verb: 'invite' | 'invitations' | 'reinvite' | 'uninvite',
+    email: string,
+    word: string | undefined,
+): Promise<void> {
+    if (verb === 'invite') {
+        const role = parseInvitationRole(word);
+        if (!role.ok) {
+            return fail(role.error);
+        }
+        const invited = await client.createInvitation(account.id, { email, role: role.value });
+        return invited.ok
+            ? console.log(`Invited ${invited.value.email} to ${account.name} as ${role.value}; the link in the e-mail works until ${invited.value.expiresAt}.`)
+            : fail(invited.error.message);
+    }
+    const invitations = await client.listInvitations(account.id);
+    if (!invitations.ok) {
+        return fail(invitations.error.message);
+    }
+    if (verb === 'invitations') {
+        return console.log(invitations.value.length === 0 ? `No pending invitations in ${account.name}.` : formatInvitations(invitations.value, new Date()).join('\n'));
+    }
+    const target = invitationByEmail(invitations.value, email);
+    if (!target.ok) {
+        return fail(target.error);
+    }
+    if (verb === 'reinvite') {
+        const resent = await client.resendInvitation(account.id, target.value.id);
+        return resent.ok ? console.log(`Sent the invitation to ${resent.value.email} again; the old link no longer works, the new one until ${resent.value.expiresAt}.`) : fail(resent.error.message);
+    }
+    const revoked = await client.revokeInvitation(account.id, target.value.id);
+    return revoked.ok ? console.log(`Revoked the invitation of ${target.value.email}; its link no longer works.`) : fail(revoked.error.message);
 }
 
 /** `oup token`: the Account's tokens (decision 144); create and roll print the secret alone on stdout. */

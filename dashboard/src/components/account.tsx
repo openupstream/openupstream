@@ -1,20 +1,32 @@
 'use client';
 
-import { type Account, type AccountToken, type ApiResult, MEMBER_ROLES, type Member, type MemberRole, type OpenUpstreamClient } from '@openupstream/sdk';
+import { type Account, type AccountToken, type ApiResult, type Invitation, MEMBER_ROLES, type Member, type MemberRole, type OpenUpstreamClient } from '@openupstream/sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isExpired, isLastOwner, reachLabel, roleLabel } from '../lib/accounts';
+import { invitationProblem, invitationReach, isExpired, isLastOwner, reachLabel, roleLabel } from '../lib/accounts';
 import { api, refused } from '../lib/session';
 import { useAccounts } from './accounts';
 
-type Loaded = { readonly accountId: string; readonly members: readonly Member[]; readonly tokens: readonly AccountToken[] };
+type Loaded = { readonly accountId: string; readonly members: readonly Member[]; readonly tokens: readonly AccountToken[]; readonly invitations: readonly Invitation[] };
 
-/** A Member without a role sees themselves and no tokens (decisions 139 and 144): those are not asked for. */
+/**
+ * A Member without a role sees themselves and no tokens (decisions 139 and
+ * 144), and only owners see invitations (decision 142): what a role does
+ * not show is not asked for.
+ */
 const load = async (client: OpenUpstreamClient, accountId: string, role: Account['role']): Promise<ApiResult<Loaded>> => {
-    const [members, tokens] = await Promise.all([
+    const none = Promise.resolve({ ok: true as const, value: [] });
+    const [members, tokens, invitations] = await Promise.all([
         client.listMembers(accountId),
-        role === null ? Promise.resolve({ ok: true as const, value: [] }) : client.listAccountTokens(accountId),
+        role === null ? none : client.listAccountTokens(accountId),
+        role === 'owner' ? client.listInvitations(accountId) : none,
     ]);
-    return !members.ok ? members : !tokens.ok ? tokens : { ok: true, value: { accountId, members: members.value, tokens: tokens.value } };
+    return !members.ok
+        ? members
+        : !tokens.ok
+          ? tokens
+          : !invitations.ok
+            ? invitations
+            : { ok: true, value: { accountId, members: members.value, tokens: tokens.value, invitations: invitations.value } };
 };
 
 /** The value of the role choice that leaves a Member only their grants. */
@@ -53,15 +65,16 @@ export function AccountPage({ userId }: { readonly userId: string }) {
     }, [accountId, role]);
     useEffect(() => void refresh(), [refresh]);
 
-    /** Runs a change, then loads again; a refusal is shown instead. */
-    const change = async (run: (client: OpenUpstreamClient) => Promise<ApiResult<unknown>>) => {
+    /** Runs a change, then loads again; a refusal is shown instead. Resolves to whether it was done. */
+    const change = async (run: (client: OpenUpstreamClient) => Promise<ApiResult<unknown>>): Promise<boolean> => {
         const result = await run(await api());
         if (!result.ok) {
             setProblem(refused(result.error));
-            return;
+            return false;
         }
         // The Accounts too: the caller's own role may be what changed.
         await Promise.all([refresh(), accounts.refresh()]);
+        return true;
     };
 
     if (accounts.accounts === undefined) {
@@ -116,6 +129,24 @@ export function AccountPage({ userId }: { readonly userId: string }) {
                             </small>
                         </p>
                     </section>
+                    {owner && (
+                        <section>
+                            <h2>Invitations</h2>
+                            <Invitations
+                                invitations={shown.invitations}
+                                members={shown.members}
+                                onInvite={(email, role) => change((client) => client.createInvitation(account.id, { email, role }))}
+                                onResend={(invitation) => change((client) => client.resendInvitation(account.id, invitation.id))}
+                                onRevoke={(invitation) => change((client) => client.revokeInvitation(account.id, invitation.id))}
+                            />
+                            <p>
+                                <small>
+                                    The invited person gets an e-mail with a link that works for 7 days, and becomes a Member once they accept it signed in with that
+                                    address; they can sign up then, also while sign-up is closed. Invitations with access to single Databases only are made with the API.
+                                </small>
+                            </p>
+                        </section>
+                    )}
                     {account.role !== null && (
                         <section>
                             <h2>Account tokens</h2>
@@ -138,8 +169,8 @@ function Members(props: {
     readonly members: readonly Member[];
     readonly userId: string;
     readonly owner: boolean;
-    readonly onRole: (member: Member, role: MemberRole | null) => Promise<void>;
-    readonly onRemove: (member: Member) => Promise<void>;
+    readonly onRole: (member: Member, role: MemberRole | null) => Promise<unknown>;
+    readonly onRemove: (member: Member) => Promise<unknown>;
 }) {
     const { members, owner } = props;
     return (
@@ -220,7 +251,7 @@ function Members(props: {
     );
 }
 
-function Tokens(props: { readonly tokens: readonly AccountToken[]; readonly owner: boolean; readonly onDelete: (token: AccountToken) => Promise<void> }) {
+function Tokens(props: { readonly tokens: readonly AccountToken[]; readonly owner: boolean; readonly onDelete: (token: AccountToken) => Promise<unknown> }) {
     const { tokens, owner } = props;
     if (tokens.length === 0) {
         return <p>No Account tokens yet.</p>;
@@ -265,5 +296,104 @@ function Tokens(props: { readonly tokens: readonly AccountToken[]; readonly owne
                 ))}
             </tbody>
         </table>
+    );
+}
+
+function Invitations(props: {
+    readonly invitations: readonly Invitation[];
+    readonly members: readonly Member[];
+    /** Resolves to whether the invitation was sent. */
+    readonly onInvite: (email: string, role: MemberRole) => Promise<boolean>;
+    readonly onResend: (invitation: Invitation) => Promise<unknown>;
+    readonly onRevoke: (invitation: Invitation) => Promise<unknown>;
+}) {
+    const [email, setEmail] = useState('');
+    const [role, setRole] = useState<MemberRole>('developer');
+    const [problem, setProblem] = useState<string | undefined>(undefined);
+    const [busy, setBusy] = useState(false);
+    const now = new Date();
+    return (
+        <>
+            {props.invitations.length === 0 ? (
+                <p>No pending invitations.</p>
+            ) : (
+                <table>
+                    <thead>
+                        <tr>
+                            <th>E-mail</th>
+                            <th>Reaches</th>
+                            <th>Invited by</th>
+                            <th>Expires</th>
+                            <th />
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {props.invitations.map((invitation) => (
+                            <tr key={invitation.id}>
+                                <td>{invitation.email}</td>
+                                <td>{invitationReach(invitation)}</td>
+                                <td>{invitation.invitedBy}</td>
+                                <td>
+                                    {isExpired(invitation, now) ? (
+                                        <strong>expired {new Date(invitation.expiresAt).toLocaleDateString()}</strong>
+                                    ) : (
+                                        new Date(invitation.expiresAt).toLocaleDateString()
+                                    )}
+                                </td>
+                                <td>
+                                    <button type="button" className="link" onClick={() => void props.onResend(invitation)}>
+                                        Resend
+                                    </button>{' '}
+                                    <button
+                                        type="button"
+                                        className="link danger"
+                                        onClick={() => {
+                                            if (window.confirm(`Revoke the invitation of ${invitation.email}? Its link stops working.`)) {
+                                                void props.onRevoke(invitation);
+                                            }
+                                        }}
+                                    >
+                                        Revoke
+                                    </button>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    const wrong = invitationProblem(email, props.members);
+                    setProblem(wrong);
+                    if (wrong !== undefined) {
+                        return;
+                    }
+                    setBusy(true);
+                    void props.onInvite(email.trim(), role).then((sent) => {
+                        setBusy(false);
+                        // Kept when refused, so it can be sent again later.
+                        if (sent) {
+                            setEmail('');
+                        }
+                    });
+                }}
+            >
+                <fieldset role="group">
+                    <input type="email" aria-label="E-mail address to invite" placeholder="dora@example.com" value={email} onChange={(event) => setEmail(event.target.value)} />
+                    <select aria-label="Role of the invited person" value={role} onChange={(event) => setRole(MEMBER_ROLES.find((each) => each === event.target.value) ?? 'developer')}>
+                        {MEMBER_ROLES.map((each) => (
+                            <option key={each} value={each}>
+                                {each}
+                            </option>
+                        ))}
+                    </select>
+                    <button type="submit" aria-busy={busy} disabled={busy}>
+                        Invite
+                    </button>
+                </fieldset>
+                {problem !== undefined && <small role="alert">{problem}</small>}
+            </form>
+        </>
     );
 }

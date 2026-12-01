@@ -61,6 +61,18 @@ oup site deploy dist --bucket my-site
   dropped from the Account's Databases (decision 143). Where they had
   `owner`, every open `oup pg proxy` connection to that Project is closed
   once, so theirs ends too; tools reconnect.
+- `oup member invite <email> owner|developer`: invites an address into
+  the Account (decision 142), owners only. It gets an e-mail with a link
+  to the dashboard that works for 7 days; whoever opens it signed in with
+  that address, or signs up with it, also while sign-up is closed, joins
+  with the role. Inviting the address again replaces the pending
+  invitation. An Account sends at most 20 invitation e-mails a day, an
+  address gets at most one an hour. Access to single Databases only is
+  invited through the API (`grants`).
+- `oup member invitations`: the pending invitations, with who sent them
+  and until when. `oup member reinvite <email>` sends one again with a new
+  link and 7 new days (the old link stops working); `oup member uninvite
+  <email>` revokes it.
 - `oup member leave`: leaves the Account; its last owner cannot. `oup
   member` changes need `oup login`: an API key cannot change who is in an
   Account.

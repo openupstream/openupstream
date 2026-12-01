@@ -200,15 +200,14 @@ if ! kubectl -n "$PLATFORM_NS" get secret secrets-kek >/dev/null 2>&1; then
     --from-literal=SECRETS_KEK="$(openssl rand -base64 32)" | kubectl apply -f - >/dev/null
 fi
 
-# The waitlist's settings (control-plane/src/config.ts); its e-mails use
-# madAuth's send-only key from the Secret madauth-ses.
+# The waitlist's settings (control-plane/src/config.ts). Its e-mails, and
+# the invitations' (decision 142, MAIL below), use madAuth's send-only key
+# from the Secret madauth-ses.
 WAITLIST_CONFIG=()
 if [[ $SIGNUP == closed ]]; then
   WAITLIST_CONFIG=(
     --from-literal=WAITLIST_URL="https://$WAITLIST_DOMAIN"
     --from-literal=WAITLIST_MAIL="$MAIL"
-    --from-literal=MAIL_FROM="$MAIL_FROM"
-    --from-literal=SES_REGION="${SES_REGION:-eu-central-1}"
     --from-file=WAITLIST_IMPRINT="$IMPRINT_FILE"
   )
 fi
@@ -243,6 +242,9 @@ kubectl -n "$PLATFORM_NS" create configmap control-plane-config --dry-run=client
   --from-literal=PROMETHEUS_URL="$PROMETHEUS_URL" \
   --from-literal=DATABASE_VOLUMES="$DATABASE_VOLUMES" \
   --from-literal=WEBSITE_PROJECT_ID="$WEBSITE_PROJECT_ID" \
+  --from-literal=MAIL="$MAIL" \
+  --from-literal=MAIL_FROM="$MAIL_FROM" \
+  --from-literal=SES_REGION="${SES_REGION:-eu-central-1}" \
   ${WAITLIST_CONFIG[@]+"${WAITLIST_CONFIG[@]}"} | kubectl apply -f - >/dev/null
 sed "s#ghcr.io/openupstream/control-plane:main#$CONTROL_PLANE_IMAGE#" "$ROOT/control-plane/deploy/control-plane.yaml" | replicas |
   kubectl apply -f - >/dev/null

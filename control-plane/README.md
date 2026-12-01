@@ -54,7 +54,10 @@ ServiceAccount; `ROUTES_CALLERS`, default the Routes operator's;
 `SERVICES_CALLERS`, default the Services operator's; `JOBS_CALLERS`,
 default the Jobs operator's; `MADAUTH_CALLERS`, default madAuth's
 ServiceAccount, whose sidecar passes on deleted users and revoked API
-keys; `WAITLIST_*` for the
+keys and asks whether an address is invited; `MAIL` for the invitations'
+e-mails (decision 142): `ses` with `MAIL_FROM`, `SES_REGION` and the
+send-only key in `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, or `log`;
+without it inviting answers 503; `WAITLIST_*` for the
 waitlist, see below). At startup it applies pending migrations, seeds the
 platform's own Account, Project and Database rows (`src/platform.ts`) and
 gives every Project without one its default Domain, then listens on `PORT`
@@ -111,6 +114,13 @@ what the control plane sees.
 | `PUT /v1/accounts/{id}/members/{id}/grants/{databaseId}` | `{access: read\|write\|owner}` → 201 for a new grant, 200 for another level (decision 139); owners only (403), never with an API key (403); 404 for a Database outside the Account. A lower level drops the Member's Postgres roles above it while they have no role |
 | `DELETE /v1/accounts/{id}/members/{id}/grants/{databaseId}` | 204: the grant goes, and with it the Member's Postgres roles on that Database while they have no role; 404 when there is none |
 | `DELETE /v1/accounts/{id}/members/{id}` | 204: removes the Member, owners only, and drops their and their API keys' Postgres roles in the Account's Databases, deleting the database tunnel's pod in each Project where they had `owner` (the secrets pass retries it within the hour); `me` leaves the Account, which anyone may. 409 for the last owner. Never with an API key (403) |
+| `GET /v1/accounts/{id}/invitations` | the pending invitations (decision 142), newest first, expired ones too until the cleanup deletes them 30 days on: `{id, email, role, grants, invitedBy, createdAt, expiresAt}`; owners only, with a session or `oup login` (403 for a developer, an API key or an Account token) |
+| `POST /v1/accounts/{id}/invitations` | `{email, role?, grants?}`: a `role`, or `grants` (`[{databaseId, access}]`, live Databases of the Account) without one, not both → 201 and the e-mail, sent through SES as `MAIL_FROM`, with a link to `https://<platform domain>/invitations#<token>` valid 7 days; the token is 32 random bytes, only its SHA-256 is stored. Inviting the address again replaces its pending invitation. 409 when a Member has the address, 429 past 20 e-mails a day per Account or one an hour per address, 503 without `MAIL` or when SES refuses (nothing is stored then); owners only |
+| `POST /v1/accounts/{id}/invitations/{id}/resend` | a new token and 7 new days, and the e-mail again; the old link stops working. 429 as above; when SES refuses, the old link keeps working (503) |
+| `DELETE /v1/accounts/{id}/invitations/{id}` | 204: revokes a pending invitation; owners only |
+| `POST /v1/invitations/lookup` | `{token}`, no sign-in needed (the token is the secret, in the body so no log has it) → `{accountName, invitedBy, email, role, grants, expiresAt}`; 404 for an unknown, used, revoked or replaced token, 410 once expired |
+| `POST /v1/invitations/accept` | `{token}` with a session or `oup login` whose madAuth address equals the invited one, ignoring case → 201 and the new Member with the role, or the grants on the Databases that still live; 403 for another address (or an API key or Account token), 409 for someone who is a Member already, 404/410 as for the lookup |
+| `POST /v1/invitations/decline` | `{token}`, as accept → 204 |
 | `GET /v1/accounts/{id}/account-tokens` | the Account's tokens that are not revoked: `{id, name, role, grants, expiresAt, lastUsedAt, createdAt}`, never a secret; owners and developers (also with an API key), 404 for anyone else, 403 for an Account token |
 | `POST /v1/accounts/{id}/account-tokens` | `{name, role?: developer\|null, expiresAt}` → 201 with the token and its `secret` (`oup_tok_…`), shown only now; `expiresAt` in the future and at most 365 days away; 409 for a name taken in the Account. Owners only (403), never with an API key or an Account token (403) |
 | `PATCH /v1/accounts/{id}/account-tokens/{id}` | `{name?, role?}`; without the role, its Postgres roles beyond what its grants allow are dropped. Owners only, never with an API key |
@@ -208,8 +218,12 @@ creates a user, when its `WEBHOOK_EVENTS` list `user.signing_up`. With
 `SIGNUP=open`, the default, everyone may. With `SIGNUP=closed` only the
 addresses and `@domains` in `SIGNUP_ALLOW` (comma-separated, any case)
 may, and everyone else is refused with `SIGNUP_MESSAGE`, which madAuth
-shows them. Users who exist keep signing in. Refused addresses are not
-logged.
+shows them, except an address with a pending invitation (decision 142):
+the sidecar asks `GET /internal/v1/invited/{sha256}` at `CONTROL_PLANE_URL`,
+naming the address by the hex SHA-256 of its lowercased form, and lets it
+in on `{invited: true}`; when the control plane cannot be asked, it is
+refused like any other. Users who exist keep signing in. Refused
+addresses are not logged.
 
 ## Waitlist
 
@@ -342,6 +356,10 @@ valid token, 403 for anyone else, 503 when the token cannot be checked.
   roles are dropped and no new one is created for it. Both answer 204,
   also when there was nothing to do. For `MADAUTH_CALLERS` (default:
   madAuth's ServiceAccount in the platform Project's namespace).
+- `GET /internal/v1/invited/{sha256}`: `{invited}`, whether the address
+  whose lowercased form has this hex SHA-256 has a pending invitation that
+  has not expired (decision 142), so it may sign up while sign-up is
+  closed. For `MADAUTH_CALLERS`.
 
 The control plane's ServiceAccount is bound to `system:auth-delegator` to
 create TokenReviews.
