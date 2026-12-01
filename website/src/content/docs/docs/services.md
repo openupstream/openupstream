@@ -48,7 +48,7 @@ Secrets it names and its Variables.
   credentials, is refused at once and nothing changes.
 - A rollout starts the new containers before it stops the old ones, all
   replicas at once: for a moment twice as many run, and hold twice the
-  connections to your Database. You pay for the replicas you set. A new
+  connections to your Database. A new
   container gets requests within a second of its port accepting
   connections, so open the port only when your app is ready to serve. One
   that does not open it within 5 minutes is restarted.
