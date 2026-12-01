@@ -110,26 +110,26 @@ stop_all() {
 start_all() { for site in "${SITES[@]}"; do incus start "$(instance "$site")" 2>/dev/null || true; done; }
 
 # The host lease (decision 207): one Incus profile on the host, created by
-# whoever holds it (lease.sh). Its config names the holder (a branch
-# cluster's name, e.g. pr-212), the mode (`cluster`: a small branch cluster
-# beside the main one; `exclusive`: the main cluster is stopped for a load
-# test) and when it expires (seconds since 1970).
+# whoever has the host to itself for a load test (lease.sh,
+# load-test-cluster.sh). Its config names the holder (the load test
+# cluster's name, e.g. pr-212) and when the lease expires (seconds since
+# 1970).
 LEASE=${LEASE:-oup-host-lease}
 MAIN_PREFIX=${MAIN_PREFIX:-oup}
-# Prints "holder mode expires", or nothing when the lease is free.
+# Prints "holder expires", or nothing when the lease is free.
 lease_read() {
   incus query "$R/1.0/profiles/$LEASE" 2>/dev/null |
-    jq -r '.config // {} | select(."user.holder") | "\(."user.holder") \(."user.mode") \(."user.expires")"' 2>/dev/null || true
+    jq -r '.config // {} | select(."user.holder") | "\(."user.holder") \(."user.expires")"' 2>/dev/null || true
 }
-# The main cluster's VMs must stay stopped while someone holds the host
-# exclusively: refuses for every cluster but the holder's own, unless the
-# holder itself asks (LEASE_HOLDER, as branch-cluster.sh does when it
-# gives the host back).
-refuse_during_exclusive() {
-  local holder mode expires
-  read -r holder mode expires <<<"$(lease_read)"
-  [[ ${mode:-} == exclusive && $PREFIX != "$MAIN_PREFIX-$holder" && ${LEASE_HOLDER:-} != "$holder" ]] || return 0
-  echo "the host is leased exclusively to $holder until $(date -r "$expires" 2>/dev/null || date -d "@$expires"):" \
-    "its load test needs the other clusters stopped (./lease.sh show)" >&2
+# The other clusters' VMs stay stopped while someone holds the host:
+# refuses for every cluster but the holder's own, unless the holder itself
+# asks (LEASE_HOLDER, as load-test-cluster.sh does when it gives the host
+# back).
+refuse_during_lease() {
+  local holder expires
+  read -r holder expires <<<"$(lease_read)"
+  [[ -n ${holder:-} && $PREFIX != "$MAIN_PREFIX-$holder" && ${LEASE_HOLDER:-} != "$holder" ]] || return 0
+  echo "the host is leased to $holder for a load test until $(date -r "$expires" 2>/dev/null || date -d "@$expires"):" \
+    "the other clusters stay stopped meanwhile (./lease.sh show)" >&2
   exit 1
 }

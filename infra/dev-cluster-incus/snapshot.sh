@@ -42,7 +42,7 @@ volumes() { # the compute Sites' block volumes
   done
 }
 
-refuse_during_exclusive
+refuse_during_lease
 
 # A failure anywhere, a wait that gives up included (until_ok exits, which
 # no ERR trap sees), starts the VMs and wakes the Databases again instead of

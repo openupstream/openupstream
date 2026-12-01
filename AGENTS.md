@@ -33,6 +33,17 @@ CONTRIBUTING.md. The repository layout is in README.md.
   item in the build order in `ARCHITECTURE.md` or a follow-up the task turned
   up.
 
+### Working independently
+
+When the maintainer says "work independently" or "implement this
+independently", follow the skill `work-independently`
+(`.claude/skills/work-independently/SKILL.md`) for that task: research each
+open question and decide it yourself instead of asking, merge the pull
+request after your review, test on a cluster of the branch's own if needed,
+and end with a summary of every decision taken. The rules above about
+asking do not apply to that task, except for the steps the skill reserves
+for the maintainer. Never work this way unasked.
+
 ## Design docs are canonical
 
 - `ARCHITECTURE.md` and `docs/scope.md` are the source of truth for the v1
@@ -133,9 +144,25 @@ terms consistently in code, docs and issues.
 
 Cloud consoles, DNS, accounts, credentials, CLI calls against live
 services: anything that changes the world outside this repository. A
-throwaway dev cluster (`infra/dev-cluster`) is the exception: once the
-maintainer has agreed to a test session, create it, run the tests on it and
-destroy it without asking per command.
+throwaway dev cluster is the exception: once the maintainer has agreed to a
+test session, create it, run the tests on it and destroy it without asking
+per command.
+
+- **A branch gets a cluster of its own** (decision 207), so sessions that
+  work at the same time never share one: a Hetzner dev cluster named after
+  the pull request (`NAME=pr-<number> ./up.sh` in
+  `infra/dev-cluster-hetzner`, `issue-<number>` before a pull request
+  exists; its README, "A cluster per branch"). It bills by the hour:
+  delete it (`./down.sh`, from the checkout that made it) as soon as the
+  test is done, and never leave one running at the end of a session.
+  Delete only your own.
+- **A load test runs on the Incus host, with the host to itself**:
+  `infra/dev-cluster-incus/load-test-cluster.sh up pr-<number>` takes the
+  host lease, stops the long-lived cluster and creates the test's own
+  (its README, "Load tests"). Its apps are down meanwhile, so keep the
+  test short and always finish with `down`, also after a failure. When
+  the lease is held, wait (`WAIT_MINUTES`) or do other work first; never
+  release or clean up another holder's lease before it has expired.
 
 - **You can do it** (a CLI or API call with access already on the
   machine): say in one or two sentences what you will run and what it
@@ -162,8 +189,10 @@ destroy it without asking per command.
   checkout with uncommitted changes to it, with the scripts or with
   `kubectl`: merge the pull request first, then follow "Update" in
   `infra/dev-cluster-incus/README.md`, which also names the one kubeconfig
-  to use. The install scripts refuse anything else there. A branch is
-  tried on a throwaway cluster.
+  to use, with the latest `origin/main`, never an older commit. The
+  install scripts refuse anything else there, and everything while a load
+  test holds the host lease. A branch is tried on a cluster of its own, as
+  above.
 - Afterwards, check the result yourself with a read-only call (`dig`, a
   `get` or `list` command) and record setup that others will repeat in
   `docs/self-hosting.md`.

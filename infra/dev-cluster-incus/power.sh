@@ -5,8 +5,8 @@
 #   ./power.sh start   start the VMs, wake the Databases
 #
 # For a change of the VMs' sizes (`incus config set <vm> limits.memory=…`
-# takes effect at the next start), and for branch-cluster.sh, which stops
-# the main cluster while a load test has the host to itself. The Databases
+# takes effect at the next start), and for load-test-cluster.sh, which
+# stops the long-lived cluster while a load test has the host to itself. The Databases
 # are hibernated first and woken afterwards, as snapshot.sh does and for
 # its reasons. Needs kubectl and the state folder's kubeconfig (KUBECONFIG).
 set -euo pipefail
@@ -23,7 +23,7 @@ case ${1:-} in
     stop_all
     ;;
   start)
-    refuse_during_exclusive
+    refuse_during_lease
     start_all
     wake
     ;;

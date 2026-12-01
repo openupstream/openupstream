@@ -6,18 +6,16 @@ counterpart of [`infra/dev-cluster-hetzner`](../dev-cluster-hetzner/README.md)
 on hardware of your own, and is meant to stay: a long-lived installation to
 run apps on and test upgrades of a running cluster, with `snapshot.sh` to
 go back. It is installed and updated from `main` only (see
-[Update](#update)); a branch is tried on a cluster of its own, which
-`branch-cluster.sh` puts on the same host (see [Branch clusters](#branch-clusters)).
+[Update](#update)); a branch is tried on a cluster of its own.
 
 | VM | Site | Default size |
 | --- | --- | --- |
-| `oup-site-1` | `site-1`, compute Site, the default Site | 6 CPUs, 8 GiB, 60 GiB disk + 40 GiB volume |
-| `oup-site-2` | `site-2`, compute Site | 6 CPUs, 8 GiB, 60 GiB disk + 40 GiB volume |
-| `oup-site-3` | `site-3`, no compute Site, tainted `openupstream.io/quorum-only` | 2 CPUs, 3 GiB, 60 GiB disk |
+| `oup-site-1` | `site-1`, compute Site, the default Site | 6 CPUs, 10 GiB, 60 GiB disk + 40 GiB volume |
+| `oup-site-2` | `site-2`, compute Site | 6 CPUs, 10 GiB, 60 GiB disk + 40 GiB volume |
+| `oup-site-3` | `site-3`, no compute Site, tainted `openupstream.io/quorum-only` | 2 CPUs, 4 GiB, 60 GiB disk |
 
-The defaults fit a 32 GB mini PC that also holds one small branch cluster
-(4 + 4 + 2 GiB, decision 207): on 2026-12-01 the platform and one app
-(`projectmatch-test`) used 10 GiB inside the three VMs (`COMPUTE_CPUS`,
+The defaults fit a host where Linux sees 28 GB of RAM, a 32 GB mini PC
+whose integrated GPU keeps 4 GB (`COMPUTE_CPUS`,
 `COMPUTE_MEMORY`, `QUORUM_CPUS`, `QUORUM_MEMORY`, `ROOT_SIZE`, `VOLUME_SIZE`
 change them; `PREFIX`, default `oup`, the names). `SITES` chooses other
 Site ids, two compute Sites and then the third (e.g.
@@ -116,9 +114,13 @@ uncommitted changes, and `platform.sh` unless the images' commit
 (`IMAGE_TAG`) is one too. Apps on it (`projectmatch-test`) then never run
 on a control plane that `main` does not have, and no session's deploy
 undoes another's. To try a branch, use a cluster of its own: a
-[branch cluster](#branch-clusters) on this host, the
-[Hetzner dev cluster](../dev-cluster-hetzner/README.md) or a
-[single node](../dev-cluster/README.md#a-single-node).
+[Hetzner dev cluster](../dev-cluster-hetzner/README.md#a-cluster-per-branch)
+named after it, or a [single node](../dev-cluster/README.md#a-single-node).
+Only a load test puts a second cluster on this host, with the host to
+itself (see [Load tests](#load-tests)).
+
+No update, snapshot or start runs while a load test holds the host lease:
+the scripts refuse, and the cluster is stopped anyway.
 
 A change to the nodes' setup (`infra/node/sysctl.sh`,
 `infra/swap/setup.sh`, gVisor) reaches running VMs only through `./up.sh`
@@ -165,15 +167,16 @@ kubectl -n openupstream-system create configmap deploy-source --from-literal=bra
 Deleting that ConfigMap lifts the rule; `DEPLOY_BRANCH= ./up.sh` creates a
 cluster without it.
 
-## Branch clusters
+## Load tests
 
-A branch that needs a cluster gets three VMs of its own on this host,
-beside the long-lived cluster, and deletes them after the test (decision
-207). Name it after the pull request, `pr-<number>`, or `issue-<number>`
-before one exists:
+A load test needs the host to itself: the long-lived cluster's apps would
+show in its numbers, and the host has no memory for a second cluster of
+the same size beside it (decision 207). So the long-lived cluster is
+stopped for that time and the test gets three VMs of its own, at the same
+sizes, with any commit (a branch, or `origin/main` to measure `main`):
 
 ```bash
-INCUS_REMOTE=um790 ./branch-cluster.sh up pr-212
+INCUS_REMOTE=um790 ./load-test-cluster.sh up pr-212
 ```
 
 ```bash
@@ -181,78 +184,46 @@ export KUBECONFIG=$(dirname "$(git rev-parse --path-format=absolute --git-common
 ```
 
 ```bash
-PROMETHEUS_REPLICAS=1 PLATFORM_LOGS=off GRAFANA=off PLATFORM_DOMAIN=pr-212.home.dev.example.com CUSTOMER_DOMAIN=pr-212.home.dev.example.app ../dev-cluster/install-multi-node.sh
+PLATFORM_DOMAIN=pr-212.home.dev.example.com CUSTOMER_DOMAIN=pr-212.home.dev.example.app ../dev-cluster/install-multi-node.sh
 ```
 
 ```bash
-INCUS_REMOTE=um790 PLATFORM_DOMAIN=pr-212.home.dev.example.com CUSTOMER_DOMAIN=pr-212.home.dev.example.app ./branch-cluster.sh down pr-212
+INCUS_REMOTE=um790 PLATFORM_DOMAIN=pr-212.home.dev.example.com CUSTOMER_DOMAIN=pr-212.home.dev.example.app ./load-test-cluster.sh down pr-212
 ```
 
-The VMs are `oup-pr-212-site-1` to `-3` with 4, 4 and 2 GiB
-(`COMPUTE_MEMORY`, `QUORUM_MEMORY` and `up.sh`'s other sizes change them),
-and the cluster carries no `deploy-source` mark, so it takes the branch's
-checkout and the images of its pushed commit (the Images workflow builds
-every branch). Its domains are the long-lived cluster's with the name in
-front; it issues Let's Encrypt staging certificates, the multi-node
-default, so `curl` needs `-k`. Install it with the lean monitoring (decision
-190) as above: the full one does not fit into these VMs.
+`up` takes the host lease, stops the long-lived cluster (`power.sh stop`:
+its Databases hibernated, then all three VMs; nothing is lost, its apps
+are down) and creates `oup-pr-212-site-1` to `-3` with `up.sh`, without
+the `deploy-source` mark. Their state is in the main checkout's
+`.state-pr-212`. The domains are the long-lived cluster's with the name in
+front; the cluster issues Let's Encrypt staging certificates, the
+multi-node default, so `curl` needs `-k`. `down` deletes the VMs, volumes,
+state and DNS records (`SKIP_DNS=1` leaves DNS alone), starts the
+long-lived cluster, wakes its Databases and releases the lease; run again
+after a failure, it finishes what is left.
 
-### The host lease
-
-The host has room for one branch cluster beside the long-lived one, so
-`branch-cluster.sh up` first takes the host lease, and a second session
-gets "held by pr-212 (cluster) until …" and exit code 3. `WAIT_MINUTES=60`
-makes it try every minute for an hour instead. The lease is the Incus
-profile `oup-host-lease` on the host (creating a profile fails when it
-exists, so taking it is atomic from every machine), with the holder, the
-mode and the expiry in its config:
+The host lease has one holder at a time. It is the Incus profile
+`oup-host-lease` on the host, with the holder and the expiry in its
+config: creating a profile fails when it exists, so taking it is atomic
+from every machine that reaches the host, and it is there while every
+cluster is stopped.
 
 ```bash
 INCUS_REMOTE=um790 ./lease.sh show
 ```
 
-It lasts `LEASE_HOURS` (default 3) and `./lease.sh renew pr-212` extends
-it. `branch-cluster.sh down` releases it. Nobody takes over an expired
-lease silently: `take` then exits with 4 and names the holder, whose
-cluster may still be on the host, and `./branch-cluster.sh down <holder>`
-(with its domains, or `SKIP_DNS=1`) removes that cluster and the lease.
-Ask before removing a cluster whose lease has not expired.
+A second session's `up` gets "held by pr-212 until …" and exit code 3
+(`WAIT_MINUTES=60` tries every minute for an hour instead). While it is
+held, `up.sh`, `snapshot.sh` and `power.sh start` refuse for every other
+cluster. It lasts `LEASE_HOURS` (default 3); `./lease.sh renew pr-212`
+extends it. Nobody takes over an expired lease silently: `take` then exits
+with 4 and names the holder, whose VMs may still be there and the
+long-lived cluster stopped, and `./load-test-cluster.sh down <holder>`
+puts the host back. Ask before doing that to a lease that has not
+expired.
 
-Updating the long-lived cluster from `main` needs no lease: a branch
-cluster beside it does not touch it.
-
-### The host to yourself (load tests)
-
-```bash
-INCUS_REMOTE=um790 ./branch-cluster.sh up pr-212 --exclusive
-```
-
-takes the lease as `exclusive`, stops the long-lived cluster (`power.sh
-stop`: its Databases hibernated, then all three VMs; nothing is lost, its
-apps are down) and creates the branch cluster with `up.sh`'s full sizes,
-so its numbers compare with the long-lived cluster's. While the lease is
-exclusive, `up.sh`, `snapshot.sh` and `power.sh start` refuse to run for
-any other cluster. `branch-cluster.sh down` deletes the branch cluster,
-starts the long-lived one, wakes its Databases and releases the lease.
-To load-test `main` itself, do the same with a branch cluster at
-`origin/main`: the long-lived cluster carries apps whose own work would
-show in the numbers.
-
-### Changing the long-lived cluster's sizes
-
-A VM's memory limit applies at its next start:
-
-```bash
-INCUS_REMOTE=um790 ./power.sh stop
-```
-
-```bash
-for vm in oup-site-1 oup-site-2; do incus config set um790:$vm limits.memory=8GiB; done; incus config set um790:oup-site-3 limits.memory=3GiB
-```
-
-```bash
-INCUS_REMOTE=um790 ./power.sh start
-```
+`power.sh stop` and `start` also serve a change of the VMs' sizes
+(`incus config set <vm> limits.memory=…` applies at the next start).
 
 ## Snapshots
 
