@@ -3,6 +3,9 @@
 Date: 2026-11-28
 Status: accepted
 
+Amended by decision 211 (billing; the deadline at most 60 s) and decision
+212 (Front Functions as the name for customers) in ARCHITECTURE.md.
+
 ## Context
 
 A static site on openupstream is a Bucket behind a Route, optionally with

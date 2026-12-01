@@ -21,7 +21,7 @@ containers behind one routing table, with a dashboard, an API and a CLI
 > **Status: you can self-host it today; the hosted service is not open
 > yet.** Postgres, object storage, static sites and containers run on our
 > test clusters, on Hetzner Cloud VMs and on a machine at home, and you can
-> install them the same way. Functions are being built. Nobody runs
+> install them the same way. Front Functions are being built. Nobody runs
 > openupstream in production yet, so expect rough edges. To hear when the
 > hosted service opens, [join the waitlist](https://openupstream.com/waitlist).
 > The [build order](ARCHITECTURE.md#build-order) says what is done and
@@ -35,7 +35,7 @@ containers behind one routing table, with a dashboard, an API and a CLI
 | **Object storage** | S3-compatible buckets, every object stored in three sites | storage GB-h, egress GB |
 | **Static sites** | A public bucket served at your domain, SPA fallback, TLS | through object storage |
 | **Containers** | Your image from any registry as an HTTP service, cron job or one-off job, sandboxed with gVisor | CPU-hours, memory GB-h, egress GB |
-| **Functions** (being built) | Your WebAssembly component answering a route's requests: rewrite, redirect, answer, call your buckets, services and the internet | not decided yet |
+| **Front Functions** (being built) | Your WebAssembly component in front of your site, answering a route's requests: rewrite, redirect, answer, call your buckets, services and the internet | requests, CPU time, egress GB |
 
 Around them:
 

@@ -1237,6 +1237,8 @@ digest (#55).
 A Function answers the requests of a Route itself, with code the customer
 brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
 159, [ADR-0010](docs/adr/0010-functions.md)).
+Customers know them as Front Functions (decision 212); the API, `oup`
+and the code say Function.
 
 - A WebAssembly component of the `wasi:http/proxy` world (WASI 0.2), from
   any language that compiles to one: Rust, Go (TinyGo), JavaScript
@@ -1251,7 +1253,7 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
   which names the Function in `x-oup-function`. A fresh instance per
   request, with a memory limit (default 64 MB, at most 512), a CPU budget
   (default 50 ms, at most 60 s, counted in 1 ms ticks the guest runs
-  through) and a deadline (default 30 s, at most 15 minutes); no files
+  through) and a deadline (default 30 s, at most 60 s, decision 211); no files
   and no sockets, its only way out the runner's outgoing HTTP, which
   checks the address after the DNS lookup and lets it reach the nodes'
   own addresses on 80 and 443 only (decision 105).
@@ -1263,6 +1265,10 @@ brings: what a CloudFront Function or Lambda@Edge does on AWS (decision
   Measured (2026-11-28, prototype): 39 MiB with one Function, 40 MiB with
   50 sharing a component, about 1.5 MiB more per distinct component, a
   request through the example to its Bucket in 0.4 ms.
+- Billed by requests and CPU time (decision 211): `function_requests` and
+  `function_cpu_ms`, the ticks its guest ran through, from counters the
+  runner keeps per Function; memory and wall time are included, the
+  response bytes are egress. Not built yet.
 - Built: the runner, its image and manifests (`infra/function-runner`,
   installed by `platform.sh` in the namespace `function-runner`), and
   `examples/functions/site-router` (ProjectMatch's CloudFront Function,
@@ -2142,6 +2148,8 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 208 | Sessions that work on branches at the same time each get a cluster of their own. A branch that needs one takes a Hetzner dev cluster named after its pull request (`NAME=pr-<number> infra/dev-cluster-hetzner/up.sh`): the name is in every resource's name, in the label `cluster=…` that the firewall and `down.sh` select by, and in front of the domains, so any number run at once and `down.sh` deletes its own cluster only (before, it deleted every server labelled `openupstream=dev`). The Incus dev cluster keeps taking `main` only (decision 176). A load test runs on the Incus host, with the host to itself: `infra/dev-cluster-incus/load-test-cluster.sh up pr-<number>` takes the host lease, stops the long-lived cluster (`power.sh`: Databases hibernated, then the VMs) and creates three VMs of the same sizes for any commit; `down` deletes them, starts the long-lived cluster and releases the lease. The lease has one holder: the Incus profile `oup-host-lease` on the host, whose creation is atomic, with holder and expiry (3 hours, renewable) in its config; while it is held, `up.sh`, `snapshot.sh create` and `restore` and `power.sh start` refuse for every other cluster. An expired lease is not taken over: `take` names the holder, and `load-test-cluster.sh down <holder>` puts the host back first | a small branch cluster on the Incus host beside the long-lived one, behind the same lease (free, one at a time; chosen first and dropped for the memory); branches taking turns on the long-lived cluster with a snapshot before and a restore after (reverses decision 176, its apps lose what they wrote meanwhile); load tests on Hetzner Cloud; a lock file on one machine, or a Kubernetes Lease in the long-lived cluster, which is stopped during a load test; a lease the next session takes over at expiry | the host has 30 GiB: on 2026-12-01 the long-lived cluster's VMs (10 + 10 + 4 GiB) used 10 GiB inside, and a platform alone needs about 5 + 5 + 3. Shrinking the long-lived cluster to make that room left no node with the 3 GiB of a ProjectMatch scraper run beside a second ProjectMatch install, and the limits would have added up to more than the host has. A Hetzner cluster costs about €0.20 an hour, runs beside any number of others and is reachable from the internet. Shared cloud VMs give no numbers to compare, so load tests stay on the host, where every session's `incus` already goes: the lease lives there and survives the stopped cluster. Costs: a session that dies leaves a cluster billing until someone sees it (`hcloud server list --selector openupstream=dev`), or the long-lived cluster stopped until the lease expires and someone runs `down`; the long-lived cluster's apps are down during a load test; load tests queue |
 | 209 | An Account's month whose usage comes to less than €1.00 net in all is not charged and gets no invoice; from €1.00 the whole amount is charged, so the bill has no jump. A waived month is not carried over to the next, and its usage is still metered and shown. Egress (`egress_gb`) is priced at net €0.010 per GB, with no free allowance. Both live in the private billing service (decision 77) like the other unit prices; a payment method is still needed before the first Resource (decision 78). Settles the small amounts of Open question 18 | a minimum of €1 a month (bunny.net's $1); carrying amounts over until €5 or three months (Hetzner: €10 or three months); a plan fee of €5 that includes €5 of usage (Railway; Vercel's is $20); waiving months under €5 (Fly.io's $5, undocumented); egress at €0.02 per GB (Fly.io, Koyeb), with 100 GB free per Account (Vercel, Koyeb), or free (Cloudflare R2) | Mollie charges €0.35 per SEPA debit and €0.25 + 1.8% per consumer card payment (December 2026), and a SEPA chargeback about €10, so a static site's €0.10 a month costs more to collect than it brings. A waived month needs no invoice, no VAT accrued on amounts not yet invoiced and no minimum to show next to the prices (Preisangabenverordnung), and what it gives away costs us almost nothing: traffic on the dedicated servers is unmetered (decision 16) and their NVMe mostly empty (decision 202). Carrying over still invoices a €0.10 site €0.30 a quarter, below the fee; a minimum or a plan fee makes a small site cost as much as elsewhere or more, against paying for what is used. €0.010 per GB is the price of bunny.net's CDN, Scaleway, Backblaze and DigitalOcean and a fifteenth of Vercel's and Render's; free egress would leave nothing to deter a customer from filling a server's shared 1 Gbit/s uplink, which at this price bills about €3,000 a month. Costs: up to €0.99 an Account a month given away, once per Account for someone with several (each needs a payment method of its own); usage just below €1 pays nothing and just above pays in full; a static site with real traffic costs what it would behind bunny.net, not less; two more rules in the billing service |
 | 210 | A Postgres server keeps `wal_keep_size` of 3% of its storage, at least 64 MB and at most 512 MB, and `max_slot_wal_keep_size` of a fifth of its storage; a development server keeps `wal_keep_size` 0 (`walParametersFor` in `operators/src/databases/manifests.ts`). Both take effect on a reload, so a resize or this change never restarts Postgres (tried on CloudNativePG 1.31.0-rc1 in k3s, 2026-12-01: accepted by the webhook, shown by `pg_settings`, a change applied with the same postmaster start time). Settles Open question 47 | CloudNativePG's 512 MB and no cap (as before); `wal_keep_size` 0 on every server; a fixed cap in MB; `max_slot_wal_keep_size` left unlimited with only an alert | a production standby has an HA replication slot and restores from the archive what the slot no longer holds, so kept WAL only shortens a standby's catch-up; 512 MB was more than a small server's data and counted towards its storage (decision 207). Unlimited, a slot of a standby that falls behind (its Site dark for long) fills the volume and stops the primary; capped, the standby loses its slot and reads the archive instead, which [CloudNativePG recommends](https://cloudnative-pg.io/documentation/current/replication/#capping-the-wal-size-retained-for-replication-slots). A development server has no standby and no archive, so kept WAL serves nothing. Costs: a standby behind by more than a fifth of the storage replays from the archive, slower than streaming |
+| 211 | Functions are billed by requests and CPU time: `function_requests` at net €0.20 per million and `function_cpu_ms` at net €0.02 per million, the 1 ms ticks a request's guest runs through (waiting on the network costs at most one tick per wait). A request's memory, up to its Function's limit, and its wall time are included; the maximum wall time (`timeoutMs`) falls from 15 minutes to 60 s, the default staying 30 s, so one request holds at most 512 MB for a minute. The response bytes are billed as `egress_gb` like any Route's (decision 114); what a Function fetches from its origins or the internet is not billed (decision 16). Metering: the runner counts each Function's requests and CPU ms as Prometheus counters, and the metering pass turns each hour's increase into usage events, as it does for Traefik's bytes. Settles Open question 29 | CPU time only; requests and GB-seconds of memory over wall time (Lambda, Lambda@Edge, Scaleway, Cloud Run); all three; requests only (CloudFront Functions); €0.10 and €0.01 per million (CloudFront Functions' request price); €0.30 and €0.02 (Cloudflare Workers without its $5 base fee); keeping the 15-minute maximum (Lambda's); a 30 s maximum (Lambda@Edge's origin side); a budget of memory × time per request | requests and CPU are what the edge platforms bill (Cloudflare Workers, Fastly Compute, bunny.net Edge Scripting): a router or proxy in front of a Bucket mostly waits, and billing wall time would charge for the waiting, which makes Lambda@Edge the dearest of them for a busy site. Each request costs Traefik time, an instantiation and a log line kept in Loki whether its guest runs or not, which a price per request pays and CPU alone would not. These are bunny.net's prices without its minimum: a quiet test project (10,000 requests at 1 ms) comes to €0.002 a month, waived (decision 209), a busy site (10 million at 2 ms) to €2.40, against $0.80 at CloudFront Functions (no network calls, CPU capped near 1 ms), $5 at Cloudflare and $9.13 at Lambda@Edge (December 2026). CPU at €0.072 a core-hour is about seven times a reserved core's cost (decision 198), for CPU nobody reserves. With memory not billed, the deadline is what bounds it; 60 s still sends 50 MB at 10 Mbit/s. Costs: concurrent requests can still fill the runner's memory, which admission must bound (Open question 30); long polling, server-sent events and long downloads through a Function stop after a minute and belong on a Service or a Route to the Bucket; two more units and prices in the billing service, and counters in the runner |
+| 212 | The product's name for customers is **Front Functions** (a Front Function: code in front of your site), on the website and in its docs; Function stays the short form and the name in the API (`/functions`), `oup function`, the SDK and the code, as AWS's CloudFront Functions are functions in its API | Edge Functions (Vercel, Netlify, Supabase); Site Functions; Route Functions; Functions alone | the name says where it runs, and AWS's customers know the pattern from CloudFront Functions. "Edge" would claim a CDN we do not have (sites are served from Germany, and the static sites page says "No CDN"), which is why the glossary avoids it; Site Functions misleads in front of a Service, Route Functions names a concept of ours a newcomer does not know, and Functions alone says nothing about where it runs and is hard to search for. Costs: "front" can be read as frontend, browser code; it undersells a Function that is a small backend of its own at `/api`; it is close to AWS's product name, though made of plain words |
 
 ## Open questions
 
@@ -2344,11 +2352,8 @@ Decisions table once it is settled.
     Sites, default 2, billed per instance, changeable later, as
     DigitalOcean's standby nodes or Aiven's plans), what one instance
     without failover costs, and whether synchronous replication is offered.
-29. **Metering and billing Functions** (decision 159). The runner counts
-    each request's CPU ticks; open: turning them into CPU-seconds usage
-    events per Function, whether a request's memory is billed (as
-    GB-seconds of its instance, like Lambda) or included, a price per
-    request, and counting the bytes a Function fetches from the internet.
+29. ~~**Metering and billing Functions**~~: settled by decision 211,
+    requests and CPU time, memory included, wall time at most 60 s.
 30. **Admission per Function.** The runner's limits are per request, so one
     Project can still crowd it with requests. Candidates: a cap on
     concurrent requests per Function, answered 503 beyond it, or a
@@ -2770,16 +2775,17 @@ Decisions table once it is settled.
    ConfigMap picked up after 47 s (the kubelet's sync), a deleted pod gone
    in 6 s. Not yet run under gVisor or on a dev cluster. Next: the
    Function in the
-   control plane (`POST …/functions` with its component, limits and
-   origins, the component kept in a platform Bucket by digest, a Route
+   control plane (`POST …/functions` with its component, limits within
+   the runner's maxima, whose file refuses a single one out of range,
+   and origins, the component kept in a platform Bucket by digest, a Route
    targeting a Function); the Functions operator writing the runner's
    ConfigMap with each Function's Secrets and the nodes' addresses, the
    components, an IngressRoute and Middleware per Route, website access
    for origin Buckets, and the runner's NetworkPolicy additions (the
    nodes' addresses on 80 and 443 only, a Project's Services it names as
-   origins, admitted by a policy in that Project's namespace); metering (Open
-   question 29); the log stream; `oup function deploy`, the SDK and the
-   dashboard; then ProjectMatch's site on the Incus dev cluster behind
+   origins, admitted by a policy in that Project's namespace); metering
+   (decision 211: the runner's counters and two usage units); the log
+   stream; `oup function deploy`, the SDK and the dashboard; then ProjectMatch's site on the Incus dev cluster behind
    `site-router`.
 9. Updates without downtime (decisions 160–163). PodDisruptionBudgets
    built, and `docs/runbooks/node-maintenance.md` run once on the Incus dev
