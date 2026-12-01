@@ -41,8 +41,8 @@ Each instance is guaranteed a quarter core per GB of its memory: 63
 millicores at 256 MB, a quarter core at 1 GB, a whole core at 4 GB. It
 has no CPU limit:
 
-- **While the machine it runs on has idle cores**, it uses them, so a query runs at
-  full speed on a free core.
+- **While the machine it runs on has idle cores**, it uses them, so a
+  query runs at full speed on a free core.
 - **When the machine is busy**, its CPU is divided among everything that
   wants it in proportion to what each is guaranteed. Each gets at least
   its guaranteed CPU, and a share of what is left over.
@@ -55,9 +55,9 @@ nothing else, one with 8 GB of memory and one with 1 GB:
 | 8 GB | 2 cores | about 3.6 cores |
 | 1 GB | a quarter core | about 0.4 core, never less than a quarter core |
 
-A query runs on one core at most (with up to two parallel workers), so a
-server with fewer busy connections than cores leaves the rest to the
-other. For more guaranteed CPU, give the server more memory; what it uses
+Each connection runs on one core at most, a query with parallel workers
+on up to three, so a server with few busy connections leaves the rest to
+the other. For more guaranteed CPU, give the server more memory; what it uses
 of idle cores costs nothing. See also [how CPU is
 shared](/docs/concepts/#cpu).
 
