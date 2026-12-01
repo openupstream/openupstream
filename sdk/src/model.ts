@@ -525,16 +525,6 @@ export type PostgresVersion = (typeof POSTGRES_VERSIONS)[number];
  */
 export const DEFAULT_POSTGRES_VERSION: PostgresVersion = 18;
 
-/**
- * When the PostgreSQL project stops fixing each major
- * (https://www.postgresql.org/support/versioning/): its last minor
- * release, in November five years after its first.
- */
-export const POSTGRES_END_OF_LIFE: Readonly<Record<PostgresVersion, string>> = {
-    17: '2029-11-08',
-    18: '2030-11-14',
-    19: '2031-11-13',
-};
 
 /** Whether `version` is one a new server can be created with or upgraded to. */
 export const isPostgresVersion = (version: number): version is PostgresVersion => (POSTGRES_VERSIONS as readonly number[]).includes(version);

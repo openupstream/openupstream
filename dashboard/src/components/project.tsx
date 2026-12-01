@@ -696,7 +696,7 @@ function PostgresServerCard(props: {
                     >
                         {resizing ? 'Cancel' : 'Resize'}
                     </button>
-                    {upgradeChoices(sizes.postgresVersion).length > 0 && (
+                    {upgradeChoices(sizes.postgresVersion).length > 0 && databases.every((database) => database.state === 'ready') && (
                         <button type="button" className="link" onClick={() => setUpgrading(!upgrading)}>
                             {upgrading ? 'Cancel' : 'Upgrade'}
                         </button>

@@ -353,7 +353,8 @@ export async function reconcileDatabases(
     const applyChain = async (chain: ApplyChain) => {
         const results: { ref: ObjectRef; result: Result<void, KubeError> }[] = [];
         for (const object of chain) {
-            const held = object.kind === 'Cluster' && !clusters.ok;
+            // A ScheduledBackup too: without the Clusters it is not known whether one upgrades (decision 217).
+            const held = (object.kind === 'Cluster' || object.kind === 'ScheduledBackup') && !clusters.ok;
             results.push({ ref: refOf(object), result: held ? err(clusters.error) : await kube.apply(object, { dryRun }) });
         }
         return results;

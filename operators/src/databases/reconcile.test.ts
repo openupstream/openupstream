@@ -242,17 +242,20 @@ test('a grown Database keeps the shared_buffers its Cluster has; the pass reads 
     assert.equal(spec(`db-${invoices.id}`)?.postgresql.parameters.shared_buffers, '128MB', 'no Cluster yet: a quarter of its 512 MB');
 });
 
-test('when the Clusters cannot be listed no Cluster is applied, as a guess would restart grown Databases; the rest is', async () => {
+test('when the Clusters cannot be listed no Cluster or ScheduledBackup is applied (a guess would restart grown Databases, or back up an upgrading one); the rest is', async () => {
     const { kube, applied } = fakeKube(credentials, [], err({ status: 0, message: 'no answer' }));
     const result = await reconcileDatabases(kube, [{ project, database: orders }], config, options);
     assert.ok(result.ok);
     assert.deepEqual(
         result.value.failed.map(({ ref, error }) => [ref.kind, error.message]),
-        [['Cluster', 'no answer']],
+        [
+            ['Cluster', 'no answer'],
+            ['ScheduledBackup', 'no answer'],
+        ],
     );
     const kindsApplied = applied.map(({ object }) => object.kind);
     assert.equal(kindsApplied.includes('Cluster'), false);
-    assert.deepEqual(kindsApplied.slice(-4), ['ObjectStore', 'Pooler', 'Pooler', 'ScheduledBackup']);
+    assert.deepEqual(kindsApplied.slice(-3), ['ObjectStore', 'Pooler', 'Pooler']);
 });
 
 test("a row with app credentials names the verifier Secret; one being restored gets it once the restore has finished", () => {

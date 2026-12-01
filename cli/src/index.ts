@@ -850,11 +850,17 @@ async function pgProxy(
  * new major, or, when pg_upgrade failed, on the old one, which is then said.
  */
 async function waitUpgraded(client: OpenUpstreamClient, projectId: string, databaseId: string, name: string, to: number): Promise<void> {
-    const ready = await waitUntil(() => client.getDatabase(projectId, databaseId), (database) => database.state === 'ready', {
-        timeoutMs: 60 * 60_000,
-        intervalMs: 5_000,
-        report: (state) => console.log(`  ${state}`),
-    });
+    // Ready only once it was not: right after the PATCH a Cluster may not say yet that it upgrades.
+    const started = Date.now();
+    let left = false;
+    const ready = await waitUntil(
+        () => client.getDatabase(projectId, databaseId),
+        (database) => {
+            left = left || database.state !== 'ready';
+            return database.state === 'ready' && (left || Date.now() - started > 60_000);
+        },
+        { timeoutMs: 60 * 60_000, intervalMs: 5_000, report: (state) => console.log(`  ${state}`) },
+    );
     if (!ready.ok) {
         return fail(`${name} is not ready: ${ready.error}`);
     }
