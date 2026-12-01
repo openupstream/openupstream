@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,7 +92,8 @@ case $args in
 esac
 `,
 );
-// hcloud: every call goes to $STUB_LOG; no servers or volumes. The
+// hcloud: every call goes to $STUB_LOG; no servers or volumes. Every call
+// fails with HCLOUD_FAIL=1, volume listings with VOLUME_LIST_FAIL=1. The
 // firewall exists unless FIREWALL_STUB=0, applied to FIREWALL_APPLIED_STUB
 // (its JSON applied_to); as at Hetzner, deleting it fails while a label
 // selector is still applied to it.
@@ -101,7 +102,9 @@ writeFileSync(
     `#!/usr/bin/env bash
 args="$*"
 echo "hcloud $args" >>"$STUB_LOG"
+[[ \${HCLOUD_FAIL:-} != 1 ]] || { echo "hcloud: unable to authenticate (unauthorized)" >&2; exit 1; }
 case $args in
+  "volume list "*) [[ \${VOLUME_LIST_FAIL:-} != 1 ]] || { echo "hcloud: timeout" >&2; exit 1; } ;;
   "firewall describe "*)
     [[ \${FIREWALL_STUB:-1} == 1 ]] || { echo "hcloud: firewall not found" >&2; exit 1; }
     [[ $args != *"-o json" ]] || jq -n --argjson applied "\${FIREWALL_APPLIED_STUB:-[]}" '{applied_to: $applied}' ;;
@@ -818,14 +821,25 @@ test("nginx refuses what a Bucket's owner key may do besides CORS: deleting the 
     assert.match(script, /-e "s#S3_PROXY_CONFIG_HASH#\$S3_PROXY_CONFIG_HASH#g"/);
 });
 
-/** A copy of dev-cluster-hetzner/down.sh beside a dns-delete-all.sh that does nothing: a test never touches this checkout's .state or DNS. */
-function hetznerDown(env) {
+/**
+ * Runs a copy of dev-cluster-hetzner/down.sh beside a dns-delete-all.sh that
+ * does nothing: a test never touches this checkout's .state or DNS. With
+ * `state`, the copy has the .state of the cluster of that name; returns
+ * whether it is still there.
+ */
+function hetznerDown(env, { state } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'dev-cluster-hetzner-'));
     mkdirSync(join(root, 'dev-cluster-hetzner'));
     mkdirSync(join(root, 'dev-cluster'));
+    const stateDir = join(root, 'dev-cluster-hetzner', '.state');
+    if (state) {
+        mkdirSync(stateDir);
+        writeFileSync(join(stateDir, 'prefix'), `oup-dev-${state}\n`);
+        writeFileSync(join(stateDir, 'name'), `${state}\n`);
+    }
     copyFileSync(join(here, '..', 'dev-cluster-hetzner', 'down.sh'), join(root, 'dev-cluster-hetzner', 'down.sh'));
     writeFileSync(join(root, 'dev-cluster', 'dns-delete-all.sh'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
-    return run(`bash '${join(root, 'dev-cluster-hetzner', 'down.sh')}'`, env);
+    return { ...run(`bash '${join(root, 'dev-cluster-hetzner', 'down.sh')}'`, env), stateKept: existsSync(stateDir) };
 }
 
 test('down.sh removes every label selector from the firewall before deleting it, then the SSH key', () => {
@@ -849,4 +863,22 @@ test('down.sh deletes the SSH key of a cluster whose firewall is gone', () => {
     assert.equal(status, 0, stderr);
     assert.doesNotMatch(log, /firewall (remove-from-resource|delete)/);
     assert.match(log, /^hcloud ssh-key delete oup-dev-pr-1$/m);
+});
+
+test('down.sh deletes nothing and keeps .state when hcloud cannot reach the project', () => {
+    const { status, stderr, log, stateKept } = hetznerDown({ HCLOUD_FAIL: '1' }, { state: 'pr-1' });
+    assert.notEqual(status, 0);
+    assert.match(stderr, /nothing deleted/);
+    assert.doesNotMatch(log, / (delete|remove-from-resource) /);
+    assert.ok(stateKept);
+});
+
+test('down.sh stops and keeps .state when a listing fails midway', () => {
+    const { status, log, stateKept } = hetznerDown({ VOLUME_LIST_FAIL: '1' }, { state: 'pr-1' });
+    assert.notEqual(status, 0);
+    assert.doesNotMatch(log, /firewall delete|ssh-key delete/);
+    assert.ok(stateKept);
+    const ok = hetznerDown({}, { state: 'pr-1' });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.ok(!ok.stateKept);
 });

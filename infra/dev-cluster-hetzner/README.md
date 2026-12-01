@@ -68,7 +68,10 @@ It deletes the DNS records in both zones (through `../dev-cluster/dns-delete-all
 their volumes, the firewall (first taken off the label selectors it is
 applied to, which Hetzner counts as a use even without servers), the SSH key
 and `.state/`. Backups the session wrote stay in the
-bucket; Buckets lived on the VMs and are gone with them.
+bucket; Buckets lived on the VMs and are gone with them. If `hcloud`
+cannot list the servers (an expired token, another active context), it
+deletes nothing; if a later call fails, it stops there and keeps `.state/`,
+so running it again picks up where it stopped.
 
 ### A cluster per branch
 

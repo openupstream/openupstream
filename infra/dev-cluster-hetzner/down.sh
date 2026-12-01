@@ -38,18 +38,29 @@ elif [[ $PREFIX != oup-dev && ( -z ${PLATFORM_DOMAIN:-} || -z ${CUSTOMER_DOMAIN:
   echo "set PLATFORM_DOMAIN and CUSTOMER_DOMAIN as $PREFIX was installed: the defaults are the cluster oup-dev's" >&2
   exit 1
 fi
+# A listing that fails inside `for … in $(…)` does not stop the script, so
+# without this check an hcloud that cannot reach the project (expired
+# token, wrong context) would delete nothing and still remove .state,
+# leaving the servers billing under a name this checkout forgot.
+if ! hcloud server list -o noheader >/dev/null; then
+  echo "hcloud cannot list the servers (hcloud context list): nothing deleted" >&2
+  exit 1
+fi
 # The DNS records first: they point at the servers' addresses. It never
 # fails, so a failure there cannot keep the servers running (and billing).
 kubeconfig=
 [[ $OWN_STATE == 0 ]] || kubeconfig=$PWD/.state/kubeconfig
 KUBECONFIG=$kubeconfig ../dev-cluster/dns-delete-all.sh || true
 for selector in "${SELECTORS[@]}"; do
-  for name in $(hcloud server list --selector "$selector" -o noheader -o columns=name); do
+  # Listed into a variable, so a listing that fails stops the script.
+  servers=$(hcloud server list --selector "$selector" -o noheader -o columns=name)
+  for name in $servers; do
     echo "deleting $name"
     hcloud server delete "$name" >/dev/null
   done
   # Detached with their servers; a volume left behind would bill on.
-  for name in $(hcloud volume list --selector "$selector" -o noheader -o columns=name); do
+  volumes=$(hcloud volume list --selector "$selector" -o noheader -o columns=name)
+  for name in $volumes; do
     echo "deleting volume $name"
     hcloud volume delete "$name" >/dev/null
   done
