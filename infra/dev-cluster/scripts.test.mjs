@@ -593,7 +593,7 @@ test('dns.sh points a zone apex at every compute node\'s ExternalIP, health-chec
     );
 });
 
-// multiNodeJson with names, and oup-0 cordoned when asked.
+// multiNodeJson with names (oup-0, oup-1, oup-2), the named ones cordoned.
 const namedNodesJson = (cordoned = []) =>
     JSON.stringify({
         items: JSON.parse(multiNodeJson).items.map((node, i) => ({

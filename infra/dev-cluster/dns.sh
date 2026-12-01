@@ -107,7 +107,7 @@ all=$(jq -r --arg zone "$ZONE_LABEL" --argjson without "$(printf '%s\n' ${WITHOU
 # A name in DNS_WITHOUT that is no compute node is a typo: the node meant
 # would stay in DNS.
 for name in ${WITHOUT[@]+"${WITHOUT[@]}"}; do
-  awk -v n="$name" '$4 == n {found = 1} END {exit !found}' <<<"$all" ||
+  jq -e --arg n "$name" 'any(.items[]; .metadata.name == $n)' <<<"$compute" >/dev/null ||
     { echo "DNS_WITHOUT names $name, which is no compute node ($COMPUTE_LABEL=true)" >&2; exit 1; }
 done
 nodes=$(awk '$3 == "in" {print $1, $2}' <<<"$all")
