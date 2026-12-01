@@ -15,6 +15,8 @@ import {
     BUCKET_NAME,
     DEFINITION_DATABASE_ACCESS,
     ENVIRONMENT_LIMITS,
+    FUNCTION_COMPONENT_DIGEST,
+    FUNCTION_LIMITS,
     MAX_NAMED_DATABASES,
     MAX_NAME_WITH_OWN_ROLE,
     type DefinitionDatabaseAccess,
@@ -94,6 +96,7 @@ import { isIP } from 'node:net';
 import { type Context, Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { stream } from 'hono/streaming';
+import { bodyLimit } from 'hono/body-limit';
 import type pg from 'pg';
 import { z } from 'zod';
 import { createAccount, getAccount, holdsOf, listAccounts } from '../accounts/store.js';
@@ -127,6 +130,20 @@ import {
 } from '../accounts/tokens.js';
 import { type CallerGrant, changeRole, grantsOf, listMembers, memberOf, removeGrant, removeMember, setGrant } from '../accounts/members.js';
 import { type BucketRecord, createBucket, deleteBucket, getBucket, listBuckets } from '../buckets/store.js';
+import {
+    type CreateFunctionError,
+    type FunctionChanges,
+    type OriginError,
+    type UpdateFunctionError,
+    createFunction,
+    deleteFunction,
+    functionsNaming,
+    getFunction,
+    listFunctions,
+    storeComponent,
+    updateFunction,
+    wasmKind,
+} from '../functions/store.js';
 import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew, roomForStandby } from '../databases/capacity.js';
 import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
@@ -490,6 +507,9 @@ const servicePatch = z.strictObject({
     public: z.boolean().optional(),
 });
 
+/** How a refusal names a definition that uses a Secret (decision 170). */
+const DEFINITION_NOUN = { service: 'Service', job: 'Job', function: 'Function' } as const;
+
 /** Why a Service cannot have a hostname of its own (decision 182): it serves no HTTP. */
 const PUBLIC_NEEDS_PORT = { error: 'a public Service needs a port: give it one, or make it private' } as const;
 
@@ -572,7 +592,43 @@ const pathPrefix = z.string().regex(PATH_PREFIX, '`/` or `/segment[/segment…]`
 const routeInput = z.union([
     z.strictObject({ pathPrefix, bucketId: z.string().regex(UUID), spaFallback: z.boolean().optional() }),
     z.strictObject({ pathPrefix, serviceId: z.string().regex(UUID) }),
+    z.strictObject({ pathPrefix, functionId: z.string().regex(UUID) }),
 ]);
+
+/** An origin's name: a Bucket's or a Service's, a single DNS label either way, as the runner wants it. */
+const ORIGIN_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+const functionFields = {
+    component: z.string().regex(FUNCTION_COMPONENT_DIGEST, 'the digest POST …/function-components answered: sha256: and 64 hex digits'),
+    memoryMb: z.int().min(FUNCTION_LIMITS.minMemoryMb).max(FUNCTION_LIMITS.maxMemoryMb),
+    cpuMs: z.int().min(FUNCTION_LIMITS.minCpuMs).max(FUNCTION_LIMITS.maxCpuMs),
+    timeoutMs: z.int().min(FUNCTION_LIMITS.minTimeoutMs).max(FUNCTION_LIMITS.maxTimeoutMs),
+    origins: z
+        .array(z.string().regex(ORIGIN_NAME, 'the name of a Bucket or Service of this Project'))
+        .max(FUNCTION_LIMITS.maxOrigins)
+        .refine((names) => new Set(names).size === names.length, 'an origin is named once'),
+};
+
+const functionInput = z.strictObject({
+    name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
+    component: functionFields.component,
+    memoryMb: functionFields.memoryMb.optional(),
+    cpuMs: functionFields.cpuMs.optional(),
+    timeoutMs: functionFields.timeoutMs.optional(),
+    origins: functionFields.origins.optional(),
+    secrets: environmentFields.secrets,
+    variables: environmentFields.variables,
+});
+
+const functionPatch = z.strictObject({
+    component: functionFields.component.optional(),
+    memoryMb: functionFields.memoryMb.optional(),
+    cpuMs: functionFields.cpuMs.optional(),
+    timeoutMs: functionFields.timeoutMs.optional(),
+    origins: functionFields.origins.optional(),
+    secrets: environmentFields.secrets,
+    variables: environmentFields.variables,
+});
 
 /** In-cluster connection through the Database's PgBouncer; CloudNativePG's application user and database. */
 /** A Postgres server's sizes (decision 189): a server, or a Database's, under the server's id. */
@@ -847,6 +903,16 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     /** An Account with a Hold, e.g. one without a payment method yet, creates no Resources (the schema refuses them). */
     const held = (c: Context<Env>, holds: string[]) =>
         c.json({ error: `this Account may not create Resources now: ${holds.join(', ')}`, holds }, 402);
+
+    /** A 409 for a Bucket or Service that Functions name as an origin (decision 215): they would lose it. */
+    const namedAsOrigin = (c: Context<Env>, what: string, functions: readonly string[]) =>
+        c.json(
+            {
+                error: `${functions.map((name) => `Function ${name}`).join(', ')} ${functions.length === 1 ? 'names' : 'name'} ${what} as an origin; take it out of ${functions.length === 1 ? 'its' : 'their'} origins first`,
+                functions,
+            },
+            409,
+        );
 
     /** A 403 for an Account token on a route that needs a person: it never manages the Account or sees its Members. */
     const tokenRefused = (c: Context<Env>, what: string) => c.json({ error: `an Account token cannot ${what}` }, 403);
@@ -2166,6 +2232,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (deleted === 'routed') {
             return c.json({ error: 'a Route serves this Bucket; delete the Route first' }, 409);
         }
+        if (deleted === 'origin') {
+            return namedAsOrigin(c, 'this Bucket', await functionsNaming(pool, { bucketId: bucket.id }));
+        }
         // Its objects go with the next cleanup pass; nothing written from now on would survive it.
         const revoked = await storage.deleteKey(bucket.accessKeyId);
         if (!revoked.ok) {
@@ -2266,7 +2335,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         const data = input.data;
         const route: RouteInput =
-            'serviceId' in data
+            'serviceId' in data || 'functionId' in data
                 ? data
                 : { pathPrefix: data.pathPrefix, bucketId: data.bucketId, ...(data.spaFallback === undefined ? {} : { spaFallback: data.spaFallback }) };
         const created = await createRoute(pool, storage, domain.projectId, domain.id, route);
@@ -2280,6 +2349,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                     return c.json({ error: 'no such Service in this Project' }, 400);
                 case 'service-without-port':
                     return c.json({ error: 'the Service has no port: it serves no HTTP, so no Route can send to it' }, 409);
+                case 'function-not-found':
+                    return c.json({ error: 'no such Function in this Project' }, 400);
                 case 'prefix-taken':
                     return c.json({ error: `the Domain has a Route at ${created.error.pathPrefix}` }, 409);
                 case 'spa-conflict':
@@ -2403,7 +2474,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         if (deleted.kind === 'in-use') {
             // Its containers would start without a value their definition says they read (decision 170).
-            const users = deleted.usedBy.map((user) => `${user.kind === 'service' ? 'Service' : 'Job'} ${user.name}`);
+            const users = deleted.usedBy.map((user) => `${DEFINITION_NOUN[user.kind]} ${user.name}`);
             return c.json({ error: `${users.join(', ')} ${users.length === 1 ? 'names' : 'name'} this Secret; take it out of ${users.length === 1 ? 'its' : 'their'} secrets first`, usedBy: deleted.usedBy }, 409);
         }
         syncSecrets(project.id);
@@ -2946,6 +3017,8 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             switch (updated.error) {
                 case 'routed':
                     return c.json({ error: 'a Route serves this Service, so it keeps a port; delete the Route first' }, 409);
+                case 'origin':
+                    return namedAsOrigin(c, 'this Service, so it keeps a port', await functionsNaming(pool, { serviceId: service.id }));
                 case 'no-port':
                     return c.json(PUBLIC_NEEDS_PORT, 400);
                 case 'not-found':
@@ -3066,12 +3139,196 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         switch (deleted) {
             case 'routed':
                 return c.json({ error: 'a Route still serves this Service; delete the Route first' }, 409);
+            case 'origin':
+                return namedAsOrigin(c, 'this Service', await functionsNaming(pool, { serviceId: service.id }));
             case 'not-found':
                 return c.json(notFound, 404);
             case 'deleted':
                 // Its registry credentials and its Kubernetes Secret go (decision 170).
                 if (service.registryAuth || service.secrets.length > 0) {
                     syncSecrets(service.projectId);
+                }
+                return c.body(null, 202);
+        }
+    });
+
+    // Functions (decisions 159 and 215; docs/adr/0010-functions.md), which customers know as Front Functions:
+    // a component is uploaded first, by its bytes, and a Function names it by its digest. The Functions
+    // operator turns the rows into the runner's configuration.
+    app.post(
+        '/v1/projects/:projectId/function-components',
+        bodyLimit({
+            maxSize: FUNCTION_LIMITS.maxComponentBytes,
+            onError: (c) => c.json({ error: `a component has at most ${FUNCTION_LIMITS.maxComponentBytes} bytes (32 MiB)` }, 413),
+        }),
+        async (c) => {
+            const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+            if (project === undefined) {
+                return c.json(notFound, 404);
+            }
+            if ((c.req.header('content-type') ?? '').split(';')[0]?.trim().toLowerCase() !== 'application/wasm') {
+                return c.json({ error: 'send the component itself as the body, with Content-Type: application/wasm' }, 415);
+            }
+            const bytes = Buffer.from(await c.req.arrayBuffer());
+            const kind = wasmKind(bytes);
+            if (kind !== 'component') {
+                return c.json(
+                    {
+                        error:
+                            kind === 'core-module'
+                                ? 'this is a WebAssembly core module; a Function needs a component of the wasi:http/proxy world, e.g. built for wasm32-wasip2'
+                                : 'this is no WebAssembly component; a Function needs one of the wasi:http/proxy world, e.g. built for wasm32-wasip2',
+                    },
+                    400,
+                );
+            }
+            const stored = await storeComponent(pool, project.id, bytes);
+            if (!stored.ok) {
+                return stored.error.kind === 'held' ? held(c, await holdsOf(pool, project.accountId)) : c.json(notFound, 404);
+            }
+            return c.json(stored.value, 201);
+        },
+    );
+
+    /** The 400 for origins that cannot be named. */
+    const originRefusal = (c: Context<Env>, error: OriginError) => {
+        switch (error.kind) {
+            case 'origin-unknown':
+                return c.json({ error: `the Project has no Bucket or Service ${error.names.join(', ')}`, unknown: error.names }, 400);
+            case 'origin-ambiguous':
+                return c.json({ error: `${error.name} is the name of a Bucket and of a Service of this Project; rename one to name it as an origin` }, 400);
+            case 'origin-without-port':
+                return c.json({ error: `the Service ${error.name} has no port: it serves no HTTP, so a Function cannot reach it` }, 400);
+        }
+    };
+    /** The response for what creating or changing a Function refused, other than a Hold. */
+    const functionRefusal = (c: Context<Env>, error: Exclude<CreateFunctionError | UpdateFunctionError, { kind: 'held' }>) => {
+        switch (error.kind) {
+            case 'name-taken':
+                return c.json({ error: `a Function named ${error.name} exists` }, 409);
+            case 'component-unknown':
+                return c.json({ error: `the Project has no component ${error.digest}; upload it first (POST …/function-components)` }, 400);
+            case 'project-deleted':
+            case 'not-found':
+                return c.json(notFound, 404);
+            case 'unavailable':
+                return unavailable(c, error.reason);
+            default:
+                return originRefusal(c, error);
+        }
+    };
+
+    app.get('/v1/projects/:projectId/functions', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        return project === undefined ? c.json(notFound, 404) : c.json(await listFunctions(pool, project.id));
+    });
+
+    app.post('/v1/projects/:projectId/functions', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const input = functionInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        // Checked first so a held Account makes no Garage calls; the schema checks again.
+        const holds = await holdsOf(pool, project.accountId);
+        if (holds.length > 0) {
+            return held(c, holds);
+        }
+        const refused = await environmentRefusal(c, project.id, input.data);
+        if (refused !== undefined) {
+            return refused;
+        }
+        const { data } = input;
+        // Checked again with the write, which a Secret's delete cannot cross (environment/lock.ts).
+        const named = await whileNaming(pool, project.id, data.secrets, () =>
+            createFunction(pool, storage, project.id, {
+                name: data.name,
+                component: data.component,
+                memoryMb: data.memoryMb ?? FUNCTION_LIMITS.defaultMemoryMb,
+                cpuMs: data.cpuMs ?? FUNCTION_LIMITS.defaultCpuMs,
+                timeoutMs: data.timeoutMs ?? FUNCTION_LIMITS.defaultTimeoutMs,
+                origins: data.origins ?? [],
+                secrets: data.secrets ?? [],
+                variables: data.variables ?? {},
+            }),
+        );
+        if (!named.ok) {
+            return unknownRefusal(c, named.error.unknown);
+        }
+        const created = named.value;
+        if (!created.ok) {
+            return created.error.kind === 'held' ? held(c, await holdsOf(pool, project.accountId)) : functionRefusal(c, created.error);
+        }
+        if (created.value.secrets.length > 0) {
+            syncSecrets(project.id);
+        }
+        c.header('location', `/v1/projects/${project.id}/functions/${created.value.id}`);
+        // The Functions operator gives it to the runner within one pass.
+        return c.json(created.value, 201);
+    });
+
+    const functionOf = async (accountIds: string[], projectId: string, id: string) => {
+        const project = await projectOf(accountIds, projectId);
+        return project === undefined || !UUID.test(id) ? undefined : getFunction(pool, project.id, id);
+    };
+
+    app.get('/v1/projects/:projectId/functions/:functionId', async (c) => {
+        const fn = await functionOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('functionId'));
+        return fn === undefined ? c.json(notFound, 404) : c.json(fn);
+    });
+
+    app.patch('/v1/projects/:projectId/functions/:functionId', async (c) => {
+        const fn = await functionOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('functionId'));
+        if (fn === undefined) {
+            return c.json(notFound, 404);
+        }
+        const input = functionPatch.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const refused = await environmentRefusal(c, fn.projectId, input.data, fn);
+        if (refused !== undefined) {
+            return refused;
+        }
+        const changes: FunctionChanges = input.data;
+        const named = await whileNaming(pool, fn.projectId, input.data.secrets, () => updateFunction(pool, storage, fn.projectId, fn.id, changes));
+        if (!named.ok) {
+            return unknownRefusal(c, named.error.unknown);
+        }
+        const updated = named.value;
+        if (!updated.ok) {
+            return functionRefusal(c, updated.error);
+        }
+        for (const error of updated.value.websiteErrors) {
+            deps.log?.({ msg: 'cannot stop serving a Bucket nothing uses any more', function: fn.id, error });
+        }
+        if (input.data.secrets !== undefined) {
+            syncSecrets(fn.projectId);
+        }
+        return c.json(updated.value.value);
+    });
+
+    app.delete('/v1/projects/:projectId/functions/:functionId', async (c) => {
+        const fn = await functionOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('functionId'));
+        if (fn === undefined) {
+            return c.json(notFound, 404);
+        }
+        const deleted = await deleteFunction(pool, storage, fn.projectId, fn.id);
+        switch (deleted.kind) {
+            case 'not-found':
+                return c.json(notFound, 404);
+            case 'routed':
+                return c.json({ error: 'a Route serves this Function; delete the Route first' }, 409);
+            case 'deleted':
+                for (const error of deleted.websiteErrors) {
+                    deps.log?.({ msg: 'cannot stop serving a Bucket nothing uses any more', function: fn.id, error });
+                }
+                // Its Kubernetes Secret goes (decision 170); the Functions operator takes it from the runner within one pass.
+                if (fn.secrets.length > 0) {
+                    syncSecrets(fn.projectId);
                 }
                 return c.body(null, 202);
         }

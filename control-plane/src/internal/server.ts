@@ -13,9 +13,11 @@ import {
     DNS_LABEL,
     type DatabaseRow,
     type DomainRouting,
+    type FunctionRow,
     type JobRow,
     INTERNAL_ACCOUNTS_PATH,
     INTERNAL_DATABASES_PATH,
+    INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
     INTERNAL_ROUTES_PATH,
     INTERNAL_SERVICES_PATH,
@@ -41,6 +43,8 @@ export interface InternalApi {
     readonly servicesCallers: ReadonlySet<string>;
     /** Usernames allowed to list Jobs: the Jobs operator. */
     readonly jobsCallers: ReadonlySet<string>;
+    /** Usernames allowed to list Functions: the Functions operator. */
+    readonly functionsCallers: ReadonlySet<string>;
     /** Usernames allowed to pass on madAuth's deleted users and revoked API keys: madAuth's sidecar. */
     readonly madauthCallers: ReadonlySet<string>;
     readonly listDatabaseRows: () => Promise<readonly DatabaseRow[]>;
@@ -48,6 +52,7 @@ export interface InternalApi {
     /** An error when the default Site, where a Service or Job without a Home site goes, cannot be read. */
     readonly listServiceRows: () => Promise<Result<readonly ServiceRow[], string>>;
     readonly listJobRows: () => Promise<Result<readonly JobRow[], string>>;
+    readonly listFunctionRows: () => Promise<readonly FunctionRow[]>;
     readonly getAccount: (id: string) => Promise<AccountRecord | undefined>;
     /** The Account's usage of a month (`YYYY-MM`); undefined for a malformed month. */
     readonly accountUsage: (accountId: string, month: string) => Promise<AccountUsage | undefined>;
@@ -61,7 +66,7 @@ export interface InternalApi {
     readonly revokeApiKey: (subject: string, apiKeyId: string) => Promise<void>;
     /** Whether the address, as the hex SHA-256 of its lowercased form, has a pending invitation (decision 142). */
     readonly isInvited: (emailSha256Hex: string) => Promise<boolean>;
-    /** Changes to the Databases', Services' and Jobs' rows, which a long-poll waits for (decision 178). */
+    /** Changes to the Databases', Services', Jobs' and Functions' rows, which a long-poll waits for (decision 178). */
     readonly changes: Changes;
     /** How long a long-poll waits at most before it answers 304; default 25 s. */
     readonly waitTimeoutMs?: number;
@@ -175,6 +180,13 @@ function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route
             methods: ['GET'],
             callers: api.jobsCallers,
             handle: () => rowsWhenChanged(api, api.listJobRows, query.get('wait')),
+        };
+    }
+    if (path === INTERNAL_FUNCTIONS_PATH) {
+        return {
+            methods: ['GET'],
+            callers: api.functionsCallers,
+            handle: () => rowsWhenChanged(api, async () => ok(await api.listFunctionRows()), query.get('wait')),
         };
     }
     const account = accountPath.exec(path);

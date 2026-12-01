@@ -15,9 +15,9 @@
  * made private again.
  */
 import { type CpuBurst, type ServiceRollout, type DefinitionDatabaseAccess, type NamedDatabase, type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
-import type pg from 'pg';
 import { envVersionSql } from '../environment/version.js';
-import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
+import pg from 'pg';
+import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ORIGIN, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
 import { parseImageReference, pinnedImage } from '../registry.js';
 import { type Result, err, ok } from '../result.js';
@@ -299,13 +299,13 @@ const preDeployJobSql = (changes: ServiceChanges, entries: readonly ColumnChange
 const columnValue = (changes: ServiceChanges, key: ColumnChange): unknown =>
     key === 'variables' ? JSON.stringify(changes.variables) : key === 'databases' ? JSON.stringify(changes.databases) : key === 'secrets' ? [...(changes.secrets ?? [])] : changes[key];
 
-export type UpdateServiceError = 'not-found' | 'routed' | 'no-port';
+export type UpdateServiceError = 'not-found' | 'routed' | 'origin' | 'no-port';
 
 /**
  * The changed Service; `routed` when the change removes the port of a
  * Service a Route serves (its own hostname's too, unless it is made private
- * with the same change), `no-port` when a Service without a port is made
- * public.
+ * with the same change), `origin` when a Function names it as an origin
+ * (decision 215), `no-port` when a Service without a port is made public.
  */
 export async function updateService(
     pool: pg.Pool,
@@ -373,7 +373,7 @@ async function changeService(
                           [id, projectId, ...entries.map((key) => columnValue(changes, key)), requestedAt ?? null],
                       )
                       .then(({ rows }) => rows.map(toService)[0]),
-                  { [SERVICE_ROUTED]: 'routed' as const },
+                  { [SERVICE_ROUTED]: 'routed' as const, [SERVICE_ORIGIN]: 'origin' as const },
               );
     if (!updated.ok) {
         return updated;
@@ -403,11 +403,20 @@ export async function queueEnvSecretRemoval(pool: Db, projectId: string, name: s
     await pool.query('insert into env_secret_removals (project_id, name) values ($1, $2) on conflict do nothing', [projectId, name]);
 }
 
-export type DeleteServiceOutcome = 'deleted' | 'not-found' | 'routed';
+export type DeleteServiceOutcome = 'deleted' | 'not-found' | 'routed' | 'origin';
+
+/** Which use a foreign key violation on deleting a Service stands for: a Function's origin or a Route. */
+const refusedBy = (error: unknown): DeleteServiceOutcome | undefined =>
+    error instanceof pg.DatabaseError && error.code === FOREIGN_KEY_VIOLATION
+        ? (error.constraint ?? '').startsWith('function_origins_')
+            ? 'origin'
+            : 'routed'
+        : undefined;
 
 /**
- * A Service that a Route of one of the Project's Domains still targets is
- * not deleted; its own hostname goes with it (the foreign key cascades).
+ * A Service that a Route of one of the Project's Domains still targets, or
+ * that a Function names as an origin (decision 215), is not deleted; its
+ * own hostname goes with it (the foreign key cascades).
  */
 export async function deleteService(pool: pg.Pool, projectId: string, id: string): Promise<DeleteServiceOutcome> {
     const routed = await pool.query(
@@ -417,23 +426,23 @@ export async function deleteService(pool: pg.Pool, projectId: string, id: string
     if ((routed.rowCount ?? 0) > 0) {
         return 'routed';
     }
+    const named = await pool.query('select 1 from function_origins where service_id = $1 limit 1', [id]);
+    if ((named.rowCount ?? 0) > 0) {
+        return 'origin';
+    }
     // With the row goes its Kubernetes Secret: queued in the same statement, so a deleted Service never leaves its values behind.
-    const deleted = await unlessCodes(
-        pool.query<{ deleted: string }>(
+    // A Route or an origin created in between: the deferred foreign key refuses the delete.
+    return pool
+        .query<{ deleted: string }>(
             `with gone as (delete from services where id = $1 and project_id = $2 returning id, project_id),
                   queued as (insert into env_secret_removals (project_id, name) select project_id, $3 from gone on conflict do nothing)
              select count(*) as deleted from gone`,
             [id, projectId, serviceEnvSecret({ id })],
-        ),
-        {
-            // A Route created in between: the deferred foreign key refuses the delete.
-            [FOREIGN_KEY_VIOLATION]: 'routed' as const,
-        },
-    );
-    if (!deleted.ok) {
-        return deleted.error;
-    }
-    return deleted.value.rows[0]?.deleted === '1' ? 'deleted' : 'not-found';
+        )
+        .then(
+            (deleted): DeleteServiceOutcome => (deleted.rows[0]?.deleted === '1' ? 'deleted' : 'not-found'),
+            (error: unknown) => refusedBy(error) ?? Promise.reject(error),
+        );
 }
 
 /**

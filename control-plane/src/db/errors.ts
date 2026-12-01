@@ -16,6 +16,9 @@ export const LAST_OWNER = 'OUOWN';
 /** Raised when a routed Service's port is removed (migrations, service-port-optional). */
 export const SERVICE_ROUTED = 'OURTD';
 
+/** Raised when the port of a Service a Function names as an origin is removed (migrations, functions). */
+export const SERVICE_ORIGIN = 'OUORG';
+
 /**
  * The query's result, or the answer listed for the error code it failed
  * with. Any other error still rejects: it is a bug or an outage, not an

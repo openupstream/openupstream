@@ -52,7 +52,8 @@ which like `CUSTOMER_DOMAIN` cannot be claimed as custom domains; optionally
 `payment-method`, and `BILLING_CALLERS`, the billing service's
 ServiceAccount; `ROUTES_CALLERS`, default the Routes operator's;
 `SERVICES_CALLERS`, default the Services operator's; `JOBS_CALLERS`,
-default the Jobs operator's; `MADAUTH_CALLERS`, default madAuth's
+default the Jobs operator's; `FUNCTIONS_CALLERS`, default the Functions
+operator's (`functions-operator`); `MADAUTH_CALLERS`, default madAuth's
 ServiceAccount, whose sidecar passes on deleted users and revoked API
 keys and asks whether an address is invited; `MAIL` for the invitations'
 e-mails (decision 142): `ses` with `MAIL_FROM`, `SES_REGION` and the
@@ -64,8 +65,9 @@ gives every Project without one its default Domain, then listens on `PORT`
 (8080, public API), `INTERNAL_PORT` (8081), `METRICS_PORT` (8083, the
 Site checks for Prometheus, decision 153, why a Postgres server's storage
 will not grow, decision 199, and the Services' deploy times,
-decision 177, `src/services/deploy-times.ts`) and `KEYS_PORT` (8084, the key
-API, see below), and with `WAITLIST_URL` on `WAITLIST_PORT` (8082).
+decision 177, `src/services/deploy-times.ts`), `KEYS_PORT` (8084, the key
+API, see below) and `COMPONENTS_PORT` (8085, Functions' components for the
+runner, see below), and with `WAITLIST_URL` on `WAITLIST_PORT` (8082).
 
 In the cluster it runs from the image built by `Dockerfile` (GitHub Actions
 pushes it to `ghcr.io/openupstream/control-plane`) with
@@ -144,21 +146,27 @@ what the control plane sees.
 | `GET /v1/projects/{id}/buckets` | the Buckets, without their keys |
 | `POST /v1/projects/{id}/buckets` | `{name}` → 201 with `access`: the Bucket's `endpoint`, `region` and its own key; 409 if the name is taken in any Project, also by a Bucket still being deleted; 402 if the Account has a Hold; 503 if Garage cannot be reached |
 | `GET /v1/projects/{id}/buckets/{id}` | with `access`, the secret read from Garage; an API key with only `openupstream:read` gets no secret, since the Bucket's key may write |
-| `DELETE /v1/projects/{id}/buckets/{id}` | 202: its key is deleted at once, the Bucket with every object by the next cleanup pass; 409 while a Route serves it |
+| `DELETE /v1/projects/{id}/buckets/{id}` | 202: its key is deleted at once, the Bucket with every object by the next cleanup pass; 409 while a Route serves it, or with `functions` while a Function names it as an origin |
 | `GET /v1/projects/{id}/domains` | the Project's Domains, the default one first |
 | `POST /v1/projects/{id}/domains` | `{hostname}` → 201: a custom domain, pending, with the TXT record (`_openupstream.<hostname>`, a random token) that proves it; 400 for a hostname under `CUSTOMER_DOMAIN` or `PLATFORM_DOMAIN`; 409 if the Project has claimed it already or another Project has verified it |
 | `POST /v1/projects/{id}/domains/{id}/verify` | looks the TXT record up now → 200 with the Domain verified (it stays so), its Routes served from the next Routes operator pass, with a certificate of its own once its CNAME points at `ingress.<CUSTOMER_DOMAIN>` (set it before the first Route; a failed certificate is retried after an hour); 409 if the record is not there yet (with the values found) or another Project verified the hostname first; 503 if DNS cannot be asked |
 | `DELETE /v1/projects/{id}/domains/{id}` | 204: the custom domain and its Routes; a Bucket left without Routes stops being served by Garage; 409 for the default Domain |
 | `GET /v1/projects/{id}/domains/{id}/routes` | the Domain's Routes, longest prefix first |
-| `POST /v1/projects/{id}/domains/{id}/routes` | `{pathPrefix, bucketId, spaFallback?}` or `{pathPrefix, serviceId}` → 201: the Bucket is served below the prefix (stripped), or the Service gets the requests with their path unchanged, within one Routes operator pass; 400 for a Bucket or Service not in the Project; 409 if the prefix is taken, if the Bucket's other Routes have another `spaFallback`, or if the Service has no port; 503 if Garage cannot be reached |
-| `DELETE /v1/projects/{id}/domains/{id}/routes/{id}` | 204; the Bucket's last Route also stops Garage serving it |
+| `POST /v1/projects/{id}/domains/{id}/routes` | `{pathPrefix, bucketId, spaFallback?}`, `{pathPrefix, serviceId}` or `{pathPrefix, functionId}` → 201 (`target`: `{kind: 'bucket', bucketId, spaFallback}`, `{kind: 'service', serviceId}` or `{kind: 'function', functionId}`): the Bucket is served below the prefix (stripped), or the Service or Function gets the requests with their path unchanged, within one Routes operator pass (a Function's once the Functions operator is built); 400 for a Bucket, Service or Function not in the Project; 409 if the prefix is taken, if the Bucket's other Routes have another `spaFallback`, or if the Service has no port; 503 if Garage cannot be reached |
+| `DELETE /v1/projects/{id}/domains/{id}/routes/{id}` | 204; the last use of a Bucket, by a Route or a Function's origin, also stops Garage serving it |
 | `GET /v1/projects/{id}/services` | with each Service's `state`, read live from its Deployment, and `overridden`: those of its `secrets` and `variables` that the platform's variable of that name for the Project's Databases replaces (a Job has it too) |
 | `POST /v1/projects/{id}/services` | `{name, image, port?, memoryMb, cpuMillicores, cpuBurst?, rollout?, replicas?, homeSite?, registryAuth?, secrets?, variables?, databases?}` (`cpuBurst`: 1, 2 or 4 times the CPU its pods may use while cores are idle, default 2, decision 198; `rollout`: `overlap`, the default, starts a new pod before an old one stops, `stopFirst` stops the old pods first, decision 161; `databases`: `[{name, access?}]`, the Databases of the Project its containers reach, decision 173: `access` is `own`, a Postgres role of its own, or `owner`; 409 with `unknown` for a Database the Project has not, 400 for a name twice or a Service whose name is too long for a role of its own, 409 for `own` in a Database from before the group roles; none named, no `DATABASE_URL`; without `port`: a worker; `secrets`: names of the Project's Secrets its containers read, `variables`: `{NAME: value}` plain settings, decision 170: 400 for a name that is no environment variable name, starts with `OUP_`, is twice in `secrets` or in both, for more than 256 of either, a value over 32 KiB or 256 KiB of Variables; 409 with `unknown` for a Secret the Project has not) → 201, `state: deploying`, the image pinned to the digest its tag points at now (`src/registry.ts`); 400 for an image the registry does not have or will not serve with `registryAuth` (`{username, password}`, never returned), or a registry at a private address; 503 if the registry cannot be reached; 409 if the name is taken in the Project; 402 if the Account has a Hold |
 | `GET /v1/projects/{id}/services/{id}` | `state`: `deploying` (also until the Services operator has applied the latest change: its Deployment carries the spec version of the row), `running`, `degraded`, or `unknown` when Kubernetes cannot be asked |
 | `PATCH /v1/projects/{id}/services/{id}` | any of `image, port, replicas, memoryMb, cpuMillicores, cpuBurst, rollout, homeSite, registryAuth, secrets, variables, databases` (`secrets`, `variables` and `databases` each replace the whole list or map; `null` removes `port` and the last two; 409 for `port: null` while a Route serves the Service); a new image or new credentials resolve the tag again; a new image at another registry without new credentials drops the stored ones |
 | `POST /v1/projects/{id}/services/{id}/deploy` | resolves the same tag again and pins what it points at now. Like every change of a Service with a `preDeployJobId` (a Job of the Project, set with `POST` or `PATCH`, `null` to take it off; 409 for an unknown one), it first runs that Job (decision 173, `src/services/pre-deploy.ts`): the Service's `state` is `pre-deploy` until the run succeeded and `pre-deploy-failed` when it did not, with `preDeploy: {state, runId}`, and nothing rolls out before |
 | `GET /v1/projects/{id}/services/{id}/logs` | `?tail=&follow=`: the log stream (`src/logs/stream.ts`, decision 21) as NDJSON (`application/x-ndjson`), one `{pod, site, time, line, previous}` per line. Without `follow`: the last `tail` lines (default 100, at most 10 000) of every replica, sorted by time, the container before its last restart first (`previous: true`). With `follow`: then new lines as they are written; the pods are listed again every 5 s, so replicas started by a rollout are added and a restarted container is read on from its last line. `tail=0` sends only what is written from now on. A followed stream sends an empty line every 30 s as a heartbeat, waits on Kubernetes rather than queue more than 1000 entries for a slow client, and ends after an hour, when the client goes, or once no pod is left that can write. Without `follow`, at most the newest 4 MiB of lines per container. 400 for a bad query; 429 beyond 10 followed streams at once per Account (per control-plane replica); 503 if Kubernetes cannot be reached before it starts |
-| `DELETE /v1/projects/{id}/services/{id}` | 202: the row goes at once, the Deployment with the next Services operator pass; 409 while a Route serves it |
+| `DELETE /v1/projects/{id}/services/{id}` | 202: the row goes at once, the Deployment with the next Services operator pass; 409 while a Route serves it, or with `functions` while a Function names it as an origin (also for `port: null` in a `PATCH`) |
+| `POST /v1/projects/{id}/function-components` | the raw bytes of a WebAssembly component of the `wasi:http/proxy` world as the body, `Content-Type: application/wasm` (decision 215) → 201 `{digest, sizeBytes}`, `digest` being `sha256:<hex>` of the bytes; the same bytes again answer the same. 400 for a core module (built for `wasm32-wasip1`, say, rather than `wasm32-wasip2`) or anything else that is no component; 413 above 32 MiB; 415 for another content type; 402 if the Account has a Hold. Stored per Project in the control plane's Database; one no Function names is deleted a day after its upload |
+| `GET /v1/projects/{id}/functions` | the Functions (Front Functions to customers): `{id, projectId, name, component, sizeBytes, memoryMb, cpuMs, timeoutMs, origins: [{name, kind: 'bucket' \| 'service', id}], secrets, variables, createdAt, updatedAt}` |
+| `POST /v1/projects/{id}/functions` | `{name, component, memoryMb?, cpuMs?, timeoutMs?, origins?, secrets?, variables?}` → 201: `component` the digest of one uploaded to this Project (400 otherwise); `memoryMb` 1–512 (default 64), `cpuMs` 1–60000 (default 50), `timeoutMs` 1–60000 (default 30000), the runner's limits; `origins`: names of the Project's Buckets and Services it reaches at `http://<name>/` (400 for an unknown name, a Service without a port, a name both a Bucket and a Service have, or one named twice; at most 64), each Bucket then served by Garage's website endpoint (503 if Garage cannot be reached); `secrets` and `variables` as for a Service (decision 170), the named values written into the Kubernetes Secret `fn-<id>-env`; 409 if the name is taken; 402 if the Account has a Hold |
+| `GET /v1/projects/{id}/functions/{id}` | the Function |
+| `PATCH /v1/projects/{id}/functions/{id}` | any field but `name`; `origins`, `secrets` and `variables` replace the whole list or map; a Bucket no longer named stops being served once nothing else uses it |
+| `DELETE /v1/projects/{id}/functions/{id}` | 202: the row and its origins go at once, from the runner with the next Functions operator pass; 409 while a Route targets it |
 | `GET /v1/projects/{id}/jobs` | with each Job's `state`, read live from its CronJob |
 | `POST /v1/projects/{id}/jobs` | `{name, image, memoryMb, cpuMillicores, cpuBurst?, command?, args?, timeoutSeconds?, schedule?, timeZone?, homeSite?, registryAuth?, secrets?, variables?, databases?}` (the last three as for a Service) → 201, `state: deploying`, the image pinned as for a Service, with the same 400, 503, 409 and 402. `command` replaces the image's entrypoint, `args` its command; `timeoutSeconds` defaults to 3600, at most 86400; `schedule` is five cron fields or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` (`src/jobs/schedule.ts`), read in `timeZone` (an IANA name, only with a schedule; default UTC) |
 | `GET /v1/projects/{id}/jobs/{id}` | `state`: `deploying` until the Jobs operator has applied the latest change (its CronJob carries the spec version of the row), then `ready`; `unknown` when Kubernetes cannot be asked |
@@ -300,6 +308,11 @@ with the control plane's own Garage key (`openupstream-control-plane`,
 created on first use), then the Garage bucket and the row. Until then its
 name stays taken.
 
+Functions' components no Function names go once they were uploaded more
+than 24 hours ago (decision 215). A Function of a deleted Project still
+names its Buckets as origins until the Project's row goes; purging such a
+Bucket removes those origins with it.
+
 A Bucket's key is an owner of its bucket in Garage, so that the customer
 sets CORS rules through the S3 API (decision 165). A Bucket created before
 that has `key_is_owner` false: each pass makes such a key an owner and
@@ -323,9 +336,10 @@ the audience `openupstream-control-plane`; a TokenReview confirms it, and
 only the ServiceAccounts listed for the route get an answer: 401 without a
 valid token, 403 for anyone else, 503 when the token cannot be checked.
 
-- `GET /internal/v1/routes`: every Domain with Routes to live Buckets or
-  Services, with its Project and each Route's Bucket name or Service id and
-  port (`DomainRouting`). For
+- `GET /internal/v1/routes`: every Domain with Routes to live Buckets,
+  Services or Functions, with its Project and each Route's Bucket name or
+  Service id and port in `routes`, and its Routes to Functions apart, in
+  `functionRoutes`, only when it has one (`DomainRouting`). For
   `ROUTES_CALLERS` (default: the Routes operator).
 - `GET /internal/v1/services`: every Service of a live Project with the
   image pinned by digest, the Site a single replica runs in and a version of
@@ -335,7 +349,15 @@ valid token, 403 for anyone else, 503 when the token cannot be checked.
   pinned by digest, the Site its runs go to and the version of the
   Project's Secrets (`JobRow`). For `JOBS_CALLERS` (default: the Jobs
   operator).
-- These two and `GET /internal/v1/databases` answer with the rows' tag in `ETag`. With `?wait=<tag>` they are a
+- `GET /internal/v1/functions`: every Function of a live Project with its
+  component's digest, its limits, the Secrets' names, Variables and the
+  version of the values in `fn-<id>-env`, and its origins as the Routes
+  operator addresses them: a Bucket by `bucketName` (the `Host` header at
+  Garage's website endpoint), a Service by `serviceId` and `port`
+  (`FunctionRow`, checked by `isFunctionRows`). For `FUNCTIONS_CALLERS`
+  (default: the ServiceAccount `functions-operator` in
+  `openupstream-system`).
+- These three and `GET /internal/v1/databases` answer with the rows' tag in `ETag`. With `?wait=<tag>` they are a
   long-poll (decision 178, `src/db/changes.ts`): the answer comes once the
   rows differ from that tag, looked at again after each notification on
   the Postgres channel `operator_rows` (sent by a trigger on every table
@@ -413,6 +435,16 @@ and tag>`, AES-256-GCM (`src/keys/cipher.ts`). Its associated data is the
 Key's id and the context's entries sorted by the bytes of their names, each
 name and value with its length in front.
 
+## Components port
+
+Functions' components for the shared runner (decision 215,
+`src/functions/components.ts`), on `COMPONENTS_PORT` (8085):
+`GET /components/{project id}/{digest}` answers the bytes as
+`application/wasm` (cacheable for good: a digest names fixed bytes), 404
+for anything else. It asks no credentials, so only the namespace
+`function-runner` reaches the port (`deploy/control-plane.yaml`,
+`components-from-function-runner`); ingress never routes it.
+
 ## Secrets
 
 `src/secrets/envelope.ts` holds the envelope encryption as pure functions;
@@ -431,10 +463,11 @@ or the Cluster's status for a Database from before it. A definition that
 waits for a role is `held` in the operators' rows. These two are the
 only times the control plane connects to a customer's Database.
 
-`src/secrets/render.ts` writes, for each Service and Job that names
-Secrets (decision 170; the rules are in `src/environment/rules.ts`), the
-values it names into a Kubernetes Secret of its own (`svc-<id>-env`,
-`job-<id>-env`) in the Project's namespace, records the version of those
+`src/secrets/render.ts` writes, for each Service, Job and Function that
+names Secrets (decisions 170 and 215; the rules are in
+`src/environment/rules.ts`), the values it names into a Kubernetes Secret
+of its own (`svc-<id>-env`, `job-<id>-env`, `fn-<id>-env`) in the
+Project's namespace, records the version of those
 Secrets on the row once they are written (`src/environment/version.ts`),
 and deletes the Kubernetes Secrets queued in `env_secret_removals`. It writes the Services' and Jobs'
 registry credentials into the dockerconfigjson Secret `project-registry-auth`, with server-side apply under the

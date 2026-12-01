@@ -4,7 +4,7 @@
  * public API: it is served on its own port, never routed by ingress, and
  * callers authenticate with their Kubernetes ServiceAccount token.
  */
-import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, Id, Job, Member, PostgresTier, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
+import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, FunctionResource, Id, Job, Member, PostgresTier, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
 import { DEFAULT_CPU_BURST, DEFAULT_SERVICE_ROLLOUT, type ServiceRollout } from './model.js';
 
 /**
@@ -106,9 +106,10 @@ export const databaseReadConnection = (database: Pick<Database, 'id' | 'projectI
     host: `${readPoolerName(database)}.${projectNamespace(database.projectId)}.svc.cluster.local`,
 });
 
-/** The Kubernetes Secret with the values of the Secrets a Service's or a Job's definition names (decision 170); it exists only while the definition names one. */
+/** The Kubernetes Secret with the values of the Secrets a Service's, Job's or Function's definition names (decision 170); it exists only while the definition names one. */
 export const serviceEnvSecret = (service: Pick<Service, 'id'>): string => `svc-${service.id}-env`;
 export const jobEnvSecret = (job: Pick<Job, 'id'>): string => `job-${job.id}-env`;
+export const functionEnvSecret = (fn: Pick<FunctionResource, 'id'>): string => `fn-${fn.id}-env`;
 /** `DATABASE_URL_<NAME>`'s suffix: the Database's name upper-cased, `-` as `_`. */
 export const databaseEnvSuffix = (database: { readonly name: string }): string => database.name.toUpperCase().replaceAll('-', '_');
 /**
@@ -183,6 +184,9 @@ export const INTERNAL_SERVICES_PATH = '/internal/v1/services';
 /** `GET` lists every Job with its Project, for the Jobs operator. */
 export const INTERNAL_JOBS_PATH = '/internal/v1/jobs';
 
+/** `GET` lists every Function of a live Project, for the Functions operator (FunctionRow). */
+export const INTERNAL_FUNCTIONS_PATH = '/internal/v1/functions';
+
 /**
  * For the madAuth sidecar, which passes on madAuth's events (decision 143):
  * `DELETE <path>/<user id>` removes a user madAuth deleted from every
@@ -231,14 +235,17 @@ export interface AccountUsage {
     }[];
 }
 
+/** The short form of each kind of Resource a Route targets in Kubernetes names. */
+const ROUTED_KIND_LABEL = { bucket: 'bucket', service: 'svc', function: 'fn' } as const;
+
 /**
  * The Traefik IngressRoute that serves one Resource under one Domain, in its
- * Project's namespace (decision 114): `domain-<id>-bucket-<id>` or
- * `domain-<id>-svc-<id>`. Traefik names each rule's metrics after it, so
- * metering reads the Resource from them.
+ * Project's namespace (decision 114): `domain-<id>-bucket-<id>`,
+ * `domain-<id>-svc-<id>` or `domain-<id>-fn-<id>`. Traefik names each
+ * rule's metrics after it, so metering reads the Resource from them.
  */
-export const ingressRouteName = (domainId: Id, resource: { readonly kind: 'bucket' | 'service'; readonly id: Id }): string =>
-    `domain-${domainId}-${resource.kind === 'bucket' ? 'bucket' : 'svc'}-${resource.id}`;
+export const ingressRouteName = (domainId: Id, resource: { readonly kind: 'bucket' | 'service' | 'function'; readonly id: Id }): string =>
+    `domain-${domainId}-${ROUTED_KIND_LABEL[resource.kind]}-${resource.id}`;
 
 /** A Route as the Routes operator needs it: the Bucket by name, or the Service with its port. */
 export type RoutedPath = Pick<Route, 'id' | 'pathPrefix'> &
@@ -246,6 +253,83 @@ export type RoutedPath = Pick<Route, 'id' | 'pathPrefix'> &
         | { readonly kind: 'bucket'; readonly bucketId: Id; readonly bucketName: string; readonly spaFallback: boolean }
         | { readonly kind: 'service'; readonly serviceId: Id; readonly port: number }
     );
+
+/**
+ * A Route to a Function (decision 215): Traefik sends it to the runner with
+ * a Middleware that names the Function in `x-oup-function`. Kept apart
+ * from `routes`, so an operator that serves only Buckets and Services
+ * reads the routing table as before.
+ */
+export type FunctionRoutedPath = Pick<Route, 'id' | 'pathPrefix'> & { readonly kind: 'function'; readonly functionId: Id };
+
+/**
+ * An origin of a Function as the Functions operator needs it to address it
+ * as the Routes operator does: a Bucket through Garage's website endpoint,
+ * with its name as the `Host` header; a Service at its Kubernetes Service
+ * (`serviceObjectName`) in the Project's namespace, on its port.
+ */
+export type FunctionRowOrigin =
+    | { readonly name: string; readonly kind: 'bucket'; readonly bucketId: Id; readonly bucketName: string }
+    | { readonly name: string; readonly kind: 'service'; readonly serviceId: Id; readonly port: number };
+
+/**
+ * One Function as the Functions operator needs it for the runner's
+ * configuration (decisions 159 and 215). The component's bytes are at
+ * `componentPath(projectId, componentDigest)` on the control plane's
+ * COMPONENTS_PORT. What its definition names for its environment
+ * (decision 170): the Secrets' names, whose values are in
+ * `functionEnvSecret` in the Project's namespace while there is at least
+ * one, the plain Variables, and the version of the named Secrets' values
+ * last written there.
+ */
+export interface FunctionRow {
+    readonly id: Id;
+    readonly projectId: Id;
+    readonly componentDigest: string;
+    readonly memoryMb: number;
+    readonly cpuMs: number;
+    readonly timeoutMs: number;
+    readonly secrets: readonly string[];
+    readonly variables: Readonly<Record<string, string>>;
+    readonly envVersion: string;
+    readonly origins: readonly FunctionRowOrigin[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isFunctionRowOrigin = (value: unknown): value is FunctionRowOrigin =>
+    isRecord(value) &&
+    typeof value['name'] === 'string' &&
+    ((value['kind'] === 'bucket' && typeof value['bucketId'] === 'string' && typeof value['bucketName'] === 'string') ||
+        (value['kind'] === 'service' && typeof value['serviceId'] === 'string' && typeof value['port'] === 'number'));
+
+/** Only the shape a Functions operator relies on; the control plane checked the values when it stored them. */
+export const isFunctionRow = (value: unknown): value is FunctionRow =>
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    typeof value['projectId'] === 'string' &&
+    typeof value['componentDigest'] === 'string' &&
+    typeof value['memoryMb'] === 'number' &&
+    typeof value['cpuMs'] === 'number' &&
+    typeof value['timeoutMs'] === 'number' &&
+    Array.isArray(value['secrets']) &&
+    value['secrets'].every((name: unknown) => typeof name === 'string') &&
+    isRecord(value['variables']) &&
+    Object.values(value['variables']).every((text) => typeof text === 'string') &&
+    typeof value['envVersion'] === 'string' &&
+    Array.isArray(value['origins']) &&
+    value['origins'].every(isFunctionRowOrigin);
+
+/** Whether a body of `INTERNAL_FUNCTIONS_PATH` has the shape of its rows. */
+export const isFunctionRows = (body: unknown): body is FunctionRow[] => Array.isArray(body) && body.every(isFunctionRow);
+
+/**
+ * The control plane's port that serves Functions' components to the runner
+ * (`GET componentPath(…)`, `application/wasm`): no authentication, so only
+ * the runner's namespace may reach it (control-plane/deploy).
+ */
+export const COMPONENTS_PORT = 8085;
+export const componentPath = (projectId: Id, digest: string): string => `/components/${projectId}/${digest}`;
 
 /**
  * One Domain as the Routes operator needs it: where it lives, its hostname,
@@ -263,7 +347,14 @@ export interface DomainRouting {
      * its own.
      */
     readonly kind: Domain['kind'] | 'service';
+    /** Its Routes to Buckets and Services, longest prefix first. */
     readonly routes: readonly RoutedPath[];
+    /**
+     * Its Routes to Functions, longest prefix first; only when it has one,
+     * and absent from a control plane before decision 215. A Domain with
+     * only these has empty `routes`.
+     */
+    readonly functionRoutes?: readonly FunctionRoutedPath[];
 }
 
 export interface AccountRecord extends Account {

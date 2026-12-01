@@ -11,6 +11,11 @@ import {
     type BucketDetails,
     type DatabaseDetails,
     type DatabaseProxy,
+    type FunctionComponent,
+    type FunctionResource,
+    FUNCTION_LIMITS,
+    functionEnvSecret,
+    isFunctionRows,
     type PostgresServer,
     type PostgresServerDetails,
     type Domain,
@@ -50,6 +55,8 @@ import { forgetDroppedRoles, revokeApiKey, roleFor } from '../databases/roles.js
 import { syncProjectSecrets } from '../secrets/render.js';
 import { ensureDefaultDomains } from '../domains/store.js';
 import { listDomainRoutings } from '../routes/store.js';
+import { listFunctionRows, purgeUnusedComponents, readComponent } from '../functions/store.js';
+import { createComponentsApp } from '../functions/components.js';
 import { type Allocation, type ClusterStatus, type ControlPlaneKube, type CronJobStatus, type DeploymentStatus, type KubeJob, type NodeFree, type PodInfo, type RecoveryWindow, type SecretManifest } from '../kube.js';
 import type { RegistryDeps } from '../registry.js';
 import { listServiceRows } from '../services/store.js';
@@ -3045,6 +3052,303 @@ describe('Services', () => {
         assert.equal((await call('DELETE', path(`/${service.id}`), 'alice')).status, 202);
         assert.equal((await call('GET', path(`/${service.id}`), 'alice')).status, 404);
         assert.ok(!(await listServiceRows(db.pool, 'hetzner-fsn1')).some((row) => row.service.id === service.id));
+    });
+});
+
+describe('Functions (decisions 159 and 215)', () => {
+    let accountId: string;
+    let projectId: string;
+    let site: BucketDetails;
+    let api2: ServiceDetails;
+    let worker: ServiceDetails;
+    let digest: string;
+    const base = () => `/v1/projects/${projectId}`;
+    const fns = (suffix = '') => `${base()}/functions${suffix}`;
+    /** A component: the component model's preamble, then the given bytes. */
+    const component = (rest: string) => Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00]), Buffer.from(rest)]);
+    const upload = async (bytes: Uint8Array, subject = 'fran', contentType = 'application/wasm', project = projectId) =>
+        api.request(`/v1/projects/${project}/function-components`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${await token(subject)}`, 'content-type': contentType },
+            body: new Uint8Array(bytes),
+        });
+    const garageId = (bucket: BucketDetails) => storage.buckets.get(bucket.name)?.bucketId ?? '';
+    const create = (body: Record<string, unknown>, subject = 'fran') => call('POST', fns(), subject, { component: digest, ...body });
+    const created = async (body: Record<string, unknown>) => {
+        const response = await create(body);
+        assert.equal(response.status, 201, await response.clone().text());
+        return (await response.json()) as FunctionResource;
+    };
+
+    before(async () => {
+        const accounts = await db.pool.query<{ id: string }>(`insert into accounts (name) values ('Fran GmbH') returning id`);
+        accountId = accounts.rows[0]?.id ?? '';
+        await db.pool.query(
+            `insert into members (account_id, auth_subject, email, role) values
+             ($1, 'fran', 'fran@fran.test', 'owner'), ($1, 'fdev', 'fdev@fran.test', 'developer'), ($1, 'fnone', 'fnone@fran.test', null)`,
+            [accountId],
+        );
+        projectId = ((await (await call('POST', '/v1/projects', 'fran', { accountId, name: 'edge' })).json()) as Project).id;
+        site = (await (await call('POST', `${base()}/buckets`, 'fran', { name: 'fran-site' })).json()) as BucketDetails;
+        images.set('acme/api:1', `sha256:${'f'.repeat(64)}`);
+        api2 = (await (await call('POST', `${base()}/services`, 'fran', { name: 'api', image: 'acme/api:1', port: 8080, memoryMb: 256, cpuMillicores: 250 })).json()) as ServiceDetails;
+        worker = (await (await call('POST', `${base()}/services`, 'fran', { name: 'worker', image: 'acme/api:1', memoryMb: 256, cpuMillicores: 250 })).json()) as ServiceDetails;
+    });
+
+    test('a component is uploaded by its bytes and answered with its digest; the same bytes again find the same one', async () => {
+        const bytes = component('site-router');
+        const response = await upload(bytes, 'fdev');
+        assert.equal(response.status, 201);
+        const uploaded = (await response.json()) as FunctionComponent;
+        digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+        assert.deepEqual(uploaded, { digest, sizeBytes: bytes.length });
+        assert.deepEqual(await (await upload(bytes)).json(), uploaded);
+        const { rows } = await db.pool.query<{ n: number }>('select count(*)::int as n from function_components where project_id = $1', [projectId]);
+        assert.equal(rows[0]?.n, 1);
+    });
+
+    test('only a WebAssembly component of at most 32 MiB, as application/wasm, by a Member with a role of this Account', async () => {
+        const core = await upload(Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01]));
+        assert.equal(core.status, 400);
+        assert.match(((await core.json()) as { error: string }).error, /core module.*component.*wasm32-wasip2/);
+        assert.equal((await upload(Buffer.from('<html>not wasm</html>'))).status, 400);
+        assert.equal((await upload(Buffer.alloc(0))).status, 400);
+        assert.equal((await upload(component('x'), 'fran', 'application/octet-stream')).status, 415);
+        const tooLarge = await upload(Buffer.concat([component(''), Buffer.alloc(FUNCTION_LIMITS.maxComponentBytes - 7)]));
+        assert.equal(tooLarge.status, 413);
+        assert.equal((await upload(component('x'), 'fnone')).status, 404, 'a Member without a role');
+        assert.equal((await upload(component('x'), 'bob')).status, 404, 'another Account');
+    });
+
+    test('created with the runner defaults; listed and shown; a developer may create one, a Member without a role finds nothing', async () => {
+        const response = await create({ name: 'router' }, 'fdev');
+        assert.equal(response.status, 201);
+        const fn = (await response.json()) as FunctionResource;
+        assert.equal(response.headers.get('location'), fns(`/${fn.id}`));
+        assert.deepEqual(
+            { ...fn, id: '', createdAt: '', updatedAt: '' },
+            {
+                id: '',
+                projectId,
+                name: 'router',
+                component: digest,
+                sizeBytes: component('site-router').length,
+                memoryMb: 64,
+                cpuMs: 50,
+                timeoutMs: 30000,
+                origins: [],
+                secrets: [],
+                variables: {},
+                createdAt: '',
+                updatedAt: '',
+            },
+        );
+        assert.deepEqual(await (await call('GET', fns(), 'fran')).json(), [fn]);
+        assert.deepEqual(await (await call('GET', fns(`/${fn.id}`), 'fran')).json(), fn);
+        for (const subject of ['fnone', 'bob']) {
+            assert.equal((await call('GET', fns(), subject)).status, 404, subject);
+            assert.equal((await call('GET', fns(`/${fn.id}`), subject)).status, 404, subject);
+            assert.equal((await create({ name: 'theirs' }, subject)).status, 404, subject);
+        }
+        assert.equal((await call('DELETE', fns(`/${fn.id}`), 'fran')).status, 202);
+        assert.equal((await call('GET', fns(`/${fn.id}`), 'fran')).status, 404);
+    });
+
+    test('input is checked: names, limits within the runner maxima, a component of this Project', async () => {
+        assert.equal((await created({ name: 'taken' })).name, 'taken');
+        assert.equal((await create({ name: 'taken' })).status, 409);
+        for (const body of [{ name: 'Bad_Name' }, { name: 'ok', memoryMb: 513 }, { name: 'ok', cpuMs: 0 }, { name: 'ok', timeoutMs: 60001 }, { name: 'ok', component: 'sha256:xyz' }, { name: 'ok', extra: 1 }]) {
+            assert.equal((await create(body)).status, 400, JSON.stringify(body));
+        }
+        const unknown = await create({ name: 'ok', component: `sha256:${'0'.repeat(64)}` });
+        assert.equal(unknown.status, 400);
+        assert.match(((await unknown.json()) as { error: string }).error, /no component/);
+        // Another Project's component is not this one's.
+        const theirs = ((await (await call('POST', '/v1/projects', 'fran', { accountId, name: 'other' })).json()) as Project).id;
+        const theirDigest = ((await (await upload(component('theirs'), 'fran', 'application/wasm', theirs)).json()) as FunctionComponent).digest;
+        assert.equal((await create({ name: 'ok', component: theirDigest })).status, 400);
+        const max = await created({ name: 'biggest', memoryMb: 512, cpuMs: 60000, timeoutMs: 60000 });
+        assert.deepEqual([max.memoryMb, max.cpuMs, max.timeoutMs], [512, 60000, 60000]);
+    });
+
+    test('origins: Buckets and Services of the Project by name; a Bucket origin is served as a website', async () => {
+        assert.equal(storage.websites.has(garageId(site)), false);
+        const fn = await created({ name: 'edge', origins: ['fran-site', 'api'] });
+        assert.deepEqual(fn.origins, [
+            { name: 'api', kind: 'service', id: api2.id },
+            { name: 'fran-site', kind: 'bucket', id: site.id },
+        ]);
+        assert.equal(storage.websites.get(garageId(site)), false, 'without SPA fallback');
+        const refused = async (origins: string[], status: number, pattern: RegExp) => {
+            const response = await create({ name: 'refused', origins });
+            assert.equal(response.status, status, origins.join());
+            assert.match(((await response.json()) as { error?: string; issues?: unknown[] }).error ?? '', pattern);
+        };
+        await refused(['nowhere'], 400, /no Bucket or Service nowhere/);
+        await refused(['worker'], 400, /has no port/);
+        await refused(['api', 'api'], 400, /invalid request/);
+        await refused(['Not.A.Label'], 400, /invalid request/);
+    });
+
+    test('Garage down: 503 and no Function', async () => {
+        const docs = (await (await call('POST', `${base()}/buckets`, 'fran', { name: 'fran-docs' })).json()) as BucketDetails;
+        storage.down = true;
+        assert.equal((await create({ name: 'offline', origins: ['fran-docs'] })).status, 503);
+        storage.down = false;
+        assert.equal((await db.pool.query(`select 1 from functions where name = 'offline'`)).rowCount, 0);
+        assert.equal(storage.websites.has(garageId(docs)), false);
+        assert.equal((await call('DELETE', `${base()}/buckets/${docs.id}`, 'fran')).status, 202);
+    });
+
+    test('a Bucket or Service named as an origin is not deleted, and the Service keeps its port', async () => {
+        const bucket = await call('DELETE', `${base()}/buckets/${site.id}`, 'fran');
+        assert.equal(bucket.status, 409);
+        assert.deepEqual(await bucket.json(), { error: 'Function edge names this Bucket as an origin; take it out of its origins first', functions: ['edge'] });
+        const service = await call('DELETE', `${base()}/services/${api2.id}`, 'fran');
+        assert.equal(service.status, 409);
+        assert.match(((await service.json()) as { error: string }).error, /^Function edge names this Service as an origin/);
+        const port = await call('PATCH', `${base()}/services/${api2.id}`, 'fran', { port: null });
+        assert.equal(port.status, 409);
+        assert.match(((await port.json()) as { error: string }).error, /keeps a port/);
+    });
+
+    test('changed: every field but the name; new origins replace the old, a Bucket no longer used stops being served', async () => {
+        const edge = ((await (await call('GET', fns(), 'fran')).json()) as FunctionResource[]).find((fn) => fn.name === 'edge') as FunctionResource;
+        const next = ((await (await upload(component('site-router v2'))).json()) as FunctionComponent).digest;
+        const response = await call('PATCH', fns(`/${edge.id}`), 'fdev', { component: next, memoryMb: 128, cpuMs: 100, timeoutMs: 5000, origins: ['api'], variables: { MODE: 'live' } });
+        assert.equal(response.status, 200);
+        const changed = (await response.json()) as FunctionResource;
+        assert.deepEqual(
+            [changed.component, changed.memoryMb, changed.cpuMs, changed.timeoutMs, changed.origins, changed.variables],
+            [next, 128, 100, 5000, [{ name: 'api', kind: 'service', id: api2.id }], { MODE: 'live' }],
+        );
+        assert.ok(changed.updatedAt > edge.updatedAt);
+        assert.equal(storage.websites.has(garageId(site)), false, 'no Route nor Function uses it any more');
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { name: 'renamed' })).status, 400);
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { origins: ['worker'] })).status, 400);
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { component: `sha256:${'0'.repeat(64)}` })).status, 400);
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fnone', { memoryMb: 1 })).status, 404);
+        // A Bucket a Route serves keeps its website, and its SPA fallback, when a Function names it and lets it go again.
+        const domain = ((await (await call('GET', `${base()}/domains`, 'fran')).json()) as Domain[])[0] as Domain;
+        const route = (await (await call('POST', `${base()}/domains/${domain.id}/routes`, 'fran', { pathPrefix: '/', bucketId: site.id, spaFallback: true })).json()) as Route;
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { origins: ['fran-site'] })).status, 200);
+        assert.equal(storage.websites.get(garageId(site)), true);
+        assert.equal((await call('DELETE', `${base()}/domains/${domain.id}/routes/${route.id}`, 'fran')).status, 204);
+        assert.equal(storage.websites.get(garageId(site)), true, 'the Function still uses it');
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { origins: [] })).status, 200);
+        assert.equal(storage.websites.has(garageId(site)), false);
+    });
+
+    test('a Route targets a Function; a routed Function is not deleted; the Routes operator gets it apart from the others', async () => {
+        const fn = await created({ name: 'routed', origins: ['fran-site'] });
+        const domain = ((await (await call('GET', `${base()}/domains`, 'fran')).json()) as Domain[])[0] as Domain;
+        const routes = `${base()}/domains/${domain.id}/routes`;
+        assert.equal((await call('POST', routes, 'fran', { pathPrefix: '/x', functionId: '00000000-0000-4000-8000-000000000000' })).status, 400);
+        const response = await call('POST', routes, 'fran', { pathPrefix: '/app', functionId: fn.id });
+        assert.equal(response.status, 201);
+        const route = (await response.json()) as Route;
+        assert.deepEqual(route.target, { kind: 'function', functionId: fn.id });
+        assert.deepEqual(((await (await call('GET', routes, 'fran')).json()) as Route[]).map((r) => r.target), [{ kind: 'function', functionId: fn.id }]);
+        const routing = (await listDomainRoutings(db.pool)).find((d) => d.domainId === domain.id);
+        assert.deepEqual(routing?.routes, []);
+        assert.deepEqual(routing?.functionRoutes, [{ id: route.id, pathPrefix: '/app', kind: 'function', functionId: fn.id }]);
+        const refused = await call('DELETE', fns(`/${fn.id}`), 'fran');
+        assert.equal(refused.status, 409);
+        assert.match(((await refused.json()) as { error: string }).error, /a Route serves this Function/);
+        assert.equal((await call('DELETE', `${routes}/${route.id}`, 'fran')).status, 204);
+        assert.equal(storage.websites.get(garageId(site)), false, 'still an origin');
+        assert.equal((await call('DELETE', fns(`/${fn.id}`), 'fran')).status, 202);
+        assert.equal(storage.websites.has(garageId(site)), false, 'its last user is gone');
+        assert.equal((await call('DELETE', fns(`/${fn.id}`), 'fran')).status, 404);
+    });
+
+    test('Secrets and Variables as for a Service: checked, written into its own Kubernetes Secret, and a named Secret is not deleted', async () => {
+        const refusal = async (body: Record<string, unknown>, status: number) => {
+            const response = await create({ name: 'envy', ...body });
+            assert.equal(response.status, status, JSON.stringify(body));
+            return ((await response.json()) as { error: string }).error;
+        };
+        assert.match(await refusal({ secrets: ['MISSING'] }, 409), /no Secret MISSING/);
+        assert.match(await refusal({ variables: { OUP_X: '1' } }, 400), /platform's/);
+        assert.match(await refusal({ variables: { '1BAD': '1' } }, 400), /no environment variable name/);
+        assert.equal((await call('PUT', `${base()}/secrets/TOKEN`, 'fran', { value: 's3cret' })).status, 201);
+        assert.match(await refusal({ secrets: ['TOKEN'], variables: { TOKEN: 'x' } }, 400), /a Secret and a Variable/);
+        const fn = await created({ name: 'envy', secrets: ['TOKEN'], variables: { MODE: 'test' } });
+        assert.deepEqual([fn.secrets, fn.variables], [['TOKEN'], { MODE: 'test' }]);
+        const synced = await syncProjectSecrets({ pool: db.pool, kube, kek: domainDeps.kek }, projectId);
+        assert.ok(synced.ok);
+        const written = appliedSecrets.filter((secret) => secret.metadata.name === functionEnvSecret(fn)).at(-1);
+        assert.equal(written?.metadata.namespace, `project-${projectId}`);
+        assert.deepEqual(written?.data, { TOKEN: Buffer.from('s3cret').toString('base64') });
+        const row = (await listFunctionRows(db.pool)).find((r) => r.id === fn.id);
+        assert.notEqual(row?.envVersion, '', 'recorded once the values were written');
+        const secret = ((await (await call('GET', `${base()}/secrets`, 'fran')).json()) as Secret[]).find((s) => s.name === 'TOKEN');
+        assert.deepEqual(secret?.usedBy, [{ kind: 'function', id: fn.id, name: 'envy' }]);
+        const deleted = await call('DELETE', `${base()}/secrets/TOKEN`, 'fran');
+        assert.equal(deleted.status, 409);
+        assert.match(((await deleted.json()) as { error: string }).error, /^Function envy names this Secret/);
+        // Naming none any more queues its Kubernetes Secret for removal.
+        assert.equal((await call('PATCH', fns(`/${fn.id}`), 'fran', { secrets: [] })).status, 200);
+        assert.equal((await db.pool.query('select 1 from env_secret_removals where name = $1', [functionEnvSecret(fn)])).rowCount, 1);
+        assert.equal((await call('DELETE', `${base()}/secrets/TOKEN`, 'fran')).status, 204);
+    });
+
+    test('the Functions operator gets every Function of a live Project with what addresses its origins', async () => {
+        const fn = await created({ name: 'operated', origins: ['api', 'fran-site'], variables: { A: '1' } });
+        const rows = await listFunctionRows(db.pool);
+        assert.ok(isFunctionRows(JSON.parse(JSON.stringify(rows))));
+        const row = rows.find((r) => r.id === fn.id);
+        assert.deepEqual(row, {
+            id: fn.id,
+            projectId,
+            componentDigest: digest,
+            memoryMb: 64,
+            cpuMs: 50,
+            timeoutMs: 30000,
+            secrets: [],
+            variables: { A: '1' },
+            envVersion: '',
+            origins: [
+                { name: 'api', kind: 'service', serviceId: api2.id, port: 8080 },
+                { name: 'fran-site', kind: 'bucket', bucketId: site.id, bucketName: 'fran-site' },
+            ],
+        });
+    });
+
+    test("the components port serves a component's bytes to the runner, and 404 for anything else", async () => {
+        const app = createComponentsApp({ readComponent: (project, wanted) => readComponent(db.pool, project, wanted) });
+        const served = await app.request(`/components/${projectId}/${digest}`);
+        assert.equal(served.status, 200);
+        assert.equal(served.headers.get('content-type'), 'application/wasm');
+        assert.deepEqual(Buffer.from(await served.arrayBuffer()), component('site-router'));
+        for (const path of [`/components/${projectId}/sha256:${'0'.repeat(64)}`, `/components/not-a-uuid/${digest}`, `/components/${projectId}/md5:x`, `/components/${accountA}/${digest}`, '/v1/health']) {
+            assert.equal((await app.request(path)).status, 404, path);
+        }
+    });
+
+    test('a component nobody names goes a day after its upload', async () => {
+        const unused = ((await (await upload(component('never used'))).json()) as FunctionComponent).digest;
+        assert.equal(await purgeUnusedComponents(db.pool), 0, 'too young');
+        await db.pool.query(`update function_components set created_at = now() - interval '25 hours' where project_id = $1`, [projectId]);
+        assert.ok((await purgeUnusedComponents(db.pool)) >= 1);
+        assert.equal(await readComponent(db.pool, projectId, unused), undefined);
+        assert.notEqual(await readComponent(db.pool, projectId, digest), undefined, 'Functions still run it');
+    });
+
+    test('an Account with a Hold creates no Function and uploads no component: 402', async () => {
+        assert.equal(await placeHold(db.pool, accountId, 'unpaid'), true);
+        const refused = await create({ name: 'held' });
+        assert.equal(refused.status, 402);
+        assert.deepEqual(((await refused.json()) as { holds: string[] }).holds, ['unpaid']);
+        assert.equal((await upload(component('held'))).status, 402);
+        assert.equal(await liftHold(db.pool, accountId, 'unpaid'), true);
+        assert.equal((await create({ name: 'held' })).status, 201);
+    });
+
+    test('deleting the Project leaves its Functions to the cleanup; the operator no longer gets them', async () => {
+        assert.equal((await call('DELETE', base(), 'fran')).status, 202);
+        assert.ok(!(await listFunctionRows(db.pool)).some((row) => row.projectId === projectId));
+        assert.equal(worker.port, null);
     });
 });
 
