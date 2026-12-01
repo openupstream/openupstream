@@ -77,7 +77,8 @@ Database. `infra/dev-cluster/platform.sh` bootstraps both.
 ## Public API
 
 `src/api/` (Hono, zod validation). Every route but `GET /v1/health`,
-`GET /v1/signup` and `GET /v1/login` needs a madAuth credential as `Authorization: Bearer …`
+`GET /v1/signup`, `GET /v1/login` and `GET /v1/legal` (the website's privacy
+notice and Impressum from `WEBSITE_URL`, decision 226) needs a madAuth credential as `Authorization: Bearer …`
 (`src/api/auth.ts`): a session token, verified against madAuth's JWKS
 (`MADAUTH_URL`, madAuth inside the cluster) for the issuer `AUTH_ISSUER`;
 an access token `oup login` got (`typ: at+jwt`, verified the same way, with

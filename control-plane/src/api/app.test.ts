@@ -395,6 +395,14 @@ describe('authentication', () => {
         assert.deepEqual(await (await closed.request('/v1/signup')).json(), { signup: 'closed' });
     });
 
+    test("the privacy notice and the Impressum without a token, from WEBSITE_URL; 404 without a website (decision 226)", async () => {
+        assert.equal((await api.request('/v1/legal')).status, 404);
+        const withWebsite = createApi({ pool: db.pool, kube, storage, ...domainDeps, websiteUrl: 'https://openupstream.test', authenticate: async () => err({ kind: 'invalid', reason: 'none' }) });
+        const legal = await withWebsite.request('/v1/legal');
+        assert.equal(legal.status, 200);
+        assert.deepEqual(await legal.json(), { privacyUrl: 'https://openupstream.test/privacy/', imprintUrl: 'https://openupstream.test/imprint/' });
+    });
+
     test("the CLI asks where to sign in without a token; 404 when no CLI client is registered", async () => {
         assert.equal((await api.request('/v1/login')).status, 404);
         const withCli = createApi({

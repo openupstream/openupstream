@@ -676,3 +676,36 @@ td select {
 .events td {
     vertical-align: top;
 }
+
+/* The privacy notice and the Impressum, on every page (decision 226). */
+footer.legal {
+    display: flex;
+    justify-content: center;
+    gap: 1.5rem;
+    padding: 1rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.875rem;
+}
+
+footer.legal a {
+    color: var(--muted);
+}
+
+/* A form whose fields stand one under the other, e.g. deleting the login. */
+form.stacked {
+    flex-direction: column;
+    align-items: start;
+}
+
+/* In a column a label grows downwards: keep it its own height, the form's width. */
+form.stacked label {
+    flex: none;
+    align-self: stretch;
+}
+
+/* A checkbox before its words, on one line. */
+label.check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}

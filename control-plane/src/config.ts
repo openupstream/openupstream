@@ -79,6 +79,12 @@ export interface Config {
     readonly databaseVolumes: 'dedicated' | 'shared';
     /** SIGNUP, as madAuth has it (decision 86): `GET /v1/signup` tells the website (decision 215). */
     readonly signup: 'open' | 'closed';
+    /**
+     * WEBSITE_URL without a trailing slash: the website with the privacy
+     * notice and the Impressum, which `GET /v1/legal` gives the dashboard
+     * (decision 226); undefined: the dashboard links neither.
+     */
+    readonly websiteUrl?: string;
     /** The waitlist while sign-up is closed (decisions 86 and 215); undefined: not served. */
     readonly waitlist?: WaitlistConfig;
     /** How the control plane's own e-mails, the invitations (decision 142), go out; undefined: none, inviting is refused. */
@@ -237,6 +243,11 @@ export function configFrom(env: Env): Result<Config, string[]> {
         problems.push('SIGNUP must be open or closed');
     }
     const waitlist = signup === 'closed' ? waitlistFrom(env, mail, problems) : undefined;
+    // With SIGNUP=closed the waitlist checks it and says why it needs it.
+    const websiteUrl = websiteUrlFrom(env['WEBSITE_URL']);
+    if (signup !== 'closed' && env['WEBSITE_URL'] && websiteUrl === undefined) {
+        problems.push('WEBSITE_URL must be the http(s) URL of the website, e.g. https://openupstream.com');
+    }
     if (
         problems.length > 0 ||
         retention === undefined ||
@@ -283,9 +294,16 @@ export function configFrom(env: Env): Result<Config, string[]> {
         prometheusUrl: env['PROMETHEUS_URL'] || undefined,
         databaseVolumes: databaseVolumes === 'shared' ? 'shared' : 'dedicated',
         signup: signup === 'closed' ? 'closed' : 'open',
+        ...(websiteUrl === undefined ? {} : { websiteUrl }),
         ...(waitlist === undefined ? {} : { waitlist }),
         ...(mail === undefined ? {} : { mail }),
     });
+}
+
+/** An http(s) URL without its trailing slashes, or undefined when it is none. */
+function websiteUrlFrom(value: string | undefined): string | undefined {
+    const url = (value ?? '').replace(/\/+$/, '');
+    return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? url : undefined;
 }
 
 /**
@@ -295,8 +313,8 @@ export function configFrom(env: Env): Result<Config, string[]> {
  */
 function waitlistFrom(env: Env, mail: MailConfig | undefined, problems: string[]): WaitlistConfig | undefined {
     const before = problems.length;
-    const websiteUrl = (env['WEBSITE_URL'] ?? '').replace(/\/+$/, '');
-    if (!URL.canParse(websiteUrl) || !/^https?:$/.test(new URL(websiteUrl).protocol)) {
+    const websiteUrl = websiteUrlFrom(env['WEBSITE_URL']) ?? '';
+    if (websiteUrl === '') {
         problems.push('SIGNUP=closed needs WEBSITE_URL, the http(s) URL of the website with the waitlist form, e.g. https://openupstream.com');
     }
     const waitlistPort = port(env['WAITLIST_PORT'], 8082);

@@ -134,6 +134,17 @@ test('sign-up is open and the waitlist off unless SIGNUP=closed', () => {
     assert.deepEqual(bad.ok ? [] : bad.error, ['SIGNUP must be open or closed']);
 });
 
+test('WEBSITE_URL, for the legal links, without the trailing slash and also with sign-up open; a malformed one is refused', () => {
+    const none = configFrom(env);
+    assert.ok(none.ok);
+    assert.equal(none.value.websiteUrl, undefined);
+    const open = configFrom({ ...env, WEBSITE_URL: 'https://openupstream.com/' });
+    assert.ok(open.ok);
+    assert.equal(open.value.websiteUrl, 'https://openupstream.com');
+    const bad = configFrom({ ...env, WEBSITE_URL: 'openupstream.com' });
+    assert.deepEqual(bad.ok ? [] : bad.error, ['WEBSITE_URL must be the http(s) URL of the website, e.g. https://openupstream.com']);
+});
+
 test('SIGNUP=closed: the waitlist with its port, the website without the trailing slash, and MAIL', () => {
     const config = configFrom(waitlistEnv);
     assert.ok(config.ok);

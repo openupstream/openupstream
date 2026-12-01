@@ -266,6 +266,15 @@ test('platform.sh with SIGNUP=closed needs the website with the waitlist form, b
     }
 });
 
+test("platform.sh refuses a malformed WEBSITE_URL with sign-up open too, before it changes anything: the dashboard's legal links come from it (decision 226)", () => {
+    for (const WEBSITE_URL of ['openupstream.com', 'https://openupstream.com/privacy']) {
+        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), SIGNUP: 'open', WEBSITE_URL });
+        assert.notEqual(status, 0);
+        assert.match(stderr, /WEBSITE_URL must be the website's address/);
+        assert.equal(log, '');
+    }
+});
+
 /**
  * A repository root as check_build reads it: `installed` adds node_modules
  * with the SDK and tsx, at `installedAt` seconds after package-lock.json,

@@ -15,6 +15,13 @@ A person who can sign in to an Account and act on its Projects, as far as
 their role or grants allow.
 _Avoid_: user (ambiguous with the customer's own users)
 
+**Login**:
+A person's identity at sign-in: their e-mail address, how they sign in
+(password, passkeys, the authenticator app, Google, GitHub), their
+sessions and their personal API keys. One login can be a Member of several
+Accounts; deleting it removes the person from all of them.
+_Avoid_: user account, account (that is the customer), user
+
 **Role**:
 What a Member may do in the whole Account: `owner` (everything, including
 who is a Member, invitations, Account tokens and paying) or `developer`
