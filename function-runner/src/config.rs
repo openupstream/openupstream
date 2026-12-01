@@ -11,8 +11,10 @@ use std::path::PathBuf;
 pub const MAX_MEMORY_MB: u64 = 512;
 /// Highest CPU time one request may use.
 pub const MAX_CPU_MS: u64 = 60_000;
-/// Longest one request may take from start to the end of its response.
-pub const MAX_TIMEOUT_MS: u64 = 900_000;
+/// Longest one request may take from start to the end of its response. It
+/// bounds how long a request holds its memory, which is not billed
+/// (decision 211).
+pub const MAX_TIMEOUT_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -141,11 +143,12 @@ mod tests {
     fn refuses_limits_out_of_range_and_bad_origin_names() {
         let problems = parse(
             r#"{"functions":{"f1":{"component":"/c.wasm","memoryMb":0,"cpuMs":60001,
-                "origins":{"my.site":{"address":"x:1"}}}}}"#,
+                "timeoutMs":60001,"origins":{"my.site":{"address":"x:1"}}}}}"#,
         )
         .unwrap_err();
         assert!(problems.contains("memoryMb 0"), "{problems}");
         assert!(problems.contains("cpuMs 60001"), "{problems}");
+        assert!(problems.contains("timeoutMs 60001"), "{problems}");
         assert!(problems.contains("\"my.site\""), "{problems}");
     }
 

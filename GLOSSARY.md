@@ -132,10 +132,11 @@ One execution of a Job, scheduled or started through the API, from start
 to completion.
 _Avoid_: execution, invocation
 
-**Function**:
+**Front Function** (**Function** for short):
 A Project's WebAssembly component that answers the requests of a Route
 itself, each request in a fresh instance with limits of its own. It may
-call its origins and the internet.
+call its origins and the internet. Front Function is the name for
+customers; the API, `oup` and the code say Function.
 _Avoid_: edge function, lambda, worker
 
 **Origin**:

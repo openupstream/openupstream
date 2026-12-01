@@ -32,7 +32,7 @@ within 2 s whenever its text or one of the components it names changes;
 ```
 
 - `memoryMb` (1–512, default 64), `cpuMs` (1–60000, default 50) and
-  `timeoutMs` (1–900000, default 30000) apply to each request. The CPU
+  `timeoutMs` (1–60000, default 30000) apply to each request. The CPU
   budget counts the 1 ms ticks the guest runs through; waiting on the
   network costs at most one tick per wait.
 - `origins` are the Project's Buckets and Services. The function reaches
