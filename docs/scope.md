@@ -113,11 +113,11 @@ longer use are dropped within the next operator pass, as are those of a
 deleted user and of a revoked API key. Account tokens give CI and tools
 outside the platform the developer role or such access without belonging
 to a person: owners create them with an expiry of at most a year, roll
-their secret and revoke them.
-Designed, not built yet:
-owners invite people by e-mail with a role or with grants, and invited people may
-sign up while sign-up is closed; Account tokens limited to source IP
-ranges, and an e-mail to the owners before a token expires.
+their secret and revoke them. Owners invite people by e-mail with a role
+or with grants; the link works for 7 days, only for the invited address,
+and invited people may sign up while sign-up is closed.
+Designed, not built yet: Account tokens limited to source IP ranges, and
+an e-mail to the owners before a token expires.
 
 ## Deliberately not offered
 

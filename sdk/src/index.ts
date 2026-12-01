@@ -8,7 +8,7 @@
  * The API surface is defined here first and implemented in control-plane/.
  */
 
-export const SDK_VERSION = '0.19.0';
+export const SDK_VERSION = '0.20.0';
 
 export * from './model.js';
 export * from './internal.js';

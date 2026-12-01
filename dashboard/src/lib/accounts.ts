@@ -79,3 +79,13 @@ export const invitationTokenOf = (hash: string): string | undefined => /^#?([A-Z
 
 /** Whether the signed-in address is the invited one, as the API compares them: ignoring case and spaces around. */
 export const sameAddress = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Where the invitation page keeps the token while someone signs up (madAuth's verification link replaces the fragment). */
+export const INVITATION_TOKEN_KEY = 'openupstream.invitation';
+
+/**
+ * The invitation's token: the one in the fragment, else the one kept from
+ * an earlier visit, as when the page is opened from madAuth's verification
+ * link, whose fragment is madAuth's own. Undefined when there is neither.
+ */
+export const invitationTokenFrom = (hash: string, kept: string | null): string | undefined => invitationTokenOf(hash) ?? (kept === null ? undefined : invitationTokenOf(kept));

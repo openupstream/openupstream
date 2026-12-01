@@ -19,6 +19,12 @@ has a role, or none:
   `oup pg proxy` at that level or below, and nothing else of the Project.
   Good for an analyst or a BI tool that reads one Database.
 
+An owner invites someone by e-mail address, with a role, on the Account
+page of the dashboard or with `oup member invite`. The invited person
+opens the link in the e-mail within 7 days and accepts it signed in with
+that address; someone without a sign-in creates one with it, even while
+sign-up is closed.
+
 `oup member` lists the Members, changes their roles and grants and
 removes them;
 anyone may leave an Account. A removed Member loses their Postgres roles

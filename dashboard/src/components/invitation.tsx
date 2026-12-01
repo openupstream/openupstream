@@ -2,7 +2,7 @@
 
 import type { InvitationView } from '@openupstream/sdk';
 import { useEffect, useState } from 'react';
-import { invitationReach, invitationTokenOf, sameAddress } from '../lib/accounts';
+import { INVITATION_TOKEN_KEY, invitationReach, invitationTokenFrom, sameAddress, storageOf } from '../lib/accounts';
 import { api, publicApi, refused, signIn, signOut, useUser } from '../lib/session';
 
 type Looked = { readonly kind: 'loading' } | { readonly kind: 'shown'; readonly view: InvitationView } | { readonly kind: 'problem'; readonly message: string };
@@ -17,7 +17,19 @@ type Looked = { readonly kind: 'loading' } | { readonly kind: 'shown'; readonly 
  */
 export function InvitationPage() {
     const { user } = useUser();
-    const [token] = useState(() => (typeof window === 'undefined' ? undefined : invitationTokenOf(window.location.hash)));
+    // Kept in the browser while someone signs up: madAuth's verification link opens this page with a fragment of its own.
+    const [token] = useState(() => {
+        if (typeof window === 'undefined') {
+            return undefined;
+        }
+        const storage = storageOf(() => window.localStorage);
+        const found = invitationTokenFrom(window.location.hash, storage?.getItem(INVITATION_TOKEN_KEY) ?? null);
+        if (found !== undefined) {
+            storage?.setItem(INVITATION_TOKEN_KEY, found);
+        }
+        return found;
+    });
+    const forget = () => storageOf(() => window.localStorage)?.removeItem(INVITATION_TOKEN_KEY);
     const [looked, setLooked] = useState<Looked>({ kind: 'loading' });
     const [answer, setAnswer] = useState<{ readonly busy: boolean; readonly problem?: string }>({ busy: false });
 
@@ -28,7 +40,13 @@ export function InvitationPage() {
         }
         void publicApi()
             .lookupInvitation(token)
-            .then((result) => setLooked(result.ok ? { kind: 'shown', view: result.value } : { kind: 'problem', message: result.error.message }));
+            .then((result) => {
+                if (!result.ok) {
+                    // Used, revoked or expired: nothing to come back to.
+                    forget();
+                }
+                setLooked(result.ok ? { kind: 'shown', view: result.value } : { kind: 'problem', message: result.error.message });
+            });
     }, [token]);
 
     if (looked.kind === 'loading' || user === undefined) {
@@ -51,7 +69,8 @@ export function InvitationPage() {
             setAnswer({ busy: false, problem: refused(result.error) });
             return;
         }
-        // Out of the address, so the used link is not kept in the history's newest entry.
+        // Out of the address and the browser, so the used link is kept nowhere.
+        forget();
         window.history.replaceState(null, '', '/invitations');
         window.location.assign(accept ? '/account' : '/');
     };

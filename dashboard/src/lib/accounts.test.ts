@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { grantsLabel, invitationProblem, invitationReach, invitationTokenOf, sameAddress, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
+import { grantsLabel, invitationTokenFrom, invitationProblem, invitationReach, invitationTokenOf, sameAddress, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
 
 const account = (id: string) => ({ id, name: id, createdAt: '2026-11-15T00:00:00Z', holds: [] });
 
@@ -81,4 +81,13 @@ test("the invitation page finds the token in the link's fragment only in its for
     assert.equal(invitationTokenOf(''), undefined);
     assert.equal(sameAddress(' Dora@Example.com', 'dora@example.com '), true);
     assert.equal(sameAddress('dora@example.com', 'dora@example.org'), false);
+});
+
+test("after madAuth's verification link the page takes the token it kept; the fragment's wins", () => {
+    const token = 'B'.repeat(43);
+    const other = 'C'.repeat(43);
+    assert.equal(invitationTokenFrom('#madauth_verify=xyz', token), token);
+    assert.equal(invitationTokenFrom(`#${other}`, token), other);
+    assert.equal(invitationTokenFrom('', null), undefined);
+    assert.equal(invitationTokenFrom('', 'garbage'), undefined);
 });
