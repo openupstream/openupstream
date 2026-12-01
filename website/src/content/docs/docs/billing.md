@@ -37,6 +37,11 @@ Not billed:
 - connections a Service opens to the internet
 - Projects, Domains, Routes, Secrets and certificates
 
+A month whose usage comes to less than €1 net in all is not charged and
+gets no invoice, so an Account with only a small static site pays
+nothing. From €1 the whole
+amount is charged.
+
 ## What a Project uses now
 
 The dashboard's Project page shows every Resource with its instances and

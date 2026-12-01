@@ -92,7 +92,9 @@ responses served to the internet). A Postgres server's memory and
 storage have prices of their own, for production and for development
 servers (decisions 200 and 201): its standby, CPU and backups are in
 them. Copies in other Sites are
-included in the unit price, not billed separately.
+included in the unit price, not billed separately. A month whose usage
+comes to less than €1 net is not charged and gets no invoice; from €1
+the whole amount is charged (decision 209).
 
 Anyone can sign up; a payment method (card, PayPal or SEPA direct debit) is needed
 before the first Database, Bucket or Service is created. Until the hosted
