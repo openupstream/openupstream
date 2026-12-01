@@ -16,4 +16,10 @@ DNS_DOMAIN=${PLATFORM_DOMAIN:-dev.openupstream.com} ./dns.sh --delete ||
   echo "could not remove the DNS records; remove them in bunny.net" >&2
 DNS_DOMAIN=${CUSTOMER_DOMAIN:-dev.openupstream.app} DNS_NAMES='* *.s3' ./dns.sh --delete ||
   echo "could not remove the S3 records; remove them in bunny.net" >&2
+# A cluster installed before decision 214 had the waitlist at a host of its
+# own; name it in WAITLIST_DOMAIN to remove its record too.
+if [[ -n ${WAITLIST_DOMAIN:-} ]]; then
+  DNS_DOMAIN=$WAITLIST_DOMAIN DNS_NAMES=@ ./dns.sh --delete ||
+    echo "could not remove the waitlist's DNS record; remove it in bunny.net" >&2
+fi
 exit 0

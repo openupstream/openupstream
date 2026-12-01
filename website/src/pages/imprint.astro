@@ -3,10 +3,13 @@
 // IMPRINT_FILE names when the site is built, kept out of the repository
 // like any installation's settings. The workflow that deploys the site
 // refuses to build without it; a build without it, as in CI, says so.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 
 const file = process.env['IMPRINT_FILE'] ?? '';
+if (file !== '' && !existsSync(file)) {
+    throw new Error(`IMPRINT_FILE names ${file}, which does not exist: the Impressum's text file`);
+}
 const text = file === '' ? undefined : readFileSync(file, 'utf8').trim();
 ---
 
