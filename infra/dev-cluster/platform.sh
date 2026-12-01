@@ -71,6 +71,7 @@ PASSKEY_RP_ID=$PLATFORM_DOMAIN
 # The browser's address for madAuth's sessions (decision 224): the last entry
 # of X-Forwarded-For, which Traefik appends with the address it saw at the
 # node's hostPort and which no client can set (decision 214).
+MADAUTH_CLIENT_IP_HEADER=x-forwarded-for
 MAIL=${MAIL:-ses}
 MAIL_FROM=${MAIL_FROM:-no-reply@openupstream.com}
 SES_PROFILE=${SES_PROFILE:-openupstream-ses}
@@ -149,7 +150,7 @@ kubectl -n "$PLATFORM_NS" create configmap madauth-config --dry-run=client -o ya
   --from-literal=MADAUTH_ISSUER="$MADAUTH_ISSUER" \
   --from-literal=ALLOWED_ORIGINS="$MADAUTH_ISSUER" \
   --from-literal=PASSKEY_RP_ID="$PASSKEY_RP_ID" \
-  --from-literal=CLIENT_IP_HEADER=x-forwarded-for \
+  --from-literal=CLIENT_IP_HEADER="$MADAUTH_CLIENT_IP_HEADER" \
   --from-literal=WEBHOOK_EVENTS=email.send_verification,email.send_password_reset,email.send_already_registered,email.send_password_reset_no_password,email.send_signin_link,user.signing_up,user.deleted,user.api_key_revoked \
   --from-literal=MAIL="$MAIL" \
   --from-literal=MAIL_FROM="$MAIL_FROM" \

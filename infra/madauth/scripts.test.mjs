@@ -142,5 +142,6 @@ test("platform.sh subscribes the sidecar to every e-mail it writes, and gives ma
 test("platform.sh has madAuth take the browser's address from the last X-Forwarded-For entry, which Traefik appends", () => {
     const platform = readFileSync(join(here, '../dev-cluster/platform.sh'), 'utf8');
     const madauthConfig = platform.slice(platform.indexOf('create configmap madauth-config'), platform.indexOf('| kubectl apply', platform.indexOf('create configmap madauth-config')));
-    assert.match(madauthConfig, /--from-literal=CLIENT_IP_HEADER=x-forwarded-for /);
+    assert.match(platform, /^MADAUTH_CLIENT_IP_HEADER=x-forwarded-for$/m);
+    assert.match(madauthConfig, /--from-literal=CLIENT_IP_HEADER="\$MADAUTH_CLIENT_IP_HEADER" /);
 });
