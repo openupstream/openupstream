@@ -355,6 +355,29 @@ export const sharedBuffersMbFor = (database: Pick<Database, 'memoryMb'>, live?: 
 };
 
 /**
+ * How much WAL a server keeps beyond what crash recovery needs (decision
+ * 210). CloudNativePG's default `wal_keep_size` of 512 MB held more than a
+ * small server's data (577 MB of WAL for 20 MB of Databases, decision 207)
+ * and counted towards its storage. A production server's standby has a
+ * replication slot and restores from the archive what the slot no longer
+ * holds, so the kept WAL is scaled to the storage: 3% of it, at least 64
+ * MB, at most the 512 MB from before. A slot may hold at most a fifth of
+ * the storage (`max_slot_wal_keep_size`, unlimited by default): a standby
+ * that falls further behind loses its slot and catches up from the archive
+ * instead of filling the volume. A development server has no standby and
+ * archives nothing (decision 201), so it keeps none. Both take effect on a
+ * reload, so a change never restarts Postgres.
+ */
+export const walParametersFor = (database: { readonly storageGb: number; readonly tier?: PostgresTier | undefined }): Record<string, string> => {
+    if (isDevelopment(database)) {
+        return { wal_keep_size: '0' };
+    }
+    const storageMb = database.storageGb * 1024;
+    const keepMb = Math.min(512, Math.max(64, Math.floor(storageMb * 0.03)));
+    return { wal_keep_size: `${keepMb}MB`, max_slot_wal_keep_size: `${Math.floor(storageMb / 5)}MB` };
+};
+
+/**
  * What a caller's role is granted at each level (decision 126): Postgres's
  * predefined roles for reading and writing every table, or membership in
  * `app`. An `owner` role also sets `app` as its own default role, through
@@ -675,7 +698,7 @@ const clusterFor = (
         },
         postgresql: {
             // Postgres' default of 128 MB would be half the memory floor.
-            parameters: { shared_buffers: `${sharedBuffersMbFor(database, live)}MB` },
+            parameters: { shared_buffers: `${sharedBuffersMbFor(database, live)}MB`, ...walParametersFor(database) },
         },
         storage: {
             storageClass: config.storageClass,
