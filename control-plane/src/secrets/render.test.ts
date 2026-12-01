@@ -207,6 +207,7 @@ const serviceRecord = (id: string, name: string, secrets: readonly string[]) => 
     memoryMb: 256,
     cpuMillicores: 250,
     cpuBurst: 2 as const,
+    rollout: 'overlap' as const,
     port: null,
     homeSite: null,
     registryAuth: null,

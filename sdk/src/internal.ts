@@ -5,7 +5,7 @@
  * callers authenticate with their Kubernetes ServiceAccount token.
  */
 import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, Id, Job, Member, PostgresTier, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
-import { DEFAULT_CPU_BURST } from './model.js';
+import { DEFAULT_CPU_BURST, DEFAULT_SERVICE_ROLLOUT, type ServiceRollout } from './model.js';
 
 /**
  * Kubernetes names, by id (ARCHITECTURE.md, decision 42): the operators
@@ -273,7 +273,10 @@ export interface AccountRecord extends Account {
 /** One Service as the Services operator needs it. */
 export interface ServiceRow {
     readonly project: Project;
-    readonly service: Pick<Service, 'id' | 'name' | 'image' | 'imageDigest' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'cpuBurst' | 'port'>;
+    readonly service: Pick<Service, 'id' | 'name' | 'image' | 'imageDigest' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'cpuBurst' | 'port'> & {
+        /** Left out by a control plane from before decision 161: overlap. */
+        readonly rollout?: ServiceRollout;
+    };
     /** What the Deployment runs: `<registry>/<repository>@<digest>`. */
     readonly pinnedImage: string;
     /** Where a single replica runs: the Service's homeSite, else the Project's oldest Database's, else the default Site. */
@@ -451,6 +454,8 @@ export const serviceSpecVersion = (
         ...(row.memoryRequestMb === undefined ? [] : [`request:${row.memoryRequestMb}`]),
         // Only when not the default, so a Service that bursts 2× keeps the version it had.
         ...(row.service.cpuBurst === DEFAULT_CPU_BURST ? [] : [`burst:${row.service.cpuBurst}`]),
+        // Only when not the default, so a Service that overlaps keeps the version it had.
+        ...(row.service.rollout === undefined || row.service.rollout === DEFAULT_SERVICE_ROLLOUT ? [] : [`rollout:${row.service.rollout}`]),
     ].join('|');
 
 /** One Job as the Jobs operator needs it. */

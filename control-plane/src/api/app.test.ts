@@ -2676,6 +2676,26 @@ describe('Services', () => {
         assert.equal(service.state, 'deploying');
     });
 
+    test('the rollout defaults to overlap, takes stopFirst, reaches the row and changes its spec only when not overlap (decision 161)', async () => {
+        assert.equal(service.rollout, 'overlap');
+        assert.equal((await call('POST', path(), 'alice', { ...input, name: 'recreate', rollout: 'recreate' })).status, 400);
+        const created = await call('POST', path(), 'alice', { ...input, name: 'bot', rollout: 'stopFirst' });
+        assert.equal(created.status, 201);
+        const bot = (await created.json()) as ServiceDetails;
+        assert.equal(bot.rollout, 'stopFirst');
+        const rowOf = async (id: string) => (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === id);
+        const before = await rowOf(bot.id);
+        assert.equal(before?.service.rollout, 'stopFirst');
+        const patched = await call('PATCH', path(`/${bot.id}`), 'alice', { rollout: 'overlap' });
+        assert.equal(patched.status, 200);
+        assert.equal(((await patched.json()) as ServiceDetails).rollout, 'overlap');
+        const after = await rowOf(bot.id);
+        assert.ok(before !== undefined && after !== undefined);
+        assert.notEqual(serviceSpecVersion(after), serviceSpecVersion(before));
+        assert.equal(serviceSpecVersion(after).includes('rollout'), false, 'overlap leaves the version as it was');
+        assert.equal((await call('DELETE', path(`/${bot.id}`), 'alice')).status, 202);
+    });
+
     test('the CPU burst defaults to 2×, takes 1, 2 or 4, reaches the row and changes its spec only when not 2× (decision 198)', async () => {
         assert.equal(service.cpuBurst, 2);
         assert.equal((await call('POST', path(), 'alice', { ...input, name: 'burst3', cpuBurst: 3 })).status, 400);
