@@ -106,11 +106,13 @@ test('equal calls within a minute are one record with their number; another cont
 });
 
 test('a context hash tells contexts apart whatever the order of their entries', () => {
-    assert.equal(contextHash(null), '');
-    assert.equal(contextHash({ a: '1', b: '2' }), contextHash({ b: '2', a: '1' }));
-    assert.notEqual(contextHash({ a: '1', b: '2' }), contextHash({ a: '12', b: '' }));
-    assert.notEqual(contextHash({}), contextHash(null));
-    assert.notEqual(contextHash({ a: 'b' }), contextHash({ b: 'a' }));
+    const hex = (context: Record<string, string> | null) => contextHash(context).toString('hex');
+    assert.equal(hex(null), '');
+    assert.equal(hex({ a: '1', b: '2' }).length, 64);
+    assert.equal(hex({ a: '1', b: '2' }), hex({ b: '2', a: '1' }));
+    assert.notEqual(hex({ a: '1', b: '2' }), hex({ a: '12', b: '' }));
+    assert.notEqual(hex({}), hex(null));
+    assert.notEqual(hex({ a: 'b' }), hex({ b: 'a' }));
 });
 
 test('a listing has a limit and continues before a call', async () => {

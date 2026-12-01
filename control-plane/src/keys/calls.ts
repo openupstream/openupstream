@@ -13,13 +13,13 @@ import type { CallOutcome, KeyOperation, RecordedCall } from './api.js';
 import type { Db } from '../secrets/store.js';
 import type { KeyCaller } from './store.js';
 
-/** What tells two contexts apart in the unique index: a hash of the entries in name order, '' for no context. */
-export const contextHash = (context: Readonly<Record<string, string>> | null): string =>
+/** What tells two contexts apart in the unique index: the SHA-256 of the entries in name order, empty for no context. */
+export const contextHash = (context: Readonly<Record<string, string>> | null): Buffer =>
     context === null
-        ? ''
+        ? Buffer.alloc(0)
         : createHash('sha256')
               .update(JSON.stringify(Object.entries(context).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))))
-              .digest('hex');
+              .digest();
 
 /**
  * A call's row, or one more on the row of the equal calls of this minute.
