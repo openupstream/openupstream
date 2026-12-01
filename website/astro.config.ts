@@ -76,6 +76,7 @@ export default defineConfig({
                     label: 'Reference',
                     items: [
                         { label: 'oup command line', slug: 'docs/reference/cli' },
+                        { label: 'HTTP API', slug: 'docs/reference/api' },
                         { label: 'TypeScript SDK', slug: 'docs/reference/sdk' },
                         { label: 'Running it yourself', slug: 'docs/self-hosting' },
                     ],

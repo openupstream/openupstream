@@ -115,7 +115,18 @@ a [Route](/docs/domains/) makes it a website.
   parts, which S3 clients do by default.
 - There are no event notifications.
 
-## Delete
+## List and delete
+
+```sh
+oup bucket list
+oup bucket show acme-uploads
+oup bucket delete acme-uploads
+```
+
+`oup bucket show` prints the endpoint, the region and the key's id, not
+its secret. The dashboard's Project page lists the Buckets with their
+endpoints and the addresses Routes serve them at, and creates and deletes
+them.
 
 Deleting a Bucket deletes every object in it, and nothing is kept. A Bucket
 that a Route still serves cannot be deleted; delete the Route first.

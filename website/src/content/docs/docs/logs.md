@@ -32,6 +32,19 @@ oup job logs nightly <run> --follow
 Without a Run, you get the newest one's output. `--follow` ends when the
 Run has finished. Runs, and so their output, are kept for a day.
 
+## In the dashboard
+
+On the Project page, "Logs" on a Service or a Run follows its output
+live, with the newest 2000 lines, while it is open and the tab is in
+front.
+
+## After a crash
+
+What a container wrote is gone once it has been replaced, but that it
+stopped is not: every replica or Run that ran out of memory, crashed or
+was evicted, and every exit of a Service's process, is kept as an event
+for 30 days. See [Alerts](/docs/alerts/#what-happened).
+
 ## Limits
 
 - A snapshot holds at most the newest 4 MiB of lines per container.

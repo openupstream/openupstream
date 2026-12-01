@@ -43,10 +43,20 @@ nothing. From €1 the whole amount is charged.
 
 ## What a Project uses now
 
-The dashboard's Project page shows every Resource with its instances and
-what each uses now: CPU, memory and, for a Database, disk. `oup usage`
-prints the same as a table, with `--instances` every running copy too.
-The API has it as `GET /v1/projects/{id}/usage`, `getUsage` in the
+The dashboard's Project page shows every Resource with what it uses now
+of what it was given, and its instances. `oup usage` prints the same as a
+table:
+
+- CPU (the average of the last two minutes) and memory of each Postgres
+  server, Service and Job, and the storage of each Postgres server and
+  Bucket
+- below each Postgres server, its Databases with their own size, its
+  write-ahead log (WAL) and the rest of its storage
+- with `--instances`, every running copy below its Resource, with its
+  Site, its state and how often it restarted
+
+`--json` prints what the API answers. The API has it as
+`GET /v1/projects/{id}/usage`, `getUsage` in the
 [SDK](/docs/reference/sdk/). It is the use right now, not what is billed.
 
 ## Paying
