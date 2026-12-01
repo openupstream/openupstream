@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ResourceUsage } from '@openupstream/sdk';
-import { databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, groupByServer, resizeOf, serversOf, storageSplitOf, storageSplitParts, usedShare } from './usage';
+import { DEFAULT_POSTGRES_VERSION, POSTGRES_VERSIONS, type ResourceUsage } from '@openupstream/sdk';
+import { VERSION_CHOICES, databaseNameProblem, upgradeChoices, versionLabel, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, groupByServer, resizeOf, serversOf, storageSplitOf, storageSplitParts, usedShare } from './usage';
 
 test('bytes in the largest unit, CPU in CPUs', () => {
     assert.deepEqual([0, 512, 1024, 138_092_544, 2 ** 30, 1.5 * 2 ** 30, 250 * 2 ** 30, 2 ** 50].map(formatBytes), ['0 B', '512 B', '1.0 KB', '132 MB', '1.0 GB', '1.5 GB', '250 GB', '1024 TB']);
@@ -137,4 +137,14 @@ test("a Postgres server's storage split into its Databases, WAL and the rest (de
     assert.equal(storageSplitOf({ ...server, databases: [{ id: 'a', name: 'main', storageBytes: null }] }), undefined);
     const { walBytes: _, ...older } = server;
     assert.equal(storageSplitOf(older), undefined);
+});
+
+test('a new server offers every major, newest first, the default marked; an upgrade only newer ones (decision 220)', () => {
+    assert.deepEqual(
+        VERSION_CHOICES.map((choice) => choice.label),
+        [...POSTGRES_VERSIONS].reverse().map((version) => `Postgres ${version}${version === DEFAULT_POSTGRES_VERSION ? ' (default)' : ''}`),
+    );
+    assert.deepEqual(upgradeChoices(17), POSTGRES_VERSIONS.filter((version) => version > 17));
+    assert.deepEqual(upgradeChoices(Math.max(...POSTGRES_VERSIONS)), []);
+    assert.equal(versionLabel(18), 'Postgres 18');
 });

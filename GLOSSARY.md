@@ -83,6 +83,13 @@ Home site, no backups, a lower price; for tests and staging). Each has
 its own prices; a server can change its tier.
 _Avoid_: plan, class, environment
 
+**Postgres version**:
+The major PostgreSQL release a Postgres server runs (17, 18, 19): picked
+when it is created, changed only by an upgrade the customer asks for, or
+after notice before that major's end of life. Minor releases come with
+the platform.
+_Avoid_: engine version, release
+
 **Bucket**:
 An S3-compatible container for objects, owned by a Project.
 

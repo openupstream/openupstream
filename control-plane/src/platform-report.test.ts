@@ -73,6 +73,7 @@ const database: Database = {
     projectId: '00000000-0000-4000-8000-000000000002',
     name: 'control-plane',
     homeSite: 'site-1',
+    postgresVersion: 17,
     memoryMb: 512,
     storageGb: 5,
     autoGrow: true,

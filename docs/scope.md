@@ -34,9 +34,12 @@ deletes it all.
    one, within that window), pgvector enabled. A development server
    (decision 201), for tests and staging, runs one instance in its Home
    site with no standby and no backups, at a lower price; it can be
-   switched to production and back. Minor versions are updated for you;
-   the major version is shown and changes only when you ask (minutes of
-   downtime), or after notice before it reaches end of life. Several
+   switched to production and back. You pick the Postgres major when
+   creating a server (17, 18 or 19; 18 by default); minor versions are
+   updated for you; the major is shown and changes only when you ask
+   (an upgrade with minutes of downtime, no way back; point-in-time
+   restore to before it from the old major's backups for 14 days), or
+   after notice before it reaches end of life. Several
    Databases of a Project may share one Postgres server (decision 189),
    which is what is sized and billed, each Database with its own roles
    and Poolers, so one service's tables stay out of another's reach
