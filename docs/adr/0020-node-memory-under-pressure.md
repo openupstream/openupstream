@@ -131,9 +131,10 @@ What happened, as `node_memory`, the probe and the kernel log showed it:
    Service, start before stop, and the scheduler places the new pods where
    their request fits, as VPA's `InPlaceOrRecreate` does.
    - The pass waits for the kubelet once: the roll comes at the next pass
-     after the resize. Both control-plane replicas run the pass, one at a
-     time (decision 191), so in the test that was 5 seconds later; with
-     one replica it is 5 minutes.
+     after the resize, within 5 minutes. Both control-plane replicas run
+     the pass every 5 minutes, one at a time (decision 191), with no fixed
+     phase between them; in the test the other replica's came 5 seconds
+     later.
    - Lowering never rolls: a smaller request always fits.
 
 Not chosen:
