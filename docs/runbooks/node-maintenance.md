@@ -112,7 +112,7 @@ Nothing new starts on the node from here on, Job runs included.
 ### Single-replica Services
 
 A drain stops a Service's only pod before its replacement is ready. A
-restart of its Deployment does it the other way round (maxSurge 1), and
+restart of its Deployment does it the other way round (new pods first), and
 since the node is cordoned the new pod starts elsewhere (the first run's
 single replica moved within a second):
 
