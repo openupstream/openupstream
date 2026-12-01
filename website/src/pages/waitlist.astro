@@ -1,0 +1,36 @@
+---
+// The waitlist's form (ARCHITECTURE.md, decision 215). It posts to the
+// control plane at the console's host, which stores the address and
+// answers with its own pages (control-plane/src/waitlist/site.ts). The
+// consent text is the control plane's, so the text ticked here is the one
+// stored with the address; the version goes along, and a form from before
+// a change is refused.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { CONFIRM_WITHIN, CONSENT } from '../../../control-plane/src/waitlist/consent.ts';
+import { consoleUrl } from '../lib/signup.ts';
+
+const console = consoleUrl(process.env['CONSOLE_URL']);
+---
+
+<StarlightPage frontmatter={{ title: 'Join the waitlist', description: 'Hear by e-mail when the hosted openupstream service opens for sign-up.' }}>
+    <div data-when="closed">
+        <p>
+            The hosted service is not open for sign-up yet. Leave your e-mail address, and we write to you once, when it opens. Until then you can
+            <a href="/docs/self-hosting/">run openupstream yourself</a>.
+        </p>
+        <form class="waitlist" method="post" action={`${console}/waitlist`}>
+            <input type="hidden" name="consent_version" value={CONSENT.version} />
+            <label for="email">E-mail address</label>
+            <input id="email" name="email" type="email" required maxlength="254" autocomplete="email" />
+            <label class="consent">
+                <input name="consent" type="checkbox" value="yes" required />
+                <span>{CONSENT.text} See the <a href="/privacy/">privacy notice</a>.</span>
+            </label>
+            <button type="submit">Join the waitlist</button>
+        </form>
+        <p>We first send you an e-mail to confirm your address. Until you confirm, nothing is kept for longer than {CONFIRM_WITHIN}.</p>
+    </div>
+    <div data-when="open">
+        <p>Sign-up is open: <a data-console="/" href={`${console}/`}>create your account</a> on the dashboard.</p>
+    </div>
+</StarlightPage>

@@ -5,6 +5,8 @@ The public website for `openupstream.com` (ARCHITECTURE.md, decision 130):
 - a page per product, saying what it is and what to know before choosing
   it: `/postgres`, `/object-storage`, `/static-sites`, `/containers`
 - the documentation under `/docs`, saying how to use it
+- the waitlist's form (`/waitlist/`), the privacy notice (`/privacy/`)
+  and the Impressum (`/imprint/`), pages of `src/pages`
 
 Built with [Astro Starlight](https://starlight.astro.build) from the
 Markdown files in `src/content/docs`. The file's path is the page's
@@ -12,11 +14,29 @@ address: `src/content/docs/docs/databases.md` is `/docs/databases/`.
 
 The workflow `.github/workflows/website.yml` deploys it with
 `oup site deploy` on every merge to main that changes it (decision 132;
-docs/self-hosting.md, "The website"). `/waitlist`, `/privacy` and
-`/imprint` are not pages of this site: the control plane serves them on
-the same host while sign-up is closed, and the home page and the sidebar
-link to them. When sign-up opens they go, so the links have to change and
-the site needs an Impressum and a privacy notice of its own.
+docs/self-hosting.md, "The website").
+
+## Waitlist or sign-up
+
+The site belongs to one installation's console, `CONSOLE_URL` when it is
+built (`https://console.openupstream.com` by default), and offers what
+that console has (decision 215): every page asks `GET /api/v1/signup`
+there, and shows "Join the waitlist" while sign-up is closed (also when
+no answer comes) and "Create an account" once it is open. Mark an element
+`data-when="closed"` or `data-when="open"` to show it in one case only
+(`src/lib/signup.ts`, `src/styles/signup.css`); a link marked
+`data-console="/path"` goes to that path of the console.
+
+The form on `/waitlist/` posts to the control plane's waitlist at
+`<CONSOLE_URL>/waitlist`, whose pages answer it. Its consent text is
+`control-plane/src/waitlist/consent.ts`, read when the site is built, so
+the text ticked is the one stored with the address; change it there, and
+deploy the site with the control plane, as the control plane refuses a
+form with another text's version.
+
+`/imprint/` shows the text file `IMPRINT_FILE` names when the site is
+built; without it the page says it has none. The deploy workflow takes it
+from the repository variable `WEBSITE_IMPRINT`.
 
 ## Writing
 
@@ -44,6 +64,13 @@ two `docs` comments (`src/lib/cli-reference.ts`), which the dashboard's
 ```sh
 npm run dev -w website      # http://localhost:4321
 npm run build -w website    # static files in website/dist
+```
+
+For another installation, e.g. the Incus dev cluster:
+
+```sh
+CONSOLE_URL=https://incus.dev.openupstream.com IMPRINT_FILE=~/.config/openupstream/imprint.txt npm run build -w website
+oup site deploy website/dist --bucket <bucket>
 ```
 
 The build also writes the search index (Pagefind) and `llms.txt`,

@@ -6,7 +6,8 @@ import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { CONSENT, createWaitlistSite } from './site.js';
 import { TOKENS_PER_ADDRESS, purgeUnconfirmed } from './store.js';
 
-const URL_BASE = 'https://openupstream.test';
+const URL_BASE = 'https://console.openupstream.test';
+const WEBSITE = 'https://openupstream.test';
 
 let db: TestDatabase;
 let site: ReturnType<typeof createWaitlistSite>;
@@ -19,7 +20,7 @@ before(async () => {
     site = createWaitlistSite({
         pool: db.pool,
         url: URL_BASE,
-        imprint: 'Dora Example\nExample Street 1 & 2\n12345 Berlin',
+        websiteUrl: WEBSITE,
         sendMail: async (to, message) => {
             sent.push({ to, message });
             return mailResult;
@@ -46,7 +47,8 @@ const post = (path: string, fields: Record<string, string>) =>
         body: new URLSearchParams(fields).toString(),
     });
 
-const join = (email: string) => post('/waitlist', { email, consent: 'yes' });
+/** What the website's form (website/src/pages/waitlist.astro) posts. */
+const join = (email: string) => post('/waitlist', { email, consent: 'yes', consent_version: CONSENT.version });
 
 /** The token in the last e-mail's link to `path`. */
 const tokenIn = (path: string): string => {
@@ -59,24 +61,36 @@ const tokenIn = (path: string): string => {
 const row = async (email: string) =>
     (await db.pool.query<{ consent: string; confirmed_at: Date | null }>('select consent, confirmed_at from waitlist where email = $1', [email])).rows[0];
 
-test('the page says the service is coming, with the form, the consent text, privacy notice and Impressum', async () => {
-    const page = await (await site.request('/')).text();
-    assert.match(page, /Coming soon/);
-    assert.equal(await (await site.request('/waitlist')).text(), page, 'the same page where the website has /');
-    assert.match(page, /<form method="post" action="\/waitlist">/);
-    assert.ok(page.includes(CONSENT.text));
-    assert.match(page, /href="\/privacy"/);
-    assert.match(page, /href="\/imprint"/);
-    const imprint = await (await site.request('/imprint')).text();
-    assert.ok(imprint.includes('Example Street 1 &amp; 2'), 'the Impressum is escaped');
-    const notice = await (await site.request('/privacy')).text();
-    assert.match(notice, /Art\. 6\(1\)\(a\) GDPR/);
-    assert.match(notice, /covers this website.*and the waitlist/);
-    assert.match(notice, /browser's own storage/);
+test('the form is the website\'s page; this app links there for the home page, the privacy notice and the Impressum', async () => {
+    const form = await site.request('/waitlist');
+    assert.equal(form.status, 302);
+    assert.equal(form.headers.get('location'), `${WEBSITE}/waitlist/`);
+    for (const path of ['/', '/privacy', '/imprint']) {
+        assert.equal((await site.request(path)).status, 404, path);
+    }
+    const again = await (await post('/waitlist', { email: 'dora@example.test', consent_version: CONSENT.version })).text();
+    assert.match(again, /<form method="post" action="\/waitlist">/);
+    assert.ok(again.includes(CONSENT.text));
+    assert.ok(again.includes(`<input type="hidden" name="consent_version" value="${CONSENT.version}">`));
+    for (const link of [`${WEBSITE}/`, `${WEBSITE}/privacy/`, `${WEBSITE}/imprint/`]) {
+        assert.ok(again.includes(`href="${link}"`), link);
+    }
+    await join('dora@example.test');
+    assert.ok(sent[0]?.message.text.includes(`${WEBSITE}/imprint/`));
+});
+
+test('a form from before the consent text changed is refused: the text ticked is the one stored', async () => {
+    for (const fields of [{ email: 'dora@example.test', consent: 'yes' }, { email: 'dora@example.test', consent: 'yes', consent_version: '2020-01-01' }]) {
+        const response = await post('/waitlist', fields);
+        assert.equal(response.status, 400);
+        assert.match(await response.text(), /out of date/);
+    }
+    assert.equal(sent.length, 0);
+    assert.equal((await db.pool.query('select 1 from waitlist')).rowCount, 0);
 });
 
 test('every page is locked down: no scripts, no framing, no referrer, not cached', async () => {
-    const response = await site.request('/');
+    const response = await site.request('/waitlist/confirm?token=x');
     assert.match(response.headers.get('content-security-policy') ?? '', /default-src 'none'.*form-action 'self'.*frame-ancestors 'none'/);
     assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -109,9 +123,10 @@ test('double opt-in: the form stores a pending address and mails a link; only th
 });
 
 test('without the consent box or with a bad address nothing is stored or sent', async () => {
-    assert.equal((await post('/waitlist', { email: 'dora@example.test' })).status, 400);
-    assert.equal((await post('/waitlist', { email: 'not an address', consent: 'yes' })).status, 400);
-    assert.equal((await post('/waitlist', { consent: 'yes' })).status, 400);
+    const version = CONSENT.version;
+    assert.equal((await post('/waitlist', { email: 'dora@example.test', consent_version: version })).status, 400);
+    assert.equal((await post('/waitlist', { email: 'not an address', consent: 'yes', consent_version: version })).status, 400);
+    assert.equal((await post('/waitlist', { consent: 'yes', consent_version: version })).status, 400);
     assert.equal(sent.length, 0);
     assert.equal((await db.pool.query('select 1 from waitlist')).rowCount, 0);
 });

@@ -1,4 +1,4 @@
-# ADR-0021: Postgres major versions
+# ADR-0022: Postgres major versions
 
 Date: 2026-12-01
 Status: accepted

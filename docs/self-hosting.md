@@ -83,7 +83,7 @@ Other names that are ours today and need yours:
 | The Postgres image of each major (`postgresImages`, decision 216), pinned by digest: CloudNativePG's `standard` images; a new digest of a major is its next minor release and restarts its servers | `infra/dev-cluster/database-config.json` |
 | madAuth's public URL | `MADAUTH_ISSUER` in `infra/dev-cluster/platform.sh` (on the dev cluster `http://localhost:8787`) |
 | Our hostname (`console.openupstream.com`: the dashboard, madAuth under `/auth`, the API under `/api`) | decisions 67, 120 and 123; `PLATFORM_DOMAIN`, defaults in `infra/dev-cluster/lib.sh` |
-| The waitlist's hostname (`openupstream.com`), only with `SIGNUP=closed` | decision 123; `WAITLIST_DOMAIN` for `infra/dev-cluster/platform.sh` (section 9) |
+| The website (`https://openupstream.com`), whose form posts to the waitlist, only with `SIGNUP=closed` | decision 215; `WEBSITE_URL` for `infra/dev-cluster/platform.sh` (section 9) |
 | The customer domain (`openupstream.app`), under which Buckets are reached | decision 68; `CUSTOMER_DOMAIN`, defaults in `infra/dev-cluster/lib.sh` |
 
 ## 3. Development clusters
@@ -637,48 +637,51 @@ and the sidecar lets every new user in (ARCHITECTURE.md, decision 86).
 
 To close it, as the hosted service does until it can invoice:
 
-1. **Write the Impressum** into a text file outside this repository (who
-   runs the service, a postal address, an e-mail address; § 5 DDG), e.g.
-   `~/.config/openupstream/imprint.txt`. The waitlist page shows it, and its
-   privacy notice names that party as the controller. Read the privacy
-   notice (`control-plane/src/waitlist/site.ts`) and change what is not
-   true for you, such as the providers it names.
+1. **Have a website with the waitlist's form.** The form, the privacy
+   notice and the Impressum are pages of `website/` (decision 215), served
+   from a Bucket of an ordinary Project: section 11 for the hosted
+   service; for another installation, a Project, a Bucket and a Route on
+   its default Domain, and the site built with
+   `CONSOLE_URL=https://<your platform domain>` and `IMPRINT_FILE` (who runs
+   the service, a postal address, an e-mail address; § 5 DDG) and deployed
+   with `oup site deploy` (`website/README.md`). Read the privacy notice
+   (`website/src/pages/privacy.astro`) and change what is not true for
+   you, such as the providers it names.
 2. **Run `platform.sh` with sign-up closed**, your own address allowed so
    you can still create users:
 
    ```bash
-   SIGNUP=closed WAITLIST_DOMAIN=example.com SIGNUP_ALLOW=you@example.com IMPRINT_FILE=~/.config/openupstream/imprint.txt ./platform.sh
+   SIGNUP=closed WEBSITE_URL=https://example.com SIGNUP_ALLOW=you@example.com ./platform.sh
    ```
 
-   `WAITLIST_DOMAIN` is the waitlist's own host, a bunny.net zone or a
-   name inside one, and never the platform domain, which serves the
-   dashboard (decision 123): for the hosted service `openupstream.com`
-   next to `console.openupstream.com`. `platform.sh` points it at the
-   compute nodes and requests its certificate.
+   `WEBSITE_URL` is the website of step 1; the waitlist's pages and
+   e-mails link to its privacy notice and Impressum.
    `SIGNUP_ALLOW` takes addresses and `@domains`, comma-separated, and an
    address an owner invited into an Account may sign up too (decision
    142), so your team needs no entry: sign up yourself and invite them
    from the Account page. madAuth now refuses everyone else, with a message that points to
-   `https://$WAITLIST_DOMAIN/waitlist`, where the waitlist page takes e-mail
-   addresses (double opt-in, through SES as in section 6; `MAIL=log`
-   writes the confirmation links to the control plane's log instead). It
-   rolls out madAuth and the control plane when their settings changed.
-3. **Check it**: a sign-up with another address is refused, and
-   `https://$WAITLIST_DOMAIN` shows the waitlist; confirm an address of
-   your own with the link it mails you.
+   `$WEBSITE_URL/waitlist/`, whose form posts to the control plane at
+   `https://$PLATFORM_DOMAIN/waitlist` (double opt-in, through SES as in
+   section 6; `MAIL=log` writes the confirmation links to the control
+   plane's log instead). The website asks `GET /api/v1/signup` and shows
+   "Join the waitlist" instead of "Create an account". `platform.sh` rolls
+   out madAuth and the control plane when their settings changed.
+3. **Check it**: a sign-up with another address is refused, the website
+   offers the waitlist, and `curl https://$PLATFORM_DOMAIN/api/v1/signup`
+   says `closed`; confirm an address of your own with the link it mails
+   you.
 
-To open sign-up again, run `platform.sh` with `SIGNUP=open` (it removes the
-waitlist route and its certificate; remove its DNS record with
-`DNS_DOMAIN=$WAITLIST_DOMAIN DNS_NAMES=@ infra/dev-cluster/dns.sh --delete`). The addresses stay in the table
-`waitlist` of the control plane's Database: write to the confirmed ones
-once, then delete them, as the privacy notice promises.
+To open sign-up again, run `platform.sh` with `SIGNUP=open`: it removes the
+waitlist's route, and the website offers "Create an account" within a
+minute, with no new deploy. The addresses stay in the table `waitlist` of
+the control plane's Database: write to the confirmed ones once, then
+delete them, as the privacy notice promises.
 
-Where the website is served at that host (section 11), keep the DNS
-record: deleting it takes the website down. The waitlist's route goes with
-`SIGNUP=open`, and with it `/waitlist`, `/privacy` and `/imprint`, which
-the website links to: give the website an Impressum and a privacy notice
-of its own first, and change its links and its "Join the waitlist" button
-(`website/README.md`).
+Installations from before decision 215 had the waitlist at a host of its
+own (`WAITLIST_DOMAIN`): `platform.sh` deletes its certificate, and its
+DNS record is removed with
+`DNS_DOMAIN=<that host> DNS_NAMES=@ infra/dev-cluster/dns.sh --delete`,
+unless the website now uses that host.
 
 ## 10. Monitoring: alerts and the dead man's switch
 
@@ -732,12 +735,13 @@ sent at all.
 ## 11. The website
 
 Only for the hosted service: `website/` is `openupstream.com`, with pages
-that name its hostnames. It is served at the waitlist's host from a Bucket
-of an ordinary Project, and the waitlist keeps `/waitlist`, `/privacy` and
-`/imprint` (ARCHITECTURE.md, decisions 130 and 132). It needs section 9
-done with `SIGNUP=closed`. Unlike the sections above, these steps were
-written with the change and have not been done for the hosted service
-yet; correct them when they are.
+that name its hostnames. It is a Bucket of an ordinary Project behind a
+Route, with the waitlist's form, the privacy notice and the Impressum as
+pages of its own (ARCHITECTURE.md, decisions 130 and 215); it offers the
+waitlist or sign-up from what `GET /api/v1/signup` of
+`console.openupstream.com` answers. Unlike the sections above, these steps
+were written with the change and have not been done for the hosted
+service yet; correct them when they are.
 
 1. **A Project and a Bucket**, signed in as a Member of an Account of
    yours that may create Resources:
@@ -748,30 +752,37 @@ yet; correct them when they are.
 
    Create a Bucket on the dashboard's Project page; its name is unique
    across all Projects. `oup project list` shows the Project's id.
-2. **Name the Project to the control plane**, so that it alone may claim
-   the waitlist's host, by running `platform.sh` again with the settings of
-   section 9 and `WEBSITE_PROJECT_ID=<the Project's id>`.
+2. **Point the host at the compute nodes**, as A records in the bunny.net
+   zone (a zone's apex takes no CNAME), with the cluster's KUBECONFIG:
+
+   ```bash
+   DNS_DOMAIN=openupstream.com infra/dev-cluster/dns.sh
+   ```
+
 3. **Claim the host** on the dashboard's Project page (Domains), publish
-   the TXT record it names at `_openupstream.<WAITLIST_DOMAIN>` in the
-   bunny.net zone, and verify. The host already points at the compute
-   nodes, so it needs no CNAME.
+   the TXT record it names at `_openupstream.openupstream.com` in the
+   bunny.net zone, and verify.
 4. **Add a Route** for `/` to the Bucket, without SPA fallback. The Domain
    gets a certificate of its own with it.
 5. **On GitHub**, in the repository's settings: the variables
-   `WEBSITE_PROJECT` (the Project's id) and `WEBSITE_BUCKET`; an
-   Environment `website` that accepts only the branch `main`, with the
-   secret `WEBSITE_API_KEY`, an API key of that Member with the scope
-   `openupstream:write`. Create the key in madAuth and paste it into the
-   secret's field; it is shown once.
+   `WEBSITE_PROJECT` (the Project's id), `WEBSITE_BUCKET` and
+   `WEBSITE_IMPRINT` (the Impressum's text: who runs the service, a postal
+   address, an e-mail address; § 5 DDG); an Environment `website` that
+   accepts only the branch `main`, with the secret `WEBSITE_API_KEY`, an
+   API key of that Member with the scope `openupstream:write`. Create the
+   key in madAuth and paste it into the secret's field; it is shown once.
 6. **Deploy**: run the workflow "Website" by hand once (Actions → Website →
    Run workflow). From then on it runs on every merge to main that changes
    the site.
-7. **Check it**: `https://<WAITLIST_DOMAIN>/` shows the website,
-   `/waitlist` the form, and a path the site does not have a 404.
+7. **Close sign-up** as in section 9, with `WEBSITE_URL=https://openupstream.com`.
+8. **Check it**: `https://openupstream.com/` shows the website with "Join
+   the waitlist", `/waitlist/` the form posting to the console, and a path
+   the site does not have a 404.
 
    ```bash
    curl -sI https://openupstream.com/ | head -1
-   curl -s https://openupstream.com/waitlist | grep -c 'action="/waitlist"'
+   curl -s https://openupstream.com/waitlist/ | grep -c 'action="https://console.openupstream.com/waitlist"'
+   curl -s https://console.openupstream.com/api/v1/signup
    ```
 
 ## Coming with build step 2
