@@ -17,13 +17,15 @@
  *
  * CONTROL_PLANE_URL (the internal API, `http://control-plane.<ns>.svc:8081`)
  * and TOKEN_PATH (a projected ServiceAccount token for it): where
- * `user.deleted` and `user.api_key_revoked` are passed on (decision 143).
- * Without them the events are only logged.
+ * `user.deleted` and `user.api_key_revoked` are passed on (decision 143),
+ * and, while sign-up is closed, which is asked whether an address has a
+ * pending invitation (decision 142). Without them the events are only
+ * logged and only SIGNUP_ALLOW lets anyone in.
  */
 import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { serve } from '@hono/node-server';
-import { type ControlPlaneCall, controlPlaneSender, deliver } from './madauth/events.js';
+import { type ControlPlaneCall, controlPlaneSender, deliver, invitationChecker } from './madauth/events.js';
 import { sesClient } from './mail.js';
 import { sesMail } from './madauth/mail.js';
 import {
@@ -109,7 +111,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     });
 }
 
-const app = createSidecar({ webhookSecret, sendMail, signup, log, forward });
+const invited = controlPlaneUrl === '' ? undefined : invitationChecker(controlPlaneUrl, () => readFile(tokenPath, 'utf8'), log);
+const app = createSidecar({ webhookSecret, sendMail, signup, log, forward, invited });
 // Only madAuth, in the same pod, may call it.
 serve({ fetch: app.fetch, port, hostname: '127.0.0.1' });
 log({

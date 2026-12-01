@@ -31,6 +31,16 @@ What it does now:
   created and rolled with `oup token`, which prints the secret once, and
   grants given with `oup member grant` and `oup token grant`. A Member
   without a role sees themselves and no tokens.
+  An owner also sees the pending invitations (decision 142), resends and
+  revokes them, and invites an address with a role.
+- an invitation (`/invitations#<token>`, the e-mail's link; decision 142),
+  signed in or not: the Account, who invited and with what, from the
+  token, which is sent in a request body only. Signed out, a button opens
+  madAuth's dialog with the invited address filled in, to sign in or sign
+  up; signed in with that address, Accept and Decline; with another, a
+  note to sign out. The token is kept in the browser's storage until it
+  is answered, since madAuth's verification link opens the page with a
+  fragment of its own.
 - for madAuth's admins (role `admin`), "Sites & nodes" (`/nodes`, decisions
   153 and 155): every Site with its role and default label, whose name
   (description) they change in place; every node with its Site, role

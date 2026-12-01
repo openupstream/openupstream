@@ -19,24 +19,35 @@ has a role, or none:
   `oup pg proxy` at that level or below, and nothing else of the Project.
   Good for an analyst or a BI tool that reads one Database.
 
+An owner invites someone by e-mail address, with a role, on the Account
+page of the dashboard or with `oup member invite`. The invited person
+opens the link in the e-mail within 7 days and accepts it signed in with
+that address; someone without a sign-in creates one with it, even while
+sign-up is closed.
+
 ```sh
+oup member invite ana@example.com developer
+oup member invitations
 oup member list
-oup member role ana@example.com developer
+oup member role ana@example.com owner
 oup member grant bo@example.com read --database main
 oup member revoke bo@example.com --database main
 oup member remove bo@example.com
 oup member leave
 ```
 
-Owners change roles and grants and remove Members; a grant names a
-Database of the linked Project, and counts only while the Member has no
-role. Anyone may leave an Account, except its last owner. The
-dashboard's Account page shows the same: your role, the Account's Holds,
-its Members with their roles or grants, and its Account tokens. There an
-owner changes a Member's role, removes a Member and deletes a token. A
-Member without a role sees only themselves there, and on a Project's
-page only the Databases their grants name, each with the
-`oup pg proxy` command that reaches it.
+`oup member invitations` shows the pending invitations; `reinvite` sends
+one again with a new link and `uninvite` revokes it. An Account sends at
+most 20 invitation e-mails a day. Owners change roles and grants and
+remove Members; a grant names a Database of the linked Project, and
+counts only while the Member has no role. Anyone may leave an Account,
+except its last owner. The dashboard's Account page shows the same: your
+role, the Account's Holds, its Members with their roles or grants, the
+pending invitations and its Account tokens. There an owner invites,
+changes a Member's role, removes a Member and deletes a token. A Member
+without a role sees only themselves there, and on a Project's page only
+the Databases their grants name, each with the `oup pg proxy` command
+that reaches it.
 
 A removed Member loses their Postgres roles
 in the Account's Databases within about a minute. If they had a

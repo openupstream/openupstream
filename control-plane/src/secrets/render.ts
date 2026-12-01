@@ -60,9 +60,6 @@ export const definitionSecretManifest = (projectId: string, name: string, names:
         Object.fromEntries(names.flatMap((secret) => (values.has(secret) ? [[secret, base64(values.get(secret) as string)]] : []))),
     );
 
-/** The Kubernetes Secret every pod of a Project read before decision 170. */
-const LEGACY_PROJECT_SECRETS = 'project-secrets';
-
 interface Definition {
     kind: 'service' | 'job';
     id: string;
@@ -203,13 +200,6 @@ export async function syncProjectSecrets(
     const registry = await deps.kube.applySecret(registryAuthManifest(projectId, credentials.value));
     if (!registry.ok || registry.value === 'no-namespace') {
         return registry;
-    }
-    // The Secret that held all of a Project's values until decision 170. A migration queued it for removal, but a
-    // replica of the release before, still running while this one rolls out, writes it once more; so it is
-    // deleted with every write and pass. To go with the release after this one.
-    const legacy = await deps.kube.remove({ apiVersion: 'v1', kind: 'Secret', namespace: projectNamespace(projectId), name: LEGACY_PROJECT_SECRETS });
-    if (!legacy.ok) {
-        return legacy;
     }
     const own = await syncDefinitionSecrets(deps, projectId, definitions, values.value);
     if (!own.ok || own.value === 'no-namespace') {

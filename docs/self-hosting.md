@@ -537,9 +537,12 @@ the domain's DNS is (ours: domaindiscount24).
 
 5. `infra/dev-cluster/platform.sh` copies this profile into the cluster as
    the Secret `madauth-ses`, which the madAuth sidecar sends with
-   (`MAIL=ses`, the default there), and the control plane too, for the
-   waitlist's e-mails when sign-up is closed (section 9). Both send as
-   the same address, so the policy needs nothing more.
+   (`MAIL=ses`, the default there), and the control plane too, for
+   invitations into an Account (decision 142) and for the waitlist's
+   e-mails when sign-up is closed (section 9). Both send as the same
+   address, so the policy needs nothing more. Without e-mail
+   (`MAIL=log`) the invitations' links are only in the control plane's
+   log.
 6. **Send a test mail** with that profile, then check the headers (in
    Gmail: **Show original**) for SPF, DKIM and DMARC **PASS**:
 
@@ -651,8 +654,10 @@ To close it, as the hosted service does until it can invoice:
    dashboard (decision 123): for the hosted service `openupstream.com`
    next to `console.openupstream.com`. `platform.sh` points it at the
    compute nodes and requests its certificate.
-   `SIGNUP_ALLOW` takes addresses and `@domains`, comma-separated. madAuth
-   now refuses everyone else, with a message that points to
+   `SIGNUP_ALLOW` takes addresses and `@domains`, comma-separated, and an
+   address an owner invited into an Account may sign up too (decision
+   142), so your team needs no entry: sign up yourself and invite them
+   from the Account page. madAuth now refuses everyone else, with a message that points to
    `https://$WAITLIST_DOMAIN/waitlist`, where the waitlist page takes e-mail
    addresses (double opt-in, through SES as in section 6; `MAIL=log`
    writes the confirmation links to the control plane's log instead). It

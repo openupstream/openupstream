@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { signWebhook } from '@madauth/server/webhook';
-import { type ControlPlaneCall, callFor } from './events.js';
+import { type ControlPlaneCall, callFor, invitationChecker } from './events.js';
 import { type MailRequest, apiKeyScopes, createSidecar, signupAllowList, signupAllowed } from './sidecar.js';
 
 const secret = `whsec_${randomBytes(32).toString('base64')}`;
@@ -123,6 +123,41 @@ test('while sign-up is closed, only the allowed addresses and domains get in, an
     assert.deepEqual(await answer(signingUp('eve@evil.team.example.test')), { allow: false, message: 'Not open yet.' });
     assert.deepEqual(await answer({ type: 'user.signing_up', data: { method: 'github' } }), { allow: false, message: 'Not open yet.' });
     assert.ok(logs.every((entry) => !JSON.stringify(entry).includes('dora@')), 'refused addresses are not logged');
+});
+
+test('while sign-up is closed, an invited address gets in too, asked by its hash; one the control plane cannot answer for does not (decision 142)', async () => {
+    const asked: string[] = [];
+    const logs: Record<string, unknown>[] = [];
+    const checker = invitationChecker(
+        'http://control-plane.test:8081',
+        async () => 'sa-token\n',
+        (entry) => logs.push(entry),
+        (async (url: URL | RequestInfo, init?: RequestInit) => {
+            asked.push(`${String(url)} ${new Headers(init?.headers).get('authorization')}`);
+            return String(url).endsWith(createHash('sha256').update('invited@example.test').digest('hex'))
+                ? Response.json({ invited: true })
+                : String(url).includes(createHash('sha256').update('broken@example.test').digest('hex'))
+                  ? new Response('no', { status: 503 })
+                  : Response.json({ invited: false });
+        }) as typeof fetch,
+    );
+    const app = createSidecar({
+        webhookSecret: secret,
+        sendMail: undefined,
+        signup: { open: false, allow: [], message: 'Not open yet.' },
+        log: (entry) => logs.push(entry),
+        now: () => NOW * 1000,
+        invited: checker,
+    });
+    const answer = async (call: unknown) => {
+        const body = JSON.stringify(call);
+        return (await app.request('/webhooks', { method: 'POST', body, headers: sign(body) })).json();
+    };
+    assert.deepEqual(await answer(signingUp(' Invited@Example.TEST ')), { allow: true });
+    assert.deepEqual(await answer(signingUp('dora@example.test')), { allow: false, message: 'Not open yet.' });
+    assert.deepEqual(await answer(signingUp('broken@example.test')), { allow: false, message: 'Not open yet.' });
+    assert.ok(asked.every((line) => !line.includes('@') && line.endsWith('Bearer sa-token')), 'no address in a URL; the token trimmed');
+    assert.ok(logs.every((entry) => !JSON.stringify(entry).includes('@example')), 'no address in the log');
 });
 
 test('the allow list ignores case, spaces and empty entries', () => {

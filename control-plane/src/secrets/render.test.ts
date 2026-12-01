@@ -302,10 +302,6 @@ test("a deleted Service's Kubernetes Secret, and that of one that names no Secre
     const kube: ControlPlaneKube = {
         ...base.kube,
         remove: async (ref) => {
-            // Not what this is about: the Secret of before decision 170, deleted with every write.
-            if (ref.name === 'project-secrets') {
-                return ok(undefined);
-            }
             if (failing) {
                 return err('connection refused');
             }
@@ -338,9 +334,7 @@ test('a write that read a definition before it stopped naming Secrets queues the
     const removed: string[] = [];
     const base = fakeKube();
     const remove: ControlPlaneKube['remove'] = async (ref) => {
-        if (ref.name !== 'project-secrets') {
-            removed.push(ref.name);
-        }
+        removed.push(ref.name);
         return ok(undefined);
     };
     const kube: ControlPlaneKube = {
@@ -384,18 +378,3 @@ test("a pass removes a queued Kubernetes Secret of a Project that has nothing el
     assert.equal((await db.pool.query('select 1 from env_secret_removals where project_id = $1', [projectId])).rowCount, 0);
 });
 
-test("every write deletes project-secrets, which a replica of the release before may have written again", async () => {
-    const projectId = await createProject();
-    assert.ok((await putSecret(db.pool, kek, projectId, { name: 'A', value: '1' })).ok);
-    const removed: string[] = [];
-    const kube: ControlPlaneKube = {
-        ...fakeKube().kube,
-        remove: async (ref) => {
-            removed.push(`${ref.namespace}/${ref.name}`);
-            return ok(undefined);
-        },
-    };
-    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
-    assert.ok((await syncProjectSecrets({ pool: db.pool, kube, kek }, projectId)).ok);
-    assert.deepEqual(removed, [`project-${projectId}/project-secrets`, `project-${projectId}/project-secrets`]);
-});

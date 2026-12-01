@@ -57,6 +57,12 @@ name.
 | `PUT /v1/accounts/{id}/members/{id}/grants/{databaseId}` | a grant on one Database: `{access: read\|write\|owner}`; owners only |
 | `DELETE /v1/accounts/{id}/members/{id}/grants/{databaseId}` | takes the grant away |
 | `DELETE /v1/accounts/{id}/members/{id}` | removes a Member, owners only; `me` in place of the id leaves the Account |
+| `GET /v1/accounts/{id}/invitations` | the pending invitations; owners only |
+| `POST /v1/accounts/{id}/invitations` | `{email, role}`, or `{email, grants: [{databaseId, access}]}` for access to single Databases: sends the e-mail with a link valid 7 days |
+| `POST /v1/accounts/{id}/invitations/{id}/resend` | a new link and 7 new days; the old link stops working |
+| `DELETE /v1/accounts/{id}/invitations/{id}` | revokes the invitation |
+| `POST /v1/invitations/lookup` | `{token}`, from the link, no sign-in needed: who invites you to which Account, and with what |
+| `POST /v1/invitations/accept`, `…/decline` | `{token}`: accept signed in with the invited address, or decline |
 | `GET /v1/accounts/{id}/account-tokens` | the Account tokens, never their secrets |
 | `POST /v1/accounts/{id}/account-tokens` | `{name, role?, expiresAt}`: a new token, its secret in this answer only; owners only |
 | `PATCH /v1/accounts/{id}/account-tokens/{id}` | another name or role |

@@ -47,6 +47,7 @@ field the API objected to.
 | --- | --- |
 | Accounts and Projects | `listAccounts`, `createAccount`, `listProjects`, `createProject`, `getProject`, `deleteProject`, `listSites` |
 | Members | `listMembers`, `updateMember`, `setGrant`, `removeGrant`, `removeMember` |
+| Invitations | `listInvitations`, `createInvitation`, `resendInvitation`, `revokeInvitation`, `lookupInvitation`, `acceptInvitation`, `declineInvitation` |
 | Account tokens | `listAccountTokens`, `createAccountToken`, `updateAccountToken`, `rollAccountToken`, `setAccountTokenGrant`, `removeAccountTokenGrant`, `deleteAccountToken` |
 | Usage, alerts and events | `getUsage`, `listAlerts`, `listEvents` |
 | Databases | `listDatabases`, `createDatabase`, `getDatabase`, `updateDatabase`, `deleteDatabase`, `openDatabaseProxy` |

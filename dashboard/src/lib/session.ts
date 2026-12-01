@@ -65,7 +65,8 @@ export function useUser(): { readonly user: User; readonly problem: string | und
  */
 export const sessionEnded = () => madauth().then(({ Madauth }) => Madauth.getSession());
 
-export const signIn = () => madauth().then(({ Madauth }) => Madauth.showSignInDialog());
+/** madAuth's sign-in dialog; `email` fills its address, e.g. the invited one (decision 142). */
+export const signIn = (email?: string) => madauth().then(({ Madauth }) => Madauth.showSignInDialog(email === undefined ? undefined : { email }));
 export const signOut = () => madauth().then(({ Madauth }) => Madauth.signOut());
 export const manageApiKeys = () => madauth().then(({ Madauth }) => Madauth.showManageApiKeysDialog());
 
@@ -82,6 +83,9 @@ export async function api(): Promise<OpenUpstreamClient> {
     await Madauth.sessionReady();
     return new OpenUpstreamClient({ baseUrl: API_PATH, session: 'cookie' });
 }
+
+/** The API without waiting for a session: for what anyone may ask, signed in or not (an invitation's link). */
+export const publicApi = (): OpenUpstreamClient => new OpenUpstreamClient({ baseUrl: API_PATH, session: 'cookie' });
 
 /**
  * What to show for a refusal of the API. A 401 also has madAuth look at the

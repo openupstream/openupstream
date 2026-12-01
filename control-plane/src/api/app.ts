@@ -25,6 +25,8 @@ import {
     type Site,
     DATABASE_ACCESS_LEVELS,
     MEMBER_ROLES,
+    INVITATION_LIMITS,
+    type Invitation,
     DATABASE_MIN_MEMORY_MB,
     DEFAULT_POSTGRES_TIER,
     POSTGRES_TIERS,
@@ -93,6 +95,22 @@ import { stream } from 'hono/streaming';
 import type pg from 'pg';
 import { z } from 'zod';
 import { createAccount, getAccount, holdsOf, listAccounts } from '../accounts/store.js';
+import {
+    INVITATION_TOKEN,
+    acceptInvitation,
+    createInvitation,
+    declineInvitation,
+    forgetInvitation,
+    generateInvitationToken,
+    invitationTokenHash,
+    listInvitations,
+    resendInvitation,
+    restoreInvitation,
+    revokeInvitation,
+    viewInvitation,
+} from '../accounts/invitations.js';
+import { invitationLink, invitationMessage } from '../accounts/invitation-mail.js';
+import type { Message } from '../mail.js';
 import {
     createAccountToken,
     listAccountTokens,
@@ -195,6 +213,12 @@ export interface ApiDeps {
     /** The compute Sites (ADR-0007); read from `kube`'s nodes, cached, when not given. */
     readonly sites?: ReadSites;
     readonly log?: (entry: Record<string, unknown>) => void;
+    /**
+     * Sends the control plane's own e-mails, the invitations (decision 142),
+     * through SES or to the log (MAIL); undefined: none configured, and
+     * inviting answers 503.
+     */
+    readonly sendMail?: (to: string, message: Message) => Promise<Result<void, string>>;
 }
 
 /** `?tail=&follow=` of the log stream. */
@@ -233,6 +257,19 @@ const accountInput = z.strictObject({
 
 const memberPatch = z.strictObject({ role: z.enum(MEMBER_ROLES).nullable() });
 const grantInput = z.strictObject({ access: z.enum(DATABASE_ACCESS_LEVELS) });
+/** An invitation: a role, or grants on Databases when it has none (decision 142). */
+const invitationInput = z
+    .strictObject({
+        email: z.email().max(254),
+        role: z.enum(MEMBER_ROLES).nullable().optional(),
+        grants: z
+            .array(z.strictObject({ databaseId: z.string().regex(UUID), access: z.enum(DATABASE_ACCESS_LEVELS) }))
+            .max(100)
+            .optional(),
+    })
+    .refine((input) => (input.role ?? null) !== null || (input.grants ?? []).length > 0, { message: 'a role, or at least one grant', path: ['role'] })
+    .refine((input) => (input.role ?? null) === null || (input.grants ?? []).length === 0, { message: 'a role or grants, not both', path: ['grants'] });
+const invitationToken = z.strictObject({ token: z.string().regex(INVITATION_TOKEN, 'the token from the invitation link') });
 
 const DAY_MS = 86_400_000;
 const CLOCK_SLACK_MS = 60_000;
@@ -710,6 +747,19 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     // Before the authentication below: the CLI asks this before it has a token.
     app.get('/v1/login', (c) => (deps.cliLogin === undefined ? c.json(notFound, 404) : c.json(deps.cliLogin)));
 
+    // Before the authentication too: an invitation's page shows whom it is for before anyone signs in
+    // (decision 142). The token is the secret, sent in the body so no log has it.
+    const invitationGone = { error: 'this invitation does not exist any more: it was used, revoked or replaced by a newer one' };
+    const invitationExpired = { error: 'this invitation has expired; ask the owner who sent it to send it again' };
+    app.post('/v1/invitations/lookup', async (c) => {
+        const input = invitationToken.safeParse(await c.req.json().catch(() => undefined));
+        if (!input.success) {
+            return c.json(invitationGone, 404);
+        }
+        const found = await viewInvitation(pool, invitationTokenHash(input.data.token));
+        return found.ok ? c.json(found.value) : found.error === 'expired' ? c.json(invitationExpired, 410) : c.json(invitationGone, 404);
+    });
+
     /** The Account token a secret belongs to (decision 144), looked up on every request so a revoked one stops at once. */
     const accountTokenCaller = async (secret: string): Promise<Result<AccountTokenIdentity, AuthError>> => {
         const found = await tokenBySecret(pool, secret);
@@ -1148,6 +1198,173 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         }
         // The operator drops the roles from the Clusters; their passwords and open `owner` sessions go here.
         await forgetDroppedRoles(pool, kube, removed.value, deps.log ?? (() => undefined));
+        return c.body(null, 204);
+    });
+
+    // Invitations (decision 142): owners invite an address with a role or
+    // grants, see the pending ones, resend and revoke them, with a session or
+    // `oup login`, never an API key. Accepting and declining need a session
+    // whose address is the invited one.
+    const INVITE = 'invite people into the Account';
+    const inviteRefusal = async (c: Context<Env>, accountId: string, ids: readonly string[]) => {
+        const managing = await managingMember(c, accountId, ids, INVITE);
+        return managing.refused !== undefined
+            ? { refused: managing.refused }
+            : managing.caller.role === 'owner'
+              ? { owner: managing.caller }
+              : { refused: c.json(ownersOnly, 403) };
+    };
+    const noMail = { error: 'this installation sends no e-mail (MAIL is not set), so it cannot invite' };
+    const sendLimitReached = (limit: 'account-limit' | 'address-limit') =>
+        limit === 'account-limit'
+            ? { error: `an Account sends at most ${INVITATION_LIMITS.mailsPerAccountPerDay} invitation e-mails a day; try again tomorrow` }
+            : { error: `this address got an invitation e-mail within the last hour; try again later` };
+    /** Sends the invitation's e-mail with a link carrying `token`; the error text when SES refused it. */
+    const mailInvitation = async (invitation: Invitation, token: string): Promise<Result<void, string>> => {
+        const account = await getAccount(pool, invitation.accountId);
+        const sendMail = deps.sendMail;
+        if (sendMail === undefined || account === undefined) {
+            return err('no mail sender');
+        }
+        return sendMail(invitation.email, invitationMessage(invitation, account.name, invitationLink(deps.platformDomain, token)));
+    };
+
+    app.get('/v1/accounts/:accountId/invitations', async (c) => {
+        const accountId = c.req.param('accountId');
+        const refused = (await inviteRefusal(c, accountId, [])).refused;
+        return refused ?? c.json(await listInvitations(pool, accountId));
+    });
+
+    app.post('/v1/accounts/:accountId/invitations', async (c) => {
+        const accountId = c.req.param('accountId');
+        const managing = await inviteRefusal(c, accountId, []);
+        if (managing.refused !== undefined) {
+            return managing.refused;
+        }
+        const input = invitationInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        if (deps.sendMail === undefined) {
+            return c.json(noMail, 503);
+        }
+        const token = generateInvitationToken();
+        const created = await createInvitation(pool, {
+            accountId,
+            email: input.data.email.trim(),
+            role: input.data.role ?? null,
+            grants: input.data.grants ?? [],
+            invitedBy: managing.owner.email,
+            tokenHash: invitationTokenHash(token),
+        });
+        if (!created.ok) {
+            switch (created.error) {
+                case 'member':
+                    return c.json({ error: 'a Member of the Account has this address' }, 409);
+                case 'unknown-database':
+                    return c.json({ error: 'a grant names a Database that is not one of the Account' }, 400);
+                case 'no-account':
+                    return c.json(notFound, 404);
+                default:
+                    return c.json(sendLimitReached(created.error), 429);
+            }
+        }
+        const sent = await mailInvitation(created.value, token);
+        if (!sent.ok) {
+            await forgetInvitation(pool, created.value);
+            deps.log?.({ msg: 'invitation e-mail not sent', accountId, error: sent.error });
+            return c.json({ error: 'the invitation e-mail could not be sent; nothing was stored, try again later' }, 503);
+        }
+        c.header('location', `/v1/accounts/${accountId}/invitations/${created.value.id}`);
+        return c.json(created.value, 201);
+    });
+
+    app.post('/v1/accounts/:accountId/invitations/:invitationId/resend', async (c) => {
+        const { accountId, invitationId } = c.req.param();
+        const refused = (await inviteRefusal(c, accountId, [invitationId])).refused;
+        if (refused !== undefined) {
+            return refused;
+        }
+        if (deps.sendMail === undefined) {
+            return c.json(noMail, 503);
+        }
+        const token = generateInvitationToken();
+        const resent = await resendInvitation(pool, accountId, invitationId, invitationTokenHash(token));
+        if (!resent.ok) {
+            return resent.error === 'not-found' ? c.json(notFound, 404) : c.json(sendLimitReached(resent.error), 429);
+        }
+        const sent = await mailInvitation(resent.value.invitation, token);
+        if (!sent.ok) {
+            await restoreInvitation(pool, invitationId, resent.value.before);
+            deps.log?.({ msg: 'invitation e-mail not sent', accountId, error: sent.error });
+            return c.json({ error: 'the invitation e-mail could not be sent; the earlier link still works, try again later' }, 503);
+        }
+        return c.json(resent.value.invitation);
+    });
+
+    app.delete('/v1/accounts/:accountId/invitations/:invitationId', async (c) => {
+        const { accountId, invitationId } = c.req.param();
+        const refused = (await inviteRefusal(c, accountId, [invitationId])).refused;
+        if (refused !== undefined) {
+            return refused;
+        }
+        return (await revokeInvitation(pool, accountId, invitationId)) ? c.body(null, 204) : c.json(notFound, 404);
+    });
+
+    /** The signed-in user who answers an invitation, with the address madAuth confirmed; else the response to give. */
+    const invitee = (c: Context<Env>): { readonly refused: Response } | { readonly refused?: undefined; readonly subject: string; readonly email: string } => {
+        const identity = c.get('identity');
+        if (identity.kind === 'account-token') {
+            return { refused: tokenRefused(c, 'answer an invitation') };
+        }
+        if (identity.scopes !== undefined) {
+            return { refused: c.json({ error: 'an API key cannot answer an invitation; sign in' }, 403) };
+        }
+        return identity.email === undefined
+            ? { refused: c.json({ error: 'your madAuth user has no e-mail address' }, 400) }
+            : { subject: identity.subject, email: identity.email };
+    };
+    const wrongAddress = { error: 'this invitation is for another e-mail address: sign in with the address it was sent to' };
+
+    app.post('/v1/invitations/accept', async (c) => {
+        const user = invitee(c);
+        if (user.refused !== undefined) {
+            return user.refused;
+        }
+        const input = invitationToken.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invitationGone, 404);
+        }
+        const accepted = await acceptInvitation(pool, invitationTokenHash(input.data.token), user.subject, user.email);
+        if (!accepted.ok) {
+            switch (accepted.error) {
+                case 'expired':
+                    return c.json(invitationExpired, 410);
+                case 'wrong-address':
+                    return c.json(wrongAddress, 403);
+                case 'member':
+                    return c.json({ error: 'you are a Member of this Account already' }, 409);
+                default:
+                    return c.json(invitationGone, 404);
+            }
+        }
+        const member = await memberOf(pool, accepted.value.accountId, user.subject);
+        return member === undefined ? c.json(invitationGone, 404) : c.json(member, 201);
+    });
+
+    app.post('/v1/invitations/decline', async (c) => {
+        const user = invitee(c);
+        if (user.refused !== undefined) {
+            return user.refused;
+        }
+        const input = invitationToken.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invitationGone, 404);
+        }
+        const declined = await declineInvitation(pool, invitationTokenHash(input.data.token), user.email);
+        if (!declined.ok) {
+            return declined.error === 'expired' ? c.json(invitationExpired, 410) : declined.error === 'wrong-address' ? c.json(wrongAddress, 403) : c.json(invitationGone, 404);
+        }
         return c.body(null, 204);
     });
 
