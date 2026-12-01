@@ -18,7 +18,8 @@
  * under way and left unmarked.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { ACCOUNT_TOKEN_PREFIX, type AccountToken, type AccountTokenRole, type AccountTokenWithSecret, type DatabaseAccess, type Grant, type Id } from '@openupstream/sdk';
+import { isIP } from 'node:net';
+import { ACCOUNT_TOKEN_PREFIX, ACCOUNT_TOKEN_WARNING_DAYS, type AccountToken, type AccountTokenRole, type AccountTokenWithSecret, type DatabaseAccess, type Grant, type Id } from '@openupstream/sdk';
 import type pg from 'pg';
 import { UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
@@ -50,6 +51,7 @@ interface TokenRow {
     grants: GrantJson[];
     expires_at: Date;
     last_used_at: Date | null;
+    source_ranges: string[];
     created_at: Date;
 }
 
@@ -61,6 +63,7 @@ const toToken = (row: TokenRow): AccountToken => ({
     grants: row.grants.map(toGrant),
     expiresAt: row.expires_at.toISOString(),
     lastUsedAt: row.last_used_at?.toISOString() ?? null,
+    sourceRanges: row.source_ranges,
     createdAt: row.created_at.toISOString(),
 });
 
@@ -71,7 +74,7 @@ const GRANTS = `coalesce((
     join projects p on p.id = d.project_id and p.deleted_at is null
     where g.account_token_id = t.id
 ), '[]')`;
-const SELECT = `select t.id, t.account_id, t.name, t.role, t.expires_at, t.last_used_at, t.created_at, ${GRANTS} as grants from account_tokens t`;
+const SELECT = `select t.id, t.account_id, t.name, t.role, t.expires_at, t.last_used_at, t.source_ranges::text[] as source_ranges, t.created_at, ${GRANTS} as grants from account_tokens t`;
 
 export type TokenError = { readonly kind: 'not-found' } | { readonly kind: 'name-taken'; readonly name: string };
 export type TokenGrantError = { readonly kind: 'token-not-found' } | { readonly kind: 'database-not-found' };
@@ -92,17 +95,17 @@ const tokenById = async (client: pg.Pool | pg.PoolClient, accountId: Id, tokenId
 export async function createAccountToken(
     pool: pg.Pool,
     accountId: Id,
-    input: { readonly name: string; readonly role: AccountTokenRole | null; readonly expiresAt: Date },
+    input: { readonly name: string; readonly role: AccountTokenRole | null; readonly expiresAt: Date; readonly sourceRanges?: readonly string[] | undefined },
 ): Promise<Result<AccountTokenWithSecret, TokenError>> {
     const secret = generateTokenSecret();
     const created = await unlessCodes(
         pool.query<{ id: string }>(
             `with t as (
-                 insert into account_tokens (account_id, name, role, expires_at) values ($1, $2, $3, $4) returning id, expires_at
+                 insert into account_tokens (account_id, name, role, expires_at, source_ranges) values ($1, $2, $3, $4, $6::cidr[]) returning id, expires_at
              ),
              s as (insert into account_token_secrets (hash, account_token_id, valid_until) select $5, id, expires_at from t)
              select id from t`,
-            [accountId, input.name, input.role, input.expiresAt, hashOf(secret)],
+            [accountId, input.name, input.role, input.expiresAt, hashOf(secret), input.sourceRanges ?? []],
         ),
         { [UNIQUE_VIOLATION]: { kind: 'name-taken', name: input.name } as const },
     );
@@ -152,12 +155,12 @@ export interface TokenChange<T> {
     readonly dropped: readonly DroppedRole[];
 }
 
-/** Renames the token or changes its role; without a role, its Postgres roles its grants do not allow are dropped. */
+/** Renames the token or changes its role or source ranges; without a role, its Postgres roles its grants do not allow are dropped. */
 export async function updateAccountToken(
     pool: pg.Pool,
     accountId: Id,
     tokenId: Id,
-    patch: { readonly name?: string | undefined; readonly role?: AccountTokenRole | null | undefined },
+    patch: { readonly name?: string | undefined; readonly role?: AccountTokenRole | null | undefined; readonly sourceRanges?: readonly string[] | undefined },
 ): Promise<Result<TokenChange<AccountToken>, TokenError>> {
     return inTransaction(
         pool,
@@ -167,9 +170,10 @@ export async function updateAccountToken(
             }
             const updated = await unlessCodes(
                 client.query(
-                    `update account_tokens set name = coalesce($3, name), role = case when $4 then $5 else role end
+                    `update account_tokens set name = coalesce($3, name), role = case when $4 then $5 else role end,
+                                               source_ranges = coalesce($6::cidr[], source_ranges)
                      where account_id = $1 and id = $2`,
-                    [accountId, tokenId, patch.name ?? null, patch.role !== undefined, patch.role ?? null],
+                    [accountId, tokenId, patch.name ?? null, patch.role !== undefined, patch.role ?? null, patch.sourceRanges ?? null],
                 ),
                 { [UNIQUE_VIOLATION]: { kind: 'name-taken', name: patch.name ?? '' } as const },
             );
@@ -209,7 +213,7 @@ export async function rollAccountToken(pool: pg.Pool, accountId: Id, tokenId: Id
                        and (valid_until <= now() or not exists (select 1 from account_tokens where id = $1 and expires_at > now()))
                  ),
                  added as (insert into account_token_secrets (hash, account_token_id, valid_until) values ($2, $1, $3)),
-                 token as (update account_tokens set expires_at = $3 where id = $1)
+                 token as (update account_tokens set expires_at = $3, expiry_set_at = now() where id = $1)
                  select (select max(valid_until) from old) as previous`,
                 [tokenId, hashOf(secret), expiresAt, ROLL_OVERLAP],
             );
@@ -305,12 +309,13 @@ export interface TokenCaller {
  * secret rolled away more than ROLL_OVERLAP ago; `expired` past the token's
  * expiry. Records the use, at most once per LAST_USE_PRECISION.
  */
-export async function tokenBySecret(pool: pg.Pool, secret: string): Promise<Result<TokenCaller, 'unknown' | 'expired'>> {
-    const { rows } = await pool.query<{ id: string; account_id: string; role: AccountTokenRole | null; live: boolean; valid: boolean }>(
-        `select t.id, t.account_id, t.role, t.expires_at > now() as live, s.valid_until > now() as valid
+export async function tokenBySecret(pool: pg.Pool, secret: string, clientAddress?: string): Promise<Result<TokenCaller, 'unknown' | 'expired' | 'address'>> {
+    const { rows } = await pool.query<{ id: string; account_id: string; role: AccountTokenRole | null; live: boolean; valid: boolean; allowed: boolean }>(
+        `select t.id, t.account_id, t.role, t.expires_at > now() as live, s.valid_until > now() as valid,
+                cardinality(t.source_ranges) = 0 or coalesce($2::inet <<= any(t.source_ranges), false) as allowed
          from account_token_secrets s join account_tokens t on t.id = s.account_token_id
          where s.hash = $1 and t.revoked_at is null`,
-        [hashOf(secret)],
+        [hashOf(secret), clientAddress ?? null],
     );
     const row = rows[0];
     if (row === undefined) {
@@ -321,6 +326,10 @@ export async function tokenBySecret(pool: pg.Pool, secret: string): Promise<Resu
     }
     if (!row.valid) {
         return err('unknown');
+    }
+    // After the secret: whoever does not hold it learns nothing about the ranges.
+    if (!row.allowed) {
+        return err('address');
     }
     await pool.query(
         `update account_tokens set last_used_at = now()
@@ -357,4 +366,71 @@ export async function dropExpiredTokenRoles(pool: pg.Pool): Promise<number> {
          where r.account_token_id = t.id and r.dropped_at is null and t.expires_at <= now()`,
     );
     return rowCount ?? 0;
+}
+
+/**
+ * Source ranges as an owner typed them, checked and in Postgres's form
+ * (decision 214): a single address becomes /32 or /128; a range with bits
+ * set beyond its prefix is refused, naming the range meant. The syntax is
+ * checked before Postgres sees it, so a cast never fails.
+ */
+export async function normalizedRanges(pool: pg.Pool, ranges: readonly string[]): Promise<Result<string[], string>> {
+    for (const range of ranges) {
+        const [address = '', prefix, ...more] = range.trim().split('/');
+        // Node takes an IPv6 zone (`fe80::1%eth0`), Postgres does not.
+        const family = address.includes('%') ? 0 : isIP(address);
+        const bits = family === 4 ? 32 : 128;
+        if (family === 0 || more.length > 0 || (prefix !== undefined && !(/^\d{1,3}$/.test(prefix) && Number(prefix) <= bits))) {
+            return err(`${range} is not an IP address or a CIDR range, e.g. 203.0.113.0/24 or 2001:db8::/32`);
+        }
+    }
+    const { rows } = await pool.query<{ given: string; network: string; exact: boolean }>(
+        `select r as given, network(r::inet)::text as network, host(r::inet) = host(network(r::inet)) as exact
+         from unnest($1::text[]) as r`,
+        [ranges.map((range) => range.trim())],
+    );
+    const loose = rows.find((row) => !row.exact && row.given.includes('/'));
+    if (loose !== undefined) {
+        return err(`${loose.given} has bits set beyond its prefix: did you mean ${loose.network}?`);
+    }
+    return ok([...new Set(rows.map((row) => row.network))]);
+}
+
+/** A token whose owners are to be warned of its expiry: what the e-mail names. */
+export interface ExpiringToken {
+    readonly id: Id;
+    readonly accountId: Id;
+    readonly accountName: string;
+    readonly name: string;
+    readonly expiresAt: Date;
+    readonly owners: readonly string[];
+}
+
+/**
+ * Claims the tokens to warn about now (decision 214): not revoked, expiring
+ * within ACCOUNT_TOKEN_WARNING_DAYS, with an expiry set more than that far
+ * ahead (a shorter one was chosen knowingly), and not warned about for
+ * this expiry yet. The claim is the update itself, so two replicas never
+ * send the same warning; releaseTokenWarning undoes one whose e-mails all
+ * failed.
+ */
+export async function claimExpiringTokens(pool: pg.Pool): Promise<ExpiringToken[]> {
+    const { rows } = await pool.query<{ id: string; account_id: string; account_name: string; name: string; expires_at: Date; owners: string[] }>(
+        `update account_tokens t set expiry_warned_for = t.expires_at
+         from accounts a
+         where a.id = t.account_id and t.revoked_at is null
+           and t.expires_at > now() and t.expires_at <= now() + make_interval(days => $1)
+           and t.expires_at - make_interval(days => $1) > t.expiry_set_at
+           and t.expiry_warned_for is distinct from t.expires_at
+         returning t.id, t.account_id, a.name as account_name, t.name, t.expires_at,
+                   array(select m.email from members m where m.account_id = t.account_id and m.role = 'owner' order by m.created_at) as owners`,
+        [ACCOUNT_TOKEN_WARNING_DAYS],
+    );
+    return rows.map((row) => ({ id: row.id, accountId: row.account_id, accountName: row.account_name, name: row.name, expiresAt: row.expires_at, owners: row.owners }));
+}
+
+/** Lets the next pass warn about the token again, when no e-mail of this one went out. */
+export async function releaseTokenWarning(pool: pg.Pool, token: Pick<ExpiringToken, 'id'>): Promise<void> {
+    // Compared in SQL: a JavaScript date has no microseconds. A roll in between changed the expiry, and so needs nothing.
+    await pool.query('update account_tokens set expiry_warned_for = null where id = $1 and expiry_warned_for = expires_at', [token.id]);
 }

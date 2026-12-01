@@ -9,7 +9,8 @@
  *   oup member list | role <email> owner|developer|none | remove <email> | leave [--account <name|id>]
  *   oup member invite <email> owner|developer | invitations | reinvite <email> | uninvite <email> [--account <name|id>]
  *   oup member grant <email> read|write|owner --database <name> | revoke <email> --database <name> [--project <name|id>]
- *   oup token list | create <name> --expires <days|date> [--developer] | role <name> developer|none | roll <name> --expires … | delete <name>
+ *   oup token list | create <name> --expires <days|date> [--developer] [--from <range>]… | role <name> developer|none | roll <name> --expires … | delete <name>
+ *   oup token from <name> <range>… | anywhere
  *   oup token grant <name> read|write|owner --database <name> | revoke <name> --database <name> [--project <name|id>]
  *   oup pg list | show <name> | delete <name>
  *   oup pg create <name> [--memory <MB>] [--storage <GB>] [--site …]   waits until ready
@@ -84,7 +85,7 @@ import { deploy } from './deploy.js';
 import { discover, emailOf, startDeviceSignIn, waitForApproval } from './oidc.js';
 import { accountFor, findLink, formatProjects, projectFor, resolveProject, writeLink } from './project.js';
 import { LAST_OWNER_HINT, formatInvitations, formatMembers, invitationByEmail, memberByEmail, parseGrantAccess, parseInvitationRole, parseRole } from './members.js';
-import { formatTokens, parseExpiry, parseTokenRole, tokenByName } from './tokens.js';
+import { formatTokens, parseExpiry, parseSourceRanges, parseTokenRole, tokenByName } from './tokens.js';
 import {
     type DesiredJob,
     JOB_FLAGS,
@@ -129,7 +130,8 @@ const USAGE = `usage:
   oup member invite <email> owner|developer [--account <name|id>]
   oup member invitations | reinvite <email> | uninvite <email> [--account <name|id>]
   oup token list [--account <name|id>]
-  oup token create <name> --expires <days|date> [--developer] [--account <name|id>]   (prints the secret once)
+  oup token create <name> --expires <days|date> [--developer] [--from <range>]… [--account <name|id>]   (prints the secret once)
+  oup token from <name> <range>…|anywhere [--account <name|id>]   (where it may be used from: CIDR ranges or addresses)
   oup token role <name> developer|none [--account <name|id>]
   oup token grant <name> read|write|owner --database <name> [--project <name|id>]
   oup token revoke <name> --database <name> [--project <name|id>]
@@ -1709,12 +1711,21 @@ async function token(args: string[]): Promise<void> {
             project: { type: 'string' },
             expires: { type: 'string' },
             developer: { type: 'boolean' },
+            from: { type: 'string', multiple: true },
         },
     });
     const [name, word, ...extra] = positionals;
     const arity = { list: 0, create: 1, role: 2, grant: 2, revoke: 1, roll: 1, delete: 1 }[verb ?? ''];
-    if (arity === undefined || positionals.length !== arity || extra.length > 0) {
+    // `from` takes its name and one or more ranges.
+    if (verb !== 'from' && (arity === undefined || positionals.length !== arity || extra.length > 0)) {
         return fail(USAGE);
+    }
+    if (values.from !== undefined && verb !== 'create') {
+        return fail(`oup token ${verb} takes no --from; oup token from <name> <range>… changes a token's source ranges`);
+    }
+    const ranges = verb === 'from' ? parseSourceRanges(positionals.slice(1)) : undefined;
+    if (ranges !== undefined && !ranges.ok) {
+        return fail(ranges.error);
     }
     const onDatabase = verb === 'grant' || verb === 'revoke';
     if (onDatabase && values.database === undefined) {
@@ -1751,13 +1762,19 @@ async function token(args: string[]): Promise<void> {
         return fail(account.error);
     }
     if (verb === 'create') {
-        const input = { name: name ?? '', role: values.developer === true ? ('developer' as const) : null, expiresAt: expiry?.ok === true ? expiry.value.toISOString() : '' };
+        const input = {
+            name: name ?? '',
+            role: values.developer === true ? ('developer' as const) : null,
+            expiresAt: expiry?.ok === true ? expiry.value.toISOString() : '',
+            ...(values.from === undefined ? {} : { sourceRanges: values.from }),
+        };
         const created = await client.createAccountToken(account.value.id, input);
         if (!created.ok) {
             return fail(created.error.message);
         }
         const rights = created.value.role === null ? `no rights yet: oup token grant ${created.value.name} read --database <name> gives some` : 'the developer role';
-        console.error(`Created the Account token ${created.value.name} in ${account.value.name}, with ${rights}, until ${created.value.expiresAt.slice(0, 10)}.`);
+        const where = created.value.sourceRanges.length === 0 ? '' : `, usable from ${created.value.sourceRanges.join(', ')} only`;
+        console.error(`Created the Account token ${created.value.name} in ${account.value.name}, with ${rights}, until ${created.value.expiresAt.slice(0, 10)}${where}.`);
         console.error('Its secret follows, shown only now; use it as OUP_API_KEY:');
         return console.log(created.value.secret);
     }
@@ -1772,6 +1789,17 @@ async function token(args: string[]): Promise<void> {
     const target = tokenByName(tokens.value, name ?? '');
     if (!target.ok) {
         return fail(target.error);
+    }
+    if (verb === 'from') {
+        const changed = await client.updateAccountToken(account.value.id, target.value.id, { sourceRanges: ranges?.ok === true ? ranges.value : [] });
+        if (!changed.ok) {
+            return fail(changed.error.message);
+        }
+        return console.log(
+            changed.value.sourceRanges.length === 0
+                ? `The Account token ${changed.value.name} may now be used from anywhere.`
+                : `The Account token ${changed.value.name} may now be used from ${changed.value.sourceRanges.join(', ')} only.`,
+        );
     }
     if (verb === 'delete') {
         const deleted = await client.deleteAccountToken(account.value.id, target.value.id);

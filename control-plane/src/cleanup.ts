@@ -35,6 +35,10 @@
  * Every step is idempotent and only recorded after it succeeded, so a failed
  * step is retried by the next pass.
  */
+import { claimExpiringTokens, releaseTokenWarning } from './accounts/tokens.js';
+import { tokenExpiryMessage } from './accounts/token-mail.js';
+import type { Message } from './mail.js';
+import type { Result } from './result.js';
 import { deleteOldInvitations } from './accounts/invitations.js';
 import { backupPrefix, clusterName, databaseAdminSecret, databaseAppSecret, databaseAppVerifierSecret, poolerName, projectNamespace, readPoolerName } from '@openupstream/sdk';
 import type pg from 'pg';
@@ -54,6 +58,10 @@ export interface CleanupDeps {
     /** How long a deleted Database's backups are kept, as a Postgres interval, e.g. `7 days`. */
     readonly retention: string;
     readonly log: (entry: Record<string, unknown>) => void;
+    /** Sends the owners' warnings before a token expires (decision 214); undefined: no MAIL, none are sent. */
+    readonly sendMail?: ((to: string, message: Message) => Promise<Result<void, string>>) | undefined;
+    /** Named in those e-mails. */
+    readonly platformDomain?: string;
 }
 
 interface DeletedDatabase {
@@ -331,6 +339,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     }
     // The key API's records are kept 30 days (decision 169).
     await purgeOldKeyCalls(deps.pool);
+    await warnOfExpiringTokens(deps);
     // Answered and expired invitations go 30 days later (decision 142).
     const invitations = await deleteOldInvitations(deps.pool);
     if (invitations > 0) {
@@ -351,3 +360,26 @@ export const retentionInterval = (retention: string): string | undefined => {
     const days = /^(\d+)d$/.exec(retention)?.[1];
     return days === undefined ? undefined : `${Number(days)} days`;
 };
+
+/**
+ * E-mails the owners of each Account token that expires within 14 days,
+ * once per expiry (decision 214). A token none of whose e-mails went out is
+ * claimed again by the next pass. Without a mail sender nothing is claimed.
+ */
+export async function warnOfExpiringTokens(deps: Pick<CleanupDeps, 'pool' | 'log' | 'sendMail' | 'platformDomain'>): Promise<void> {
+    const sendMail = deps.sendMail;
+    if (sendMail === undefined) {
+        return;
+    }
+    for (const token of await claimExpiringTokens(deps.pool)) {
+        const message = tokenExpiryMessage(token, deps.platformDomain ?? '');
+        const sent = await Promise.all(token.owners.map((owner) => sendMail(owner, message)));
+        const failed = sent.filter((result) => !result.ok).length;
+        if (token.owners.length > 0 && failed === token.owners.length) {
+            await releaseTokenWarning(deps.pool, token);
+            deps.log({ msg: 'cleanup: expiry warning not sent, tried again next pass', tokenId: token.id, accountId: token.accountId });
+            continue;
+        }
+        deps.log({ msg: 'cleanup: owners warned of an expiring Account token', tokenId: token.id, accountId: token.accountId, owners: token.owners.length, failed });
+    }
+}

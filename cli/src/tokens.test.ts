@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AccountToken } from '@openupstream/sdk';
-import { formatTokens, parseExpiry, parseTokenRole, tokenByName } from './tokens.js';
+import { formatTokens, parseExpiry, parseSourceRanges, parseTokenRole, tokenByName } from './tokens.js';
 
 const now = new Date('2026-11-27T12:00:00.000Z');
 const token = (name: string, role: AccountToken['role'], expiresAt: string, lastUsedAt: string | null = null): AccountToken => ({
@@ -12,6 +12,7 @@ const token = (name: string, role: AccountToken['role'], expiresAt: string, last
     grants: [],
     expiresAt,
     lastUsedAt,
+    sourceRanges: [],
     createdAt: '2026-11-01T10:00:00.000Z',
 });
 
@@ -55,4 +56,16 @@ test('an expiry is days, a date or a time, in the future and at most a year away
     assert.match(errorOf('0d'), /not in the future/);
     assert.match(errorOf('soon'), /a number of days/);
     assert.match(errorOf(undefined), /required/);
+});
+
+test('source ranges: addresses and ranges as given, or anywhere alone for none (decision 214)', () => {
+    assert.deepEqual(parseSourceRanges(['203.0.113.0/24', '2001:db8::/32']), { ok: true, value: ['203.0.113.0/24', '2001:db8::/32'] });
+    assert.deepEqual(parseSourceRanges(['anywhere']), { ok: true, value: [] });
+    assert.equal(parseSourceRanges([]).ok, false);
+    assert.equal(parseSourceRanges(['anywhere', '10.0.0.0/8']).ok, false);
+});
+
+test('a token limited to source ranges says where it may be used from', () => {
+    const [line] = formatTokens([{ ...token('bi', 'developer', '2027-02-25T12:00:00.000Z'), sourceRanges: ['203.0.113.0/24', '2001:db8::/32'] }], now);
+    assert.match(line ?? '', /never used  from 203\.0\.113\.0\/24, 2001:db8::\/32$/);
 });

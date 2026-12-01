@@ -322,8 +322,9 @@ work.
 - The control plane checks an Account token's hash on every request, a
   query per call, so revoking is immediate.
 - IP ranges rely on the client address reaching the control plane through
-  Traefik intact, which has to be checked on the dev cluster (Traefik
-  runs on hostPorts without a load balancer, decision 73).
+  Traefik intact (Traefik runs on hostPorts without a load balancer,
+  decision 73). Checked on the Incus dev cluster on 2026-12-01: requests
+  from outside arrive with the client's own address (decision 214).
 - An invited person can sign up while the hosted service is closed. That
   is wanted, but it means every owner of the hosted service can bring in
   users before the gate before the first invoice is passed.

@@ -401,6 +401,12 @@ export const ACCOUNT_TOKEN_PREFIX = 'oup_tok_';
 /** An Account token expires at most this many days after it is created or rolled. */
 export const ACCOUNT_TOKEN_MAX_DAYS = 365;
 
+/** At most this many source ranges per Account token (decision 214). */
+export const ACCOUNT_TOKEN_MAX_SOURCE_RANGES = 20;
+
+/** The owners are e-mailed this many days before an Account token expires, once per expiry (decision 214). */
+export const ACCOUNT_TOKEN_WARNING_DAYS = 14;
+
 /**
  * A named secret that belongs to the Account, not to a person, for CI, BI
  * tools and scripts outside the platform (decision 144). It has the
@@ -419,6 +425,12 @@ export interface AccountToken {
     expiresAt: Timestamp;
     /** The last request made with it, to the minute; null if none yet. */
     lastUsedAt: Timestamp | null;
+    /**
+     * The addresses it may be used from, as CIDR ranges (`203.0.113.0/24`,
+     * `2001:db8::/32`); empty: from anywhere. A request from elsewhere, the
+     * tunnel of `oup pg proxy` included, is refused (403).
+     */
+    sourceRanges: string[];
     createdAt: Timestamp;
 }
 
@@ -429,12 +441,19 @@ export interface AccountTokenInput {
     role?: AccountTokenRole | null;
     /** In the future, at most ACCOUNT_TOKEN_MAX_DAYS away. */
     expiresAt: Timestamp;
+    /** CIDR ranges or single addresses; default none: from anywhere. */
+    sourceRanges?: string[];
 }
 
-/** Renames an Account token or changes its role; a lost role drops its Postgres roles its grants do not allow. */
+/**
+ * Renames an Account token, changes its role or its source ranges; a lost
+ * role drops its Postgres roles its grants do not allow. `sourceRanges`
+ * replaces the whole list; empty allows every address.
+ */
 export interface AccountTokenPatch {
     name?: string;
     role?: AccountTokenRole | null;
+    sourceRanges?: string[];
 }
 
 /** A new secret for an Account token, with a new expiry; its name, rights and Postgres roles stay. */

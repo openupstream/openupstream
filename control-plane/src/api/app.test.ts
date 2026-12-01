@@ -63,7 +63,7 @@ import { cpuQuery, databaseSizeQuery, diskQuery, memoryQuery, walQuery } from '.
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { fakeStorage } from '../testing/storage.js';
 import { type NodeLabels, sitesOf } from '../sites.js';
-import { createApi, tunnelProjectOf } from './app.js';
+import { clientAddressOf, createApi, tunnelProjectOf } from './app.js';
 import { type Authenticate, SESSION_TOKEN_TYPE, madauthAuthenticator, sessionVerifier } from './auth.js';
 import { insertDatabase } from '../testing/databases.js';
 import { projectAppCredentials } from '../databases/credentials.js';
@@ -1038,6 +1038,56 @@ describe('Account tokens', () => {
         shop = ((await (await call('POST', '/v1/projects', 'tina', { accountId, name: 'shop' })).json()) as Project).id;
         orders = (await (await call('POST', `/v1/projects/${shop}/databases`, 'tina', { name: 'orders', memoryMb: 256, storageGb: 1 })).json()) as DatabaseDetails;
         events = (await (await call('POST', `/v1/projects/${shop}/databases`, 'tina', { name: 'events', memoryMb: 256, storageGb: 1 })).json()) as DatabaseDetails;
+    });
+
+    test('source ranges: normalized on create and change, refused when malformed; a request from outside them is refused, the tunnel too (decision 214)', async () => {
+        const from = (secret: string, path: string, forwardedFor?: string) =>
+            api.request(path, { headers: { authorization: `Bearer ${secret}`, ...(forwardedFor === undefined ? {} : { 'x-forwarded-for': forwardedFor }) } });
+        const created = await create('tina', { name: 'metabase', role: 'developer', expiresAt: inDays(30), sourceRanges: ['203.0.113.0/24', '198.51.100.7', '2001:DB8::/32'] });
+        assert.equal(created.status, 201);
+        const token = (await created.json()) as AccountTokenWithSecret;
+        assert.deepEqual(token.sourceRanges, ['203.0.113.0/24', '198.51.100.7/32', '2001:db8::/32']);
+        const projects = '/v1/projects';
+        assert.equal((await from(token.secret, projects, '203.0.113.9')).status, 200);
+        assert.equal((await from(token.secret, projects, '2001:db8:1::5')).status, 200);
+        const outside = await from(token.secret, projects, '192.0.2.1');
+        assert.equal(outside.status, 403);
+        assert.match(((await outside.json()) as { error: string }).error, /may not be used from 192\.0\.2\.1/);
+        assert.equal((await from(token.secret, projects)).status, 403, 'no address: refused');
+        assert.equal((await from(token.secret, projects, '203.0.113.9, 192.0.2.1')).status, 403, 'the address Traefik appended counts, not what the client sent');
+        assert.equal((await from('oup_tok_' + 'x'.repeat(43), projects, '192.0.2.1')).status, 401, 'an unknown secret learns nothing about ranges');
+        assert.equal(
+            (await api.request('/v1/database-tunnel', {
+                headers: {
+                    authorization: `Bearer ${token.secret}`,
+                    'x-forwarded-for': '192.0.2.1',
+                    'x-forwarded-host': `pg-${shop}.openupstream.test`,
+                    'x-forwarded-uri': `/databases/${orders.id}/read`,
+                    'x-forwarded-method': 'GET',
+                },
+            })).status,
+            403,
+        );
+        const opened = await call('PATCH', `${tokensPath()}/${token.id}`, 'tina', { sourceRanges: [] });
+        assert.deepEqual(((await opened.json()) as AccountToken).sourceRanges, []);
+        assert.equal((await from(token.secret, projects, '192.0.2.1')).status, 200, 'empty: from anywhere');
+        assert.equal((await from(token.secret, projects)).status, 200);
+        for (const wrong of [['10.0.0.1/24'], ['not-an-ip'], ['fe80::1%eth0'], ['10.0.0.0/33'], ['10.0.0.0/8/1'], Array.from({ length: 21 }, (_, n) => `10.0.${n}.0/24`)]) {
+            assert.equal((await call('PATCH', `${tokensPath()}/${token.id}`, 'tina', { sourceRanges: wrong })).status, 400, JSON.stringify(wrong).slice(0, 40));
+        }
+        const loose = await call('PATCH', `${tokensPath()}/${token.id}`, 'tina', { sourceRanges: ['10.0.0.1/24'] });
+        assert.match(((await loose.json()) as { error: string }).error, /did you mean 10\.0\.0\.0\/24/);
+        assert.equal((await call('PATCH', `${tokensPath()}/${token.id}`, 'ted', { sourceRanges: [] })).status, 403, 'owners only');
+        assert.equal((await call('DELETE', `${tokensPath()}/${token.id}`, 'tina')).status, 204);
+    });
+
+    test('the client address is the last X-Forwarded-For entry, an IPv4-mapped one as IPv4', () => {
+        assert.equal(clientAddressOf('198.51.100.1, 203.0.113.9'), '203.0.113.9');
+        assert.equal(clientAddressOf(' ::ffff:203.0.113.9 '), '203.0.113.9');
+        assert.equal(clientAddressOf('2001:db8::1'), '2001:db8::1');
+        assert.equal(clientAddressOf('unknown'), undefined);
+        assert.equal(clientAddressOf('fe80::1%eth0'), undefined, 'no zone');
+        assert.equal(clientAddressOf(undefined), undefined);
     });
 
     test('an owner creates one and sees its secret once; developers list them; keys, tokens and bad input are refused', async () => {
