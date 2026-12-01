@@ -14,6 +14,9 @@
  * replicas also gets a PodDisruptionBudget of the same name, so draining a
  * node for maintenance stops one of its pods at a time (decision 160).
  *
+ * A rollout starts a new pod before an old one stops, or with `stopFirst`
+ * stops every old pod first (Kubernetes `Recreate`, decision 161).
+ *
  * Two or more replicas are spread over both compute Sites; a single one
  * prefers its Site (the row's `site`) and moves to the other when that
  * one fails. A pod reads the Secrets its Service names from the Service's
@@ -147,8 +150,9 @@ const deployment = (row: ServiceRow): KubeObject => {
         spec: {
             replicas: service.replicas,
             selector: { matchLabels: { [SERVICE_ID_LABEL]: service.id } },
-            // A new version starts before an old one stops, so a single replica is never down for a rollout.
-            strategy: { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } },
+            // overlap: a new version starts before an old one stops, so a single replica is never down for a rollout.
+            // stopFirst (decision 161): every old pod is gone before a new one starts, for an app that must not run twice.
+            strategy: service.rollout === 'stopFirst' ? { type: 'Recreate' } : { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } },
             // Nothing probes a worker: it must run for 5 s before it replaces an old pod, so one that crashes at start does not.
             ...(service.port === null ? { minReadySeconds: WORKER_MIN_READY_SECONDS } : {}),
             template: {

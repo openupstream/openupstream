@@ -1,4 +1,18 @@
-import { CPU_BURSTS, DEFAULT_CPU_BURST, DNS_LABEL, SITE_ID, SERVICE_LIMITS, type CpuBurst, type Service, type ServiceInput, type ServicePatch, type Site } from '@openupstream/sdk';
+import {
+    CPU_BURSTS,
+    DEFAULT_CPU_BURST,
+    DEFAULT_SERVICE_ROLLOUT,
+    DNS_LABEL,
+    SERVICE_ROLLOUTS,
+    SITE_ID,
+    SERVICE_LIMITS,
+    type CpuBurst,
+    type Service,
+    type ServiceInput,
+    type ServicePatch,
+    type ServiceRollout,
+    type Site,
+} from '@openupstream/sdk';
 import { whole, within } from './usage';
 
 /** How far a Service or Job may use idle CPU beyond its own (decision 198), as the forms offer it. */
@@ -10,6 +24,15 @@ export const CPU_BURST_CHOICES: readonly { readonly value: CpuBurst; readonly la
 
 /** A form's CPU burst as a value; undefined when it is none of the choices. */
 export const cpuBurstOf = (text: string): CpuBurst | undefined => CPU_BURSTS.find((burst) => `${burst}` === text);
+
+/** How a deploy replaces a Service's containers (decision 161), as the form offers it. */
+export const ROLLOUT_CHOICES: readonly { readonly value: ServiceRollout; readonly label: string }[] = [
+    { value: 'overlap', label: 'Start the new one first: no downtime' },
+    { value: 'stopFirst', label: 'Stop the old one first: never two at once' },
+];
+
+/** A form's rollout as a value; undefined when it is none of the choices. */
+export const rolloutOf = (text: string): ServiceRollout | undefined => SERVICE_ROLLOUTS.find((rollout) => rollout === text);
 
 /** A CPU burst in words, after the CPU. */
 export const burstLabel = (burst: CpuBurst): string => (burst === 1 ? 'no burst' : `bursts to ${burst}×`);
@@ -26,6 +49,7 @@ export interface ServiceFields {
     readonly memoryMb: string;
     readonly cpuMillicores: string;
     readonly cpuBurst: string;
+    readonly rollout: string;
     readonly homeSite: string;
     readonly public: boolean;
 }
@@ -38,14 +62,15 @@ export interface ServiceWanted {
     readonly memoryMb: number;
     readonly cpuMillicores: number;
     readonly cpuBurst: CpuBurst;
+    readonly rollout: ServiceRollout;
     readonly homeSite: Site | null;
     readonly public: boolean;
 }
 
-export const NEW_SERVICE: ServiceFields = { image: '', port: '8080', replicas: '1', memoryMb: '256', cpuMillicores: '250', cpuBurst: String(DEFAULT_CPU_BURST), homeSite: '', public: false };
+export const NEW_SERVICE: ServiceFields = { image: '', port: '8080', replicas: '1', memoryMb: '256', cpuMillicores: '250', cpuBurst: String(DEFAULT_CPU_BURST), rollout: DEFAULT_SERVICE_ROLLOUT, homeSite: '', public: false };
 
 /** What a form compares with: the Service as it is. */
-export type ServiceAsIs = Pick<Service, 'image' | 'port' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'cpuBurst' | 'homeSite' | 'publicHostname'>;
+export type ServiceAsIs = Pick<Service, 'image' | 'port' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'cpuBurst' | 'rollout' | 'homeSite' | 'publicHostname'>;
 
 export const fieldsOf = (service: ServiceAsIs): ServiceFields => ({
     image: service.image,
@@ -54,6 +79,7 @@ export const fieldsOf = (service: ServiceAsIs): ServiceFields => ({
     memoryMb: String(service.memoryMb),
     cpuMillicores: String(service.cpuMillicores),
     cpuBurst: String(service.cpuBurst),
+    rollout: service.rollout,
     homeSite: service.homeSite ?? '',
     public: service.publicHostname !== null,
 });
@@ -66,6 +92,7 @@ export const serviceWanted = (fields: ServiceFields): ServiceWanted | string => 
     const memoryMb = whole(fields.memoryMb);
     const cpuMillicores = whole(fields.cpuMillicores);
     const cpuBurst = cpuBurstOf(fields.cpuBurst);
+    const rollout = rolloutOf(fields.rollout);
     const homeSite = fields.homeSite === '' ? null : SITE_ID.test(fields.homeSite) ? fields.homeSite : undefined;
     return image === '' || /\s/.test(image)
         ? 'Enter the image, e.g. ghcr.io/acme/api:v3.'
@@ -79,11 +106,13 @@ export const serviceWanted = (fields: ServiceFields): ServiceWanted | string => 
                 ? `CPU is a whole number of millicores from ${SERVICE_LIMITS.minCpuMillicores} to ${SERVICE_LIMITS.maxCpuMillicores} (1000 is one CPU).`
                 : cpuBurst === undefined
                   ? 'Choose a CPU burst from the list.'
-                  : homeSite === undefined
-                    ? 'Choose a Site from the list.'
-                    : fields.public && port === null
-                      ? 'A worker serves no HTTP, so it cannot be public: give it a port, or untick Public.'
-                      : { image, port, replicas, memoryMb, cpuMillicores, cpuBurst, homeSite, public: fields.public };
+                  : rollout === undefined
+                    ? 'Choose a rollout from the list.'
+                    : homeSite === undefined
+                      ? 'Choose a Site from the list.'
+                      : fields.public && port === null
+                        ? 'A worker serves no HTTP, so it cannot be public: give it a port, or untick Public.'
+                        : { image, port, replicas, memoryMb, cpuMillicores, cpuBurst, rollout, homeSite, public: fields.public };
 };
 
 /** What is wrong with a new Service's name; undefined when nothing is. */
@@ -104,6 +133,7 @@ export const serviceInput = (name: string, wanted: ServiceWanted): ServiceInput 
     memoryMb: wanted.memoryMb,
     cpuMillicores: wanted.cpuMillicores,
     cpuBurst: wanted.cpuBurst,
+    ...(wanted.rollout === DEFAULT_SERVICE_ROLLOUT ? {} : { rollout: wanted.rollout }),
     ...(wanted.port === null ? {} : { port: wanted.port }),
     ...(wanted.homeSite === null ? {} : { homeSite: wanted.homeSite }),
     ...(wanted.public ? { public: true } : {}),
@@ -118,6 +148,7 @@ export const servicePatch = (service: ServiceAsIs, wanted: ServiceWanted): Servi
         ...(wanted.memoryMb === service.memoryMb ? {} : { memoryMb: wanted.memoryMb }),
         ...(wanted.cpuMillicores === service.cpuMillicores ? {} : { cpuMillicores: wanted.cpuMillicores }),
         ...(wanted.cpuBurst === service.cpuBurst ? {} : { cpuBurst: wanted.cpuBurst }),
+        ...(wanted.rollout === service.rollout ? {} : { rollout: wanted.rollout }),
         ...(wanted.homeSite === service.homeSite ? {} : { homeSite: wanted.homeSite }),
         ...(wanted.public === (service.publicHostname !== null) ? {} : { public: wanted.public }),
     };

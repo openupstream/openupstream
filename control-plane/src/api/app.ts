@@ -35,6 +35,8 @@ import {
     JOB_LIMITS,
     CPU_BURSTS,
     DEFAULT_CPU_BURST,
+    SERVICE_ROLLOUTS,
+    DEFAULT_SERVICE_ROLLOUT,
     PLATFORM,
     LOG_LIMITS,
     PATH_PREFIX,
@@ -390,6 +392,7 @@ const serviceFields = {
     memoryMb: z.int().min(SERVICE_LIMITS.minMemoryMb).max(SERVICE_LIMITS.maxMemoryMb),
     cpuMillicores: z.int().min(SERVICE_LIMITS.minCpuMillicores).max(SERVICE_LIMITS.maxCpuMillicores),
     cpuBurst: z.literal(CPU_BURSTS),
+    rollout: z.enum(SERVICE_ROLLOUTS),
 };
 
 /** What a definition names for its containers (decision 170); what the lists may hold is checked by environmentProblem. */
@@ -409,6 +412,7 @@ const serviceInput = z.strictObject({
     port: serviceFields.port.optional(),
     replicas: serviceFields.replicas.optional(),
     cpuBurst: serviceFields.cpuBurst.optional(),
+    rollout: serviceFields.rollout.optional(),
     homeSite: siteId.optional(),
     registryAuth: registryAuthInput.optional(),
     ...environmentFields,
@@ -423,6 +427,7 @@ const servicePatch = z.strictObject({
     memoryMb: serviceFields.memoryMb.optional(),
     cpuMillicores: serviceFields.cpuMillicores.optional(),
     cpuBurst: serviceFields.cpuBurst.optional(),
+    rollout: serviceFields.rollout.optional(),
     homeSite: siteId.nullable().optional(),
     registryAuth: registryAuthInput.nullable().optional(),
     ...environmentFields,
@@ -2607,6 +2612,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 port: rest.port ?? null,
                 replicas: replicas ?? 1,
                 cpuBurst: rest.cpuBurst ?? DEFAULT_CPU_BURST,
+                rollout: rest.rollout ?? DEFAULT_SERVICE_ROLLOUT,
                 homeSite: homeSite ?? null,
                 registryAuth: sealed?.value ?? null,
                 publicHostname: isPublic === true ? defaultHostname(rest.name, deps.customerDomain) : undefined,

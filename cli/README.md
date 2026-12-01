@@ -160,8 +160,8 @@ oup site deploy dist --bucket my-site
   `OUP_API_KEY` (an API key needs `openupstream:write`), the key or the
   Account token gets roles of its own.
 - `oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>]
-  [--memory <MB>] [--cpu <millicores>] [--cpu-burst 1|2|4] [--site <site>]
-  [--registry-user <user> --registry-password-stdin] [--no-wait]
+  [--memory <MB>] [--cpu <millicores>] [--cpu-burst 1|2|4] [--rollout overlap|stopFirst]
+  [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
   [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]…
   [--no-secrets] [--no-env] [--add-secret <NAME>]… [--remove-secret <NAME>]…
   [--set-env <NAME>=<value>]… [--unset-env <NAME>]…`: brings
@@ -171,7 +171,10 @@ oup site deploy dist --bucket my-site
   millicores and 1. `--cpu-burst` is how far it may use idle cores beyond
   its CPU: 1 (never), 2 (the default) or 4 times it. The configured CPU is
   billed per hour at the price of the chosen burst; what it uses beyond
-  is not counted (decision 198). `--public` gives it a hostname of its own,
+  is not counted (decision 198). `--rollout stopFirst` stops the old
+  containers before new ones start, for an app that must never run twice
+  at once (seconds of downtime per deploy); `overlap`, the default, starts
+  the new one first (decision 161). `--public` gives it a hostname of its own,
   `<name>-<random>` under the customer domain, with every path going to it
   (decision 182), and `oup` prints it; `--no-public` takes it away, and a
   Service made public again gets a new one. A worker cannot be public.

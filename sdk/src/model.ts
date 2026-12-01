@@ -751,6 +751,17 @@ export type CpuBurst = (typeof CPU_BURSTS)[number];
 export const DEFAULT_CPU_BURST: CpuBurst = 2;
 
 /**
+ * How a Service replaces its pods on a rollout (decision 161): `overlap`
+ * starts a new pod before an old one stops, so a deploy costs no downtime;
+ * `stopFirst` stops every old pod before a new one starts, seconds of
+ * downtime per deploy, for an app that must never run twice at once, such
+ * as a bot polling one chat or a scheduler without a lock.
+ */
+export const SERVICE_ROLLOUTS = ['overlap', 'stopFirst'] as const;
+export type ServiceRollout = (typeof SERVICE_ROLLOUTS)[number];
+export const DEFAULT_SERVICE_ROLLOUT: ServiceRollout = 'overlap';
+
+/**
  * A container, always on, 1..N replicas (ARCHITECTURE.md, "Containers"):
  * an HTTP server, or a worker without a port. Its image is pinned to a
  * digest whenever it is deployed.
@@ -771,6 +782,8 @@ export interface Service {
     cpuMillicores: number;
     /** How far it may use idle CPU beyond `cpuMillicores` (CPU_BURSTS). */
     cpuBurst: CpuBurst;
+    /** How its pods are replaced on a rollout (SERVICE_ROLLOUTS). */
+    rollout: ServiceRollout;
     /**
      * The HTTP port the container listens on; null: a worker, which no Route
      * can serve, gets no in-cluster address and counts as ready once it runs
@@ -846,6 +859,8 @@ export interface ServiceInput {
     cpuMillicores: number;
     /** Default DEFAULT_CPU_BURST. */
     cpuBurst?: CpuBurst;
+    /** Default DEFAULT_SERVICE_ROLLOUT. */
+    rollout?: ServiceRollout;
     homeSite?: Site;
     registryAuth?: RegistryAuth;
     /** Names of Secrets of the Project; default none. An unknown name is refused. */
@@ -874,6 +889,7 @@ export interface ServicePatch {
     memoryMb?: number;
     cpuMillicores?: number;
     cpuBurst?: CpuBurst;
+    rollout?: ServiceRollout;
     homeSite?: Site | null;
     registryAuth?: RegistryAuth | null;
     /** Replaces the whole list. */

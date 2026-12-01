@@ -40,6 +40,7 @@ async function setup(serviceName = 'api') {
         memoryMb: 256,
         cpuMillicores: 250,
         cpuBurst: 2 as const,
+        rollout: 'overlap' as const,
         port: 8080,
         homeSite: null,
         registryAuth: null,

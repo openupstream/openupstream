@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CPU_BURST_CHOICES, NEW_SERVICE, burstLabel, fieldsOf, serviceInput, serviceNameProblem, servicePatch, serviceWanted, shortDigest } from './services';
+import { CPU_BURST_CHOICES, NEW_SERVICE, ROLLOUT_CHOICES, burstLabel, fieldsOf, serviceInput, serviceNameProblem, servicePatch, serviceWanted, shortDigest } from './services';
 
 const fields = { ...NEW_SERVICE, image: ' ghcr.io/acme/api:v3 ' };
-const wanted = { image: 'ghcr.io/acme/api:v3', port: 8080, replicas: 1, memoryMb: 256, cpuMillicores: 250, cpuBurst: 2, homeSite: null, public: false } as const;
+const wanted = { image: 'ghcr.io/acme/api:v3', port: 8080, replicas: 1, memoryMb: 256, cpuMillicores: 250, cpuBurst: 2, rollout: 'overlap', homeSite: null, public: false } as const;
 
 test('a Service form: whole numbers within the limits, an empty port for a worker, no Site for no choice', () => {
     assert.deepEqual(serviceWanted(fields), wanted);
@@ -55,6 +55,18 @@ test('the CPU burst is one of the choices, sent with a new Service, and in a cha
     assert.deepEqual(servicePatch(service, { ...wanted, cpuBurst: 1 }), { cpuBurst: 1 });
     assert.deepEqual([1, 2, 4].map((burst) => burstLabel(burst as 1 | 2 | 4)), ['no burst', 'bursts to 2×', 'bursts to 4×']);
     assert.deepEqual(CPU_BURST_CHOICES.map((choice) => choice.value), [1, 2, 4]);
+});
+
+test('the rollout is one of the choices, sent with a new Service only when not overlap, and in a change only when it differs (decision 161)', () => {
+    assert.equal(NEW_SERVICE.rollout, 'overlap', 'the default');
+    assert.deepEqual(serviceWanted({ ...fields, rollout: 'stopFirst' }), { ...wanted, rollout: 'stopFirst' });
+    assert.match(String(serviceWanted({ ...fields, rollout: 'recreate' })), /rollout/);
+    assert.equal(serviceInput('api', { ...wanted, rollout: 'stopFirst' }).rollout, 'stopFirst');
+    assert.equal('rollout' in serviceInput('api', wanted), false);
+    const { public: _public, ...asIs } = wanted;
+    const service = { ...asIs, publicHostname: null };
+    assert.deepEqual(servicePatch(service, { ...wanted, rollout: 'stopFirst' }), { rollout: 'stopFirst' });
+    assert.deepEqual(ROLLOUT_CHOICES.map((choice) => choice.value), ['overlap', 'stopFirst']);
 });
 
 test('a digest short enough to read', () => {
