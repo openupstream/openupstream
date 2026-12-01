@@ -15,6 +15,7 @@ struct Runner {
     child: Child,
     directory: PathBuf,
     address: SocketAddr,
+    metrics: SocketAddr,
     config: PathBuf,
     log: Arc<Mutex<String>>,
 }
@@ -38,9 +39,11 @@ impl Runner {
         let config_path = directory.join("functions.json");
         std::fs::write(&config_path, config).unwrap();
         let address: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
+        let metrics: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_function-runner"))
             .env("FUNCTIONS_CONFIG", &config_path)
             .env("LISTEN", address.to_string())
+            .env("METRICS_LISTEN", metrics.to_string())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -52,7 +55,7 @@ impl Runner {
                 sink.lock().unwrap().push_str(&format!("{line}\n"));
             }
         });
-        let runner = Runner { child, directory, address, config: config_path, log };
+        let runner = Runner { child, directory, address, metrics, config: config_path, log };
         runner.wait_for(|log| log.contains("\"listening\""), "the runner to listen");
         runner
     }
@@ -63,6 +66,26 @@ impl Runner {
             assert!(start.elapsed() < Duration::from_secs(30), "waited too long for {what}; log:\n{}", self.log());
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// The metrics port's answer to `GET path`.
+    fn scrape(&self, path: &str) -> Answer {
+        let mut stream = TcpStream::connect(self.metrics).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: runner\r\nConnection: close\r\n\r\n").unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        let status = raw.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        Answer { status, raw }
+    }
+
+    /// A series' value on the metrics port; 0 when it is not there.
+    fn metric(&self, series: &str) -> u64 {
+        let body = self.scrape("/metrics").body();
+        body.lines()
+            .find_map(|line| line.strip_prefix(series).and_then(|rest| rest.strip_prefix(' ')))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0)
     }
 
     fn log(&self) -> String {
@@ -513,4 +536,50 @@ fn tries_a_failed_fetch_again() {
     let attempts = components.requests.lock().unwrap().len();
     assert_eq!(attempts, 2, "once, then again after the retry interval, not on every reload");
     let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn counts_each_functions_requests_and_cpu_on_the_metrics_port_only() {
+    let mut config = config(origin());
+    config["functions"]["misbehave"]["projectId"] = serde_json::json!("10000000-0000-4000-8000-000000000001");
+    let runner = Runner::start(&config);
+    let requests = r#"oup_function_requests_total{function="misbehave",project="10000000-0000-4000-8000-000000000001"}"#;
+    let cpu = r#"oup_function_cpu_ms_total{function="misbehave",project="10000000-0000-4000-8000-000000000001"}"#;
+    runner.wait_for(|log| log.contains("\"configuration loaded\""), "the configuration");
+    assert_eq!(runner.metric(requests), 0);
+    assert!(runner.scrape("/metrics").body().contains(&format!("{requests} 0\n")), "a configured Function's series starts at 0");
+
+    assert_eq!(runner.get("misbehave", "/env").status, 200);
+    assert_eq!(runner.get("misbehave", "/spin").status, 502);
+    assert_eq!(runner.get("misbehave", "/sleep").status, 504);
+    assert_eq!(runner.get("site", "/").status, 200);
+    assert_eq!(runner.get("nobody", "/").status, 404);
+
+    // A request is counted once its instance is done, which may be just after its response.
+    let start = Instant::now();
+    while runner.metric(requests) < 3 && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(runner.metric(requests), 3, "every outcome is a request");
+    assert!(runner.metric(cpu) > 100, "the spin used up its 100 ms budget");
+    assert_eq!(runner.metric(r#"oup_function_requests_total{function="site"}"#), 1);
+    let text = runner.scrape("/metrics").body();
+    assert!(!text.contains("nobody"), "no series for a Function that is not configured: {text}");
+    assert!(text.contains("# TYPE oup_function_cpu_ms_total counter"));
+
+    assert_eq!(runner.scrape("/other").status, 404);
+    let on_request_port = runner.request("", "GET", "/metrics", "");
+    assert_eq!(on_request_port.status, 404, "the request port serves no metrics");
+    assert!(!on_request_port.raw.contains("oup_function"));
+
+    // A Function removed from the configuration drops its series.
+    let mut fewer = config.clone();
+    fewer["functions"].as_object_mut().unwrap().remove("misbehave");
+    std::fs::write(&runner.config, fewer.to_string()).unwrap();
+    let start = Instant::now();
+    while runner.scrape("/metrics").body().contains("misbehave") && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!runner.scrape("/metrics").body().contains("misbehave"));
+    assert_eq!(runner.metric(r#"oup_function_requests_total{function="site"}"#), 1, "the others keep their counts");
 }

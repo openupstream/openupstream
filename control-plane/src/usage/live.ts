@@ -15,6 +15,8 @@
  * - Each Database's own size (decision 206): Postgres's `pg_database_size`
  *   per instance, as CloudNativePG exports it; its fullest instance, as
  *   for the server's disk. The same for the server's WAL (decision 207).
+ * - A Function's requests and CPU milliseconds over the last hour, from the
+ *   runner's counters (decision 218), which metering bills by the hour.
  *
  * Without Prometheus, or when it does not answer, the pods are still
  * listed and nothing is measured.
@@ -22,6 +24,7 @@
 import {
     type Bucket,
     type DatabaseStorage,
+    type FunctionResource,
     type PostgresServer,
     type Instance,
     type InstanceRole,
@@ -69,6 +72,10 @@ export const databaseSizeQuery = (namespace: string): string => `max by (pod, da
 /** Bytes of each Database instance's write-ahead log (`pg_wal`), by pod. */
 export const walQuery = (namespace: string): string => `max by (pod) (cnpg_collector_pg_wal{namespace="${namespace}", value="size"})`;
 
+/** A Function's requests or CPU milliseconds over the last hour, per Function, its replicas' series summed. */
+export const functionQuery = (counter: 'requests' | 'cpu_ms', projectId: string): string =>
+    `sum by (function) (increase(oup_function_${counter}_total{project="${projectId}"}[1h]))`;
+
 /** Per pod; undefined: nothing was measured. */
 export interface Measurements {
     readonly cpuCores: ReadonlyMap<string, number>;
@@ -77,6 +84,9 @@ export interface Measurements {
     /** Per pod, each Postgres database's bytes by its name. */
     readonly databaseBytes: ReadonlyMap<string, ReadonlyMap<string, number>>;
     readonly walBytes: ReadonlyMap<string, number>;
+    /** Per Function id, over the last hour. */
+    readonly functionRequests?: ReadonlyMap<string, number>;
+    readonly functionCpuMs?: ReadonlyMap<string, number>;
 }
 
 /** A Database of a server with the name of its database in Postgres (`postgres_name`; `app` before decision 189). */
@@ -92,6 +102,7 @@ export interface ProjectRows {
     readonly services: readonly Service[];
     readonly jobs: readonly Job[];
     readonly buckets: readonly Bucket[];
+    readonly functions?: readonly Pick<FunctionResource, 'id' | 'name'>[];
 }
 
 const stateOf = (pod: PodInfo): InstanceState => {
@@ -240,6 +251,22 @@ export function usageOf(
                 instances: [],
             }),
         ),
+        ...(rows.functions ?? []).map(
+            (fn): ResourceUsage => ({
+                kind: 'function',
+                id: fn.id,
+                name: fn.name,
+                cpuMillicores: none,
+                memoryBytes: none,
+                storageBytes: none,
+                instances: [],
+                // A Function without requests has no series until the runner has loaded it: none is 0.
+                lastHour:
+                    measurements === undefined
+                        ? null
+                        : { requests: round(measurements.functionRequests?.get(fn.id) ?? 0) ?? 0, cpuMs: round(measurements.functionCpuMs?.get(fn.id) ?? 0) ?? 0 },
+            }),
+        ),
     ];
 }
 
@@ -253,15 +280,17 @@ const byPodAndDatabase = (samples: readonly PrometheusSample[]): Map<string, Rea
         return pod === undefined || datname === undefined ? pods : pods.set(pod, new Map([...(pods.get(pod) ?? []), [datname, sample.value]]));
     }, new Map<string, ReadonlyMap<string, number>>());
 
-/** The five queries for a Project's namespace; an error when Prometheus does not answer one of them. */
+/** The seven queries for a Project; an error when Prometheus does not answer one of them. */
 export async function measure(prometheus: PrometheusQuery, projectId: string, volumes: 'dedicated' | 'shared'): Promise<Result<Measurements, string>> {
     const namespace = projectNamespace(projectId);
-    const [cpu, memory, disk, databases, wal] = await Promise.all([
+    const [cpu, memory, disk, databases, wal, requests, cpuMs] = await Promise.all([
         prometheus(cpuQuery(namespace)),
         prometheus(memoryQuery(namespace)),
         prometheus(diskQuery(namespace, volumes)),
         prometheus(databaseSizeQuery(namespace)),
         prometheus(walQuery(namespace)),
+        prometheus(functionQuery('requests', projectId)),
+        prometheus(functionQuery('cpu_ms', projectId)),
     ]);
     if (!cpu.ok) {
         return cpu;
@@ -278,12 +307,20 @@ export async function measure(prometheus: PrometheusQuery, projectId: string, vo
     if (!wal.ok) {
         return wal;
     }
+    if (!requests.ok) {
+        return requests;
+    }
+    if (!cpuMs.ok) {
+        return cpuMs;
+    }
     return ok({
         cpuCores: byLabel(cpu.value, 'pod'),
         memoryBytes: byLabel(memory.value, 'pod'),
         diskBytes: byLabel(disk.value, volumes === 'dedicated' ? 'persistentvolumeclaim' : 'pod'),
         databaseBytes: byPodAndDatabase(databases.value),
         walBytes: byLabel(wal.value, 'pod'),
+        functionRequests: byLabel(requests.value, 'function'),
+        functionCpuMs: byLabel(cpuMs.value, 'function'),
     });
 }
 

@@ -66,7 +66,7 @@ import { parseKeyEncryptionKey } from '../secrets/envelope.js';
 import { kekTask } from '../secrets/kek-task.js';
 import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
 import { err, ok } from '../result.js';
-import { cpuQuery, databaseSizeQuery, diskQuery, memoryQuery, walQuery } from '../usage/live.js';
+import { cpuQuery, databaseSizeQuery, diskQuery, functionQuery, memoryQuery, walQuery } from '../usage/live.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { fakeStorage } from '../testing/storage.js';
 import { type NodeLabels, sitesOf } from '../sites.js';
@@ -3800,6 +3800,30 @@ describe("Usage: what a Project's Resources use now", () => {
         ]);
         assert.equal((await call('GET', `/v1/projects/${projectId}/usage`, 'bob')).status, 404);
         assert.equal((await call('GET', `/v1/projects/${projectId}/usage`)).status, 401);
+    });
+
+    test("a Function with its requests and CPU ms over the last hour, from the runner's counters (decision 218)", async () => {
+        const digest = `sha256:${'b'.repeat(64)}`;
+        await db.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, $2, '\\x00', 1)`, [projectId, digest]);
+        const fn = (await db.pool.query<{ id: string }>(`insert into functions (project_id, name, component_digest) values ($1, 'router', $2) returning id`, [projectId, digest])).rows[0]?.id ?? '';
+        prometheusAnswers = async (query) =>
+            ok(query === functionQuery('requests', projectId) ? [{ labels: { function: fn }, value: 120.2 }] : query === functionQuery('cpu_ms', projectId) ? [{ labels: { function: fn }, value: 900 }] : []);
+        const usage = (await (await call('GET', `/v1/projects/${projectId}/usage`, 'alice')).json()) as ProjectUsage;
+        assert.deepEqual(usage.resources.at(-1), {
+            kind: 'function',
+            id: fn,
+            name: 'router',
+            cpuMillicores: { used: null, allocated: null },
+            memoryBytes: { used: null, allocated: null },
+            storageBytes: { used: null, allocated: null },
+            instances: [],
+            lastHour: { requests: 120, cpuMs: 900 },
+        });
+        assert.equal(functionQuery('requests', projectId), `sum by (function) (increase(oup_function_requests_total{project="${projectId}"}[1h]))`);
+        prometheusAnswers = async () => err('connect ECONNREFUSED');
+        const down = (await (await call('GET', `/v1/projects/${projectId}/usage`, 'alice')).json()) as ProjectUsage;
+        assert.equal(down.resources.at(-1)?.lastHour, null, 'not measured');
+        await db.pool.query('delete from functions where id = $1', [fn]);
     });
 
     test('Prometheus down: the instances are listed, nothing is measured', async () => {

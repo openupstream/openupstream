@@ -1579,8 +1579,8 @@ export type RouteInput =
           functionId: Id;
       };
 
-/** `database` for usage before decision 189; a Postgres server's since. */
-export const RESOURCE_KINDS = ['database', 'postgres_server', 'bucket', 'service', 'job'] as const;
+/** `database` for usage before decision 189; a Postgres server's since. `function`: a Function (decision 216). */
+export const RESOURCE_KINDS = ['database', 'postgres_server', 'bucket', 'service', 'job', 'function'] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
 /**
@@ -1660,6 +1660,13 @@ export interface ResourceUsage {
      * databases, temporary files and the filesystem. Absent for other kinds.
      */
     walBytes?: number | null;
+    /**
+     * A Function's requests (whatever their outcome) and the CPU
+     * milliseconds they ran through over the last hour, what it is billed
+     * by (decision 218); null: not measured. A Function has no instances,
+     * CPU, memory or storage of its own here. Absent for other kinds.
+     */
+    lastHour?: { requests: number; cpuMs: number } | null;
 }
 
 export interface ProjectUsage {
@@ -1734,7 +1741,10 @@ export interface ProjectAlerts {
  * `postgres_dev_memory_gb_hours` and `postgres_dev_storage_gb_hours`
  * (development, decision 201), and were `memory_gb_hours` and
  * `storage_gb_hours` before. Events are never rewritten, so the older
- * units stay for the events from before.
+ * units stay for the events from before. A Function's are
+ * `function_requests` (requests, whatever their outcome) and
+ * `function_cpu_ms` (the 1 ms ticks its instances ran through), decision
+ * 211; its response bytes are `egress_gb` like any Route's.
  */
 export const USAGE_UNITS = [
     'cpu_seconds',
@@ -1749,6 +1759,8 @@ export const USAGE_UNITS = [
     'postgres_dev_memory_gb_hours',
     'postgres_dev_storage_gb_hours',
     'egress_gb',
+    'function_requests',
+    'function_cpu_ms',
 ] as const;
 export type UsageUnit = (typeof USAGE_UNITS)[number];
 

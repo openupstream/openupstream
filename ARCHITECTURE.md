@@ -1283,7 +1283,10 @@ and the code say Function.
 - Billed by requests and CPU time (decision 211): `function_requests` and
   `function_cpu_ms`, the ticks its guest ran through, from counters the
   runner keeps per Function; memory and wall time are included, the
-  response bytes are egress. Not built yet.
+  response bytes are egress. The runner serves the counters on a port of
+  its own (9090, only Prometheus admitted), metering reads them by the
+  hour like every other unit, and the Project's usage shows each
+  Function's last hour (decision 218).
 - The API (decision 216): `POST …/function-components` takes the
   component's bytes (`application/wasm`, at most 32 MiB, refused unless
   its preamble is a component's) and keeps them per Project, by their
@@ -1309,9 +1312,9 @@ and the code say Function.
   installed by `platform.sh` in the namespace `function-runner`),
   `examples/functions/site-router` (ProjectMatch's CloudFront Function,
   ported), tested by `function-runner/test.sh`, the API above, the
-  Functions operator and Routes to Functions (decision 217), not yet run
-  on a cluster. Not built: metering, the log stream, `oup function`, the
-  SDK's methods and the dashboard.
+  Functions operator and Routes to Functions (decision 217), metering
+  (decision 218), not yet run on a cluster. Not built: the log stream,
+  `oup function`, the SDK's methods and the dashboard.
 
 ### Keys
 
@@ -1659,7 +1662,9 @@ grants and their newest calls), the demo app `keys` and the guide
   volumes are directories of the node's disk and report that disk's use;
   a Database's own size from Postgres's `pg_database_size` and the WAL
   from `pg_wal`'s size, as CloudNativePG exports them. A Bucket's bytes
-  come from Garage. When Prometheus does not answer, the instances are
+  come from Garage. A Function is listed with its requests and CPU
+  milliseconds over the last hour, from the runner's counters (decision
+  218), and has no instances. When Prometheus does not answer, the instances are
   still listed and the answer says nothing was measured. The dashboard's
   Project page shows it, and `oup usage` prints it as a table
   (#136).
@@ -1668,7 +1673,7 @@ grants and their newest calls), the demo app `keys` and the guide
   per Resource, unit and interval start, so an emitter can retry without
   billing twice.
 - Units (GB is 2^30 bytes, as the sizes are); Resources are Databases,
-  Buckets, Services and Jobs; since decision 189 the Postgres server is
+  Buckets, Services, Jobs and Functions; since decision 189 the Postgres server is
   the Resource in place of the Database (kind `postgres_server`; events
   from before stay `database`, under the same id):
   - `cpu_hours_1x`, `cpu_hours_2x`, `cpu_hours_4x` (decisions 195 and
@@ -1712,7 +1717,18 @@ grants and their newest calls), the demo app `keys` and the guide
     names a rule's service `<namespace>-<IngressRoute>-<hash of the
     rule>`, and the IngressRoute is per Domain and Resource, so the name
     carries the Resource, also of a Route deleted before its hour is
-    metered.
+    metered. A Function's rules (`domain-<id>-fn-<id>`) are named the same
+    way, their service being the ExternalName Service `function-runner`
+    in the Project's namespace, as a Bucket's is `garage-web`.
+  - `function_requests` and `function_cpu_ms` (decisions 211 and 218): a
+    Function's requests, whatever their outcome, and the 1 ms ticks its
+    instances ran through, from the runner's counters
+    `oup_function_requests_total` and `oup_function_cpu_ms_total`, one
+    series per Function (labels `function` and `project`) and replica,
+    `sum by (function, project) (increase(…[1h]))` at the hour's end, so
+    a runner's restart is no loss of the counts before it. The Project is
+    the Function's row's, or the counters' `project` label for a Function
+    deleted since (its row is gone), so its last hour is billed.
 - The billing service reads an Account's month through the internal API,
   `GET /internal/v1/accounts/{id}/usage?month=YYYY-MM`: quantities summed
   per Project, Resource and unit, with the hours metered so far.
@@ -2195,6 +2211,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 215 | The waitlist belongs to the website ([ADR-0021](docs/adr/0021-website-owns-waitlist.md)): the form (`/waitlist/`), the privacy notice and the Impressum are pages of `website/`, a Bucket behind a Route like any other site. Every page asks the public `GET /v1/signup` (`{signup: open\|closed}`, any origin) of the console it was built for (`CONSOLE_URL`) and shows "Join the waitlist" or "Create an account". The form posts to the control plane's waitlist under `/waitlist` of the platform domain, which keeps the answers, the confirm and remove pages and the e-mails; it runs with `SIGNUP=closed` and needs `WEBSITE_URL` and `MAIL`. The consent text is `control-plane/src/waitlist/consent.ts`, built into the site, and the form sends its version, which must match. The Impressum is the text file `IMPRINT_FILE` at build time (`WEBSITE_IMPRINT` in CI). Supersedes decision 132 and the waitlist's host of decision 123; `WAITLIST_DOMAIN`, `WAITLIST_URL`, `WAITLIST_IMPRINT`, `WAITLIST_MAIL` and `WEBSITE_PROJECT_ID` are gone | a waitlist setting per website deploy or per Bucket; `WAITLIST_DOMAIN` alone, independent of `SIGNUP`; a Route target "waitlist" any Project could use; the form posting with a script; the Impressum committed as a page | blocking sign-ups is madAuth's and storing addresses needs a server, so only the switch and the pages can move: reading `SIGNUP` keeps one switch, and the site never says the opposite of the console; a deploy flag could. The website is then one Bucket with one URL, on any Domain, with no host claim, Route priorities or second certificate; opening sign-up needs no deploy. A plain form keeps the waitlist working without script. Costs: the answer pages are on the console's host, not the website's; the site is built per installation (`CONSOLE_URL`); a page shows the waitlist for a moment before an open answer arrives, and also when the API is down; site and control plane must be deployed with the same consent text; the Impressum is a build setting, not a file in the repository |
 | 216 | How the Function API (decision 159, Build order 8 step 3) is built. A component is uploaded on its own, `POST /v1/projects/{id}/function-components` with its raw bytes (`application/wasm`, at most 32 MiB, refused unless its first 8 bytes are a component's: a core module gets a 400 that names `wasm32-wasip2`), and kept per Project in the control plane's Database, keyed by `sha256:<hex>` of its bytes (`function_components`, so the same bytes again are the same row); a Function names it by digest. A component no Function names is deleted a day after its upload. A Function has `memoryMb` 1–512 (default 64), `cpuMs` and `timeoutMs` 1–60000 (defaults 50 and 30000), the runner's own ranges, checked by the API and the schema; at most 64 origins, names of the Project's Buckets and Services (a Service with a port), kept by foreign key in `function_origins`, so a named Bucket or Service is not deleted (409 naming the Functions) and the Service keeps its port; an origin Bucket gets Garage website access in the transaction that names it and keeps it while a Route or a Function uses it. Its environment is the Secrets and Variables it names, as for a Service (decision 170), in its own Kubernetes Secret `fn-<id>-env`; this replaces ADR-0010's "the Project's Secrets". A Route may target it (`routes.function_id`, `target: {kind: 'function', functionId}`), and a routed Function is not deleted. The Functions operator reads `GET /internal/v1/functions` (`FUNCTIONS_CALLERS`, a long-poll); the runner fetches components from a port of the control plane of their own, 8085, without credentials, which only the namespace `function-runner` reaches. Upload and creation need a role, as for a Service; a Hold refuses both ([ADR-0010](docs/adr/0010-functions.md)) | the component in a platform Bucket by digest (ADR-0010's plan and Build order 8's); an OCI registry (the components as artifacts, as wasmCloud and Spin do); the component inline in the create call, base64 in JSON; a Function getting all of the Project's Secrets; origins as plain names checked when the runner's file is written | one transaction writes the Function's row and makes sure its component is there, so no Function ever names a component that is missing or half-written, and no orphan object needs a cleanup across two systems; the components are backed up and restored with the control plane's Database, with nothing else to restore; and the control plane needs no credentials to a platform Bucket, nor the runner any to fetch from one. An upload of its own keeps the create call JSON and lets a digest be reused across Functions and retries; base64 adds a third to 32 MiB. Naming Secrets per Function keeps what one definition reads out of another's reach, as decision 170 does for containers. Foreign keys make a dangling origin impossible, where a name checked later would break a running Function. Costs: every component's bytes in the Database, its WAL and its backups (32 MiB at most per upload, kept a day when unused); a 32 MiB cap, above which a component needs a Bucket after all; the current Routes operator skips Routes to Functions until the Functions operator serves them (`functionRoutes` apart from `routes` in `DomainRouting`) |
 | 217 | How Functions reach the runner (decision 159, Build order 8 step 4). The runner's configuration is the Kubernetes Secret `function-runner-config` in `function-runner` (key `functions.json`), not a ConfigMap, since each Function's environment carries the values of the Secrets it names; `platform.sh` creates it empty once and the Functions operator (`OPERATOR=functions`, ServiceAccount `functions-operator`) owns it: each pass (every 30 s, on the Functions' long-poll and on a node change) reads `GET /internal/v1/functions`, each Function's `fn-<id>-env` (one not written yet leaves its Function out of that pass) and the nodes' addresses, and writes the Secret only when its text changed. A Function's environment is its Secrets' values with its Variables over them, as in a Service's container; a Bucket origin is Garage's website endpoint with the Bucket's name as Host, a Service origin `svc-<id>.project-<id>.svc.cluster.local:<port>`, as the Routes operator addresses them. Components are not in the Secret: the configuration names each by `digest` and `projectId` with a top-level `componentsUrl`, and the runner fetches a missing one from the control plane's components port (decision 216), refuses a body whose SHA-256 is not the digest, writes it atomically to `/components/<project id>/<hex>.wasm` in its emptyDir, retries a failed fetch every 10 s while the Function stays on what it had, and removes files no Function names. NetworkPolicies: the runner's static egress gains the control plane's pods on 8085 and the pods of customer Projects' namespaces (by the Project label); the operator applies `function-runner-nodes` (the nodes' addresses on 80 and 443 only, decision 105) and, in each Project whose Functions name a Service, `function-origins`, admitting the runner's pods to those Services' pods on their ports, pruned when no longer needed; the runner's own check keeps one Project's Function off another's Services (ADR-0010). The Routes operator serves `functionRoutes`: an ExternalName Service `function-runner` per Project with such a Route, a Middleware `fn-<id>` setting `x-oup-function` (overwriting a client's), one IngressRoute per Domain and Function, path unchanged | a ConfigMap with the Secrets' values in it (readable by every role that reads ConfigMaps, and shown in full by `kubectl describe`); a sidecar syncing the configuration and components from a platform Bucket (decision 216 keeps components in the control plane's Database, and the runner would need Bucket credentials); components inside the ConfigMap or Secret (an object holds at most 1 MiB, so one larger component, or a handful, would not fit); a PersistentVolume of components (one per replica in two Sites, or a ReadWriteMany volume we do not have, and a volume to provision for a cache); one policy per origin Service; the operator reading every Secret by `list` | a Secret is the object Kubernetes and its RBAC treat as secret, and the runner mounts it like the ConfigMap it replaces; content-addressed fetching keeps the configuration small whatever the components weigh, the digest check means a replica runs exactly the bytes the Function names, whatever answered the fetch, and an emptyDir refilled from the control plane needs nothing provisioned; writing only on change keeps the kubelet from re-syncing and the runner from reloading every 30 s. Costs: the operator may `get` any Secret in the cluster (RBAC cannot select Project namespaces by pattern), though never list or watch them; a restarted replica serves a Function only after fetching its component (a 404 meanwhile, at most one fetch per component); the kubelet takes up to about a minute to bring a changed Secret to the pods; one `function-origins` policy per namespace admits the runner to each origin Service's pods on every origin port of that Project, not only its own |
+| 218 | How Functions are metered (decision 211, Build order 8 step 5). The runner keeps two Prometheus counters per Function, `oup_function_requests_total` and `oup_function_cpu_ms_total` (labels `function`, its id, and `project`, from its configuration), counted when a request's instance is done: every outcome is a request (an answer, a failure, a used-up budget, a timeout), with the ticks it ran through, the `cpuMs` of its log line. A configured Function's series start at 0, so its first requests are an increase; one removed from the configuration drops its series. They are served in Prometheus's text format on a listener of their own (`METRICS_LISTEN`, port 9090 in the manifest), never on the request port, which Traefik reaches; the NetworkPolicy `metrics-from-prometheus` in `function-runner` admits only Prometheus's pods to it, and the PodMonitor `function-runner` scrapes both replicas. The metering pass asks `sum by (function, project) (increase(…[1h]))` at each hour's end (a runner's restart is a counter reset, which `increase` handles) and writes one event per Function and unit (kind `function`), under the Project of the Function's row, or of the `project` label when the row is gone (a Function deleted within the hour), as a deleted Service's last hour is billed from its pods' namespace. A Function's response bytes are `egress_gb` through its IngressRoute `domain-<id>-fn-<id>`, whose rule Traefik names as it names a Bucket's (both are an ExternalName Service in the Project's namespace). `GET /v1/projects/{id}/usage` lists each Function (kind `function`, no instances) with `lastHour`, its requests and CPU ms over the last hour from the same counters; `oup usage` prints them in a table of their own. A migration adds the units and the kind to `usage_events`' checks | parsing each request's log line (`"msg":"request"`, with its `cpuMs`) from Loki; the runner sending usage events to the control plane itself; the counters on the request port; labels with the Function's id only, attributed through its row alone; a series per Function and outcome | the counters are what metering already does for Traefik's bytes (decision 114) and what OpenFaaS's gateway (`gateway_function_invocation_total`) and Knative's queue-proxy (`revision_request_count`) expose: one cumulative count per function that any scrape, retry or restart reads again without double counting, where log lines can be dropped under load or by Loki's retention and limits (log volume is not a bill), and a push from the runner needs a write path, retries and idempotency of its own into the control plane, from a namespace that runs customer code. The `project` label keeps a deleted Function's last hour billable and lets the usage API ask one Project's series without a join. Costs: two series per Function and replica in Prometheus (≈ 4 per Function), dropped when the Function is; requests between a replica's last scrape and its exit are lost (at most one scrape interval's, ≈ 30 s); `increase` extrapolates to the hour's edges, so a quantity need not be whole; a Function that never had a request in a replica's life has its 0 series, which costs a series but no event |
 
 ## Open questions
 
@@ -2833,9 +2850,14 @@ Decisions table once it is settled.
    Variables, origins and the nodes' addresses, and the NetworkPolicies
    for the nodes and for origin Services; the Routes operator serves
    Routes to Functions; tested by the operators' unit tests and
-   `function-runner/test.sh`, not yet on a cluster. Next: a dev cluster
-   run of a Function end to end; metering (decision 211: the runner's
-   counters and two usage units); the log
+   `function-runner/test.sh`, not yet on a cluster. Step 5 done locally
+   (2026-12-01, decision 218): metering. The runner counts each Function's
+   requests and CPU ms on its metrics port, which Prometheus scrapes; the
+   metering pass writes `function_requests`, `function_cpu_ms` and the
+   Function's `egress_gb` by the hour, and the Project's usage shows each
+   Function's last hour (`oup usage`); tested by `function-runner/test.sh`
+   and the control plane's tests, not yet on a cluster. Next: a dev
+   cluster run of a Function end to end, metering included; the log
    stream; `oup function deploy`, the SDK and the dashboard; then ProjectMatch's site on the Incus dev cluster behind
    `site-router`.
 9. Updates without downtime (decisions 160–163). PodDisruptionBudgets

@@ -348,7 +348,8 @@ oup site deploy dist --bucket my-site
   temporary files, the filesystem). `--instances` adds
   every running copy below its Resource, with its Site, its state and its
   restarts; `--json` prints what the API answers. This is the use right
-  now, not what is billed.
+  now, not what is billed. Functions follow in a table of their own with
+  their requests and CPU time over the last hour (decision 218).
 - `oup alerts [--json]`: the Project's customer alerts firing now: what
   only you can fix on its Resources (a Service or a Job run out of memory,
   a Service near its memory or restarting, a Postgres server whose storage

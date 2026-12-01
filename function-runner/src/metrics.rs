@@ -1,0 +1,139 @@
+//! What metering bills a Function by (decision 211): its requests and the
+//! CPU milliseconds they ran through, as Prometheus counters with one series
+//! per Function, served on a listener of their own (`METRICS_LISTEN`) that
+//! only Prometheus reaches, never on the request port.
+
+use bytes::Bytes;
+use http_body_util::Full;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use tokio::net::TcpListener;
+use wasmtime_wasi_http::io::TokioIo;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Counts {
+    project: Option<String>,
+    requests: u64,
+    cpu_ms: u64,
+}
+
+/// The counters of every Function the configuration names, by id.
+#[derive(Debug, Default)]
+pub struct Metrics {
+    functions: Mutex<BTreeMap<String, Counts>>,
+}
+
+impl Metrics {
+    /// Keeps the series of the Functions in `functions` (id and Project) and
+    /// drops the others. A new Function's series starts at 0, so that its
+    /// first requests are an increase Prometheus sees.
+    pub fn keep(&self, functions: &[(String, Option<String>)]) {
+        let mut counts = self.functions.lock().expect("lock");
+        let kept: BTreeMap<String, Counts> = functions
+            .iter()
+            .map(|(id, project)| {
+                let seen = counts.get(id).cloned().unwrap_or_default();
+                (id.clone(), Counts { project: project.clone(), ..seen })
+            })
+            .collect();
+        *counts = kept;
+    }
+
+    /// One finished request of the Function, whatever its outcome.
+    pub fn request(&self, id: &str, project: Option<&str>, cpu_ms: u64) {
+        let mut counts = self.functions.lock().expect("lock");
+        let entry = counts.entry(id.to_string()).or_default();
+        if let Some(project) = project {
+            entry.project = Some(project.to_string());
+        }
+        entry.requests += 1;
+        entry.cpu_ms += cpu_ms;
+    }
+
+    /// The counters in Prometheus's text format.
+    pub fn render(&self) -> String {
+        let counts = self.functions.lock().expect("lock").clone();
+        let series = |name: &str, help: &str, value: fn(&Counts) -> u64| {
+            let lines: String = counts
+                .iter()
+                .map(|(id, c)| format!("{name}{{{}}} {}\n", labels(id, c.project.as_deref()), value(c)))
+                .collect();
+            format!("# HELP {name} {help}\n# TYPE {name} counter\n{lines}")
+        };
+        [
+            series("oup_function_requests_total", "Requests a Function finished, whatever their outcome.", |c| c.requests),
+            series("oup_function_cpu_ms_total", "The 1 ms ticks the requests' instances ran through.", |c| c.cpu_ms),
+        ]
+        .concat()
+    }
+}
+
+fn labels(id: &str, project: Option<&str>) -> String {
+    let function = format!("function=\"{}\"", escape(id));
+    match project {
+        Some(project) => format!("{function},project=\"{}\"", escape(project)),
+        None => function,
+    }
+}
+
+/// A label value as the text format writes it.
+fn escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+}
+
+/// Serves `GET /metrics` on `listener` until the runner exits.
+pub async fn serve(listener: TcpListener, metrics: Arc<Metrics>) {
+    loop {
+        let Ok((client, _)) = listener.accept().await else {
+            continue;
+        };
+        let metrics = metrics.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |req: Request<hyper::body::Incoming>| {
+                let metrics = metrics.clone();
+                async move { Ok::<_, Infallible>(answer(&metrics, req.uri().path())) }
+            });
+            let _ = http1::Builder::new().serve_connection(TokioIo::new(client), service).await;
+        });
+    }
+}
+
+fn answer(metrics: &Metrics, path: &str) -> Response<Full<Bytes>> {
+    let (status, body) = match path {
+        "/metrics" => (StatusCode::OK, metrics.render()),
+        _ => (StatusCode::NOT_FOUND, "Not found.\n".to_string()),
+    };
+    Response::builder()
+        .status(status)
+        .header("content-type", "text/plain; version=0.0.4; charset=utf-8")
+        .body(Full::new(Bytes::from(body)))
+        .expect("a valid response")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_per_function_and_drops_removed_ones() {
+        let metrics = Metrics::default();
+        metrics.keep(&[("a".into(), Some("p1".into())), ("b".into(), None)]);
+        metrics.request("a", Some("p1"), 3);
+        metrics.request("a", Some("p1"), 4);
+        let text = metrics.render();
+        assert!(text.contains("oup_function_requests_total{function=\"a\",project=\"p1\"} 2\n"), "{text}");
+        assert!(text.contains("oup_function_cpu_ms_total{function=\"a\",project=\"p1\"} 7\n"), "{text}");
+        assert!(text.contains("oup_function_requests_total{function=\"b\"} 0\n"), "{text}");
+        metrics.keep(&[("b".into(), None)]);
+        assert!(!metrics.render().contains("function=\"a\""));
+    }
+
+    #[test]
+    fn escapes_label_values() {
+        assert_eq!(labels("a\"b\\c\nd", None), "function=\"a\\\"b\\\\c\\nd\"");
+    }
+}

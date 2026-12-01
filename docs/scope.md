@@ -82,9 +82,11 @@ deletes it all.
    by its bytes (at most 32 MiB) and a Function names it, its limits, the
    Buckets and Services it reaches and its Secrets and Variables; a Route
    may target it; the Functions operator gives them to the runner and a
-   Route to a Function is served (decision 217), not yet run on a cluster.
-   Not built yet: `oup function`, the SDK's methods, the dashboard and
-   metering.
+   Route to a Function is served (decision 217); metering: each
+   Function's requests, CPU time and response bytes become hourly usage
+   events, and the Project's usage shows its last hour (decision 218); not
+   yet run on a cluster. Not built yet: `oup function`, the SDK's methods
+   and the dashboard.
 9. **Keys**: encryption keys that never leave the platform. A Service or
    Job encrypts and decrypts small values (up to 4096 bytes) through a
    call, with a permission per Service for each direction, so the Service
