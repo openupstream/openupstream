@@ -29,7 +29,7 @@
  *   oup job stop <name> <run>
  *   oup job logs <name> [<run>] [--tail <n>] [-f] [--timestamps]   the newest run by default
  *   oup function list | show <name> | delete <name>   Front Functions (decision 212)
- *   oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>] [--timeout-ms <n>] [--origin <name>]… …
+ *   oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>] [--timeout-ms <n>] [--concurrency <n>] [--origin <name>]… …
  *   oup function logs <name> [--tail <n>] [-f] [--timestamps]
  *   oup secret list | set <NAME> | delete <NAME>   a value is read from stdin
  *   oup key list | create <name> | show <name> | rotate <name> | delete <name> | restore <name>
@@ -189,7 +189,7 @@ const USAGE = `usage:
   oup function list
   oup function show <name>
   oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>] [--timeout-ms <n>]
-                      [--origin <name>]… [--no-origins]
+                      [--concurrency <n>] [--origin <name>]… [--no-origins]
                       [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                       [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
   oup function logs <name> [--tail <n>] [-f | --follow] [--timestamps]
@@ -285,7 +285,9 @@ function deploy uploads the file and creates the Function, or changes what
 differs if one of that name exists, and prints what changed. Each request
 runs in a fresh instance with --memory (1 to 512 MB, default 64), a CPU
 budget of --cpu-ms (default 50) and a deadline of --timeout-ms (at most
-60000, default 30000). --origin names a Bucket or Service of the Project it
+60000, default 30000). At most --concurrency of its requests (1 to 100,
+default 10) run at once in each Site; one more gets 429 Too Many Requests
+with Retry-After: 1, without running or being billed. --origin names a Bucket or Service of the Project it
 reaches at http://<name>/, stating the whole list; --no-origins empties it.
 Secrets and Variables work as for a Service. Serve it with oup route add
 <address> --function <name>; function logs prints a line per request and
@@ -1157,6 +1159,7 @@ async function fn(args: string[]): Promise<void> {
             memory: { type: 'string' },
             'cpu-ms': { type: 'string' },
             'timeout-ms': { type: 'string' },
+            concurrency: { type: 'string' },
             origin: { type: 'string', multiple: true },
             'no-origins': { type: 'boolean' },
             ...environmentOptions,
@@ -1173,7 +1176,7 @@ async function fn(args: string[]): Promise<void> {
     if (verb !== 'logs' && logFlag !== undefined) {
         return fail(`oup function ${verb} does not take --${logFlag}`);
     }
-    const deployFlag = (['memory', 'cpu-ms', 'timeout-ms', 'origin', 'no-origins', ...ENVIRONMENT_FLAGS] as const).find((flag) => values[flag as keyof typeof values] !== undefined);
+    const deployFlag = (['memory', 'cpu-ms', 'timeout-ms', 'concurrency', 'origin', 'no-origins', ...ENVIRONMENT_FLAGS] as const).find((flag) => values[flag as keyof typeof values] !== undefined);
     if (verb !== 'deploy' && deployFlag !== undefined) {
         return fail(`oup function ${verb} does not take --${deployFlag}`);
     }
@@ -1217,7 +1220,7 @@ async function functionDeploy(
     client: OpenUpstreamClient,
     project: Project,
     existing: FunctionResource | undefined,
-    flags: EnvironmentFlags & { name: string; file: string; memory?: string; 'cpu-ms'?: string; 'timeout-ms'?: string; origin?: string[]; 'no-origins'?: boolean },
+    flags: EnvironmentFlags & { name: string; file: string; memory?: string; 'cpu-ms'?: string; 'timeout-ms'?: string; concurrency?: string; origin?: string[]; 'no-origins'?: boolean },
 ): Promise<void> {
     if (flags.origin !== undefined && flags['no-origins'] === true) {
         return fail('--origin and --no-origins exclude each other');
@@ -1225,7 +1228,8 @@ async function functionDeploy(
     const memoryMb = parseLimit('memory', flags.memory);
     const cpuMs = parseLimit('cpu-ms', flags['cpu-ms']);
     const timeoutMs = parseLimit('timeout-ms', flags['timeout-ms']);
-    const limit = [memoryMb, cpuMs, timeoutMs].find((parsed) => !parsed.ok);
+    const concurrency = parseLimit('concurrency', flags.concurrency);
+    const limit = [memoryMb, cpuMs, timeoutMs, concurrency].find((parsed) => !parsed.ok);
     if (limit !== undefined && !limit.ok) {
         return fail(limit.error);
     }
@@ -1252,6 +1256,7 @@ async function functionDeploy(
         ...(memoryMb.ok && memoryMb.value !== undefined ? { memoryMb: memoryMb.value } : {}),
         ...(cpuMs.ok && cpuMs.value !== undefined ? { cpuMs: cpuMs.value } : {}),
         ...(timeoutMs.ok && timeoutMs.value !== undefined ? { timeoutMs: timeoutMs.value } : {}),
+        ...(concurrency.ok && concurrency.value !== undefined ? { concurrency: concurrency.value } : {}),
         ...(origins === undefined ? {} : { origins: [...new Set(origins)] }),
         environment: { ...(environment.secrets === undefined ? {} : { secrets: environment.secrets }), ...(environment.variables === undefined ? {} : { variables: environment.variables }) },
     });
@@ -1266,7 +1271,7 @@ async function functionDeploy(
                 return fail(created.error.message);
             }
             const made = created.value;
-            console.log(`Created ${made.name}: ${component}, ${made.memoryMb} MB, ${made.cpuMs} ms CPU, ${made.timeoutMs} ms timeout`);
+            console.log(`Created ${made.name}: ${component}, ${made.memoryMb} MB, ${made.cpuMs} ms CPU, ${made.timeoutMs} ms timeout, concurrency ${made.concurrency}`);
             console.log(`  serve it: oup route add <address> --function ${made.name}`);
             return;
         }

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ResourceUsage } from '@openupstream/sdk';
-import { componentSummary, deployCommand, formatMs, lastHourSummary, limitsSummary, originsSummary } from './functions';
+import { componentSummary, concurrencySummary, deployCommand, formatMs, lastHourSummary, limitsSummary, originsSummary } from './functions';
 
 test('limits and the component as people read them', () => {
     assert.deepEqual([formatMs(50), formatMs(1000), formatMs(1500), formatMs(30_000)], ['50 ms', '1 s', '1.5 s', '30 s']);
     assert.equal(limitsSummary({ memoryMb: 64, cpuMs: 50, timeoutMs: 30_000 }), 'Each request: 64 MB memory, 50 ms CPU, 30 s at most');
+    assert.equal(concurrencySummary({ concurrency: 10 }), 'At most 10 requests at once per Site; one more gets 429 Too Many Requests, not billed');
+    assert.equal(concurrencySummary({ concurrency: 1 }), 'At most 1 request at once per Site; one more gets 429 Too Many Requests, not billed');
     assert.equal(componentSummary({ component: `sha256:${'ab'.repeat(32)}`, sizeBytes: 2_400_000 }), 'sha256:abababababab (2.3 MB)');
     assert.equal(deployCommand({ name: 'router' }), 'oup function deploy router <file.wasm>');
 });

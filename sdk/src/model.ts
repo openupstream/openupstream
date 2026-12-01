@@ -1084,7 +1084,7 @@ export interface ServiceDetails extends Service {
 }
 
 /**
- * Limits of a Function (decisions 159, 211 and 216), the runner's
+ * Limits of a Function (decisions 159, 211, 216 and 227), the runner's
  * (`function-runner/src/config.rs`), and of its component: a
  * WebAssembly component of at most `maxComponentBytes`.
  */
@@ -1098,6 +1098,9 @@ export const FUNCTION_LIMITS = {
     minTimeoutMs: 1,
     maxTimeoutMs: 60_000,
     defaultTimeoutMs: 30_000,
+    minConcurrency: 1,
+    maxConcurrency: 100,
+    defaultConcurrency: 10,
     maxComponentBytes: 32 * 1024 * 1024,
     maxOrigins: 64,
 } as const;
@@ -1145,6 +1148,11 @@ export interface FunctionResource {
     cpuMs: number;
     /** The deadline of one whole response. */
     timeoutMs: number;
+    /**
+     * How many of its requests run at once in each compute Site (decision
+     * 227); one more is answered 429 Too Many Requests with `Retry-After: 1`.
+     */
+    concurrency: number;
     /** The Buckets and Services it reaches by name, by name. */
     origins: FunctionOrigin[];
     /** The Project's Secrets it reads, by name, each an environment variable (decision 170). */
@@ -1166,6 +1174,8 @@ export interface FunctionInput {
     cpuMs?: number;
     /** Default FUNCTION_LIMITS.defaultTimeoutMs. */
     timeoutMs?: number;
+    /** Requests that run at once in each compute Site; default FUNCTION_LIMITS.defaultConcurrency. */
+    concurrency?: number;
     /** Names of the Project's Buckets and Services (one with a port); default none. */
     origins?: string[];
     /** Names of Secrets of the Project; default none. An unknown name is refused. */

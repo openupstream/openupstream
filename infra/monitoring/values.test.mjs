@@ -102,6 +102,13 @@ test("every platform rule carries owner: platform", () => {
     }
 });
 
+test("the runner's memory guard alerts on its first refusal, not on a Function's own concurrency (decision 227)", () => {
+    const rule = rules('rules.yaml').find((candidate) => candidate.alert === 'FunctionRunnerFull');
+    assert.ok(rule, 'FunctionRunnerFull');
+    assert.match(rule.expr, /increase\(oup_function_refused_total\{reason="runner-full"\}\[10m\]\)\) > 0/);
+    assert.equal(rule.for, undefined, 'at once');
+});
+
 test('every customer rule carries owner: customer, its Resource and words for the customer', () => {
     for (const rule of rules('customer-rules.yaml')) {
         assert.equal(rule.labels?.owner, 'customer', rule.alert);

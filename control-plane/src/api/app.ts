@@ -615,6 +615,7 @@ const functionFields = {
     memoryMb: z.int().min(FUNCTION_LIMITS.minMemoryMb).max(FUNCTION_LIMITS.maxMemoryMb),
     cpuMs: z.int().min(FUNCTION_LIMITS.minCpuMs).max(FUNCTION_LIMITS.maxCpuMs),
     timeoutMs: z.int().min(FUNCTION_LIMITS.minTimeoutMs).max(FUNCTION_LIMITS.maxTimeoutMs),
+    concurrency: z.int().min(FUNCTION_LIMITS.minConcurrency).max(FUNCTION_LIMITS.maxConcurrency),
     origins: z
         .array(z.string().regex(ORIGIN_NAME, 'the name of a Bucket or Service of this Project'))
         .max(FUNCTION_LIMITS.maxOrigins)
@@ -627,6 +628,7 @@ const functionInput = z.strictObject({
     memoryMb: functionFields.memoryMb.optional(),
     cpuMs: functionFields.cpuMs.optional(),
     timeoutMs: functionFields.timeoutMs.optional(),
+    concurrency: functionFields.concurrency.optional(),
     origins: functionFields.origins.optional(),
     secrets: environmentFields.secrets,
     variables: environmentFields.variables,
@@ -637,6 +639,7 @@ const functionPatch = z.strictObject({
     memoryMb: functionFields.memoryMb.optional(),
     cpuMs: functionFields.cpuMs.optional(),
     timeoutMs: functionFields.timeoutMs.optional(),
+    concurrency: functionFields.concurrency.optional(),
     origins: functionFields.origins.optional(),
     secrets: environmentFields.secrets,
     variables: environmentFields.variables,
@@ -3313,6 +3316,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 memoryMb: data.memoryMb ?? FUNCTION_LIMITS.defaultMemoryMb,
                 cpuMs: data.cpuMs ?? FUNCTION_LIMITS.defaultCpuMs,
                 timeoutMs: data.timeoutMs ?? FUNCTION_LIMITS.defaultTimeoutMs,
+                concurrency: data.concurrency ?? FUNCTION_LIMITS.defaultConcurrency,
                 origins: data.origins ?? [],
                 secrets: data.secrets ?? [],
                 variables: data.variables ?? {},

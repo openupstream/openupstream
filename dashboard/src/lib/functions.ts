@@ -10,6 +10,10 @@ import { formatBytes } from './usage';
 /** Milliseconds as people read them: `800 ms`, `30 s`, `1.5 s`. */
 export const formatMs = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${Number.isInteger(ms / 1000) ? ms / 1000 : (ms / 1000).toFixed(1)} s`);
 
+/** How many requests run at once (decision 227): per compute Site, one replica of the runner each; one more is answered 429. */
+export const concurrencySummary = (fn: Pick<FunctionResource, 'concurrency'>): string =>
+    `At most ${fn.concurrency} ${fn.concurrency === 1 ? 'request' : 'requests'} at once per Site; one more gets 429 Too Many Requests, not billed`;
+
 /** What one request may use: memory, CPU budget and wall time. */
 export const limitsSummary = (fn: Pick<FunctionResource, 'memoryMb' | 'cpuMs' | 'timeoutMs'>): string =>
     `Each request: ${fn.memoryMb} MB memory, ${formatMs(fn.cpuMs)} CPU, ${formatMs(fn.timeoutMs)} at most`;

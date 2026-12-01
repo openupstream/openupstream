@@ -72,6 +72,13 @@ spec:
             # 218), scraped by Prometheus (PodMonitor function-runner in
             # infra/monitoring/scrape.yaml); never on the request port.
             - {name: METRICS_LISTEN, value: "0.0.0.0:9090"}
+            # The platform's memory guard (decision 227): each running
+            # request holds its Function's memoryMb of this pool, and one
+            # that does not fit is answered 503 with Retry-After: 1 (and
+            # alerts, FunctionRunnerFull in infra/monitoring/rules.yaml).
+            # Below the limit, which also holds the runner itself and its
+            # compiled components.
+            - {name: MEMORY_POOL_MB, value: "1536"}
           ports:
             - {name: http, containerPort: 8080}
             - {name: metrics, containerPort: 9090}
@@ -88,12 +95,16 @@ spec:
             # to stop; the runner stops accepting only after this.
             preStop:
               sleep: {seconds: 5}
-          # Requests run in instances of up to 512 MB each (config.rs), so
-          # the limit bounds how many large ones a replica holds at once.
-          # Open question 30 decides admission per Function.
+          # Requests run in instances of up to 512 MB each (config.rs).
+          # Admission (decision 227) keeps the replica within its limit: at
+          # most a Function's concurrency of its requests at once, and
+          # MEMORY_POOL_MB (1.5 GiB) of instances, leaving 512 MiB for the
+          # runner, its compiled components and request buffers. Fixed at
+          # two replicas of 2 GiB, one per compute Site; more memory or
+          # replicas when FunctionRunnerFull fires.
           resources:
             requests: {cpu: 100m, memory: 128Mi}
-            limits: {memory: 1Gi}
+            limits: {memory: 2Gi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

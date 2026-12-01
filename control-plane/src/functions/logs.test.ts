@@ -21,6 +21,18 @@ describe("a Function's lines of the runner's log (decision 219)", () => {
         assert.equal(functionLogLine(id, JSON.stringify({ msg: 'cannot load the function', function: id, error: 'invalid component' })), 'cannot load the component: invalid component');
     });
 
+    test('a request refused without running: past its concurrency, or the runner full (decision 227)', () => {
+        assert.equal(
+            functionLogLine(id, JSON.stringify({ msg: 'refused', function: id, reason: 'concurrency', running: 10, concurrency: 10 })),
+            'refused: 10 requests already running (concurrency 10)',
+        );
+        assert.equal(
+            functionLogLine(id, JSON.stringify({ msg: 'refused', function: id, reason: 'runner-full', memoryMb: 64, reservedMb: 1500, poolMb: 1536 })),
+            'refused: the runner is full, answered 503 (our capacity, not your limit)',
+        );
+        assert.equal(functionLogLine(other, JSON.stringify({ msg: 'refused', function: id, reason: 'concurrency', running: 1, concurrency: 1 })), undefined);
+    });
+
     test("never another Function's lines, the runner's own, or anything that is no JSON object", () => {
         assert.equal(functionLogLine(id, JSON.stringify({ function: other, stream: 'stdout', line: 'theirs' })), undefined);
         assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: other, ms: 1, cpuMs: 1, outcome: 'done' })), undefined);

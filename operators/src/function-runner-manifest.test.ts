@@ -85,6 +85,19 @@ test('the manifest leaves the runner configuration to platform.sh and the operat
     assert.deepEqual((service?.spec['ports'] as { port: number }[])[0]?.port, FUNCTION_RUNNER.port);
 });
 
+test("the runner's memory pool fits below its memory limit, with room for the runner itself (decision 227)", () => {
+    const deployment = manifests.find((m) => m.kind === 'Deployment') as unknown as {
+        spec: {
+            replicas: number;
+            template: { spec: { containers: { env: { name: string; value: string }[]; resources: { limits: { memory: string } } }[] } };
+        };
+    };
+    const container = deployment.spec.template.spec.containers[0];
+    assert.equal(container?.resources.limits.memory, '2Gi');
+    assert.equal(container?.env.find((e) => e.name === 'MEMORY_POOL_MB')?.value, '1536');
+    assert.equal(deployment.spec.replicas, 2, 'one replica per compute Site, not scaled');
+});
+
 test("only Prometheus's pods reach the runner's metrics port, which is not the request port (decision 218)", () => {
     const deployment = manifests.find((m) => m.kind === 'Deployment') as unknown as {
         spec: { template: { spec: { containers: { env: { name: string; value: string }[]; ports: { name: string; containerPort: number }[] }[] } } };

@@ -22,6 +22,7 @@ export interface DesiredFunction {
     readonly memoryMb?: number;
     readonly cpuMs?: number;
     readonly timeoutMs?: number;
+    readonly concurrency?: number;
     /** The Buckets and Services it reaches by name, the whole list; undefined: as it is. */
     readonly origins?: readonly string[];
     /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
@@ -46,6 +47,7 @@ export function planFunctionDeploy(existing: FunctionResource | undefined, desir
                 ...(desired.memoryMb === undefined ? {} : { memoryMb: desired.memoryMb }),
                 ...(desired.cpuMs === undefined ? {} : { cpuMs: desired.cpuMs }),
                 ...(desired.timeoutMs === undefined ? {} : { timeoutMs: desired.timeoutMs }),
+                ...(desired.concurrency === undefined ? {} : { concurrency: desired.concurrency }),
                 ...(desired.origins === undefined || desired.origins.length === 0 ? {} : { origins: [...desired.origins] }),
                 ...(environment.secrets === undefined || environment.secrets.length === 0 ? {} : { secrets: environment.secrets }),
                 ...(environment.variables === undefined || Object.keys(environment.variables).length === 0 ? {} : { variables: environment.variables }),
@@ -53,8 +55,10 @@ export function planFunctionDeploy(existing: FunctionResource | undefined, desir
         };
     }
     const limits = Object.fromEntries(
-        (['memoryMb', 'cpuMs', 'timeoutMs'] as const).flatMap((key) => (desired[key] === undefined || desired[key] === existing[key] ? [] : [[key, desired[key]]])),
-    ) as Pick<FunctionPatch, 'memoryMb' | 'cpuMs' | 'timeoutMs'>;
+        (['memoryMb', 'cpuMs', 'timeoutMs', 'concurrency'] as const).flatMap((key) =>
+            desired[key] === undefined || desired[key] === existing[key] ? [] : [[key, desired[key]]],
+        ),
+    ) as Pick<FunctionPatch, 'memoryMb' | 'cpuMs' | 'timeoutMs' | 'concurrency'>;
     const origins = existing.origins.map((origin) => origin.name);
     const patch: FunctionPatch = {
         ...(desired.component === existing.component ? {} : { component: desired.component }),
@@ -80,13 +84,14 @@ export const describeChange = (existing: FunctionResource, patch: FunctionPatch,
     ...(patch.memoryMb === undefined ? [] : [`memory ${existing.memoryMb} → ${patch.memoryMb} MB`]),
     ...(patch.cpuMs === undefined ? [] : [`CPU budget ${existing.cpuMs} → ${patch.cpuMs} ms`]),
     ...(patch.timeoutMs === undefined ? [] : [`timeout ${existing.timeoutMs} → ${patch.timeoutMs} ms`]),
+    ...(patch.concurrency === undefined ? [] : [`concurrency ${existing.concurrency} → ${patch.concurrency} requests per Site`]),
     ...(patch.origins === undefined ? [] : [`origins ${listOf(existing.origins.map((origin) => origin.name))} → ${listOf(patch.origins)}`]),
     ...(patch.secrets === undefined ? [] : [`Secrets ${listOf(existing.secrets)} → ${listOf(patch.secrets)}`]),
     ...(patch.variables === undefined ? [] : [`Variables ${listOf(Object.keys(existing.variables))} → ${listOf(Object.keys(patch.variables))}`]),
 ];
 
-/** `--memory`, `--cpu-ms` or `--timeout-ms` as a whole number within the runner's range. */
-export const parseLimit = (flag: 'memory' | 'cpu-ms' | 'timeout-ms', value: string | undefined): Result<number | undefined, string> => {
+/** `--memory`, `--cpu-ms`, `--timeout-ms` or `--concurrency` as a whole number within the runner's range. */
+export const parseLimit = (flag: 'memory' | 'cpu-ms' | 'timeout-ms' | 'concurrency', value: string | undefined): Result<number | undefined, string> => {
     if (value === undefined) {
         return ok(undefined);
     }
@@ -95,7 +100,9 @@ export const parseLimit = (flag: 'memory' | 'cpu-ms' | 'timeout-ms', value: stri
             ? [FUNCTION_LIMITS.minMemoryMb, FUNCTION_LIMITS.maxMemoryMb, 'MB']
             : flag === 'cpu-ms'
               ? [FUNCTION_LIMITS.minCpuMs, FUNCTION_LIMITS.maxCpuMs, 'ms']
-              : [FUNCTION_LIMITS.minTimeoutMs, FUNCTION_LIMITS.maxTimeoutMs, 'ms'];
+              : flag === 'timeout-ms'
+                ? [FUNCTION_LIMITS.minTimeoutMs, FUNCTION_LIMITS.maxTimeoutMs, 'ms']
+                : [FUNCTION_LIMITS.minConcurrency, FUNCTION_LIMITS.maxConcurrency, 'requests at once per Site'];
     const n = Number(value);
     return /^\d+$/.test(value) && n >= min && n <= max ? ok(n) : err(`--${flag} takes a whole number from ${min} to ${max} (${unit}), not ${value}`);
 };
@@ -112,7 +119,7 @@ export const componentProblem = (path: string, sizeBytes: number): string | unde
 export const formatFunctions = (functions: readonly FunctionResource[]): string[] =>
     functions.map(
         (fn) =>
-            `${fn.name.padEnd(24)} ${`${fn.memoryMb} MB`.padStart(6)}  ${`${fn.cpuMs} ms CPU`.padStart(12)}  ${`${fn.timeoutMs} ms`.padStart(8)}  ${shortDigest(fn.component)} (${formatBytes(fn.sizeBytes)})${
+            `${fn.name.padEnd(24)} ${`${fn.memoryMb} MB`.padStart(6)}  ${`${fn.cpuMs} ms CPU`.padStart(12)}  ${`${fn.timeoutMs} ms`.padStart(8)}  ${`${fn.concurrency} at once`.padStart(11)}  ${shortDigest(fn.component)} (${formatBytes(fn.sizeBytes)})${
                 fn.origins.length === 0 ? '' : `  origins: ${fn.origins.map((origin) => origin.name).join(', ')}`
             }`,
     );

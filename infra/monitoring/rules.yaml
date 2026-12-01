@@ -174,6 +174,20 @@ spec:
           annotations:
             summary: Traefik pod {{ $labels.pod }} does not answer
             description: Its Site serves no traffic until the DNS health check drops it.
+    - name: functions
+      rules:
+        - alert: FunctionRunnerFull
+          # The runner's memory guard (decision 227): a replica refused a
+          # request with 503 because the requests running in it already
+          # hold MEMORY_POOL_MB of their Functions' memoryMb. Our capacity,
+          # not a customer's limit (that is a 429, counted with
+          # reason="concurrency" and not alerted on). Fires on the first
+          # such refusal and stays for 10 minutes after the last.
+          expr: sum by (pod) (increase(oup_function_refused_total{reason="runner-full"}[10m])) > 0
+          labels: {owner: platform, severity: warning}
+          annotations:
+            summary: "Functions runner {{ $labels.pod }} refused {{ $value | humanize }} requests for want of memory in the last 10 minutes"
+            description: "Front Functions' requests got 503 because the runner's memory pool was full: many Functions ran at their concurrency at once. The runner needs more memory (its limit and MEMORY_POOL_MB in infra/function-runner/function-runner.yaml, keeping 512 MiB between them) or more replicas."
     - name: sites
       # The nodes' Site labels (ADR-0007, ADR-0008), checked by the control
       # plane while the cluster runs, with the rules the install's

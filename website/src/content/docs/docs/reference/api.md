@@ -146,8 +146,8 @@ name.
 | Route | |
 | --- | --- |
 | `POST /v1/projects/{id}/function-components` | the component's raw bytes as the body, `Content-Type: application/wasm`, at most 32 MiB → `{digest, sizeBytes}`; the same bytes again answer the same digest. 400 for a core module or anything else that is no component of the `wasi:http/proxy` world; a component no Function names is deleted a day after its upload |
-| `GET /v1/projects/{id}/functions` | the Functions: `{id, name, component, sizeBytes, memoryMb, cpuMs, timeoutMs, origins: [{name, kind, id}], secrets, variables, …}` |
-| `POST /v1/projects/{id}/functions` | `{name, component, memoryMb?, cpuMs?, timeoutMs?, origins?, secrets?, variables?}`: `component` is a digest uploaded to this Project; `memoryMb` 1–512 (default 64), `cpuMs` and `timeoutMs` 1–60000 (defaults 50 and 30000); `origins` names Buckets and Services of the Project |
+| `GET /v1/projects/{id}/functions` | the Functions: `{id, name, component, sizeBytes, memoryMb, cpuMs, timeoutMs, concurrency, origins: [{name, kind, id}], secrets, variables, …}` |
+| `POST /v1/projects/{id}/functions` | `{name, component, memoryMb?, cpuMs?, timeoutMs?, concurrency?, origins?, secrets?, variables?}`: `component` is a digest uploaded to this Project; `memoryMb` 1–512 (default 64), `cpuMs` and `timeoutMs` 1–60000 (defaults 50 and 30000); `concurrency` 1–100 (default 10), its requests running at once per Site, one more answered 429 with `Retry-After: 1`; `origins` names Buckets and Services of the Project |
 | `GET /v1/projects/{id}/functions/{id}` | one Function |
 | `PATCH /v1/projects/{id}/functions/{id}` | any of the fields above but the name; a list or map replaces the whole one |
 | `GET /v1/projects/{id}/functions/{id}/logs` | `?tail=&follow=`: its log stream as for a Service, a line per request and what it wrote; `tail` counts its own lines |

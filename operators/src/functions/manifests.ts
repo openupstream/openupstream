@@ -64,6 +64,7 @@ export interface RunnerFunction {
     readonly memoryMb: number;
     readonly cpuMs: number;
     readonly timeoutMs: number;
+    readonly concurrency: number;
     readonly env: Readonly<Record<string, string>>;
     readonly origins: Readonly<Record<string, RunnerOrigin>>;
 }
@@ -134,6 +135,7 @@ export function runnerConfig(
                 memoryMb: row.memoryMb,
                 cpuMs: row.cpuMs,
                 timeoutMs: row.timeoutMs,
+                concurrency: row.concurrency,
                 env: environmentOf(row, row.secrets.length > 0 ? (secrets.get(row.id) ?? {}) : {}),
                 origins: byKey(row.origins.map((origin): [string, RunnerOrigin] => [origin.name, originOf(row, origin)])),
             },

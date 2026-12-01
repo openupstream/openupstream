@@ -99,6 +99,7 @@ test('Functions from the control plane are checked for their shape', () => {
         memoryMb: 64,
         cpuMs: 50,
         timeoutMs: 30000,
+    concurrency: 10,
         secrets: ['TOKEN'],
         variables: { MODE: 'live' },
         envVersion: 'v1',
@@ -110,6 +111,7 @@ test('Functions from the control plane are checked for their shape', () => {
     assert.deepEqual(parseFunctionRows([row]), { ok: true, value: [row] });
     assert.equal(parseFunctionRows([{ ...row, origins: [{ name: 'api', kind: 'service', serviceId: 's' }] }]).ok, false);
     assert.equal(parseFunctionRows([{ ...row, secrets: [1] }]).ok, false);
+    assert.equal(parseFunctionRows([{ ...row, concurrency: '10' }]).ok, false);
     assert.equal(parseFunctionRows({}).ok, false);
 });
 
