@@ -1608,10 +1608,10 @@ grants and their newest calls), the demo app `keys` and the guide
   volume, or from Postgres's own sizes (databases and WAL) where the
   volumes are directories of the node's disk and report that disk's use;
   a Database's own size from Postgres's `pg_database_size` and the WAL
-  from `pg_wal`'s size, as CloudNativePG exports them. A Bucket's bytes come from Garage. When
-  Prometheus does not answer, the instances are still listed and the
-  answer says nothing was measured. The
-  dashboard's Project page shows it, and `oup usage` prints it as a table
+  from `pg_wal`'s size, as CloudNativePG exports them. A Bucket's bytes
+  come from Garage. When Prometheus does not answer, the instances are
+  still listed and the answer says nothing was measured. The dashboard's
+  Project page shows it, and `oup usage` prints it as a table
   (#136).
   Events have no foreign keys and carry the Account: the last hours of a
   deleted Resource or Project are still billed. There is at most one event
