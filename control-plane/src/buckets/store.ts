@@ -98,11 +98,12 @@ export async function createBucket(
 
 /**
  * Marks the Bucket deleted, unless a Route still serves it (ARCHITECTURE.md,
- * "Routing and domains"). The Bucket's row is locked first, and Routes are
- * checked in a separate statement after that: creating a Route holds a
- * share lock on the row, so a Route committed while this waited is seen.
+ * "Routing and domains") or a Function names it as an origin (decision
+ * 216). The Bucket's row is locked first, and both are checked in a
+ * separate statement after that: creating a Route or a Function holds a
+ * share lock on the row, so one committed while this waited is seen.
  */
-export async function deleteBucket(pool: pg.Pool, projectId: string, id: string): Promise<'deleted' | 'not-found' | 'routed'> {
+export async function deleteBucket(pool: pg.Pool, projectId: string, id: string): Promise<'deleted' | 'not-found' | 'routed' | 'origin'> {
     return inTransaction(
         pool,
         async (client) => {
@@ -116,6 +117,10 @@ export async function deleteBucket(pool: pg.Pool, projectId: string, id: string)
             const routed = await client.query('select 1 from routes where bucket_id = $1 limit 1', [id]);
             if (routed.rowCount !== 0) {
                 return 'routed' as const;
+            }
+            const named = await client.query('select 1 from function_origins where bucket_id = $1 limit 1', [id]);
+            if (named.rowCount !== 0) {
+                return 'origin' as const;
             }
             await client.query('update buckets set deleted_at = now() where id = $1', [id]);
             return 'deleted' as const;

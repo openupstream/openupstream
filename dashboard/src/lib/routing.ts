@@ -92,7 +92,9 @@ export const targetLabel = (route: Pick<Route, 'target'>, { buckets, services }:
     const { target } = route;
     return target.kind === 'bucket'
         ? `Bucket ${buckets.find((bucket) => bucket.id === target.bucketId)?.name ?? '(gone)'}${target.spaFallback ? ', paths without an object serve index.html' : ''}`
-        : `Service ${services.find((service) => service.id === target.serviceId)?.name ?? '(gone)'}`;
+        : target.kind === 'service'
+          ? `Service ${services.find((service) => service.id === target.serviceId)?.name ?? '(gone)'}`
+          : `Function ${target.functionId}`;
 };
 
 /** Where S3 clients reach a Bucket: its own hostname, `https://<name>.s3.<customer domain>`. */
@@ -109,6 +111,6 @@ export const servedAt = (
         .filter((domain) => domain.kind === 'default' || domain.verification.state === 'verified')
         .flatMap((domain) =>
             (routes[domain.id] ?? [])
-                .filter(({ target }) => (target.kind === 'bucket' ? kind === 'bucket' && target.bucketId === id : kind === 'service' && target.serviceId === id))
+                .filter(({ target }) => (target.kind === 'bucket' ? kind === 'bucket' && target.bucketId === id : target.kind === 'service' && kind === 'service' && target.serviceId === id))
                 .map((route) => `https://${domain.hostname}${route.pathPrefix}`),
         );

@@ -2,7 +2,7 @@ import { after, before, describe, mock, test } from 'node:test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import assert from 'node:assert/strict';
-import { OpenUpstreamClient, SITE_ID, errorMessage, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
+import { OpenUpstreamClient, SITE_ID, componentPath, errorMessage, functionEnvSecret, ingressRouteName, isFunctionRows, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
 
 test('client defaults to the production API', () => {
     const client = new OpenUpstreamClient({ token: 'x' });
@@ -235,4 +235,31 @@ test("a definition's Secrets and Variables are part of its spec version", () => 
     assert.notEqual(jobSpecVersion({ ...jobRow, variables: { X: '2' } }), jobSpecVersion(jobRow));
     assert.equal(serviceEnvSecret({ id: 's' }), 'svc-s-env');
     assert.equal(jobEnvSecret({ id: 'j' }), 'job-j-env');
+    assert.equal(functionEnvSecret({ id: 'f' }), 'fn-f-env');
+});
+
+test("a Function's names and rows (decision 216)", () => {
+    assert.equal(ingressRouteName('d', { kind: 'bucket', id: 'b' }), 'domain-d-bucket-b');
+    assert.equal(ingressRouteName('d', { kind: 'service', id: 's' }), 'domain-d-svc-s');
+    assert.equal(ingressRouteName('d', { kind: 'function', id: 'f' }), 'domain-d-fn-f');
+    assert.equal(componentPath('p', `sha256:${'a'.repeat(64)}`), `/components/p/sha256:${'a'.repeat(64)}`);
+    const row = {
+        id: 'f',
+        projectId: 'p',
+        componentDigest: `sha256:${'a'.repeat(64)}`,
+        memoryMb: 64,
+        cpuMs: 50,
+        timeoutMs: 30000,
+        secrets: ['A'],
+        variables: { B: '1' },
+        envVersion: '',
+        origins: [
+            { name: 'site', kind: 'bucket', bucketId: 'b', bucketName: 'site' },
+            { name: 'api', kind: 'service', serviceId: 's', port: 8080 },
+        ],
+    };
+    assert.ok(isFunctionRows([row]));
+    assert.ok(!isFunctionRows([{ ...row, origins: [{ name: 'api', kind: 'service', serviceId: 's' }] }]));
+    assert.ok(!isFunctionRows([{ ...row, variables: { B: 1 } }]));
+    assert.ok(!isFunctionRows(row));
 });

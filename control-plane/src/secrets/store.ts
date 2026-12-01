@@ -41,15 +41,18 @@ interface SecretRow {
 }
 
 /**
- * A Secret's columns with the Services and Jobs of its Project that name it
- * (decision 170), Services first, each by name; over the table aliased `s`.
+ * A Secret's columns with the Services, Jobs and Functions of its Project
+ * that name it (decision 170), Services first, then Jobs, then Functions,
+ * each by name; over the table aliased `s`.
  */
 const SECRET_COLUMNS = `s.id, s.project_id, s.name, s.created_at, s.updated_at,
     coalesce(
-        (select json_agg(json_build_object('kind', u.kind, 'id', u.id, 'name', u.name) order by u.kind desc, u.name)
-         from (select 'service' as kind, id, name from services where project_id = s.project_id and s.name = any (secret_names)
+        (select json_agg(json_build_object('kind', u.kind, 'id', u.id, 'name', u.name) order by u.ord, u.name)
+         from (select 'service' as kind, 1 as ord, id, name from services where project_id = s.project_id and s.name = any (secret_names)
                union all
-               select 'job', id, name from jobs where project_id = s.project_id and s.name = any (secret_names)) u),
+               select 'job', 2, id, name from jobs where project_id = s.project_id and s.name = any (secret_names)
+               union all
+               select 'function', 3, id, name from functions where project_id = s.project_id and s.name = any (secret_names)) u),
         '[]'::json
     ) as used_by`;
 
@@ -137,7 +140,9 @@ export async function putSecret(
         `select coalesce(max(named.bytes), 0) as bytes
          from (select secret_names from services where project_id = $1 and $2 = any (secret_names)
                union all
-               select secret_names from jobs where project_id = $1 and $2 = any (secret_names)) d
+               select secret_names from jobs where project_id = $1 and $2 = any (secret_names)
+               union all
+               select secret_names from functions where project_id = $1 and $2 = any (secret_names)) d
          cross join lateral (
              select coalesce(sum(octet_length(x.ciphertext) - $3), 0) as bytes
              from secrets x where x.project_id = $1 and x.name = any (d.secret_names) and x.name <> $2
@@ -173,7 +178,7 @@ export const environmentLockSql = (projectId: string): string => `pg_advisory_xa
 export type DeleteSecretOutcome = { readonly kind: 'deleted' } | { readonly kind: 'not-found' } | { readonly kind: 'in-use'; readonly usedBy: Secret['usedBy'] };
 
 /**
- * Deletes the Secret, unless a Service or Job of the Project names it
+ * Deletes the Secret, unless a Service, Job or Function of the Project names it
  * (decision 170): its containers would start without a value their
  * definition says they read. Under the Project's environment lock
  * (../environment/lock.ts), which a write that names Secrets holds too, so
@@ -187,7 +192,8 @@ export async function deleteSecret(pool: pg.Pool, projectId: string, name: strin
             const result = await client.query(
                 `delete from secrets where project_id = $1 and name = $2
                    and not exists (select 1 from services where project_id = $1 and $2 = any (secret_names))
-                   and not exists (select 1 from jobs where project_id = $1 and $2 = any (secret_names))`,
+                   and not exists (select 1 from jobs where project_id = $1 and $2 = any (secret_names))
+                   and not exists (select 1 from functions where project_id = $1 and $2 = any (secret_names))`,
                 [projectId, name],
             );
             return result.rowCount === 1;

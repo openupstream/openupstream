@@ -2,7 +2,7 @@
  * The control plane's settings, from its environment (control-plane/deploy).
  * Every problem is reported at once, before anything starts.
  */
-import { DNS_LABEL, KEYS_PORT, PLATFORM, projectNamespace } from '@openupstream/sdk';
+import { COMPONENTS_PORT, DNS_LABEL, KEYS_PORT, PLATFORM, projectNamespace } from '@openupstream/sdk';
 import { BACKUP_ENDPOINT, CLUSTER_PREFIX } from './backups.js';
 import { retentionInterval } from './cleanup.js';
 import type { GarageConfig } from './garage.js';
@@ -17,6 +17,8 @@ export interface Config {
     readonly metricsPort: number;
     /** The key API's (decision 167), reachable from Project namespaces only. */
     readonly keysPort: number;
+    /** Serves Functions' components to the runner (decision 216), reachable from its namespace only. */
+    readonly componentsPort: number;
     readonly allowedCallers: ReadonlySet<string>;
     /** ServiceAccounts that may read Accounts and place or lift Holds: the billing service. None by default. */
     readonly billingCallers: ReadonlySet<string>;
@@ -26,6 +28,8 @@ export interface Config {
     readonly servicesCallers: ReadonlySet<string>;
     /** ServiceAccounts that may list Jobs: the Jobs operator. */
     readonly jobsCallers: ReadonlySet<string>;
+    /** ServiceAccounts that may list Functions: the Functions operator. */
+    readonly functionsCallers: ReadonlySet<string>;
     /** MADAUTH_CALLERS: who may pass on madAuth's deleted users and revoked API keys (its sidecar). */
     readonly madauthCallers: ReadonlySet<string>;
     /** The Holds every new Account starts with, e.g. `payment-method`. None by default: no gate. */
@@ -123,6 +127,7 @@ export const DEFAULT_ALLOWED_CALLERS = ['system:serviceaccount:openupstream-syst
 export const DEFAULT_ROUTES_CALLERS = ['system:serviceaccount:openupstream-system:routes-operator'];
 export const DEFAULT_SERVICES_CALLERS = ['system:serviceaccount:openupstream-system:services-operator'];
 export const DEFAULT_JOBS_CALLERS = ['system:serviceaccount:openupstream-system:jobs-operator'];
+export const DEFAULT_FUNCTIONS_CALLERS = ['system:serviceaccount:openupstream-system:functions-operator'];
 /** madAuth's pod, whose sidecar passes on its events, runs in the platform Project's namespace (infra/madauth). */
 export const DEFAULT_MADAUTH_CALLERS = [`system:serviceaccount:${projectNamespace(PLATFORM.project.id)}:madauth`];
 
@@ -214,6 +219,10 @@ export function configFrom(env: Env): Result<Config, string[]> {
     if (publicPort === undefined || internalPort === undefined || metricsPort === undefined || keysPort === undefined) {
         problems.push('PORT, INTERNAL_PORT, METRICS_PORT and KEYS_PORT must be port numbers');
     }
+    const componentsPort = port(env['COMPONENTS_PORT'], COMPONENTS_PORT);
+    if (componentsPort === undefined) {
+        problems.push('COMPONENTS_PORT must be a port number');
+    }
     const newAccountHolds = list(env['NEW_ACCOUNT_HOLDS']);
     if (!newAccountHolds.every((reason) => DNS_LABEL.test(reason))) {
         problems.push('NEW_ACCOUNT_HOLDS must be reasons that are DNS labels, e.g. payment-method');
@@ -235,6 +244,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         internalPort === undefined ||
         metricsPort === undefined ||
         keysPort === undefined ||
+        componentsPort === undefined ||
         kek === undefined ||
         !kek.ok
     ) {
@@ -246,11 +256,13 @@ export function configFrom(env: Env): Result<Config, string[]> {
         internalPort,
         metricsPort,
         keysPort,
+        componentsPort,
         allowedCallers: new Set(list(env['ALLOWED_CALLERS'] ?? DEFAULT_ALLOWED_CALLERS.join(','))),
         billingCallers: new Set(list(env['BILLING_CALLERS'])),
         routesCallers: new Set(list(env['ROUTES_CALLERS'] ?? DEFAULT_ROUTES_CALLERS.join(','))),
         servicesCallers: new Set(list(env['SERVICES_CALLERS'] ?? DEFAULT_SERVICES_CALLERS.join(','))),
         jobsCallers: new Set(list(env['JOBS_CALLERS'] ?? DEFAULT_JOBS_CALLERS.join(','))),
+        functionsCallers: new Set(list(env['FUNCTIONS_CALLERS'] ?? DEFAULT_FUNCTIONS_CALLERS.join(','))),
         madauthCallers: new Set(list(env['MADAUTH_CALLERS'] ?? DEFAULT_MADAUTH_CALLERS.join(','))),
         newAccountHolds,
         auth: { issuer, madauthUrl, ...(jwks === '' ? {} : { jwks }), ...(cliClientId === '' ? {} : { cliClientId }) },
