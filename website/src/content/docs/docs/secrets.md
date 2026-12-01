@@ -55,6 +55,12 @@ oup service deploy api --image ghcr.io/acme/api:v3 --remove-secret OLD_KEY --uns
 `oup service show api` and `oup job show nightly` list both, Variables
 with their values.
 
+The dashboard's forms for a Service or Job show the Project's Secrets as
+boxes to tick and its Variables as rows of a name and a value. A
+Secret's value is never typed into the page: set it with
+`oup secret set`. The dashboard lists the Secrets with the time each was
+set and who names it, and deletes them.
+
 ## Secret or Variable
 
 | | Secret | Variable |

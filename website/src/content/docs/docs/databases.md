@@ -26,6 +26,14 @@ oup pg create main --memory 512 --storage 10
 A create is refused when the Sites lack the room for the size you asked
 for, instead of leaving a Database that never starts.
 
+`oup pg list` shows each Database with its tier and how its storage
+grows (`auto`, `auto ≤ 40 GB` or `manual`); `oup pg show main` prints one
+as JSON. The dashboard's Project page shows a card per Postgres server
+with its sizes, Site and usage, and its Databases inside, each with its
+state, its own size and how to connect. It creates a Database there, on a
+server of its own or on an existing one, resizes a server and deletes a
+Database.
+
 ### Production or development
 
 | | Production | Development |
@@ -240,7 +248,24 @@ oup pg resize main --no-auto-grow
 
 Storage does not grow while the Account has a Hold, or when it has reached
 its maximum. A Database whose volume fills up stops accepting writes until
-it has room again.
+it has room again. Before that, once it is 90% full and will not grow,
+the Project shows the alert `PostgresServerStorageAtMaximum`; see
+[Alerts](/docs/alerts/).
+
+## See what it uses
+
+```sh
+oup usage
+oup usage --instances
+```
+
+`oup usage` shows each Postgres server's CPU, memory and storage against
+what it was given. Below the server, each of its Databases with its own
+size, Postgres's write-ahead log (WAL) and the rest of the storage
+(Postgres's own databases, temporary files, the filesystem), so you see
+what fills it. `--instances` adds the primary and the standby, each with
+its Site, state and restarts. The dashboard shows the same on the
+server's card. See [Usage and billing](/docs/billing/#what-a-project-uses-now).
 
 ## Restore
 

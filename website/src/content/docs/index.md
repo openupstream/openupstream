@@ -28,7 +28,7 @@ describe version 1 and say where something is planned and not built.
 
 | Product | What it is | Billed by |
 | --- | --- | --- |
-| [Postgres](/postgres/) | One Postgres instance per Database, with a standby in a second site, automatic failover, backups with point-in-time recovery and pgvector | memory (CPU included), storage |
+| [Postgres](/postgres/) | Postgres with a standby in a second site, automatic failover, backups with point-in-time recovery and pgvector, or a development server at a lower price | memory (CPU included), storage |
 | [Object storage](/object-storage/) | S3-compatible Buckets, every object stored in three sites | storage, egress |
 | [Static sites](/static-sites/) | A Bucket served at your domain, with TLS and SPA fallback | through object storage |
 | [Containers](/containers/) | Your image from any registry as a Service, a Cron job or a One-off job, sandboxed with gVisor | memory, CPU, egress |
@@ -36,6 +36,14 @@ describe version 1 and say where something is planned and not built.
 Everything lives in a Project, for example one for staging and one for
 production. One routing table per Project sends each domain and path to a
 Bucket or a Service.
+
+Around them: [Secrets](/docs/secrets/) handed to the Services that name
+them, [Keys](/docs/keys/) that encrypt what your app stores without
+leaving the platform, a [live log stream](/docs/logs/),
+[alerts](/docs/alerts/) on what only you can fix, and
+[Account tokens](/docs/concepts/#accounts-and-members) for CI and BI
+tools. Work from [`oup`](/docs/reference/cli/), the dashboard or the
+[API](/docs/reference/api/).
 
 ## Why openupstream
 
