@@ -2608,8 +2608,8 @@ Decisions table once it is settled.
     the Services operator plans, applied by hand, three rollouts of
     `nginx-unprivileged` each: two replicas 2.0 to 2.9 s (3.8 to 4.1 s
     with `maxSurge: 1`), four replicas 2.8 to 3.0 s (8.2 to 8.8 s), the
-    new pods created in the same second, two in each Site. Still open:
-    the pre-deploy run itself (5 to 8 s for a 3 s command).
+    new pods created in the same second, half of them in each Site.
+    Still open: the pre-deploy run itself (5 to 8 s for a 3 s command).
 
 39. **Writes the control plane's Database loses in a failover or a
     restore.** Replication and archiving are asynchronous (decision 4), so
