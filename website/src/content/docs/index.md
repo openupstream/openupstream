@@ -41,7 +41,7 @@ describe version 1 and say where something is planned and not built.
 | [Object storage](/object-storage/) | S3-compatible Buckets, every object stored in three sites | storage, egress |
 | [Static sites](/static-sites/) | A Bucket served at your domain, with TLS and SPA fallback | through object storage |
 | [Containers](/containers/) | Your image from any registry as a Service, a Cron job or a One-off job, sandboxed with gVisor | memory, CPU, egress |
-| [Front Functions](/front-functions/) (new) | Your WebAssembly code in front of a site or a Service: routing, redirects, headers, small APIs, a fresh instance per request | requests, CPU time, egress |
+| [Front Functions](/front-functions/) | Your WebAssembly code in front of a site or a Service: routing, redirects, headers, small APIs, a fresh instance per request | requests, CPU time, egress |
 
 Everything lives in a Project, for example one for staging and one for
 production. One routing table per Project sends each domain and path to a

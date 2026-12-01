@@ -50,7 +50,7 @@ export default defineConfig({
                         { label: 'Object storage', slug: 'object-storage' },
                         { label: 'Static sites', slug: 'static-sites' },
                         { label: 'Containers', slug: 'containers' },
-                        { label: 'Front Functions', slug: 'front-functions', badge: 'New' },
+                        { label: 'Front Functions', slug: 'front-functions' },
                     ],
                 },
                 {
@@ -69,7 +69,7 @@ export default defineConfig({
                         { label: 'Static sites', slug: 'docs/static-sites' },
                         { label: 'Services', slug: 'docs/services' },
                         { label: 'Jobs', slug: 'docs/jobs' },
-                        { label: 'Front Functions', slug: 'docs/front-functions', badge: 'New' },
+                        { label: 'Front Functions', slug: 'docs/front-functions' },
                         { label: 'Domains and Routes', slug: 'docs/domains' },
                         { label: 'Secrets', slug: 'docs/secrets' },
                         { label: 'Keys', slug: 'docs/keys' },
