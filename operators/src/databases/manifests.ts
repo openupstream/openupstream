@@ -356,7 +356,7 @@ export const sharedBuffersMbFor = (database: Pick<Database, 'memoryMb'>, live?: 
 
 /**
  * How much WAL a server keeps beyond what crash recovery needs (decision
- * 209). CloudNativePG's default `wal_keep_size` of 512 MB held more than a
+ * 210). CloudNativePG's default `wal_keep_size` of 512 MB held more than a
  * small server's data (577 MB of WAL for 20 MB of Databases, decision 207)
  * and counted towards its storage. A production server's standby has a
  * replication slot and restores from the archive what the slot no longer

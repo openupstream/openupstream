@@ -146,7 +146,7 @@ test('memory is reserved at the configured size and buffers scale with it', () =
     assert.equal(cluster.spec.postgresql?.parameters?.['shared_buffers'], '256MB');
 });
 
-test('a production server keeps WAL scaled to its storage and caps a slot at a fifth of it; a development server keeps none (decision 209)', () => {
+test('a production server keeps WAL scaled to its storage and caps a slot at a fifth of it; a development server keeps none (decision 210)', () => {
     const wal = (storageGb: number, tier?: 'development') => {
         const parameters = manifestsFor({ storageGb, ...(tier === undefined ? {} : { tier }) }).cluster.spec.postgresql?.parameters ?? {};
         return [parameters['wal_keep_size'], parameters['max_slot_wal_keep_size']];
