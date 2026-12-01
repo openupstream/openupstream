@@ -126,7 +126,7 @@ It is a share of the server it runs on, not a core of its own:
   it has cores, so the guarantee always holds. What is left over goes to
   those that want more, in proportion to their guaranteed CPU: on 4 cores,
   a database guaranteed 2 cores and one guaranteed a quarter core, both
-  fully loaded, get about 3.5 and 0.5 cores.
+  fully loaded, get about 3.6 and 0.4 cores.
 - **When cores are idle**, a container uses them beyond its guaranteed
   CPU, up to its CPU burst (once, twice or four times its CPU) for a
   Service or Job, and with no limit for a Postgres instance.
