@@ -87,6 +87,17 @@ await client.createRoute(projectId, domainId, { pathPrefix: '/api', serviceId })
 - A Bucket or Service that a Route targets cannot be deleted.
 - Deleting a custom domain deletes its Routes.
 
+```sh
+oup domain list
+oup route list
+oup route delete www.example.com/api
+oup domain delete www.example.com
+```
+
+`oup domain list` shows the default Domain too. Deleting a Route leaves
+the Bucket or Service it went to; a Bucket without Routes is no longer
+served.
+
 A frontend with its API on one hostname is two Routes, as above: no CORS
 and no second certificate. Two frontends that each need `/` are two public
 Services instead, or two custom domains.

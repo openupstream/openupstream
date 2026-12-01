@@ -19,9 +19,26 @@ has a role, or none:
   `oup pg proxy` at that level or below, and nothing else of the Project.
   Good for an analyst or a BI tool that reads one Database.
 
-`oup member` lists the Members, changes their roles and grants and
-removes them;
-anyone may leave an Account. A removed Member loses their Postgres roles
+```sh
+oup member list
+oup member role ana@example.com developer
+oup member grant bo@example.com read --database main
+oup member revoke bo@example.com --database main
+oup member remove bo@example.com
+oup member leave
+```
+
+Owners change roles and grants and remove Members; a grant names a
+Database of the linked Project, and counts only while the Member has no
+role. Anyone may leave an Account, except its last owner. The
+dashboard's Account page shows the same: your role, the Account's Holds,
+its Members with their roles or grants, and its Account tokens. There an
+owner changes a Member's role, removes a Member and deletes a token. A
+Member without a role sees only themselves there, and on a Project's
+page only the Databases their grants name, each with the
+`oup pg proxy` command that reaches it.
+
+A removed Member loses their Postgres roles
 in the Account's Databases within about a minute. If they had a
 connection open at `owner` level, every `oup pg proxy` connection to that
 Project's Databases is closed once, so tools reconnect within seconds.
@@ -31,13 +48,40 @@ and revoking an API key drops the Postgres roles it had.
 An **Account token** is a secret that belongs to the Account rather than
 to a person, for CI, BI tools and scripts. It has the developer role or
 only grants, never owner, expires after at most a year, and keeps working
-when the person who made it leaves. Owners make one with
-`oup token create`, which shows its secret once; `oup token roll` gives
-it a new secret and keeps the old one working for 24 hours. Revoking it
-(`oup token delete`) stops it at once and drops its Postgres roles.
+when the person who made it leaves. It cannot manage the Account's
+Members or tokens.
+
+```sh
+oup token create ci --developer --expires 90d | gh secret set OUP_API_KEY
+oup token create metabase --expires 365d
+oup token grant metabase read --database main
+```
+
+- `oup token create` prints the secret (`oup_tok_…`) once, alone on
+  stdout, so it can go straight to where it is kept. Owners make tokens.
+- `oup token grant` and `oup token revoke` give and take a token's access
+  to one Database, as for a Member; `oup token role <name> developer|none`
+  gives or takes the developer role.
+- `oup token roll` gives it a new secret and expiry and keeps the old
+  secret working for 24 hours, so CI can be switched over. Its name,
+  rights and Postgres roles stay, and an expired token works again.
+- `oup token list` shows each token's role, grants, expiry and last use,
+  never its secret.
+- `oup token delete` revokes it at once and drops its Postgres roles.
+
+An **API key** belongs to you: it acts as you, in every Account you are a
+Member of. Make one in the dashboard, under your e-mail address at the top
+right, with the scope `openupstream:read` to read or `openupstream:write`
+to change. It cannot change the Account's Members or tokens, and you
+revoke it in the same place. For CI, prefer an Account token, which keeps working when you
+leave. Either goes into `OUP_API_KEY` for `oup`, or to the
+[API](/docs/reference/api/) as a bearer token.
 
 An Account can have a **Hold**: a reason it may not create Resources now,
-such as a missing payment method. Its existing Resources keep running.
+such as a missing payment method. Its existing Resources keep running,
+but a Database's storage does not grow by itself while it lasts. The
+dashboard's Account page names the Holds, and the API answers a create
+with status 402 and the Holds.
 
 ## Projects and Resources
 

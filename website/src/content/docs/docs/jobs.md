@@ -27,7 +27,9 @@ changes what differs.
 | `--memory <MB>` | 256 | Memory of a Run. |
 | `--cpu <millicores>` | 250 | CPU guaranteed to and billed for a Run. |
 | `--cpu-burst 1\|2\|4` | 2 | How far a Run may use idle cores beyond its CPU, as for a [Service](/docs/services/). |
+| `--site <site>` | | Where its Runs run, one of `oup sites`. |
 | `--no-command` | | Go back to the image's own entrypoint. |
+| `--no-wait` | | Return before the Job is ready to run. |
 
 Private registries work as for a [Service](/docs/services/#private-registries).
 
@@ -47,7 +49,8 @@ oup job run migrate --env DRY_RUN=1 -- --step 1
 
 `--env` adds variables to the Run's environment. The arguments after `--`
 replace the Job's arguments and are handed to its command, here
-`npm run migrate --step 1`.
+`npm run migrate --step 1`. `--no-wait` prints the Run's id and returns
+at once.
 
 ## How Runs behave
 
@@ -72,3 +75,21 @@ oup job stop nightly <run>
 ```
 
 `oup job logs` prints the newest Run's output; name a Run to see another.
+`oup job runs` lists the last day's Runs, scheduled and started, newest
+first; `oup job stop` stops a Run and removes it.
+
+`oup job list` shows the Project's Jobs and `oup job show nightly` one as
+JSON. The dashboard's Project page deploys, changes and deploys again
+Jobs from public images with the image's own command, starts a Run, and
+shows the last day's Runs with stop and remove. A command of your own,
+and a Run's arguments and variables, are given to `oup`.
+
+## Delete
+
+```sh
+oup job delete nightly
+```
+
+deletes the Job with its Runs. A Job that a Service names as its
+[pre-deploy Job](/docs/services/#run-a-job-before-each-deploy) cannot be
+deleted.

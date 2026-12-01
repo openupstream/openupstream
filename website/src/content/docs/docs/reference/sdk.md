@@ -45,8 +45,12 @@ field the API objected to.
 
 | Area | Methods |
 | --- | --- |
-| Accounts and Projects | `listAccounts`, `createAccount`, `listProjects`, `createProject`, `getProject`, `deleteProject`, `getUsage` |
-| Databases | `listDatabases`, `createDatabase`, `getDatabase`, `updateDatabase`, `deleteDatabase` |
+| Accounts and Projects | `listAccounts`, `createAccount`, `listProjects`, `createProject`, `getProject`, `deleteProject`, `listSites` |
+| Members | `listMembers`, `updateMember`, `setGrant`, `removeGrant`, `removeMember` |
+| Account tokens | `listAccountTokens`, `createAccountToken`, `updateAccountToken`, `rollAccountToken`, `setAccountTokenGrant`, `removeAccountTokenGrant`, `deleteAccountToken` |
+| Usage, alerts and events | `getUsage`, `listAlerts`, `listEvents` |
+| Databases | `listDatabases`, `createDatabase`, `getDatabase`, `updateDatabase`, `deleteDatabase`, `openDatabaseProxy` |
+| Postgres servers | `listPostgresServers`, `getPostgresServer`, `updatePostgresServer`, `restorePostgresServer`, `deletePostgresServer` |
 | Buckets | `listBuckets`, `createBucket`, `getBucket`, `deleteBucket` |
 | Domains and Routes | `listDomains`, `createDomain`, `verifyDomain`, `deleteDomain`, `listRoutes`, `createRoute`, `deleteRoute` |
 | Services | `listServices`, `createService`, `getService`, `updateService`, `deployService`, `deleteService`, `serviceLogs` |
@@ -54,7 +58,22 @@ field the API objected to.
 | Secrets | `listSecrets`, `putSecret`, `deleteSecret` |
 | Keys | `listKeys`, `createKey`, `getKey`, `rotateKey`, `deleteKey`, `restoreKey`, `putKeyGrant`, `deleteKeyGrant`, `listKeyCalls` |
 
-The types of every request and answer come with the package.
+The types of every request and answer come with the package. Each method
+is one call of the [API](/docs/reference/api/). Members and Account
+tokens are changed only by an owner signed in, not with an API key or an
+Account token.
+
+Some calls do more than their name says:
+
+- `createDatabase` with `{ name, server }` adds a Database to an existing
+  Postgres server; with `restoreFrom: { databaseId, targetTime }` it
+  restores one, also a deleted one, into a new Database.
+- `updateDatabase` and `updatePostgresServer` resize, change the `tier`
+  and set how storage grows (`autoGrow`, `maxStorageGb`).
+- `restorePostgresServer` makes a new server as a copy of another at a
+  time, with every Database it held then.
+- `deployService` and `deployJob` resolve the image's tag again and pin
+  what it points at now.
 
 ## Keys from inside a container
 

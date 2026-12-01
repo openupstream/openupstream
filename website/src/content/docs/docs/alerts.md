@@ -62,3 +62,16 @@ under the alerts; from the command line:
 oup events
 oup events --service api --limit 20
 ```
+
+Each event has its time, the instance, what happened (`out_of_memory`,
+`crashed`, `exited` or `evicted`), the exit code and Kubernetes' message.
+`--job <name>` shows one Job's, `--limit` up to 500 (100 by default),
+and `--json` what the API answers.
+
+## Through the API
+
+`GET /v1/projects/{id}/alerts` answers the alerts firing now, and
+`GET /v1/projects/{id}/events` what happened, newest first (`?limit=` and
+`?resource=<id>` for one Service or Job). In the
+[SDK](/docs/reference/sdk/) they are `listAlerts` and `listEvents`. Ask
+for them from your own monitoring to be told when one fires.

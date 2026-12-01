@@ -85,7 +85,9 @@ deletes it all.
    call, with a permission per Service for each direction, so the Service
    that stores a customer's password need not be able to read it back.
    Every call is recorded for 30 days. Software keys, not a hardware
-   security module. Designed, not built yet (decision 167).
+   security module. Built (decisions 167 to 169): `oup key`, the SDK's
+   `@openupstream/sdk/keys` for containers, and the dashboard's read-only
+   list with the newest calls.
 
 Billed by memory GB-h (configured limit), CPU-hours of Services and Jobs
 (configured CPU, at a price for each CPU burst: 1×, 2× or 4×; what a

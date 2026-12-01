@@ -32,7 +32,12 @@ leave out keep what the Service has.
 | `--no-wait` | | Return before the Service is running. |
 
 A new Service needs `--port` or `--no-port`. The dashboard's Project page
-deploys Services too, from public images.
+deploys Services too, from public images: it changes them, deploys again
+what the tag points at now, and deletes them.
+
+`oup service list` shows each Service with its state and, for a public
+one, its URL. `oup service show api` prints one as JSON, with the
+Secrets it names and its Variables.
 
 ## Images and rollouts
 
@@ -136,7 +141,7 @@ A worker cannot be the target of a Route.
 
 | What | Limit |
 | --- | --- |
-| Memory | What you configured. A container that needs more memory is restarted. |
+| Memory | What you configured. A container that needs more memory is restarted, and the Project shows an [alert](/docs/alerts/). |
 | CPU | What you configured is guaranteed and billed; a container also uses idle cores of its server up to its CPU burst (1×, 2× or 4× its CPU). |
 | Disk | 2 GiB of scratch space per container, gone with the container. |
 | Network | 300 Mbit/s per container in each direction, less while its server's uplink is nearly full. |
