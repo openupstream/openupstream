@@ -67,8 +67,9 @@ name.
 | `POST /v1/invitations/lookup` | `{token}`, from the link, no sign-in needed: who invites you to which Account, and with what |
 | `POST /v1/invitations/accept`, `…/decline` | `{token}`: accept signed in with the invited address, or decline |
 | `GET /v1/accounts/{id}/account-tokens` | the Account tokens, never their secrets |
-| `POST /v1/accounts/{id}/account-tokens` | `{name, role?, expiresAt, sourceRanges?}`: a new token, its secret in this answer only; owners only. `sourceRanges`: up to 20 CIDR ranges or addresses it may be used from; a request from elsewhere gets 403 |
-| `PATCH /v1/accounts/{id}/account-tokens/{id}` | another name, role or `sourceRanges` (`[]`: from anywhere) |
+| `POST /v1/accounts/{id}/account-tokens` | `{name, role?, expiresAt, sourceRanges?}`: a new token, its secret in this answer only; owners only. With `trustRules` (`[{issuer: github\|gitlab, repository, branch?, environment?}]`) in place of `expiresAt`: a token for CI, without secret or expiry. `sourceRanges`: up to 20 CIDR ranges or addresses it may be used from; a request from elsewhere gets 403 |
+| `PATCH /v1/accounts/{id}/account-tokens/{id}` | another name, role, `sourceRanges` (`[]`: from anywhere) or `trustRules` (a token for CI) |
+| `POST /v1/account-tokens/exchange` | `{accountTokenId, idToken}`, no other credential: a CI run's GitHub Actions or GitLab.com ID token, with the API's origin as audience, for a secret of that token valid 15 minutes, if one of its trust rules names the run |
 | `POST /v1/accounts/{id}/account-tokens/{id}/roll` | `{expiresAt}`: a new secret; the old one works for 24 hours more |
 | `PUT`, `DELETE /v1/accounts/{id}/account-tokens/{id}/grants/{databaseId}` | a token's grant on one Database, as for a Member |
 | `DELETE /v1/accounts/{id}/account-tokens/{id}` | revokes the token at once |

@@ -142,7 +142,10 @@ longer use are dropped within the next operator pass, as are those of a
 deleted user and of a revoked API key. Account tokens give CI and tools
 outside the platform the developer role or such access without belonging
 to a person: owners create them with an expiry of at most a year, roll
-their secret and revoke them. Owners invite people by e-mail with a role
+their secret and revoke them. A token for CI has trust rules instead of a
+secret (decision 234): the runs of a GitHub repository or a GitLab.com
+project, optionally of one branch or environment, exchange their OIDC ID
+token for a secret valid 15 minutes, so CI stores none. Owners invite people by e-mail with a role
 or with grants; the link works for 7 days, only for the invited address,
 and invited people may sign up while sign-up is closed. An Account token
 can be limited to the addresses it is used from, and the owners get an

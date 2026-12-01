@@ -15,7 +15,11 @@ branding:
 
 inputs:
   api-key:
-    description: An Account token (oup token create ci --developer) or an API key, from a secret. Needed to deploy.
+    description: An Account token's secret (oup token create ci --developer --expires 90d) or an API key, from a secret. Needed to deploy, unless token-id is given.
+    required: false
+    default: ''
+  token-id:
+    description: The id of an Account token with trust rules for this repository (oup token create ci --developer --github <owner/repo>), not a secret. The run's ID token is exchanged for a secret valid 15 minutes; the job needs permissions id-token write.
     required: false
     default: ''
   project:
@@ -125,6 +129,7 @@ runs:
       shell: bash
       env:
         OUP_API_KEY: ${{ inputs.api-key }}
+        OUP_ACCOUNT_TOKEN_ID: ${{ inputs.token-id }}
         OUP_PROJECT: ${{ inputs.project }}
         OUP_API_URL: ${{ inputs.api-url }}
         SERVICES: ${{ inputs.services }}
@@ -175,6 +180,7 @@ runs:
       shell: bash
       env:
         OUP_API_KEY: ${{ inputs.api-key }}
+        OUP_ACCOUNT_TOKEN_ID: ${{ inputs.token-id }}
         OUP_PROJECT: ${{ inputs.project }}
         OUP_API_URL: ${{ inputs.api-url }}
         SERVICES: ${{ inputs.services }}

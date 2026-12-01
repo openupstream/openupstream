@@ -60,7 +60,10 @@ An **Account token** is a secret that belongs to the Account rather than
 to a person, for CI, BI tools and scripts. It has the developer role or
 only grants, never owner, expires after at most a year, and keeps working
 when the person who made it leaves. It cannot manage the Account's
-Members or tokens.
+Members or tokens. A token for CI has **trust rules** instead of a secret:
+the runs of a GitHub repository or a GitLab.com project, optionally of one
+branch or environment, get a secret valid 15 minutes for their ID token,
+and such a token does not expire. See [Deploy from Git](/docs/deploy-from-git/).
 
 ```sh
 oup token create ci --developer --expires 90d | gh secret set OUP_API_KEY

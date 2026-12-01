@@ -8,7 +8,7 @@
  * The API surface is defined here first and implemented in control-plane/.
  */
 
-export const SDK_VERSION = '0.22.0';
+export const SDK_VERSION = '0.23.0';
 
 export * from './model.js';
 export * from './internal.js';
@@ -54,6 +54,9 @@ import type {
     AccountTokenPatch,
     AccountTokenRoll,
     AccountTokenWithSecret,
+    CiTokenExchange,
+    CreatedAccountToken,
+    ExchangedSecret,
     Grant,
     GrantInput,
     Invitation,
@@ -222,9 +225,22 @@ export class OpenUpstreamClient {
         return this.#call('GET', accountTokenPath(accountId));
     }
 
-    /** A new Account token and its secret, shown only now (decision 144); owners only, never with an API key. */
-    createAccountToken(accountId: Id, input: AccountTokenInput): Promise<ApiResult<AccountTokenWithSecret>> {
+    /**
+     * A new Account token and its secret, shown only now (decision 144), or
+     * one with trust rules and no secret (decision 234); owners only, never
+     * with an API key.
+     */
+    createAccountToken(accountId: Id, input: AccountTokenInput): Promise<ApiResult<CreatedAccountToken>> {
         return this.#call('POST', accountTokenPath(accountId), input);
+    }
+
+    /**
+     * A CI run's OIDC ID token for a secret of the Account token whose trust
+     * rules name the run, valid 15 minutes (decision 234). Needs no
+     * credential: the ID token is the proof.
+     */
+    exchangeCiToken(input: CiTokenExchange): Promise<ApiResult<ExchangedSecret>> {
+        return this.#call('POST', '/v1/account-tokens/exchange', input);
     }
 
     /** Renames an Account token or changes its role; owners only, never with an API key. */

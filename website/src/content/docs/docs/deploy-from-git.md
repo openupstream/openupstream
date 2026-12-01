@@ -24,16 +24,26 @@ oup service deploy web --image nginx --port 8080 --secret SESSION_KEY --database
 Later changes to the configuration also go through `oup` or the
 dashboard; the action keeps them.
 
-### 2. Give the workflow a token
+### 2. Create a token that trusts the repository
 
 ```sh
-oup token create github-deploy --developer --expires 90d | gh secret set OUP_API_KEY
+oup token create github-deploy --developer --github acme/shop --branch main
 ```
 
-An [Account token](/docs/reference/cli/) with the developer role may
-deploy to every Project of the Account. Roll it before it expires with
-`oup token roll github-deploy --expires 90d | gh secret set OUP_API_KEY`;
-the Account's owners get an e-mail 14 days before.
+This [Account token](/docs/concepts/) has no secret and does not expire:
+it trusts the runs of `acme/shop` on `main`, which exchange their GitHub
+ID token for a secret valid 15 minutes. It prints the token's id, which is
+not a secret; put it into the workflow as `token-id`. Add `--environment
+production` to trust only jobs in that GitHub environment, so its
+protection rules (reviewers, branches) hold before a deploy. The
+repository owner's numeric id is kept too: if the account were deleted and
+its name registered by someone else, their runs would match nothing.
+`oup token trust github-deploy --github acme/shop --branch release`
+changes the rule, `oup token delete github-deploy` ends it.
+
+A token with a secret works as well: `oup token create github-deploy
+--developer --expires 90d | gh secret set OUP_API_KEY`, then `api-key: ${{
+secrets.OUP_API_KEY }}` in place of `token-id`. Roll it before it expires.
 
 ### 3. Add the workflow
 
@@ -54,11 +64,12 @@ jobs:
     permissions:
       contents: read
       packages: write # pushes the image to GHCR
+      id-token: write # the ID token token-id is exchanged for
     steps:
       - uses: actions/checkout@v7
       - uses: openupstream/openupstream/actions/deploy@main
         with:
-          api-key: ${{ secrets.OUP_API_KEY }}
+          token-id: 7f0c2a9e-4b1d-4c8e-9a51-2d6f3e8b1c40 # from oup token create
           project: production
           services: web
 ```
@@ -86,7 +97,7 @@ workflow's own token has expired, so give it one of these:
 
 ```yaml
         with:
-          api-key: ${{ secrets.OUP_API_KEY }}
+          token-id: 7f0c2a9e-4b1d-4c8e-9a51-2d6f3e8b1c40
           project: production
           services: web
           pull-username: acme-deploy
@@ -97,7 +108,8 @@ workflow's own token has expired, so give it one of these:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `api-key` | | An Account token or an API key, from a secret. Needed to deploy. |
+| `token-id` | | The id of an Account token that trusts this repository. The job needs `id-token: write`. Needed to deploy, or `api-key`. |
+| `api-key` | | An Account token's secret or an API key, from a secret, in place of `token-id`. |
 | `project` | | Name or id of the Project. Needed to deploy. |
 | `services` | | Services to deploy to, separated by spaces, commas or new lines. |
 | `jobs` | | Jobs to deploy to. They are deployed before the Services. |
@@ -138,8 +150,11 @@ Its outputs are `image`, `<repository>:<commit>@<digest>`, and `digest`.
 ## GitLab CI and others
 
 Any CI that can build an image does the same with three commands: build
-and push, read the digest, deploy it. In GitLab CI, with the token in a
-masked variable `OUP_API_KEY` and the image in the project's own
+and push, read the digest, deploy it. In GitLab CI on GitLab.com, a token
+that trusts the project (`oup token create gitlab-deploy --developer
+--gitlab acme/shop --branch main`) needs no stored secret: GitLab gives the
+job an ID token for openupstream, which `oup` 0.17.0 or later exchanges
+when `OUP_ACCOUNT_TOKEN_ID` is set. The image goes to the project's own
 registry:
 
 ```yaml
@@ -149,8 +164,12 @@ deploy:
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   resource_group: production
+  id_tokens:
+    OUP_ID_TOKEN:
+      aud: https://console.openupstream.com
   variables:
     OUP_PROJECT: production
+    OUP_ACCOUNT_TOKEN_ID: 7f0c2a9e-4b1d-4c8e-9a51-2d6f3e8b1c40
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ''
   script:
@@ -162,6 +181,9 @@ deploy:
     - digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" | cut -d@ -f2)
     - oup service deploy web --image "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA@$digest"
 ```
+
+A self-managed GitLab, or any other CI, uses a token with a secret
+instead, in a masked variable `OUP_API_KEY`.
 
 For a private GitLab registry, create a deploy token with
 `read_registry` and pass it once:

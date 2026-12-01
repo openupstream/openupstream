@@ -17,10 +17,29 @@ const IMAGE_REF = `ghcr.io/acme/shop:0123abc@${DIGEST}`;
  * `missing` fails as oup does for a Service or Job that does not exist, and
  * `deploy` of `failing` exits 3, as when its rollout fails.
  */
-const run = (mode, env, { missing = [], failing = '' } = {}) => {
+const run = (mode, env, { missing = [], failing = '', exchangeAnswer = undefined } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-action-'));
     const log = join(dir, 'calls');
+    const keys = join(dir, 'keys');
+    const requests = join(dir, 'requests');
     writeFileSync(log, '');
+    writeFileSync(keys, '');
+    writeFileSync(requests, '');
+    // A fake curl for the exchange (decision 234): GitHub's ID token endpoint
+    // answers id.jwt; the API answers secret-1, secret-2, … or exchangeAnswer.
+    writeFileSync(
+        join(dir, 'curl'),
+        [
+            '#!/usr/bin/env bash',
+            'url=${@: -1}',
+            `if [[ $url == *idtoken* ]]; then printf '%s auth=%s\n' "$url" "$*" >>"${requests}"; echo '{"value":"id.jwt"}'; exit 0; fi`,
+            `body=$(cat); printf '%s %s\n' "$url" "$body" >>"${requests}"`,
+            exchangeAnswer === undefined
+                ? `n=$(grep -c exchange "${requests}"); echo '{"secret":"oup_tok_'"$n"'"}'`
+                : `echo '${JSON.stringify(exchangeAnswer)}'`,
+        ].join('\n'),
+    );
+    chmodSync(join(dir, 'curl'), 0o755);
     writeFileSync(
         join(dir, 'oup'),
         [
@@ -30,6 +49,7 @@ const run = (mode, env, { missing = [], failing = '' } = {}) => {
             `if [[ $2 == deploy && $3 == '${failing}' ]]; then echo "rollout of $3 failed" >&2; exit 3; fi`,
             'input=$(cat)',
             `printf '%s stdin=%s\\n' "$*" "$input" >>"${log}"`,
+            `printf '%s\\n' "$OUP_API_KEY" >>"${keys}"`,
         ].join('\n'),
     );
     chmodSync(join(dir, 'oup'), 0o755);
@@ -38,9 +58,12 @@ const run = (mode, env, { missing = [], failing = '' } = {}) => {
         input: '',
         env: { PATH: `${dir}:${process.env.PATH}`, OUP_API_KEY: 'oup_token', OUP_PROJECT: 'shop', ...env },
     });
-    const calls = readFileSync(log, 'utf8').split('\n').filter((line) => line !== '');
+    const lines = (path) => readFileSync(path, 'utf8').split('\n').filter((line) => line !== '');
+    const calls = lines(log);
+    const usedKeys = lines(keys);
+    const sent = lines(requests);
     rmSync(dir, { recursive: true });
-    return { status: result.status, stdout: result.stdout, stderr: result.stderr, calls };
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr, calls, keys: usedKeys, requests: sent };
 };
 
 test('the image is the repository on GHCR by default, lowercased', () => {
@@ -112,7 +135,8 @@ test('deploy stops at the first that fails, with its exit status', () => {
 test('deploy refuses what it cannot do', () => {
     const cases = [
         [{ IMAGE_REF }, /name a Service or a Job/],
-        [{ SERVICES: 'web', IMAGE_REF, OUP_API_KEY: '' }, /api-key is empty/],
+        [{ SERVICES: 'web', IMAGE_REF, OUP_API_KEY: '' }, /api-key and token-id are empty/],
+        [{ SERVICES: 'web', IMAGE_REF, OUP_API_KEY: '', OUP_ACCOUNT_TOKEN_ID: 'tok-1' }, /id-token: write/],
         [{ SERVICES: 'web', IMAGE_REF, OUP_PROJECT: '' }, /project is empty/],
         [{ SERVICES: 'web', IMAGE_REF, PULL_PASSWORD: 'x' }, /pull-username and pull-password go together/],
         [{ SERVICES: 'web', IMAGE_REF: 'ghcr.io/acme/shop:v1' }, /no image pinned by digest/],
@@ -123,4 +147,38 @@ test('deploy refuses what it cannot do', () => {
         assert.match(result.stderr, message);
         assert.deepEqual(result.calls, []);
     }
+});
+
+const GITHUB_OIDC = { ACTIONS_ID_TOKEN_REQUEST_URL: 'https://pipelines.test/idtoken?api-version=2.0', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'rt' };
+
+test('with token-id, every oup call gets a fresh secret for the run\'s ID token, masked, for the API\'s origin (decision 234)', () => {
+    const result = run('deploy', { SERVICES: 'web api', JOBS: 'migrate', IMAGE_REF, OUP_API_KEY: '', OUP_ACCOUNT_TOKEN_ID: 'tok-1', OUP_API_URL: 'https://ci.test/api', ...GITHUB_OIDC });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.keys, ['oup_tok_1', 'oup_tok_2', 'oup_tok_3']);
+    assert.match(result.stdout, /::add-mask::oup_tok_1\n::add-mask::oup_tok_2\n::add-mask::oup_tok_3/);
+    const idTokenRequests = result.requests.filter((line) => line.includes('idtoken'));
+    assert.equal(idTokenRequests.length, 3);
+    assert.match(idTokenRequests[0] ?? '', /^https:\/\/pipelines\.test\/idtoken\?api-version=2\.0&audience=https%3A%2F%2Fci\.test auth=.*Authorization: Bearer rt/);
+    const exchanges = result.requests.filter((line) => line.includes('exchange'));
+    assert.equal(exchanges.length, 3);
+    assert.deepEqual(JSON.parse((exchanges[0] ?? '').slice((exchanges[0] ?? '').indexOf(' ') + 1)), { accountTokenId: 'tok-1', idToken: 'id.jwt' });
+    assert.ok((exchanges[0] ?? '').startsWith('https://ci.test/api/v1/account-tokens/exchange '));
+});
+
+test('with token-id, a refused exchange stops with the API\'s reason before oup runs', () => {
+    const result = run(
+        'check',
+        { SERVICES: 'web', OUP_API_KEY: '', OUP_ACCOUNT_TOKEN_ID: 'tok-1', ...GITHUB_OIDC },
+        { exchangeAnswer: { error: 'no trust rule of this Account token names the run: github repository acme/x' } },
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no secret for token-id tok-1: no trust rule .* acme\/x/);
+    assert.deepEqual(result.calls, []);
+});
+
+test('api-key wins over token-id: nothing is exchanged', () => {
+    const result = run('check', { SERVICES: 'web', OUP_ACCOUNT_TOKEN_ID: 'tok-1', ...GITHUB_OIDC });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.requests, []);
+    assert.deepEqual(result.keys, ['oup_token']);
 });

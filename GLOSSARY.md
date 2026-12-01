@@ -47,6 +47,12 @@ the developer role or grants, for CI, tools and scripts outside the
 platform. Not a Member's personal API key, and not a Bucket's access key.
 _Avoid_: service account, API token, robot, bot
 
+**Trust rule**:
+What an Account token for CI has instead of a secret: the CI runs it
+trusts, by CI system, repository and optionally branch and environment. A
+run they name exchanges its ID token for a short-lived secret of the token.
+_Avoid_: trusted publisher, federation, OIDC token (that is the run's own)
+
 **Waitlist**:
 The e-mail addresses of people who want to hear when the hosted service
 opens for sign-up, each confirmed by its owner. Not Members: they have no

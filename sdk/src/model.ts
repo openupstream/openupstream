@@ -407,6 +407,44 @@ export const ACCOUNT_TOKEN_MAX_SOURCE_RANGES = 20;
 /** The owners are e-mailed this many days before an Account token expires, once per expiry (decision 214). */
 export const ACCOUNT_TOKEN_WARNING_DAYS = 14;
 
+/** The CI systems whose runs an Account token may trust (decision 234): GitHub Actions and GitLab.com. */
+export const CI_ISSUERS = ['github', 'gitlab'] as const;
+export type CiIssuer = (typeof CI_ISSUERS)[number];
+
+/** At most this many trust rules per Account token (decision 234). */
+export const ACCOUNT_TOKEN_MAX_TRUST_RULES = 10;
+
+/** How long the secret a CI run gets for its ID token works (decision 234). */
+export const EXCHANGED_SECRET_MINUTES = 15;
+
+/**
+ * A CI run an Account token trusts (decision 234): one whose OIDC ID token
+ * names this repository, and this branch and environment when given.
+ */
+export interface TrustRule {
+    issuer: CiIssuer;
+    /** `owner/repo` on GitHub, the project's path on GitLab.com; lowercase. */
+    repository: string;
+    /** null: any branch, tags and pull requests included. */
+    branch: string | null;
+    /** null: with or without an environment. */
+    environment: string | null;
+    /**
+     * GitHub's numeric id of the repository's owner, looked up when the rule
+     * was made and checked on every exchange, so the name taken over by
+     * someone else matches nothing; null on GitLab.
+     */
+    ownerId: string | null;
+}
+
+/** A trust rule as an owner gives it; the owner's id is looked up by the API. */
+export interface TrustRuleInput {
+    issuer: CiIssuer;
+    repository: string;
+    branch?: string | null;
+    environment?: string | null;
+}
+
 /**
  * A named secret that belongs to the Account, not to a person, for CI, BI
  * tools and scripts outside the platform (decision 144). It has the
@@ -422,7 +460,14 @@ export interface AccountToken {
     role: AccountTokenRole | null;
     /** Its grants, oldest first; they count only while the token has no role. */
     grants: Grant[];
-    expiresAt: Timestamp;
+    /** null for a token with trust rules, which has no secret and does not expire (decision 234). */
+    expiresAt: Timestamp | null;
+    /**
+     * The CI runs that may exchange their ID token for a secret of this
+     * token, valid EXCHANGED_SECRET_MINUTES (decision 234); empty for a
+     * token with a secret of its own.
+     */
+    trustRules: TrustRule[];
     /** The last request made with it, to the minute; null if none yet. */
     lastUsedAt: Timestamp | null;
     /**
@@ -439,8 +484,13 @@ export interface AccountTokenInput {
     name: string;
     /** Default null: only its grants, given afterwards. */
     role?: AccountTokenRole | null;
-    /** In the future, at most ACCOUNT_TOKEN_MAX_DAYS away. */
-    expiresAt: Timestamp;
+    /**
+     * In the future, at most ACCOUNT_TOKEN_MAX_DAYS away: a token with a
+     * secret. Either this or `trustRules`.
+     */
+    expiresAt?: Timestamp;
+    /** A token without a secret, for the CI runs these rules name (decision 234); either this or `expiresAt`. */
+    trustRules?: TrustRuleInput[];
     /** CIDR ranges or single addresses; default none: from anywhere. */
     sourceRanges?: string[];
 }
@@ -454,6 +504,8 @@ export interface AccountTokenPatch {
     name?: string;
     role?: AccountTokenRole | null;
     sourceRanges?: string[];
+    /** Replaces the trust rules of a token that has them; at least one. */
+    trustRules?: TrustRuleInput[];
 }
 
 /** A new secret for an Account token, with a new expiry; its name, rights and Postgres roles stay. */
@@ -468,6 +520,22 @@ export interface AccountTokenWithSecret extends AccountToken {
     secret: string;
     /** After a roll: until when the previous secret still works (24 hours at most); absent when none does. */
     previousSecretValidUntil?: Timestamp;
+}
+
+/** The answer to creating an Account token: its secret, unless it has trust rules instead. */
+export type CreatedAccountToken = AccountToken & { secret?: string };
+
+/** A CI run's ID token for a secret of the Account token whose trust rules name the run (decision 234). */
+export interface CiTokenExchange {
+    accountTokenId: Id;
+    /** The run's OIDC ID token, with the API's origin (`https://console.openupstream.com`) as its audience. */
+    idToken: string;
+}
+
+/** A secret of the Account token, valid EXCHANGED_SECRET_MINUTES, used like any other (`OUP_API_KEY`). */
+export interface ExchangedSecret {
+    secret: string;
+    expiresAt: Timestamp;
 }
 
 /** The unit of isolation and lifecycle; deleting it deletes everything in it. */
