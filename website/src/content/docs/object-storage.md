@@ -41,5 +41,12 @@ internet). The copies in the other sites are included in the unit price.
 
 ## How to use it
 
-Create a Bucket in the dashboard or through the API, then point any S3
-client at its endpoint with its key. The [Buckets guide](/docs/buckets/) shows how.
+```sh
+oup bucket create acme-uploads
+oup bucket export-env acme-uploads
+```
+
+The second command writes the Bucket's endpoint and key into `.env` for
+any S3 client, without showing the secret. A Bucket can also be created
+in the dashboard or through the API. The [Buckets guide](/docs/buckets/)
+shows how.

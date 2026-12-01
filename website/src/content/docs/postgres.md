@@ -15,7 +15,8 @@ standby runs in the Frankfurt region.
   transaction mode, which follows the primary through a failover.
 - **Backups and point-in-time recovery.** Continuous backups go to a third
   location that runs neither instance. You restore to any moment of the
-  last 14 days, into a new Database, also for a Database you deleted.
+  last 14 days, into a new Database, also for a Database you deleted. A
+  server holding several Databases is restored as a whole.
 - **Development servers.** For tests and staging, a server can run one
   instance with no standby and no backups, at a lower price, and switch to
   production when you need it.
@@ -26,6 +27,25 @@ standby runs in the Frankfurt region.
 - **A read URL on the standby.** Queries that should not load the primary,
   such as reports and exports, can go to the standby through a connection
   string of their own, at no extra cost. They read data a moment old.
+- **A role per Service.** A Service or Job reaches only the Databases its
+  deploy names, each with a Postgres role of its own that can do what you
+  grant it in SQL, or as the Database's owner for migrations. A migration
+  Job can run before every deploy of a Service.
+- **Access for people and tools.** Members and Account tokens can be
+  given one Database at `read`, `write` or `owner` level, without the rest
+  of the Project: an analyst or a BI tool reads one Database through
+  `oup pg proxy`, with a Postgres role of its own that is dropped when
+  they leave or the token is revoked.
+- **Several Databases on one server.** A Database comes with a Postgres
+  server of its own, or shares an existing one to save memory and storage:
+  each keeps its own owner, roles and pooler, so one service's tables stay
+  out of another's reach. The server is what is sized, backed up and
+  billed.
+- **See what it uses.** The dashboard and `oup usage` show each server's
+  CPU, memory and storage, its storage split into each Database's size,
+  Postgres's write-ahead log and the rest. When storage is nearly full and
+  will not grow by itself, the Project shows an
+  [alert](/docs/alerts/).
 - **pgvector** is enabled in every Database.
 - **Always on.** A Database never sleeps, so the first query is as fast as
   the next. The smallest size is 256 MB of memory and 1 GB of storage.
@@ -52,8 +72,11 @@ standby runs in the Frankfurt region.
 
 ## Billing
 
-By memory (GB-hours of the configured size, which includes the CPU that
-comes with it) and storage (GB-hours). The standby and the backups are included in the unit price.
+Per Postgres server, by memory (GB-hours of the configured size, which
+includes the CPU that comes with it) and storage (GB-hours). Production
+and development servers each have prices of their own. A production
+server's standby and backups are included in the unit price, and
+Databases sharing a server cost nothing extra.
 
 ## How to use it
 

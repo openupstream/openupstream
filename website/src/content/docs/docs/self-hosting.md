@@ -54,3 +54,23 @@ on bunny.net DNS, an S3 bucket for backups and a way to send e-mail.
 - Sign-up is open unless you close it.
 - On a single machine there is one copy of everything: no standby, no
   failover and no second Site.
+
+## Pages for the installation's admins
+
+Users with madAuth's `admin` role see an "Admin" menu in the dashboard:
+
+- **Sites & nodes**: every Site with its role, whose name you change in
+  place (it is what `oup sites` shows), every node with its Site, role
+  and state, and what is wrong with the nodes' Site labels, each with the
+  `kubectl` command that fixes it. Below, how full the nodes are: CPU and
+  memory requested, used and free per node, the largest new Database that
+  fits now per Home site, and every Project with what its containers
+  request and use.
+- **Platform**, read-only: the platform's own Databases and components,
+  their state, whether a Database failed over, and the Site each part
+  runs in, with what needs a look named at the top.
+- **Save the key-encryption key**: until an admin has copied the key that
+  protects every Secret and Key and confirmed the copy, every page says
+  so, and "Platform" shows the key once asked for. Keep it apart from the
+  installation: without it, a restored control plane cannot read its
+  Secrets.

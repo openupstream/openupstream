@@ -33,8 +33,12 @@ oup project create shop --link
 
 A Project holds everything that belongs together and is deleted together.
 `--link` writes the Project's id to `.openupstream.json` in this directory,
-so the commands below know which Project they act on. The file holds no
-secret and may be committed.
+so the commands below know which Project they act on, also from the
+directories below it. The file holds no secret and may be committed.
+
+`oup project list` shows your Projects and which one is linked here.
+`oup link <project>` links this directory to another one, and
+`--project <name>` names a Project for one command.
 
 ## Create a Database
 
@@ -78,9 +82,15 @@ The Service restarts with the new variable. Plain settings go in with
 
 Every Project has a default hostname,
 `<project>-<random>.openupstream.app`, with a certificate. A Route sends a
-path prefix of it to a Service or a Bucket. Add a Route for `/` to the
-Service on the dashboard's Project page, or through the API; see
-[Domains and Routes](/docs/domains/).
+path prefix of it to a Service or a Bucket:
+
+```sh
+oup route add / --service api
+```
+
+`oup domain list` shows the hostname. The dashboard's Project page and
+the API add Routes too; see [Domains and Routes](/docs/domains/), also
+for a domain of your own.
 
 ## Read its logs
 
@@ -93,3 +103,7 @@ oup service logs api --follow
 - [Databases](/docs/databases/): connecting, resizing and restoring
 - [Services](/docs/services/): replicas, private registries and workers
 - [Static sites](/docs/static-sites/): a frontend next to the Service
+- [Alerts](/docs/alerts/): what to change when a Service runs out of
+  memory or keeps crashing
+- [Accounts, Projects and Sites](/docs/concepts/): Members, their roles,
+  and Account tokens for CI

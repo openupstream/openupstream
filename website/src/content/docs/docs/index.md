@@ -1,6 +1,6 @@
 ---
 title: Documentation
-description: How to use openupstream. Guides for Databases, Buckets, static sites, Services, Jobs, Domains and Secrets, and the reference for oup and the SDK.
+description: How to use openupstream. Guides for Databases, Buckets, static sites, Services, Jobs, Domains, Secrets, Keys, logs, alerts and usage, and the reference for oup, the API and the SDK.
 ---
 
 These pages say how to use openupstream. What each product is, and what to
@@ -27,8 +27,14 @@ something is planned and not built.
 - **`oup`**, the command line tool, for your terminal and your CI. See the
   [reference](/docs/reference/cli/).
 - **The dashboard**, at `console.openupstream.com` for the hosted service.
-- **The API**, through the [TypeScript SDK](/docs/reference/sdk/). `oup` and
-  the dashboard are built on it, so everything they do, you can script.
+  Its Project page shows every Resource with its state, what it uses now,
+  the alerts and what happened, and creates, changes and deletes most
+  Resources. Its Account page shows the Members, their roles and grants,
+  and the Account tokens. Its `/cli` page is the `oup` reference.
+  Passwords and Secret values are never typed into it: they go to `oup`.
+- **The [API](/docs/reference/api/)**, directly or through the
+  [TypeScript SDK](/docs/reference/sdk/). `oup` and the dashboard are
+  built on it, so everything they do, you can script.
 
 ## Not offered, on purpose
 
@@ -39,8 +45,9 @@ something is planned and not built.
 - **Transactional mail.** Use SES, Resend, Scaleway TEM or similar.
 - **DNS and a CDN.** Point your DNS at openupstream; put a CDN in front if
   you want a global edge. Ingress is in Germany.
-- **Stored logs and alerting.** There is a [live log stream](/docs/logs/),
-  and nothing is kept.
+- **Stored logs and alerts of your own.** There is a
+  [live log stream](/docs/logs/), and nothing is kept. A fixed set of
+  [alerts](/docs/alerts/) shows what only you can fix; nothing is mailed.
 - **Building images.** Bring a built image from any registry.
 - **Databases that scale to zero.** A Database is always on.
 - **Synchronous writes across sites.** After the loss of a whole site, the
