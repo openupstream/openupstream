@@ -211,7 +211,8 @@ aggregate 275 ms on average before).
   oup-site-1 with "too many open files". `fs.inotify.max_user_instances`
   is 128 (Ubuntu's default), and the node held about 154 inotify
   instances, most of them root's. Following a pod's logs goes through the
-  same kubelet, so `oup logs -f` fails off and on too.
+  same kubelet, so `oup logs -f` fails off and on too. Decision 205
+  raises the limits on every node (`infra/node/sysctl.sh`).
 
 ## Consequences
 

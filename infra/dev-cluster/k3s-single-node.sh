@@ -7,11 +7,13 @@
 #    (infra/apparmor/cri-containerd.apparmor.d), on every run: without it
 #    Ubuntu 26.04 keeps a container's processes from signalling each other
 #    and Postgres never starts (decision 113);
-# 2. gVisor (infra/gvisor/install.sh), before k3s first starts;
-# 3. k3s as a single server with the same settings as on the Hetzner dev
+# 2. the kernel settings every node gets (infra/node/sysctl.sh, inotify
+#    limits, decision 205), on every run;
+# 3. gVisor (infra/gvisor/install.sh), before k3s first starts;
+# 4. k3s as a single server with the same settings as on the Hetzner dev
 #    cluster, the node labelled with its Site SITE (default site-1)
 #    as the compute and default Site (ADR-0007), and for gVisor;
-# 4. the RuntimeClass gvisor, and the kubeconfig in .state/kubeconfig.
+# 5. the RuntimeClass gvisor, and the kubeconfig in .state/kubeconfig.
 #
 #   ./k3s-single-node.sh root@192.168.1.50
 #
@@ -69,6 +71,11 @@ if "${SSH[@]}" test -d /sys/kernel/security/apparmor; then
   "${SSH[@]}" "$SUDO tee /etc/apparmor.d/cri-containerd.apparmor.d >/dev/null && $SUDO apparmor_parser -r /etc/apparmor.d/cri-containerd.apparmor.d" \
     <../apparmor/cri-containerd.apparmor.d
 fi
+
+# The kernel settings every node gets (decision 205), on every run: inotify
+# limits high enough to follow every pod's logs. Applied at once.
+echo "kernel settings on $HOST"
+"${SSH[@]}" $SUDO bash -s <../node/sysctl.sh
 
 if [[ ${REINSTALL:-} != 1 ]] && "${SSH[@]}" test -x /usr/local/bin/k3s; then
   echo "k3s is already installed on $HOST; installing nothing (REINSTALL=1 to install again)"

@@ -85,7 +85,8 @@ is reachable from the internet: their HTTP-01 challenge must reach port 80.
 `up.sh` creates the VMs (Ubuntu 24.04, `IMAGE`) on the storage pool `POOL`
 (default `default`) with a NIC on `BRIDGE` (default `br0`), the volume
 group on the compute VMs (`infra/topolvm/vgcreate.sh`), our AppArmor
-profile, gVisor on the compute VMs (`infra/gvisor`), and k3s with the
+profile, the inotify limits every node gets (`infra/node/sysctl.sh`,
+decision 205), gVisor on the compute VMs (`infra/gvisor`), and k3s with the
 Hetzner dev cluster's settings, then the RuntimeClass `gvisor`. The
 compute nodes join with the label `openupstream.io/compute-site=true`,
 the first also `openupstream.io/default-site=true`, the third with the
@@ -116,9 +117,10 @@ undoes another's. To try a branch, use a cluster of its own: the
 [Hetzner dev cluster](../dev-cluster-hetzner/README.md) or a
 [single node](../dev-cluster/README.md#a-single-node).
 
-A change to the nodes' setup (`infra/swap/setup.sh`, gVisor) reaches
-running VMs only through `./up.sh` again, also from `main`: its steps are
-idempotent, and the swap setup restarts k3s once when the kubelet's
+A change to the nodes' setup (`infra/node/sysctl.sh`,
+`infra/swap/setup.sh`, gVisor) reaches running VMs only through `./up.sh`
+again, also from `main`: its steps are idempotent, the kernel settings
+apply at once, and the swap setup restarts k3s once when the kubelet's
 settings change.
 
 To update it, in a checkout of `main` that is installed and built

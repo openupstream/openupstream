@@ -141,6 +141,14 @@ for site in "${SITES[@]}"; do
   fi
 done
 
+# The kernel settings every node gets (decision 205): inotify limits high
+# enough to follow every pod's logs. Applied at once, also on running VMs.
+for site in "${SITES[@]}"; do
+  vm=$(instance "$site")
+  echo "kernel settings on $vm"
+  incus exec -T "$vm" -- bash -s <../node/sysctl.sh
+done
+
 # gVisor on the compute nodes, before k3s renders containerd's config.
 for site in "${SITES[0]}" "${SITES[1]}"; do
   vm=$(instance "$site")

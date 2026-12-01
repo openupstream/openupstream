@@ -792,6 +792,16 @@ yet; correct them when they are.
   (software RAID 1) in two parts, a small one for the operating system and
   the rest left empty for the volume group (ARCHITECTURE.md, decision
   118); the device is that second `/dev/md…`.
+- **Kernel settings on every server**, the quorum server included
+  (ARCHITECTURE.md, decision 205): before installing k3s, run
+  `infra/node/sysctl.sh` on each server as root (`ssh root@<server> bash -s
+  <infra/node/sysctl.sh`). It raises the inotify limits
+  (`fs.inotify.max_user_instances` 8192, `fs.inotify.max_user_watches`
+  524288, keeping a higher value the server already has) in
+  `/etc/sysctl.d/90-openupstream-node.conf` and applies them at once;
+  with Ubuntu's 128 instances, following a pod's logs (`kubectl logs -f`,
+  `oup logs -f`) fails with "too many open files" once a node runs many
+  pods. The dev cluster scripts run it on every node.
 - **Swap on the compute servers** (ARCHITECTURE.md, decision 193): when
   installing the operating system, give each NVMe disk a swap partition
   outside the RAID, each an eighth of the server's memory (8 GB on 64 GB:

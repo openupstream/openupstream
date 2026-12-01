@@ -134,6 +134,13 @@ for node_ip in "${IPS[@]}"; do
   fi
 done
 
+# The kernel settings every node gets (decision 205): inotify limits high
+# enough to follow every pod's logs.
+for node_ip in "${IPS[@]}"; do
+  echo "kernel settings on $node_ip"
+  "${SSH[@]}" "root@$node_ip" bash -s <../node/sysctl.sh
+done
+
 # gVisor on the compute nodes, before k3s renders containerd's config at its
 # first start; the label lets the RuntimeClass gvisor schedule only there.
 for node_ip in "${IPS[0]}" "${IPS[1]}"; do
