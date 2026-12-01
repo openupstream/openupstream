@@ -4,8 +4,8 @@ Open source cloud infrastructure, hosted in the EU or self-hosted on your
 servers.
 
 openupstream gives your apps Postgres, object storage, static sites,
-containers and Front Functions behind one routing table, with a dashboard, an API and a CLI
-(`oup`). There are two ways to use it:
+containers and Front Functions behind one routing table, with a
+dashboard, an API and a CLI (`oup`). There are two ways to use it:
 
 - **Hosted by us, in the EU.** [openupstream.com](https://openupstream.com)
   runs your databases, services and functions in two regions of Germany

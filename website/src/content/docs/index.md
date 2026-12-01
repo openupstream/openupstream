@@ -69,9 +69,11 @@ tools. Work from [`oup`](/docs/reference/cli/), the dashboard or the
 - **Deploys without downtime.** A deploy starts the new version, sends it
   requests once it is ready, and gives the old one time to finish its
   requests ([rollouts](/docs/services/#images-and-rollouts)). Updates of
-  the platform and its servers do not stop your apps either.
+  the platform and its servers do not stop your apps either. Only a
+  Service you set to stop first, for an app that must never run twice,
+  pauses for seconds.
 - **No cold starts.** Services and Databases are always on, so the first
-  request after a quiet night is as fast as any other. Nothing scales to
+  request after a quiet night is as fast as any other. Neither scales to
   zero and has to wake up.
 - **Production included in the price.** A production Postgres server's
   price includes its standby in the other region, its CPU and 14 days of
