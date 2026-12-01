@@ -14,7 +14,7 @@
  *   WAL, which leaves out temporary files.
  * - Each Database's own size (decision 206): Postgres's `pg_database_size`
  *   per instance, as CloudNativePG exports it; its fullest instance, as
- *   for the server's disk.
+ *   for the server's disk. The same for the server's WAL (decision 207).
  *
  * Without Prometheus, or when it does not answer, the pods are still
  * listed and nothing is measured.
@@ -66,6 +66,9 @@ export const diskQuery = (namespace: string, volumes: 'dedicated' | 'shared'): s
 /** Bytes per Postgres database (`datname`) on each Database instance, by pod. */
 export const databaseSizeQuery = (namespace: string): string => `max by (pod, datname) (cnpg_pg_database_size_bytes{namespace="${namespace}"})`;
 
+/** Bytes of each Database instance's write-ahead log (`pg_wal`), by pod. */
+export const walQuery = (namespace: string): string => `max by (pod) (cnpg_collector_pg_wal{namespace="${namespace}", value="size"})`;
+
 /** Per pod; undefined: nothing was measured. */
 export interface Measurements {
     readonly cpuCores: ReadonlyMap<string, number>;
@@ -73,6 +76,7 @@ export interface Measurements {
     readonly diskBytes: ReadonlyMap<string, number>;
     /** Per pod, each Postgres database's bytes by its name. */
     readonly databaseBytes: ReadonlyMap<string, ReadonlyMap<string, number>>;
+    readonly walBytes: ReadonlyMap<string, number>;
 }
 
 /** A Database of a server with the name of its database in Postgres (`postgres_name`; `app` before decision 189). */
@@ -197,6 +201,7 @@ export function usageOf(
                 storageBytes: { used: largest(list.map((instance) => instance.storageBytes)), allocated: database.storageGb * GIB },
                 instances: list,
                 databases: databasesOf(database.databases, postgresPods.get(`postgres_server ${database.id}`) ?? [], measurements),
+                walBytes: largest((postgresPods.get(`postgres_server ${database.id}`) ?? []).map((pod) => round(measurements?.walBytes.get(pod)))),
             };
         }),
         ...rows.services.map((service): ResourceUsage => {
@@ -248,14 +253,15 @@ const byPodAndDatabase = (samples: readonly PrometheusSample[]): Map<string, Rea
         return pod === undefined || datname === undefined ? pods : pods.set(pod, new Map([...(pods.get(pod) ?? []), [datname, sample.value]]));
     }, new Map<string, ReadonlyMap<string, number>>());
 
-/** The four queries for a Project's namespace; an error when Prometheus does not answer one of them. */
+/** The five queries for a Project's namespace; an error when Prometheus does not answer one of them. */
 export async function measure(prometheus: PrometheusQuery, projectId: string, volumes: 'dedicated' | 'shared'): Promise<Result<Measurements, string>> {
     const namespace = projectNamespace(projectId);
-    const [cpu, memory, disk, databases] = await Promise.all([
+    const [cpu, memory, disk, databases, wal] = await Promise.all([
         prometheus(cpuQuery(namespace)),
         prometheus(memoryQuery(namespace)),
         prometheus(diskQuery(namespace, volumes)),
         prometheus(databaseSizeQuery(namespace)),
+        prometheus(walQuery(namespace)),
     ]);
     if (!cpu.ok) {
         return cpu;
@@ -269,11 +275,15 @@ export async function measure(prometheus: PrometheusQuery, projectId: string, vo
     if (!databases.ok) {
         return databases;
     }
+    if (!wal.ok) {
+        return wal;
+    }
     return ok({
         cpuCores: byLabel(cpu.value, 'pod'),
         memoryBytes: byLabel(memory.value, 'pod'),
         diskBytes: byLabel(disk.value, volumes === 'dedicated' ? 'persistentvolumeclaim' : 'pod'),
         databaseBytes: byPodAndDatabase(databases.value),
+        walBytes: byLabel(wal.value, 'pod'),
     });
 }
 

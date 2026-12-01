@@ -110,3 +110,27 @@ test("a Postgres server's Databases below it with their own size (decision 206)"
         '    pooler pooler-x  not placed    restarting, 2 restarts  -         -        -',
     ]);
 });
+
+test("a Postgres server's storage beyond its Databases: its WAL and the rest (decision 207)", () => {
+    const MB = 2 ** 20;
+    const server = {
+        ...usage.resources[0]!,
+        kind: 'postgres_server' as const,
+        storageBytes: { used: 691 * MB, allocated: 3 * 2 ** 30 },
+        databases: [
+            { id: 'd1', name: 'projectmatch', storageBytes: 12 * MB },
+            { id: 'd2', name: 'auth', storageBytes: 8 * MB },
+        ],
+        walBytes: 577 * MB,
+    };
+    assert.deepEqual(formatUsage({ ...usage, resources: [server] }, 'shop', { instances: false }).slice(0, 6), [
+        'KIND             NAME          CPU       MEMORY             STORAGE',
+        'Postgres server  main          0.01 CPU  80.0 MB of 512 MB  691 MB of 3.0 GB',
+        '  Database       projectmatch                               12.0 MB',
+        '  Database       auth                                       8.0 MB',
+        '  WAL                                                       577 MB',
+        '  Other                                                     94.0 MB',
+    ]);
+    // Without the WAL measured, no rest is guessed.
+    assert.equal(formatUsage({ ...usage, resources: [{ ...server, walBytes: null }] }, 'shop', { instances: false }).length, 6);
+});

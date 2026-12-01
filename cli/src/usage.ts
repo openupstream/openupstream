@@ -59,6 +59,26 @@ const resourceRow = (resource: ResourceUsage): string[] => [
 /** A Database below its Postgres server, with its own size only (decision 206): CPU and memory are the server's. */
 const databaseRow = (database: DatabaseStorage): string[] => ['  Database', database.name, '', '', database.storageBytes === null ? '-' : formatBytes(database.storageBytes)];
 
+/**
+ * Below a Postgres server's Databases, the rest of its storage (decision
+ * 207): its WAL, and what is left (Postgres's own databases, temporary
+ * files, the filesystem), never below zero. Nothing unless all of it was
+ * measured, as the dashboard.
+ */
+const storageRows = (resource: ResourceUsage): string[][] => {
+    const used = resource.storageBytes.used;
+    const wal = resource.walBytes;
+    const sizes = (resource.databases ?? []).map((database) => database.storageBytes);
+    if (used === null || wal === undefined || wal === null || resource.databases === undefined || sizes.some((size) => size === null)) {
+        return [];
+    }
+    const other = Math.max(0, used - wal - sizes.reduce<number>((total, size) => total + (size ?? 0), 0));
+    return [
+        ['  WAL', '', '', '', formatBytes(wal)],
+        ['  Other', '', '', '', formatBytes(other)],
+    ];
+};
+
 const orDash = <T>(value: T | null, format: (value: T) => string): string => (value === null ? '-' : format(value));
 
 const instanceRow = (instance: Instance): string[] => [
@@ -72,7 +92,8 @@ const instanceRow = (instance: Instance): string[] => [
 
 /**
  * The Project's Resources with what each uses now of what it was given,
- * each Postgres server's Databases below it with their own size, and with
+ * each Postgres server's Databases below it with their own size and the
+ * rest of its storage (its WAL, and what is left), and with
  * `instances` every running copy below its Resource. Says when nothing is
  * measured, and that this is not what is billed.
  */
@@ -82,7 +103,7 @@ export const formatUsage = (usage: ProjectUsage, project: string, options: { rea
     }
     const header = ['KIND', 'NAME', 'CPU', 'MEMORY', 'STORAGE'];
     // Each Resource's rows: its own, then its Databases', all in one table so the columns line up.
-    const rowsOf = usage.resources.map((resource) => [resourceRow(resource), ...(resource.databases ?? []).map(databaseRow)]);
+    const rowsOf = usage.resources.map((resource) => [resourceRow(resource), ...(resource.databases ?? []).map(databaseRow), ...storageRows(resource)]);
     const rows = table([header, ...rowsOf.flat()]);
     const firstRowOf = rowsOf.map((_, index) => 1 + rowsOf.slice(0, index).reduce((sum, list) => sum + list.length, 0));
     // One table for the instances of all Resources, so their columns line up down the page.

@@ -35,6 +35,34 @@ export const formatGuaranteed = (measured: Measured, format: (value: number) => 
           ? `${format(measured.allocated)} guaranteed`
           : formatMeasured(measured, format);
 
+/**
+ * What a Postgres server's used storage holds (decision 207): its
+ * Databases, its write-ahead log, and the rest (Postgres's own databases,
+ * temporary files, the filesystem). Undefined unless all of it was
+ * measured. The figures come from different instances' fullest, so the
+ * rest is never below zero.
+ */
+export interface StorageSplit {
+    readonly databases: number;
+    readonly wal: number;
+    readonly other: number;
+}
+
+export const storageSplitOf = (usage: ResourceUsage): StorageSplit | undefined => {
+    const used = usage.storageBytes.used;
+    const wal = usage.walBytes;
+    const sizes = (usage.databases ?? []).map((database) => database.storageBytes);
+    if (used === null || wal === undefined || wal === null || usage.databases === undefined || sizes.some((size) => size === null)) {
+        return undefined;
+    }
+    const databases = sizes.reduce<number>((total, size) => total + (size ?? 0), 0);
+    return { databases, wal, other: Math.max(0, used - databases - wal) };
+};
+
+/** `20.3 MB Databases · 577 MB WAL · 94.0 MB other`. */
+export const formatStorageSplit = (split: StorageSplit): string =>
+    `${formatBytes(split.databases)} Databases · ${formatBytes(split.wal)} WAL · ${formatBytes(split.other)} other`;
+
 /** A Database's own size from its server's usage (decision 206); null: not measured, or an API before it. */
 export const databaseStorageOf = (usage: ResourceUsage | undefined, databaseId: string): number | null =>
     usage?.databases?.find((database) => database.id === databaseId)?.storageBytes ?? null;
