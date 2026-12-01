@@ -62,9 +62,9 @@ edge. In the API, in `oup` and in the SDK it is called a **Function**.
 By requests (every request, whatever its outcome) and CPU time (the
 milliseconds its code runs). Memory and wall time are included. The
 response bytes are egress, as for any Route; what a Function fetches from
-its origins or the internet is not billed. Prices are not published yet.
-A month under €1 in all is not charged, as for everything; see
-[Usage and billing](/docs/billing/).
+its origins or the internet is not billed: €0.20 per million requests and
+€0.02 per million ms of CPU time, net ([Prices](/docs/billing/#prices)).
+A month under €1 in all is not charged, as for everything.
 
 ## How to use it
 

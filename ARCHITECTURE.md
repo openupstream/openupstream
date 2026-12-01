@@ -1793,8 +1793,9 @@ grants and their newest calls), the demo app `keys` and the guide
   (`website/src/content/docs/docs/billing.md`), net and with German VAT,
   with a worked example: a production app at the default sizes (one
   Service replica, a production Postgres server, a small Bucket) costs
-  €9.81 net, €11.67 with VAT, in a 730-hour month (decision 223). A change of a unit
-  price in the billing service changes that page in the same release.
+  €9.81 net, €11.67 with VAT, in a 730-hour month (decision 223). A
+  change of a unit price in the billing service changes that page in the
+  same release.
 - Connections a Service opens to the internet are not metered or billed
   (Open question 4).
 - Payments, invoices and dunning are a separate program, the billing
