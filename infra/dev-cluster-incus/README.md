@@ -37,7 +37,8 @@ What differs from production and the Hetzner dev cluster:
   also share the host's one disk: a VM swapping hard stalls the others'
   I/O. In the memory-pressure test (2026-11-30, ADR-0020) a node past
   memory and swap stalled the second compute VM with it, and etcd lost
-  quorum until both were restarted.
+  quorum until both were restarted. With decision 204 the same test
+  (2026-12-01) kept both VMs up.
 - **Home network addresses.** Each VM has a NIC on the host's bridge and
   gets its address from the router. It's the node's InternalIP, with no
   ExternalIP, so `dns.sh` puts the private addresses into DNS. bunny.net

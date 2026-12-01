@@ -109,6 +109,9 @@ for unit in k3s k3s-agent; do
     systemctl set-property --runtime "$unit.service" MemorySwapMax=0
   fi
 done
+# set-property leaves its runtime drop-in unloaded (NeedDaemonReload=yes,
+# and a warning on every systemctl call for the unit).
+systemctl daemon-reload
 
 mkdir -p "$(dirname "$KUBELET_DROPIN")"
 dropin='apiVersion: kubelet.config.k8s.io/v1beta1

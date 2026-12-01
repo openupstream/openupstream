@@ -130,8 +130,11 @@ What happened, as `node_memory`, the probe and the kernel log showed it:
    (`template_memory_request_mb`). The Services operator then rolls the
    Service, start before stop, and the scheduler places the new pods where
    their request fits, as VPA's `InPlaceOrRecreate` does.
-   - The pass waits for the kubelet once: the roll comes at the pass
-     after the resize, 5 to 10 minutes after use went above the request.
+   - The pass waits for the kubelet once: the roll comes at the next pass
+     after the resize, within 5 minutes. Both control-plane replicas run
+     the pass every 5 minutes, one at a time (decision 191), with no fixed
+     phase between them; in the test the other replica's came 5 seconds
+     later.
    - Lowering never rolls: a smaller request always fits.
 
 Not chosen:
@@ -155,10 +158,67 @@ Not chosen:
   a node at 84% with full swap, with the Database three times slower for
   lookups for a minute and then fine.
 
+### Tried on the Incus dev cluster (2026-12-01)
+
+From `main` (#215), with `up.sh` and `platform.sh` run again, in a
+Project of its own, deleted after. The same Database of 512 MB (a 274 MB
+table, primary on oup-site-1, the probe every 5 s: lookups 59 ms and the
+aggregate 275 ms on average before).
+
+- The node setup took: the kubelet's `evictionHard` read
+  `memory.available: 100Mi` with the disk thresholds, `min_free_kbytes`
+  131072, `watermark_scale_factor` 200, and k3s's cgroup
+  `memory.swap.max` 0. `systemctl set-property --runtime` left the unit
+  needing a reload, with a warning on every `systemctl` call for k3s;
+  `setup.sh` now reloads after it.
+- Five Services of 1 GB idled for an hour; the pass lowered their requests
+  to 75 to 127 MiB. Redeployed to use 900 MB each, all five on oup-site-1
+  (87% used, 800 MiB swap, lookups 270 to 370 ms). The next pass raised
+  all five to 1024 MiB. The kubelet granted four in place and deferred
+  the fifth within a second ("OutOfmemory"); the other replica's pass,
+  5 seconds later, rolled that Service, start before stop, onto
+  oup-site-2. Two more Services of 1 GB, request at the limit, went to
+  oup-site-2: oup-site-1 was full by requests.
+- Three pods of 900 MB pinned to oup-site-1 past the scheduler (runc,
+  so no swap) left it at 100 to 220 MiB available for 3 minutes, `full
+  avg10` 2 to 5%. Lookups averaged 392 ms (6.6 times slower), the
+  aggregate 490 ms; the node answered throughout. Nothing stopped those
+  pods. The guard had no candidate: the Services' requests were at their
+  limits, so none could swap. The kubelet did not evict: its
+  `memory.available` (capacity less the working set) read 1.2 GiB while
+  `MemAvailable` read 120 MiB. `MemAvailable` leaves out the zones' high
+  watermarks (521 MiB with these settings) and gVisor's shmem (3.1 GB
+  here), which nothing reclaims without swap. kswapd keeps free memory
+  above the low watermark (324 MiB), so the kubelet's 100 MiB is reached
+  only below the min watermark, where the kernel acts first.
+- The guard: five new Services, lowered after an hour to 75 to 122 MiB,
+  were redeployed to use 900 MB each just after a pass, together with the
+  three pinned pods. Within 7 seconds `full avg10` reached 26.6% and the
+  guard stopped the Service holding the most swap (633 MB). From then on
+  swap was 100% used with 4 to 5% of memory available, and it stopped one
+  every 20 seconds, the one holding the most swap (790 to 925 MB): 14 stops
+  in 4 minutes 20 seconds, going round the five as the kubelet restarted
+  them. The next pass raised all five to their limit: four in place, one
+  rolled to oup-site-2. With no swap allowance left, the guard stopped
+  nothing more. The node settled at 9% available, swap 82% used,
+  pressure near 0.
+- Meanwhile lookups averaged 221 ms (at most 430), the aggregate 358 ms.
+  No kernel OOM kill, no hung task. The node and its etcd member answered
+  throughout, and all 1,654 probe queries succeeded. No Database or
+  platform pod was chosen. Each stop showed in the Project's events as
+  `crashed`, exit code 1.
+- Seen on the way, not part of this decision: `kubectl logs -f` failed on
+  oup-site-1 with "too many open files". `fs.inotify.max_user_instances`
+  is 128 (Ubuntu's default), and the node held about 154 inotify
+  instances, most of them root's. Following a pod's logs goes through the
+  same kubelet, so `oup logs -f` fails off and on too.
+
 ## Consequences
 
 - A node short of memory and swap stops the overcommitted Service holding
-  the most swap within about 2 s. That Service's container is killed (a
+  the most swap within about 2 s, then one every 20 s, until the sizing
+  pass raises their requests (tried: 14 stops in 4 minutes 20 seconds,
+  the node answering throughout). That Service's container is killed (a
   non-zero exit) and restarted by the kubelet on the same node. The
   decision 203 pass records it as `crashed`, not `out_of_memory`; nothing
   tells the customer the node ran out of memory. The sizing pass then
@@ -168,17 +228,22 @@ Not chosen:
   cannot grant. That is a restart of its pods (start before stop) the
   customer did not ask for, rare, and better than running far above what
   the scheduler counts.
-- The kubelet now evicts at 100 MiB available and reports
-  `MemoryPressure`, which taints the node for new pods.
+- The kubelet's threshold of 100 MiB is a last resort that the test never
+  reached. With these watermarks the kubelet sees about 1 GiB more than
+  `MemAvailable`, so it neither evicted nor reported `MemoryPressure`.
+- Memory used past requests by pods that cannot swap is left to the
+  kernel. The node holds at its watermarks, slow (Database lookups 6.6
+  times slower in the test), and nothing stops those pods. Customers'
+  Services can swap, so the guard covers them.
 - Setting `min_free_kbytes` keeps 1% of memory free (655 MB on 64 GB), and
   kswapd swaps a little earlier.
 - k3s's memory is never swapped, so it keeps answering while customers'
   pods swap.
 - The guard's thresholds (90% swap, 10% available, 20% full pressure) are
-  estimates. They come from one test on a 10 GiB VM, not from the 64 GB
+  estimates. They come from two tests on a 10 GiB VM, not from the 64 GB
   servers.
 - Not covered: a dev cluster's VMs share one disk, so swap I/O on one
   stalls the others. The Hetzner dev cluster and the servers have a disk
   per node.
-- To be tried on the Incus dev cluster: the same test again with these
-  changes, and a Site outage with lowered requests, which is still open.
+- To be tried on the Incus dev cluster: a Site outage with lowered
+  requests.
