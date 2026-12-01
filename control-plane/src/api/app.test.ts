@@ -18,6 +18,7 @@ import {
     isFunctionRows,
     type PostgresServer,
     type PostgresServerDetails,
+    DEFAULT_POSTGRES_VERSION,
     type Domain,
     type Grant,
     type JobDetails,
@@ -66,7 +67,7 @@ import { parseKeyEncryptionKey } from '../secrets/envelope.js';
 import { kekTask } from '../secrets/kek-task.js';
 import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
 import { err, ok } from '../result.js';
-import { cpuQuery, databaseSizeQuery, diskQuery, memoryQuery, walQuery } from '../usage/live.js';
+import { cpuQuery, databaseSizeQuery, diskQuery, functionQuery, memoryQuery, walQuery } from '../usage/live.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { fakeStorage } from '../testing/storage.js';
 import { type NodeLabels, sitesOf } from '../sites.js';
@@ -216,8 +217,8 @@ const kube: ControlPlaneKube = {
         return typeof resizing === 'string' ? err(resizing) : ok(resizing);
     },
     growVolumes: async () => ok([]),
-    readRecoveryWindow: async (_namespace, name) => {
-        const window = recoveryWindows.get(name);
+    readRecoveryWindow: async (_namespace, name, serverName = name) => {
+        const window = recoveryWindows.get(serverName);
         return typeof window === 'string' ? err(window) : ok(window);
     },
     readDeployment: async (_namespace, name) => ok(deployments.get(name)),
@@ -1798,6 +1799,59 @@ describe('Databases', () => {
         recoveryWindows.delete(`db-${source.id}`);
     });
 
+    test('created on a Postgres major, upgraded only up and only when ready, restored on the major of the time (decision 220)', async () => {
+        const post = (body: object) => call('POST', `/v1/projects/${projectId}/databases`, 'alice', { memoryMb: 256, storageGb: 1, ...body });
+        const fresh = (await (await post({ name: 'fresh' })).json()) as DatabaseDetails;
+        assert.equal(fresh.postgresVersion, DEFAULT_POSTGRES_VERSION);
+        assert.equal((await post({ name: 'ancient', postgresVersion: 16 })).status, 400, 'not offered');
+        assert.equal((await post({ name: 'future', postgresVersion: 20 })).status, 400);
+        const created = await post({ name: 'old', postgresVersion: 17 });
+        assert.equal(created.status, 201);
+        const old = (await created.json()) as DatabaseDetails;
+        assert.equal(old.postgresVersion, 17);
+        const server = `/v1/projects/${projectId}/postgres-servers/${old.serverId}`;
+        assert.equal(((await (await call('GET', server, 'alice')).json()) as PostgresServerDetails).postgresVersion, 17);
+
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 18 })).status, 409, 'not ready: no Cluster yet');
+        const cluster = `db-${old.serverId}`;
+        clusters.set(cluster, { instances: 2, readyInstances: 2, ready: true, runningVersion: 17 });
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 18, memoryMb: 512 })).status, 400, 'on its own');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 16 })).status, 400);
+        const upgraded = await call('PATCH', `/v1/projects/${projectId}/databases/${old.id}`, 'alice', { postgresVersion: 18 });
+        assert.equal(upgraded.status, 200);
+        const during = (await upgraded.json()) as DatabaseDetails;
+        assert.deepEqual([during.postgresVersion, during.state], [18, 'upgrading'], 'the Cluster still runs 17');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 17 })).status, 400, 'no way back');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 19 })).status, 409, 'not during another');
+        clusters.set(cluster, { instances: 2, readyInstances: 0, ready: false, runningVersion: 17, phase: 'Upgrading Postgres major version' });
+        assert.equal(((await (await call('GET', server, 'alice')).json()) as PostgresServerDetails).state, 'upgrading');
+        clusters.set(cluster, { instances: 2, readyInstances: 2, ready: true, runningVersion: 18 });
+        assert.equal(((await (await call('GET', server, 'alice')).json()) as PostgresServerDetails).state, 'ready');
+        assert.equal((await call('PATCH', server, 'alice', { postgresVersion: 18 })).status, 200, 'the same major changes nothing');
+
+        const hourAgo = new Date(Date.now() - 3_600_000);
+        await db.pool.query('update postgres_servers set upgraded_at = $2 where id = $1', [old.serverId, new Date(Date.now() - 30 * 60_000)]);
+        recoveryWindows.set(cluster, { firstRecoverabilityPoint: hourAgo, lastSuccessfulBackupTime: hourAgo });
+        recoveryWindows.set(`${cluster}-pg18`, { firstRecoverabilityPoint: new Date(Date.now() - 20 * 60_000), lastSuccessfulBackupTime: new Date() });
+        const before = await post({ name: 'before', restoreFrom: { databaseId: old.id, targetTime: new Date(Date.now() - 45 * 60_000).toISOString() } });
+        assert.equal(before.status, 201);
+        assert.equal(((await before.json()) as DatabaseDetails).postgresVersion, 17, 'from the archive of 17');
+        const beforeRow = (await listDatabaseRows(db.pool)).find((row) => row.database.name === 'before');
+        assert.equal(beforeRow?.server?.restoringFrom?.serverName, cluster);
+        const crossing = await post({ name: 'crossing', restoreFrom: { databaseId: old.id, targetTime: new Date(Date.now() - 29 * 60_000).toISOString() } });
+        assert.equal(crossing.status, 400, 'after the upgrade, before its first backup');
+        assert.match(((await crossing.json()) as { error: string }).error, /since its upgrade to Postgres 18/);
+        const close = await post({ name: 'close', restoreFrom: { databaseId: old.id, targetTime: new Date(Date.now() - 33 * 60_000).toISOString() } });
+        assert.match(((await close.json()) as { error: string }).error, /does not cross a major upgrade/);
+        const latest = await post({ name: 'latest-18', restoreFrom: { databaseId: old.id } });
+        assert.equal(((await latest.json()) as DatabaseDetails).postgresVersion, 18);
+        assert.equal((await post({ name: 'mismatch', postgresVersion: 19, restoreFrom: { databaseId: old.id } })).status, 400, 'a restore keeps the major');
+        assert.equal((await listDatabaseRows(db.pool)).find((row) => row.database.name === 'latest-18')?.server?.restoringFrom?.serverName, `${cluster}-pg18`);
+        clusters.delete(cluster);
+        recoveryWindows.delete(cluster);
+        recoveryWindows.delete(`${cluster}-pg18`);
+    });
+
     test("cannot restore another Project's Database", async () => {
         const other = (await (await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'db-tests-other' })).json()) as Project;
         const foreign = (await (
@@ -3325,6 +3379,44 @@ describe('Functions (decisions 159 and 216)', () => {
         assert.notEqual(await readComponent(db.pool, projectId, digest), undefined, 'Functions still run it');
     });
 
+    test("logs: only this Function's lines of the shared runner's log, readable; never another Function's or the runner's own", async () => {
+        const mine = await created({ name: 'logged' });
+        const other = await created({ name: 'other' });
+        pods.set('function-runner app.kubernetes.io/name=function-runner', [
+            { name: 'function-runner-a', nodeName: 'node-1', containers: [{ name: 'runner', state: 'running', restartCount: 0 }] },
+        ]);
+        const line = (time: string, value: Record<string, unknown>) => `2026-12-01T10:00:0${time}Z ${JSON.stringify(value)}`;
+        podLogs.set('function-runner-a/runner', [
+            line('0', { msg: 'configuration loaded', functions: 2 }),
+            line('1', { msg: 'request', function: other.id, ms: 9, cpuMs: 4, outcome: 'done' }),
+            line('2', { function: other.id, stream: 'stdout', line: 'secret of the other Function' }),
+            line('3', { msg: 'request', function: mine.id, ms: 3, cpuMs: 1, outcome: 'done' }),
+            line('4', { function: mine.id, stream: 'stdout', line: 'hello from logged' }),
+            line('5', { function: mine.id, stream: 'stderr', droppedBytes: 12 }),
+            line('6', { msg: 'request', function: mine.id, ms: 30000, cpuMs: 2, outcome: 'timed out' }),
+            `2026-12-01T10:00:07Z not json ${mine.id}`,
+        ]);
+        const read = async (query: string) => {
+            const response = await call('GET', fns(`/${mine.id}/logs${query}`), 'fdev');
+            assert.equal(response.status, 200);
+            return (await response.text())
+                .trim()
+                .split('\n')
+                .map((text) => (JSON.parse(text) as LogEntry).line);
+        };
+        assert.deepEqual(await read(''), [
+            'request done (3 ms, 1 ms CPU)',
+            'hello from logged',
+            '(12 more bytes of stderr dropped: a request keeps its first 64 KiB)',
+            'request timed out (30000 ms, 2 ms CPU)',
+        ]);
+        assert.deepEqual(await read('?tail=2'), ['(12 more bytes of stderr dropped: a request keeps its first 64 KiB)', 'request timed out (30000 ms, 2 ms CPU)'], 'tail counts its own lines');
+        assert.equal((await call('GET', fns(`/${mine.id}/logs`), 'bob')).status, 404);
+        assert.equal((await call('GET', fns(`/${mine.id}/logs?tail=-1`), 'fran')).status, 400);
+        assert.equal((await call('DELETE', fns(`/${mine.id}`), 'fran')).status, 202);
+        assert.equal((await call('DELETE', fns(`/${other.id}`), 'fran')).status, 202);
+    });
+
     test('an Account with a Hold creates no Function and uploads no component: 402', async () => {
         assert.equal(await placeHold(db.pool, accountId, 'unpaid'), true);
         const refused = await create({ name: 'held' });
@@ -3800,6 +3892,30 @@ describe("Usage: what a Project's Resources use now", () => {
         ]);
         assert.equal((await call('GET', `/v1/projects/${projectId}/usage`, 'bob')).status, 404);
         assert.equal((await call('GET', `/v1/projects/${projectId}/usage`)).status, 401);
+    });
+
+    test("a Function with its requests and CPU ms over the last hour, from the runner's counters (decision 218)", async () => {
+        const digest = `sha256:${'b'.repeat(64)}`;
+        await db.pool.query(`insert into function_components (project_id, digest, bytes, size_bytes) values ($1, $2, '\\x00', 1)`, [projectId, digest]);
+        const fn = (await db.pool.query<{ id: string }>(`insert into functions (project_id, name, component_digest) values ($1, 'router', $2) returning id`, [projectId, digest])).rows[0]?.id ?? '';
+        prometheusAnswers = async (query) =>
+            ok(query === functionQuery('requests', projectId) ? [{ labels: { function: fn }, value: 120.2 }] : query === functionQuery('cpu_ms', projectId) ? [{ labels: { function: fn }, value: 900 }] : []);
+        const usage = (await (await call('GET', `/v1/projects/${projectId}/usage`, 'alice')).json()) as ProjectUsage;
+        assert.deepEqual(usage.resources.at(-1), {
+            kind: 'function',
+            id: fn,
+            name: 'router',
+            cpuMillicores: { used: null, allocated: null },
+            memoryBytes: { used: null, allocated: null },
+            storageBytes: { used: null, allocated: null },
+            instances: [],
+            lastHour: { requests: 120, cpuMs: 900 },
+        });
+        assert.equal(functionQuery('requests', projectId), `sum by (function) (increase(oup_function_requests_total{project="${projectId}"}[1h]))`);
+        prometheusAnswers = async () => err('connect ECONNREFUSED');
+        const down = (await (await call('GET', `/v1/projects/${projectId}/usage`, 'alice')).json()) as ProjectUsage;
+        assert.equal(down.resources.at(-1)?.lastHour, null, 'not measured');
+        await db.pool.query('delete from functions where id = $1', [fn]);
     });
 
     test('Prometheus down: the instances are listed, nothing is measured', async () => {

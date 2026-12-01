@@ -1,9 +1,9 @@
 ---
 title: openupstream
-description: Open source cloud infrastructure, hosted in the EU or self-hosted on your servers. Postgres, object storage, static sites and containers.
+description: Open source cloud infrastructure, hosted in the EU or self-hosted on your servers. Postgres, object storage, static sites, containers and Front Functions.
 template: splash
 hero:
-  tagline: Open source cloud infrastructure, hosted in the EU or self-hosted on your servers. Postgres, object storage, static sites and containers.
+  tagline: Open source cloud infrastructure, hosted in the EU or self-hosted on your servers. Postgres, object storage, static sites, containers and Front Functions.
   actions:
     # One of the two shows: the waitlist while sign-up is closed, else sign-up (src/lib/signup.ts).
     - text: Join the waitlist
@@ -41,10 +41,11 @@ describe version 1 and say where something is planned and not built.
 | [Object storage](/object-storage/) | S3-compatible Buckets, every object stored in three sites | storage, egress |
 | [Static sites](/static-sites/) | A Bucket served at your domain, with TLS and SPA fallback | through object storage |
 | [Containers](/containers/) | Your image from any registry as a Service, a Cron job or a One-off job, sandboxed with gVisor | memory, CPU, egress |
+| [Front Functions](/front-functions/) (new) | Your WebAssembly code in front of a site or a Service: routing, redirects, headers, small APIs, a fresh instance per request | requests, CPU time, egress |
 
 Everything lives in a Project, for example one for staging and one for
 production. One routing table per Project sends each domain and path to a
-Bucket or a Service.
+Bucket, a Service or a Function.
 
 Around them: [Secrets](/docs/secrets/) handed to the Services that name
 them, [Keys](/docs/keys/) that encrypt what your app stores without
@@ -66,7 +67,7 @@ tools. Work from [`oup`](/docs/reference/cli/), the dashboard or the
   [one repository](https://github.com/openupstream/openupstream) under the
   AGPL. The hosted service runs this code, and you can
   [run it yourself](/docs/self-hosting/), anywhere.
-- **Few parts.** Four products and one routing table, each documented with
+- **Few parts.** Five products and one routing table, each documented with
   what it does and what it does not do.
 
 ## Not offered, on purpose

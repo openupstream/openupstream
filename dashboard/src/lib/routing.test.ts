@@ -12,6 +12,7 @@ const targets = {
         { id: 's1', name: 'api', port: 8080 },
         { id: 's2', name: 'worker', port: null },
     ],
+    functions: [{ id: 'f1', name: 'router' }],
 };
 
 test('a Bucket name the API would take', () => {
@@ -38,12 +39,15 @@ test('the customer domain is what follows the default Domain\'s first label', ()
     assert.equal(bucketEndpoint('site', 'test-k3j9x0ab.home.dev.openupstream.app'), 'https://site.s3.home.dev.openupstream.app');
 });
 
-test('a Route goes to a Bucket, or to a Service that has a port', () => {
+test('a Route goes to a Bucket, to a Service that has a port, or to a Function', () => {
     assert.deepEqual(targetOptions(targets), [
         { value: 'bucket:b1', label: 'Bucket site' },
         { value: 'bucket:b2', label: 'Bucket files' },
         { value: 'service:s1', label: 'Service api' },
+        { value: 'function:f1', label: 'Function router' },
     ]);
+    assert.deepEqual(routeInput({ pathPrefix: '/de', target: 'function:f1', spaFallback: true }, [], targets, []), { pathPrefix: '/de', functionId: 'f1' });
+    assert.equal(routeInput({ ...NEW_ROUTE, target: 'function:gone' }, [], targets, []), 'Choose what the Route goes to.');
     assert.deepEqual(routeInput({ pathPrefix: ' / ', target: 'bucket:b1', spaFallback: true }, [], targets, []), { pathPrefix: '/', bucketId: 'b1', spaFallback: true });
     assert.deepEqual(routeInput({ pathPrefix: '/api', target: 'service:s1', spaFallback: true }, [], targets, []), { pathPrefix: '/api', serviceId: 's1' });
 });
@@ -67,6 +71,8 @@ test('what a Route goes to, in words', () => {
     assert.equal(targetLabel({ target: { kind: 'bucket', bucketId: 'b1', spaFallback: true } }, targets), 'Bucket site, paths without an object serve index.html');
     assert.equal(targetLabel({ target: { kind: 'service', serviceId: 's1' } }, targets), 'Service api');
     assert.equal(targetLabel({ target: { kind: 'service', serviceId: 'gone' } }, targets), 'Service (gone)');
+    assert.equal(targetLabel({ target: { kind: 'function', functionId: 'f1' } }, targets), 'Function router');
+    assert.equal(targetLabel({ target: { kind: 'function', functionId: 'gone' } }, targets), 'Function (gone)');
 });
 
 test('a Resource is served where Routes of routed Domains go to it', () => {
@@ -81,6 +87,7 @@ test('a Resource is served where Routes of routed Domains go to it', () => {
         d1: [
             { pathPrefix: '/', target: toSite },
             { pathPrefix: '/api', target: { kind: 'service' as const, serviceId: 's1' } },
+            { pathPrefix: '/de', target: { kind: 'function' as const, functionId: 'f1' } },
         ],
         d2: [{ pathPrefix: '/docs', target: toSite }],
         d3: [{ pathPrefix: '/', target: toSite }],
@@ -88,4 +95,6 @@ test('a Resource is served where Routes of routed Domains go to it', () => {
     assert.deepEqual(servedAt('bucket', 'b1', domains, routes), ['https://test-abc.openupstream.app/', 'https://www.example.com/docs']);
     assert.deepEqual(servedAt('service', 's1', domains, routes), ['https://test-abc.openupstream.app/api']);
     assert.deepEqual(servedAt('bucket', 'b2', domains, routes), []);
+    assert.deepEqual(servedAt('function', 'f1', domains, routes), ['https://test-abc.openupstream.app/de']);
+    assert.deepEqual(servedAt('service', 'f1', domains, routes), [], 'by kind and id');
 });

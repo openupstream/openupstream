@@ -508,6 +508,27 @@ export const POSTGRES_TIERS = ['production', 'development'] as const;
 export type PostgresTier = (typeof POSTGRES_TIERS)[number];
 export const DEFAULT_POSTGRES_TIER: PostgresTier = 'production';
 
+/**
+ * The Postgres major versions a new server can be created with, oldest
+ * first (decision 220). A server keeps its major until its customer
+ * upgrades it to a newer one; minor versions come with the platform's
+ * image. A major leaves this list before its end of life, and servers
+ * still on it are upgraded after notice (decision 162).
+ */
+export const POSTGRES_VERSIONS = [17, 18, 19] as const;
+export type PostgresVersion = (typeof POSTGRES_VERSIONS)[number];
+
+/**
+ * A new server's major when the request names none: the newest one that
+ * has had its first minor release (x.1), so not a major in its first
+ * weeks (decision 220).
+ */
+export const DEFAULT_POSTGRES_VERSION: PostgresVersion = 18;
+
+
+/** Whether `version` is one a new server can be created with or upgraded to. */
+export const isPostgresVersion = (version: number): version is PostgresVersion => (POSTGRES_VERSIONS as readonly number[]).includes(version);
+
 export interface Database {
     id: Id;
     projectId: Id;
@@ -526,6 +547,8 @@ export interface Database {
     maxStorageGb: number | null;
     /** Its server's tier (decision 201). */
     tier: PostgresTier;
+    /** Its server's Postgres major version (decision 220). */
+    postgresVersion: number;
     createdAt: Timestamp;
     /** Set when the Database started as a copy of another one. */
     restoredFrom?: DatabaseRestore;
@@ -560,6 +583,16 @@ export interface PostgresServer {
     maxStorageGb: number | null;
     /** Production or development (decision 201). */
     tier: PostgresTier;
+    /**
+     * The Postgres major version it runs, or is being upgraded to (decision
+     * 220): one of POSTGRES_VERSIONS, or an older one it was created with.
+     */
+    postgresVersion: number;
+    /**
+     * Its latest upgrade, when `pg_upgrade` failed: the server was given its
+     * previous major back, unchanged. Cleared by the next upgrade.
+     */
+    failedUpgrade?: { postgresVersion: number; at: Timestamp };
     createdAt: Timestamp;
     /** Its live Databases, oldest first. */
     databases: { id: Id; name: string }[];
@@ -645,6 +678,12 @@ export interface DatabaseInput {
     /** Its server's tier (decision 201); default `production`. */
     tier?: PostgresTier;
     /**
+     * Its server's Postgres major version (decision 220); default
+     * DEFAULT_POSTGRES_VERSION. A restore takes its source's and refuses
+     * another.
+     */
+    postgresVersion?: PostgresVersion;
+    /**
      * The name of the Postgres server created with it (decision 189);
      * default: the Database's name.
      */
@@ -679,17 +718,26 @@ export interface DatabasePatch {
      * standby and stops backups, keeping the existing ones.
      */
     tier?: PostgresTier;
+    /**
+     * Upgrades the server to this newer major (decision 220), with
+     * CloudNativePG's offline `pg_upgrade`: every Database on it is down for
+     * minutes, the server reads `upgrading` meanwhile. No way back: a
+     * downgrade is refused. Point-in-time restore reaches back only to the
+     * upgrade. Not together with another change.
+     */
+    postgresVersion?: PostgresVersion;
 }
 
 /**
  * - `provisioning`: being created, or not yet seen by the operator
  * - `resizing`: its Cluster does not have the size or tier (decision 201) the Database asks for yet
+ * - `upgrading`: its server is being upgraded to a newer Postgres major (decision 220); down meanwhile
  * - `ready`: both instances healthy
  * - `degraded`: running, but not every instance is healthy (e.g. during a
  *   failover)
  * - `unknown`: the platform could not check just now
  */
-export type DatabaseState = 'provisioning' | 'resizing' | 'ready' | 'degraded' | 'unknown';
+export type DatabaseState = 'provisioning' | 'resizing' | 'upgrading' | 'ready' | 'degraded' | 'unknown';
 
 /**
  * Where the Project's Services and Jobs reach the Database: through its
@@ -1579,8 +1627,8 @@ export type RouteInput =
           functionId: Id;
       };
 
-/** `database` for usage before decision 189; a Postgres server's since. */
-export const RESOURCE_KINDS = ['database', 'postgres_server', 'bucket', 'service', 'job'] as const;
+/** `database` for usage before decision 189; a Postgres server's since. `function`: a Function (decision 216). */
+export const RESOURCE_KINDS = ['database', 'postgres_server', 'bucket', 'service', 'job', 'function'] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
 /**
@@ -1660,6 +1708,13 @@ export interface ResourceUsage {
      * databases, temporary files and the filesystem. Absent for other kinds.
      */
     walBytes?: number | null;
+    /**
+     * A Function's requests (whatever their outcome) and the CPU
+     * milliseconds they ran through over the last hour, what it is billed
+     * by (decision 218); null: not measured. A Function has no instances,
+     * CPU, memory or storage of its own here. Absent for other kinds.
+     */
+    lastHour?: { requests: number; cpuMs: number } | null;
 }
 
 export interface ProjectUsage {
@@ -1734,7 +1789,10 @@ export interface ProjectAlerts {
  * `postgres_dev_memory_gb_hours` and `postgres_dev_storage_gb_hours`
  * (development, decision 201), and were `memory_gb_hours` and
  * `storage_gb_hours` before. Events are never rewritten, so the older
- * units stay for the events from before.
+ * units stay for the events from before. A Function's are
+ * `function_requests` (requests, whatever their outcome) and
+ * `function_cpu_ms` (the 1 ms ticks its instances ran through), decision
+ * 211; its response bytes are `egress_gb` like any Route's.
  */
 export const USAGE_UNITS = [
     'cpu_seconds',
@@ -1749,6 +1807,8 @@ export const USAGE_UNITS = [
     'postgres_dev_memory_gb_hours',
     'postgres_dev_storage_gb_hours',
     'egress_gb',
+    'function_requests',
+    'function_cpu_ms',
 ] as const;
 export type UsageUnit = (typeof USAGE_UNITS)[number];
 

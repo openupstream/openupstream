@@ -16,7 +16,12 @@ Traefik already implements is configured, not reimplemented.
   bootstraps from another Database's backups, until the restore is
   recorded as finished. The Cluster carries the callers' own roles
   (`managed.roles`, decision 126) with the grants of their level and the
-  password from the Secret the control plane writes. Pure functions;
+  password from the Secret the control plane writes. The Cluster runs the
+  DatabaseConfig's image of the server's Postgres major (`postgresImages`,
+  decision 220); a newer major than the Cluster runs is CloudNativePG's
+  upgrade, given a Barman `serverName` of its own (`<cluster>-pg<major>`)
+  and no ScheduledBackup until it is done, so the new major's first base
+  backup follows at once (decision 221). Pure functions;
   invalid input comes back as a list of errors.
 - `src/databases/tunnel.ts`: a Project's database tunnel (decision 126,
   ADR-0005), applied with its namespace once a row names its tunnel host
@@ -40,11 +45,15 @@ Traefik already implements is configured, not reimplemented.
   85). `planRoutes` (pure) turns the routing table into, per Project, its
   namespace and NetworkPolicy, an ExternalName Service to Garage's website endpoint and the
   shared Middlewares (compression, HSTS), and with a Route to a Service the
-  ServersTransport `fail-fast` and the Middleware `retry-other-pod`; per
+  ServersTransport `fail-fast` and the Middleware `retry-other-pod`, and
+  with a Route to a Function an ExternalName Service `function-runner` to
+  the Functions runner; per
   Route to a Bucket, a Middleware that sets the Host header to the Bucket's
-  name and one that strips the prefix; per
+  name and one that strips the prefix; per Function a Route targets, a
+  Middleware `fn-<id>` that sets `x-oup-function` to its id (decision
+  216), the path left as it came; per
   Domain and Resource, an IngressRoute (`domain-<id>-bucket-<id>`,
-  `domain-<id>-svc-<id>`, so Traefik's metrics name the Resource for
+  `domain-<id>-svc-<id>`, `domain-<id>-fn-<id>`, so Traefik's metrics name the Resource for
   metering, decision 114), on the default certificate for a default Domain,
   on a Certificate of its own from `CLUSTER_ISSUER` (HTTP-01) for a custom
   domain. `reconcileRoutes`
@@ -81,8 +90,27 @@ Traefik already implements is configured, not reimplemented.
   `reconcileJobs` applies them and deletes the CronJobs and NetworkPolicies
   labelled `openupstream.io/component=jobs` that are no longer wanted; their
   runs go with them, by Kubernetes' garbage collection.
-- `src/owned.ts`: the apply-then-prune pass the Routes, Services and Jobs
-  operators share.
+- `src/functions/`: the Functions operator (ARCHITECTURE.md, "Functions";
+  decisions 216 and 217). `runnerConfig` (pure) turns the Functions from
+  `GET /internal/v1/functions`, the values of each one's Secret
+  `fn-<id>-env` and the nodes' addresses into the runner's configuration
+  (`function-runner/README.md`): per Function its component by digest and
+  Project, which the runner fetches from the control plane's components
+  port into `/components/<project id>/<hex>.wasm`, its limits, its
+  environment (the Secrets' values, a Variable winning over a Secret of
+  the same name, as in a Service's container) and its origins (a Bucket
+  through Garage's website endpoint with its name as Host, a Service at
+  `svc-<id>.project-<id>.svc.cluster.local:<port>`). A Function whose
+  Secret is not written yet waits for the next pass. The pass writes the
+  Secret `function-runner-config` in `function-runner` only when its text
+  changed, and applies the NetworkPolicies `function-runner-nodes` (the
+  nodes on 80 and 443 only, decision 105) and, per Project whose Functions
+  name a Service, `function-origins` (the runner's pods admitted to those
+  Services' pods on their ports), pruning those labelled
+  `openupstream.io/component=functions` that are no longer wanted. Nothing
+  is applied without the Functions, the Nodes and every Secret read.
+- `src/owned.ts`: the apply-then-prune pass the Routes, Services, Jobs and
+  Functions operators share.
 - `src/cpu-agent/`: the CPU agent (ARCHITECTURE.md, decision 115), the
   image's other entry point (`node operators/dist/cpu-agent/main.js`, a
   DaemonSet in `deploy/cpu-agent.yaml`): every pod's CPU total from its
@@ -104,7 +132,7 @@ Traefik already implements is configured, not reimplemented.
   limits themselves (`POD_BANDWIDTH_MBIT`, `POD_DISK_LIMIT`) are in
   `src/kubernetes.ts`, which the Services and Jobs manifests use.
 - `src/main.ts`: the image's entry point; `OPERATOR` (`databases`, the
-  default, `routes`, `services` or `jobs`) picks which operator the process runs,
+  default, `routes`, `services`, `jobs` or `functions`) picks which operator the process runs,
   each in its own Deployment with its own ServiceAccount.
 - `src/databases/loop.ts`: the Databases operator's pass, and `runPasses`,
   the loop both use. A pass every 30 s with the rows from
@@ -112,7 +140,7 @@ Traefik already implements is configured, not reimplemented.
   which authenticates with the projected ServiceAccount token (audience
   `openupstream-control-plane`) and rereads it every pass. A pass without
   rows applies nothing.
-- `src/follow.ts`: the Databases, Services and Jobs operators' long-poll of their
+- `src/follow.ts`: the Databases, Services, Jobs and Functions operators' long-poll of their
   rows (decision 178): a change wakes the pass at once, so a deploy no
   longer waits for the interval; the pass every 30 s stays.
 - `src/kube.ts`: the Kubernetes calls the operators make (server-side
@@ -126,12 +154,12 @@ Traefik already implements is configured, not reimplemented.
   namespace, labels, the Site zone label and the quorum-only taint, and
   the egress policy of customer pods (`customerEgressPolicy`).
 - `src/nodes.ts` (decision 105): the Nodes' addresses, which the egress
-  policy leaves out but for 80 and 443. The Services and Jobs passes list
+  policy leaves out but for 80 and 443. The Services, Jobs and Functions passes list
   them every time and apply and delete nothing without them (no Nodes, a
   Node without an address, a failed listing), so the policies in place
   stay; `watchNodes` starts a pass at once when a Node joins, goes or
-  changes its addresses (`wakeup` in `src/databases/loop.ts`). Both
-  operators' ClusterRoles allow `list` and `watch` on Nodes.
+  changes its addresses (`wakeup` in `src/databases/loop.ts`). Their
+  ClusterRoles allow `list` and `watch` on Nodes.
 - `deploy/`: each operator's ServiceAccount, RBAC and Deployment. The image
   is built by `Dockerfile` (GitHub Actions pushes it to
   `ghcr.io/openupstream/operators`); `infra/dev-cluster/platform.sh` deploys

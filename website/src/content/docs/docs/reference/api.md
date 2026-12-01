@@ -91,15 +91,15 @@ name.
 | Route | |
 | --- | --- |
 | `GET /v1/projects/{id}/databases` | the Databases, with their state and connection details, no passwords |
-| `POST /v1/projects/{id}/databases` | `{name, memoryMb, storageGb, homeSite?, tier?, autoGrow?, maxStorageGb?}` for a Database with a server of its own; `{name, server}` for one on an existing server; with `restoreFrom: {databaseId, targetTime?}` a restore |
+| `POST /v1/projects/{id}/databases` | `{name, memoryMb, storageGb, homeSite?, tier?, postgresVersion?, autoGrow?, maxStorageGb?}` for a Database with a server of its own (`postgresVersion`: 17, 18 or 19, default 18); `{name, server}` for one on an existing server; with `restoreFrom: {databaseId, targetTime?}` a restore |
 | `GET /v1/projects/{id}/databases/{id}` | one Database |
-| `PATCH /v1/projects/{id}/databases/{id}` | `{memoryMb?, storageGb?, tier?, autoGrow?, maxStorageGb?}`: resizes its server |
+| `PATCH /v1/projects/{id}/databases/{id}` | `{memoryMb?, storageGb?, tier?, autoGrow?, maxStorageGb?}`: resizes its server; `{postgresVersion}` alone upgrades it to a newer major (down for minutes, no way back) |
 | `DELETE /v1/projects/{id}/databases/{id}` | deletes it, and its server with its last Database |
 | `POST /v1/projects/{id}/databases/{id}/proxy` | `{access?: read\|write\|owner}`: your own Postgres role and the tunnel `oup pg proxy` uses |
 | `GET /v1/projects/{id}/postgres-servers` | the Postgres servers, with their Databases |
 | `GET /v1/projects/{id}/postgres-servers/{id}` | one server |
 | `POST /v1/projects/{id}/postgres-servers` | `{name, restoreFrom: {serverId, targetTime?}}`: a new server as a copy of another, with every Database it held |
-| `PATCH /v1/projects/{id}/postgres-servers/{id}` | resizes the server, as for a Database |
+| `PATCH /v1/projects/{id}/postgres-servers/{id}` | resizes or upgrades the server, as for a Database |
 | `DELETE /v1/projects/{id}/postgres-servers/{id}` | deletes the server with every Database on it |
 
 ### Buckets, Domains and Routes
@@ -115,7 +115,7 @@ name.
 | `POST /v1/projects/{id}/domains/{id}/verify` | looks the TXT record up now |
 | `DELETE /v1/projects/{id}/domains/{id}` | deletes a custom domain and its Routes |
 | `GET /v1/projects/{id}/domains/{id}/routes` | the Domain's Routes, longest prefix first |
-| `POST /v1/projects/{id}/domains/{id}/routes` | `{pathPrefix, bucketId, spaFallback?}` or `{pathPrefix, serviceId}` |
+| `POST /v1/projects/{id}/domains/{id}/routes` | `{pathPrefix, bucketId, spaFallback?}`, `{pathPrefix, serviceId}` or `{pathPrefix, functionId}` |
 | `DELETE /v1/projects/{id}/domains/{id}/routes/{id}` | deletes the Route |
 
 ### Services and Jobs
@@ -140,6 +140,18 @@ name.
 | `GET /v1/projects/{id}/jobs/{id}/runs/{runId}` | one Run |
 | `GET /v1/projects/{id}/jobs/{id}/runs/{runId}/logs` | its output, as for a Service |
 | `DELETE /v1/projects/{id}/jobs/{id}/runs/{runId}` | stops a Run and removes it |
+
+### Front Functions
+
+| Route | |
+| --- | --- |
+| `POST /v1/projects/{id}/function-components` | the component's raw bytes as the body, `Content-Type: application/wasm`, at most 32 MiB → `{digest, sizeBytes}`; the same bytes again answer the same digest. 400 for a core module or anything else that is no component of the `wasi:http/proxy` world; a component no Function names is deleted a day after its upload |
+| `GET /v1/projects/{id}/functions` | the Functions: `{id, name, component, sizeBytes, memoryMb, cpuMs, timeoutMs, origins: [{name, kind, id}], secrets, variables, …}` |
+| `POST /v1/projects/{id}/functions` | `{name, component, memoryMb?, cpuMs?, timeoutMs?, origins?, secrets?, variables?}`: `component` is a digest uploaded to this Project; `memoryMb` 1–512 (default 64), `cpuMs` and `timeoutMs` 1–60000 (defaults 50 and 30000); `origins` names Buckets and Services of the Project |
+| `GET /v1/projects/{id}/functions/{id}` | one Function |
+| `PATCH /v1/projects/{id}/functions/{id}` | any of the fields above but the name; a list or map replaces the whole one |
+| `GET /v1/projects/{id}/functions/{id}/logs` | `?tail=&follow=`: its log stream as for a Service, a line per request and what it wrote; `tail` counts its own lines |
+| `DELETE /v1/projects/{id}/functions/{id}` | deletes the Function, unless a Route targets it |
 
 ### Secrets and Keys
 

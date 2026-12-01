@@ -300,7 +300,7 @@ Postgres in Docker. The API types are in `sdk/src/model.ts`.
 The dashboard (`dashboard/`) is a Next.js app on the same API, built as
 static files (#116): every page renders in the browser, which calls the API
 itself through `@openupstream/sdk`, under `/api` of its own host (#120). It signs Members in and up with
-madAuth's dialog (`@madauth/web`, with the sign-in methods of #219), lets
+madAuth's dialog (`@madauth/web`, with the sign-in methods of #222), lets
 each user manage their sign-in methods and second factors and madAuth's
 admins its sign-in providers in madAuth's own dialogs, shows the approval
 dialog of `oup login` when opened with `?madauth_device=<code>`, creates an
@@ -341,7 +341,7 @@ in two compute Sites, that talk to nothing (#123). madAuth needs its Database fo
 Database fails over, sign-in is unavailable (53 s measured on the dev
 cluster).
 
-The console's sign-in methods (#219): passkeys, which sign in on their
+The console's sign-in methods (#222): passkeys, which sign in on their
 own; e-mail & password and the e-mail link, each followed by a second
 factor everyone must have, a passkey or the authenticator app (madAuth's
 policy `required`: a user without one sets it up at their next sign-in,
@@ -723,17 +723,34 @@ digest (#55).
 - Failback is a declarative switchover back to the Home site once it is
   healthy, done from a runbook, not automatically. Writes pause for about
   15 s.
-- Postgres versions (decision 162, designed, not built): a new minor
-  version comes with the platform's image, as a rolling restart. A
-  Database's major version is shown in the API, CLI and dashboard, next to
-  the newest one the platform offers, and changes only when the customer
-  asks. The upgrade is CloudNativePG's offline in-place one (`pg_upgrade
-  --link`): both instances stop for minutes, the standby is cloned again
-  afterwards, and a failed upgrade goes back to the old image without a
-  restore. Point-in-time recovery does not cross a major version, so the
-  new major's backups go to a folder of their own, with a base backup
-  right after. Before a major's end of life customers are told months
-  ahead, then upgraded in an announced window.
+- Postgres versions (decisions 162, 220 and 221,
+  [ADR-0022](docs/adr/0022-postgres-major-versions.md)): a new minor
+  version comes with the platform's image of its major, as a rolling
+  restart. A server is created on the major its customer picks
+  (`postgresVersion`, `--postgres-version`, the dashboard's form): 17, 18
+  or 19 (`POSTGRES_VERSIONS`), by default 18, the newest major past its
+  first minor release. The DatabaseConfig names CloudNativePG's `standard`
+  image of each major, pinned by digest (`postgresImages`). The major is
+  shown wherever a server or Database is, and changes only when the
+  customer asks: `PATCH …/postgres-servers/{id}` with a newer
+  `postgresVersion`, `oup pg upgrade`, or the dashboard's Upgrade button,
+  only from `ready` and never down. The operator gives the Cluster the new
+  image and, with it, a new Barman `serverName`, so each major archives
+  under a name of its own (`<cluster>-pg<major>`; the major a server was
+  created with keeps the Cluster's name); CloudNativePG stops both
+  instances, runs `pg_upgrade --link` (minutes, the server reads
+  `upgrading`), and clones the standby again. Its ScheduledBackup is
+  removed meanwhile and created again afterwards, which takes the new
+  major's first base backup at once. Point-in-time recovery does not cross
+  the upgrade: a restore to a time before it reads the previous major's
+  archive into a server on that major, kept for the retention window after
+  the upgrade, then deleted by the control plane's cleanup pass. A failed
+  `pg_upgrade` Job makes the cleanup pass give the server its previous
+  major back, which CloudNativePG takes as the rollback, and the API shows
+  `failedUpgrade`. A major is offered until a year before its end of life;
+  customers are told at least six months ahead, then upgraded in an
+  announced window (not built: the first end of life is 17's, November
+  2029). The platform's own servers stay on 17.
 - Storage is local NVMe through TopoLVM (`infra/topolvm`), as thick
   logical volumes in the volume group `openupstream` on each compute Site
   (decision 109), which lies on a RAID 1 of the server's two disks
@@ -876,9 +893,9 @@ digest (#55).
   the memory, a quarter core per GiB (the compute servers' 16 threads per
   64 GB), with no CPU limit (decision 151): an instance is guaranteed that
   share on a busy node and uses idle cores beyond it. Memory is the one
-  size; `oup pg resize --memory` scales both. The image is ours (`images/postgres`),
-  so the DB tier does not run under gVisor; only the customer's SQL runs
-  inside.
+  size; `oup pg resize --memory` scales both. The image is CloudNativePG's
+  `standard` image of the server's major (decision 220), so the DB tier
+  does not run under gVisor; only the customer's SQL runs inside.
 
 ### Object storage
 
@@ -1289,17 +1306,25 @@ and the code say Function.
 - Its environment is the Secrets and Variables it names, as for a Service
   (decisions 170 and 216), written into its own Kubernetes Secret
   `fn-<id>-env`; a request's stdout and stderr go to the runner's log,
-  marked with the Function's id.
-- The runner reads its Functions from a JSON file (a ConfigMap) and again
-  when it changes; a component that fails to load keeps its last version,
-  and Functions running the same component share one compilation.
+  marked with the Function's id, and `GET …/functions/{id}/logs` streams
+  that Function's lines of it, with a line per request (decision 219).
+- The runner reads its Functions from a JSON file (the Secret
+  `function-runner-config`, since it carries their Secrets, decision 217)
+  and again when it changes; it fetches each Function's component by
+  digest from the control plane's components port, checks its SHA-256 and
+  keeps it in an emptyDir; a component that fails to load or to fetch
+  keeps its last version, and Functions running the same component share
+  one compilation.
   Measured (2026-11-28, prototype): 39 MiB with one Function, 40 MiB with
   50 sharing a component, about 1.5 MiB more per distinct component, a
   request through the example to its Bucket in 0.4 ms.
 - Billed by requests and CPU time (decision 211): `function_requests` and
   `function_cpu_ms`, the ticks its guest ran through, from counters the
   runner keeps per Function; memory and wall time are included, the
-  response bytes are egress. Not built yet.
+  response bytes are egress. The runner serves the counters on a port of
+  its own (9090, only Prometheus admitted), metering reads them by the
+  hour like every other unit, and the Project's usage shows each
+  Function's last hour (decision 218).
 - The API (decision 216): `POST …/function-components` takes the
   component's bytes (`application/wasm`, at most 32 MiB, refused unless
   its preamble is a component's) and keeps them per Project, by their
@@ -1313,11 +1338,38 @@ and the code say Function.
   (`FunctionRow`) and the runner fetches components from the control
   plane's port 8085, open to the namespace `function-runner` only. A
   component no Function names is deleted a day after its upload.
+- The Functions operator (`operators/src/functions`, decision 217) writes
+  that Secret from the Functions, the values of each one's `fn-<id>-env`
+  and the nodes' addresses, and the NetworkPolicies the static manifest
+  cannot hold: the nodes on 80 and 443 only, and in each Project whose
+  Functions name a Service, the runner admitted to those Services' pods.
+  The Routes operator sends a Route to a Function to the runner through an
+  ExternalName Service in the Project's namespace, with a Middleware
+  that sets `x-oup-function`.
+- Customers use them like Services: `oup function deploy <name>
+  <file.wasm>` uploads the component and creates the Function or changes
+  what differs (`--memory`, `--cpu-ms`, `--timeout-ms`, `--origin`, and
+  the environment flags of `oup service deploy`), `oup function list`,
+  `show`, `delete` and `logs`, and `oup route add <address> --function
+  <name>`; the SDK's `uploadFunctionComponent` (the raw bytes as
+  `application/wasm`), `listFunctions`, `getFunction`, `createFunction`,
+  `updateFunction`, `deleteFunction` and `functionLogs`; the dashboard's
+  "Functions" section, a card per Function with its component, limits,
+  origins, Secrets and Variables, last hour, log and delete, and Routes to
+  Functions under Domains. Deploying a component is `oup`'s, not the
+  dashboard's. The website has the product page `/front-functions` and
+  the guide `/docs/front-functions/`.
 - Built: the runner, its image and manifests (`infra/function-runner`,
   installed by `platform.sh` in the namespace `function-runner`),
   `examples/functions/site-router` (ProjectMatch's CloudFront Function,
-  ported), tested by `function-runner/test.sh`, and the API above. Not
-  built: the rest of Build order 8.
+  ported), tested by `function-runner/test.sh`, the API above, the
+  Functions operator and Routes to Functions (decision 217), metering
+  (decision 218), the log stream (decision 219), `oup function`, the
+  SDK's methods (not released yet) and the dashboard, run end to end on
+  a Hetzner dev cluster (2026-12-01: the site-router example in front of
+  a Bucket from both Sites, the counters scraped and Traefik's name for a
+  Function's Route matched by the meter, `oup function deploy`, `logs`
+  and `oup usage`).
 
 ### Keys
 
@@ -1665,7 +1717,9 @@ grants and their newest calls), the demo app `keys` and the guide
   volumes are directories of the node's disk and report that disk's use;
   a Database's own size from Postgres's `pg_database_size` and the WAL
   from `pg_wal`'s size, as CloudNativePG exports them. A Bucket's bytes
-  come from Garage. When Prometheus does not answer, the instances are
+  come from Garage. A Function is listed with its requests and CPU
+  milliseconds over the last hour, from the runner's counters (decision
+  218), and has no instances. When Prometheus does not answer, the instances are
   still listed and the answer says nothing was measured. The dashboard's
   Project page shows it, and `oup usage` prints it as a table
   (#136).
@@ -1674,7 +1728,7 @@ grants and their newest calls), the demo app `keys` and the guide
   per Resource, unit and interval start, so an emitter can retry without
   billing twice.
 - Units (GB is 2^30 bytes, as the sizes are); Resources are Databases,
-  Buckets, Services and Jobs; since decision 189 the Postgres server is
+  Buckets, Services, Jobs and Functions; since decision 189 the Postgres server is
   the Resource in place of the Database (kind `postgres_server`; events
   from before stay `database`, under the same id):
   - `cpu_hours_1x`, `cpu_hours_2x`, `cpu_hours_4x` (decisions 195 and
@@ -1718,7 +1772,18 @@ grants and their newest calls), the demo app `keys` and the guide
     names a rule's service `<namespace>-<IngressRoute>-<hash of the
     rule>`, and the IngressRoute is per Domain and Resource, so the name
     carries the Resource, also of a Route deleted before its hour is
-    metered.
+    metered. A Function's rules (`domain-<id>-fn-<id>`) are named the same
+    way, their service being the ExternalName Service `function-runner`
+    in the Project's namespace, as a Bucket's is `garage-web`.
+  - `function_requests` and `function_cpu_ms` (decisions 211 and 218): a
+    Function's requests, whatever their outcome, and the 1 ms ticks its
+    instances ran through, from the runner's counters
+    `oup_function_requests_total` and `oup_function_cpu_ms_total`, one
+    series per Function (labels `function` and `project`) and replica,
+    `sum by (function, project) (increase(…[1h]))` at the hour's end, so
+    a runner's restart is no loss of the counts before it. The Project is
+    the Function's row's, or the counters' `project` label for a Function
+    deleted since (its row is gone), so its last hour is billed.
 - The billing service reads an Account's month through the internal API,
   `GET /internal/v1/accounts/{id}/usage?month=YYYY-MM`: quantities summed
   per Project, Resource and unit, with the hours metered so far.
@@ -1976,7 +2041,10 @@ grants and their newest calls), the demo app `keys` and the guide
   beyond). `tail=0` reads from now on (`sinceTime`): the Kubernetes client
   drops `tailLines=0`, which then means the whole log. A snapshot keeps at
   most the newest 4 MiB of lines per container.
-  `oup service logs` and `oup job logs` print it.
+  `oup service logs` and `oup job logs` print it. A Function's (`GET
+  …/functions/{id}/logs`, decision 219) reads the shared runner's pods in
+  `function-runner` and keeps only the lines that carry its id, rewritten
+  as text; `oup function logs` prints it.
 
 ## Decisions
 
@@ -2145,7 +2213,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 159 | Functions: a Route may target a Function, a `wasi:http/proxy` component (WASI 0.2) of the Project, which answers each request itself and reaches the Project's Buckets and Services it names as origins (`http://<name>/`) and public internet addresses; one shared runner of our own (`function-runner/`, Rust on wasmtime) serves every Project's Functions, a fresh instance per request with a memory limit, a CPU budget in 1 ms epoch ticks and a deadline, WASI without files and sockets, outgoing addresses checked after the DNS lookup, its pods under gVisor and reached only from Traefik ([ADR-0010](docs/adr/0010-functions.md)) | declarative rules per Route or Garage's website rules; a runner pod per Project (Node.js, Go or Rust); an http-wasm middleware in Traefik; V8 isolates (workerd); Envoy with proxy-wasm; wasmCloud | any CloudFront Function or Lambda@Edge case gets a home, ported to any language that builds a component, ProjectMatch's routing function first; a pod per Project costs 135-230 MB of node memory with gVisor's 64 MiB each, a shared runner about 1.5 MiB per distinct component; Traefik loads plugins only at startup; workerd is no sandbox on its own; proxy-wasm has no per-request CPU budget. Costs: Rust as a second language, and one process holding every running Function's Secrets |
 | 160 | Every group of pods that must stay up while a node drains gets a PodDisruptionBudget with `maxUnavailable: 1` and `unhealthyPodEvictionPolicy: AlwaysAllow`: each customer Service with two or more replicas (`svc-<id>`, written and pruned by the Services operator), the control plane, dashboard and madAuth (next to their Deployments), Prometheus, Alertmanager and Loki (chart values), CoreDNS and the CloudNativePG operator (`infra/dev-cluster/operators.sh`). Databases keep CloudNativePG's own (`enablePDB`, on by default), which switch a primary over when its node is cordoned. Built and run on the Incus dev cluster 2026-11-28: the Services operator writes and prunes its budgets, and a drain kept one of two replicas running | none; `minAvailable: 1`; a budget for single replicas too | without one, a drain may stop the second replica while the first one's replacement is still starting; `minAvailable: 1` blocks the drain of a single replica forever, `maxUnavailable: 1` never does; `AlwaysAllow` lets a crash-looping pod go, so no customer's broken Service blocks a node's maintenance ([Kubernetes: disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)) |
 | 161 | A Service's rollout is `overlap` (the default, as today: the new pod starts before the old one stops) or `stopFirst` (Kubernetes `Recreate`: the old pods stop, then the new ones start, so seconds of downtime per deploy and per node maintenance), a field of the Service in the API, CLI and dashboard. Built 2026-12-01 (`rollout` in the API and SDK, `oup service deploy --rollout`, the dashboard's form). It holds for rollouts, and for node maintenance through the runbook's restart of single replicas before the drain; when a node fails, the replacement can start while the old pod still runs, as for every Deployment | overlap only, with the app's own lock where it must run once; stop first by default for single replicas; a StatefulSet, which never starts a pod before the old one is gone but does not replace a dark Site's pod until its node is deleted, so a stopFirst Service would stay down through a Site failure (decision 46) | overlap is not slower than stopping first: the old pod's shutdown (up to 120 s, decision 146) runs after the new one is ready. But some apps must never run twice, such as a bot polling one chat or a scheduler without a lock; as [Fly.io](https://fly.io/docs/reference/configuration/) (`strategy = "immediate"`), [Railway](https://docs.railway.com/reference/deployments) (overlap seconds) and [Heroku](https://devcenter.heroku.com/articles/preboot) (Preboot) let a customer choose |
-| 162 | A Database's Postgres major version is shown in the API, CLI and dashboard with the newest one offered, and is upgraded only when the customer asks (a button, an API call), by CloudNativePG's offline in-place upgrade (`pg_upgrade --link`); new Databases get the newest major; minor versions follow the platform's image without asking (decision 110). Backups of the new major go to a folder of their own, with a base backup right after. Before a major's end of life (PostgreSQL supports each for five years) customers are told months ahead in the dashboard and by e-mail, then upgraded in an announced window. Designed, not built | upgrading majors without asking; logical replication into a new Database (online, but new connection details and more moving parts); end-of-life majors kept with a warning, or for a surcharge like [AWS RDS Extended Support](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/extended-support.html) | a major upgrade means minutes of downtime and can change behaviour, so the customer picks the time, as on [Supabase](https://supabase.com/docs/guides/platform/upgrading) and [Heroku](https://devcenter.heroku.com/articles/heroku-postgres-version-support), which also upgrade after notice at end of life; carrying two or three majors keeps the images and CloudNativePG versions we support few, and no Database runs without security fixes ([PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)) |
+| 162 | (Built by decisions 220 and 221, which change one part: a new server gets the major its customer picks, by default the newest past its first minor release, not always the newest.) A Database's Postgres major version is shown in the API, CLI and dashboard with the newest one offered, and is upgraded only when the customer asks (a button, an API call), by CloudNativePG's offline in-place upgrade (`pg_upgrade --link`); new Databases get the newest major; minor versions follow the platform's image without asking (decision 110). Backups of the new major go to a folder of their own, with a base backup right after. Before a major's end of life (PostgreSQL supports each for five years) customers are told months ahead in the dashboard and by e-mail, then upgraded in an announced window. Designed, not built | upgrading majors without asking; logical replication into a new Database (online, but new connection details and more moving parts); end-of-life majors kept with a warning, or for a surcharge like [AWS RDS Extended Support](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/extended-support.html) | a major upgrade means minutes of downtime and can change behaviour, so the customer picks the time, as on [Supabase](https://supabase.com/docs/guides/platform/upgrading) and [Heroku](https://devcenter.heroku.com/articles/heroku-postgres-version-support), which also upgrade after notice at end of life; carrying two or three majors keeps the images and CloudNativePG versions we support few, and no Database runs without security fixes ([PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)) |
 | 163 | Platform updates reach a running installation without downtime: our own components roll one pod at a time, a release's migrations work with the release before it (expand, then contract in a later release), and nodes are updated in place, one at a time, by `docs/runbooks/node-maintenance.md` (first run 2026-11-28, without the update itself), never reinstalled | maintenance windows with downtime; migrations as a separate step before the rollout; replacing nodes with new ones (immutable images) | old and new replicas share one Database during a rollout; replacing a node needs a spare server per Site and a new copy of every Database volume on it, while an in-place update keeps the volumes and needs only the moves the failover test already proves |
 | 164 | The installation's admins see the platform Account's Project read-only: `GET /v1/admin/platform` (madAuth's role `admin`, signed in; no API key, no Account token, like the other admin routes) returns its Database rows, each with its state as a customer's, `failedOver` (CloudNativePG's current primary outside the Home site) and its instance pods with their Site, and the Deployments `control-plane`, `madauth` and `dashboard` with their state (`running`, `deploying`, `degraded`, `down`, `absent`, `unknown`), replicas and pods with their Site, all read live from Kubernetes with the reads the control plane's ClusterRole already has; the dashboard's "Platform" page (`/platform`) shows it next to "Sites & nodes" with no buttons. SDK 0.10.0 adds `getPlatform` | admins as Members of the platform Account (the Project's ordinary pages); keeping the platform Project hidden | as Members, one wrong click on the ordinary pages could delete the control plane's or madAuth's Database, and every write route would have to guard the platform Project; hidden, a self-hoster has to leave the dashboard for `kubectl` to see whether the platform's own Databases are healthy. Costs: one more admin endpoint and page, and changes to the platform go through the install and the runbooks as before |
 | 165 | CORS rules of a Bucket are set through the S3 API (`PutBucketCors`, `GetBucketCors`, `DeleteBucketCors`) with the Bucket's own key, in S3's syntax, and kept by Garage alone. For that the key is an owner of its bucket in Garage, which changes decision 81's read and write only. An owner may do two more things there, delete the bucket and change its website settings: nginx in front of Garage (decision 134) refuses both, as they stay the control plane's (decisions 82 and 84). Buckets from before get owner from the cleanup, marked in `buckets.key_is_owner` | a CORS setting of the Bucket in our API, written through Garage's admin API (`UpdateBucket`, `corsRules`), with the key left as it was; both; owner keys without the guard | browsers upload straight to a Bucket with presigned URLs only if its CORS rules allow their origin, which nothing could set (found porting ProjectMatch, 2026-11-28). Customers get what every S3 tool, SDK and Terraform provider already speaks, as on Hetzner, R2, B2 and Spaces; one store, so nothing drifts, and `oup` or the dashboard can show and set the same rules later through the admin API. Costs: the guard is part of what keeps a Bucket's row and its bucket together, so its rules are tested (`infra/dev-cluster/scripts.test.mjs`) and match the request as sent, refusing bucket-level requests with a percent-encoded query key, and an update must restart nginx with them before the control plane makes keys owners: `garage.sh` rolls Garage's pods when nginx's configuration changes and runs before `platform.sh`; Garage's own behavior reaches the customer (origins match exactly or as `*`; documented in the Buckets guide) |
@@ -2200,7 +2268,12 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 214 | How Account tokens' source ranges and expiry warning (decision 144) are built. Ranges: `sourceRanges` on a token, at most 20 CIDR blocks (`cidr[]`), a single address stored as `/32` or `/128`, a range with bits set beyond its prefix refused with the range meant; empty means anywhere. The check runs in the query that finds the token (`inet <<= any(...)`), after the secret matched, so an unknown secret learns nothing about the ranges; outside them the request is 403, the tunnel's ForwardAuth included. The client's address is the last entry of `X-Forwarded-For`: Traefik keeps no such header from a client it does not trust and appends the address it saw, and ForwardAuth passes the client's along; a request without one is refused. Checked on the Incus dev cluster (2026-12-01, Traefik's access log): API requests from the LAN arrive with the client's own address through the hostPorts, while a customer pod calling its own app through the node's ingress shows the pod network's gateway (`10.42.0.1`), so a token used from inside the platform matches that, not its node. Warning: a cleanup step claims each token that expires within 14 days (`expiry_warned_for`, set in the claim itself, so it is sent once per expiry) and e-mails every owner through the control plane's `MAIL`; a token whose expiry was set less than 14 days ahead (`expiry_set_at`, at creation and each roll) gets none, and one none of whose e-mails went out is claimed again by the next pass. `oup token from <name> <range>…\|anywhere`, `--from` on `oup token create`, and a From column on the dashboard | the leftmost `X-Forwarded-For` entry (any client can write it) or `X-Real-Ip` (ForwardAuth may not carry it); allowing a token without a known address; ranges checked before the secret; a warning for every token, also those made to last a week; warning the Member who created the token (it belongs to the Account, and that Member may have left); a second warning a day before | the address Traefik itself saw is the only one nobody else can set, as only Traefik reaches the API (decision 89); failing closed keeps a leaked token useless off its ranges. GitHub's and Fly's IP allow lists and AWS's `aws:SourceIp` condition work the same way. A short expiry is a choice, and its warning would be noise; owners are who can roll it. Costs: a token used from a pod inside the platform needs `10.42.0.0/16` in its ranges, and once an address a request came through could be a proxy in front of Traefik (Open question 2's front), it has to send PROXY protocol for the ranges to keep working |
 | 215 | The waitlist belongs to the website ([ADR-0021](docs/adr/0021-website-owns-waitlist.md)): the form (`/waitlist/`), the privacy notice and the Impressum are pages of `website/`, a Bucket behind a Route like any other site. Every page asks the public `GET /v1/signup` (`{signup: open\|closed}`, any origin) of the console it was built for (`CONSOLE_URL`) and shows "Join the waitlist" or "Create an account". The form posts to the control plane's waitlist under `/waitlist` of the platform domain, which keeps the answers, the confirm and remove pages and the e-mails; it runs with `SIGNUP=closed` and needs `WEBSITE_URL` and `MAIL`. The consent text is `control-plane/src/waitlist/consent.ts`, built into the site, and the form sends its version, which must match. The Impressum is the text file `IMPRINT_FILE` at build time (`WEBSITE_IMPRINT` in CI). Supersedes decision 132 and the waitlist's host of decision 123; `WAITLIST_DOMAIN`, `WAITLIST_URL`, `WAITLIST_IMPRINT`, `WAITLIST_MAIL` and `WEBSITE_PROJECT_ID` are gone | a waitlist setting per website deploy or per Bucket; `WAITLIST_DOMAIN` alone, independent of `SIGNUP`; a Route target "waitlist" any Project could use; the form posting with a script; the Impressum committed as a page | blocking sign-ups is madAuth's and storing addresses needs a server, so only the switch and the pages can move: reading `SIGNUP` keeps one switch, and the site never says the opposite of the console; a deploy flag could. The website is then one Bucket with one URL, on any Domain, with no host claim, Route priorities or second certificate; opening sign-up needs no deploy. A plain form keeps the waitlist working without script. Costs: the answer pages are on the console's host, not the website's; the site is built per installation (`CONSOLE_URL`); a page shows the waitlist for a moment before an open answer arrives, and also when the API is down; site and control plane must be deployed with the same consent text; the Impressum is a build setting, not a file in the repository |
 | 216 | How the Function API (decision 159, Build order 8 step 3) is built. A component is uploaded on its own, `POST /v1/projects/{id}/function-components` with its raw bytes (`application/wasm`, at most 32 MiB, refused unless its first 8 bytes are a component's: a core module gets a 400 that names `wasm32-wasip2`), and kept per Project in the control plane's Database, keyed by `sha256:<hex>` of its bytes (`function_components`, so the same bytes again are the same row); a Function names it by digest. A component no Function names is deleted a day after its upload. A Function has `memoryMb` 1–512 (default 64), `cpuMs` and `timeoutMs` 1–60000 (defaults 50 and 30000), the runner's own ranges, checked by the API and the schema; at most 64 origins, names of the Project's Buckets and Services (a Service with a port), kept by foreign key in `function_origins`, so a named Bucket or Service is not deleted (409 naming the Functions) and the Service keeps its port; an origin Bucket gets Garage website access in the transaction that names it and keeps it while a Route or a Function uses it. Its environment is the Secrets and Variables it names, as for a Service (decision 170), in its own Kubernetes Secret `fn-<id>-env`; this replaces ADR-0010's "the Project's Secrets". A Route may target it (`routes.function_id`, `target: {kind: 'function', functionId}`), and a routed Function is not deleted. The Functions operator reads `GET /internal/v1/functions` (`FUNCTIONS_CALLERS`, a long-poll); the runner fetches components from a port of the control plane of their own, 8085, without credentials, which only the namespace `function-runner` reaches. Upload and creation need a role, as for a Service; a Hold refuses both ([ADR-0010](docs/adr/0010-functions.md)) | the component in a platform Bucket by digest (ADR-0010's plan and Build order 8's); an OCI registry (the components as artifacts, as wasmCloud and Spin do); the component inline in the create call, base64 in JSON; a Function getting all of the Project's Secrets; origins as plain names checked when the runner's file is written | one transaction writes the Function's row and makes sure its component is there, so no Function ever names a component that is missing or half-written, and no orphan object needs a cleanup across two systems; the components are backed up and restored with the control plane's Database, with nothing else to restore; and the control plane needs no credentials to a platform Bucket, nor the runner any to fetch from one. An upload of its own keeps the create call JSON and lets a digest be reused across Functions and retries; base64 adds a third to 32 MiB. Naming Secrets per Function keeps what one definition reads out of another's reach, as decision 170 does for containers. Foreign keys make a dangling origin impossible, where a name checked later would break a running Function. Costs: every component's bytes in the Database, its WAL and its backups (32 MiB at most per upload, kept a day when unused); a 32 MiB cap, above which a component needs a Bucket after all; the current Routes operator skips Routes to Functions until the Functions operator serves them (`functionRoutes` apart from `routes` in `DomainRouting`) |
-| 219 | The console's madAuth offers passkeys (signing in on their own, no second factor: the passkey's user verification is one), e-mail & password and the e-mail link, each with a **required** second factor (a passkey or the authenticator app, which is a second factor only), and Google and GitHub once an operator adds them as providers, with a required second factor too; SMS stays off. `PASSKEY_RP_ID` is the platform domain itself (`console.openupstream.com`, `incus.dev.openupstream.com`), set by `platform.sh`. The methods are applied by an admin with `infra/madauth/sign-in-methods.sh` and an admin API key; providers through madAuth's admin dialog, "Sign-in providers" in the dashboard. madAuth 0.7.9 | e-mail & password only; second factor optional or none; Google and GitHub without a second factor; the parent domain (`openupstream.com`) as the passkeys' domain; `platform.sh` applying the methods on every run with an admin API key kept in a cluster Secret | an Account holds customers' data and its owner's credentials reach every Project, so a phished password must not be enough, as AWS (MFA for root users) and GitHub (2FA for contributors) decided; a provider sign-in without a second factor would let a user with a password and Google skip it. Passkeys cannot be phished and are the easiest way in, so they need nothing more. The console's own host keeps every other page under the parent domain, a customer's included, from asking for console passkeys; it is permanent once users have passkeys. The methods live in madAuth's database, and a credential that can change them would sit in the cluster for one call a year; adding a provider takes an admin's session anyway. Costs: every user sets up a factor at their next sign-in, a lost factor needs an admin's reset, `register-cli.sh` works only before the admin has a factor, and Google and GitHub become parties to the sign-ins of those who choose them |
+| 217 | How Functions reach the runner (decision 159, Build order 8 step 4). The runner's configuration is the Kubernetes Secret `function-runner-config` in `function-runner` (key `functions.json`), not a ConfigMap, since each Function's environment carries the values of the Secrets it names; `platform.sh` creates it empty once and the Functions operator (`OPERATOR=functions`, ServiceAccount `functions-operator`) owns it: each pass (every 30 s, on the Functions' long-poll and on a node change) reads `GET /internal/v1/functions`, each Function's `fn-<id>-env` (one not written yet leaves its Function out of that pass) and the nodes' addresses, and writes the Secret only when its text changed. A Function's environment is its Secrets' values with its Variables over them, as in a Service's container; a Bucket origin is Garage's website endpoint with the Bucket's name as Host, a Service origin `svc-<id>.project-<id>.svc.cluster.local:<port>`, as the Routes operator addresses them. Components are not in the Secret: the configuration names each by `digest` and `projectId` with a top-level `componentsUrl`, and the runner fetches a missing one from the control plane's components port (decision 216), refuses a body whose SHA-256 is not the digest, writes it atomically to `/components/<project id>/<hex>.wasm` in its emptyDir, retries a failed fetch every 10 s while the Function stays on what it had, and removes files no Function names. NetworkPolicies: the runner's static egress gains the control plane's pods on 8085 and the pods of customer Projects' namespaces (by the Project label); the operator applies `function-runner-nodes` (the nodes' addresses on 80 and 443 only, decision 105) and, in each Project whose Functions name a Service, `function-origins`, admitting the runner's pods to those Services' pods on their ports, pruned when no longer needed; the runner's own check keeps one Project's Function off another's Services (ADR-0010). The Routes operator serves `functionRoutes`: an ExternalName Service `function-runner` per Project with such a Route, a Middleware `fn-<id>` setting `x-oup-function` (overwriting a client's), one IngressRoute per Domain and Function, path unchanged | a ConfigMap with the Secrets' values in it (readable by every role that reads ConfigMaps, and shown in full by `kubectl describe`); a sidecar syncing the configuration and components from a platform Bucket (decision 216 keeps components in the control plane's Database, and the runner would need Bucket credentials); components inside the ConfigMap or Secret (an object holds at most 1 MiB, so one larger component, or a handful, would not fit); a PersistentVolume of components (one per replica in two Sites, or a ReadWriteMany volume we do not have, and a volume to provision for a cache); one policy per origin Service; the operator reading every Secret by `list` | a Secret is the object Kubernetes and its RBAC treat as secret, and the runner mounts it like the ConfigMap it replaces; content-addressed fetching keeps the configuration small whatever the components weigh, the digest check means a replica runs exactly the bytes the Function names, whatever answered the fetch, and an emptyDir refilled from the control plane needs nothing provisioned; writing only on change keeps the kubelet from re-syncing and the runner from reloading every 30 s. Costs: the operator may `get` any Secret in the cluster (RBAC cannot select Project namespaces by pattern), though never list or watch them; a restarted replica serves a Function only after fetching its component (a 404 meanwhile, at most one fetch per component); the kubelet takes up to about a minute to bring a changed Secret to the pods; one `function-origins` policy per namespace admits the runner to each origin Service's pods on every origin port of that Project, not only its own |
+| 218 | How Functions are metered (decision 211, Build order 8 step 5). The runner keeps two Prometheus counters per Function, `oup_function_requests_total` and `oup_function_cpu_ms_total` (labels `function`, its id, and `project`, from its configuration), counted when a request's instance is done: every outcome is a request (an answer, a failure, a used-up budget, a timeout), with the ticks it ran through, the `cpuMs` of its log line. A configured Function's series start at 0, so its first requests are an increase; one removed from the configuration drops its series. They are served in Prometheus's text format on a listener of their own (`METRICS_LISTEN`, port 9090 in the manifest), never on the request port, which Traefik reaches; the NetworkPolicy `metrics-from-prometheus` in `function-runner` admits only Prometheus's pods to it, and the PodMonitor `function-runner` scrapes both replicas. The metering pass asks `sum by (function, project) (increase(…[1h]))` at each hour's end (a runner's restart is a counter reset, which `increase` handles) and writes one event per Function and unit (kind `function`), under the Project of the Function's row, or of the `project` label when the row is gone (a Function deleted within the hour), as a deleted Service's last hour is billed from its pods' namespace. A Function's response bytes are `egress_gb` through its IngressRoute `domain-<id>-fn-<id>`, whose rule Traefik names as it names a Bucket's (both are an ExternalName Service in the Project's namespace). `GET /v1/projects/{id}/usage` lists each Function (kind `function`, no instances) with `lastHour`, its requests and CPU ms over the last hour from the same counters; `oup usage` prints them in a table of their own. A migration adds the units and the kind to `usage_events`' checks | parsing each request's log line (`"msg":"request"`, with its `cpuMs`) from Loki; the runner sending usage events to the control plane itself; the counters on the request port; labels with the Function's id only, attributed through its row alone; a series per Function and outcome | the counters are what metering already does for Traefik's bytes (decision 114) and what OpenFaaS's gateway (`gateway_function_invocation_total`) and Knative's queue-proxy (`revision_request_count`) expose: one cumulative count per function that any scrape, retry or restart reads again without double counting, where log lines can be dropped under load or by Loki's retention and limits (log volume is not a bill), and a push from the runner needs a write path, retries and idempotency of its own into the control plane, from a namespace that runs customer code. The `project` label keeps a deleted Function's last hour billable and lets the usage API ask one Project's series without a join. Costs: two series per Function and replica in Prometheus (≈ 4 per Function), dropped when the Function is; requests between a replica's last scrape and its exit are lost (at most one scrape interval's, ≈ 30 s); `increase` extrapolates to the hour's edges, so a quantity need not be whole; a Function that never had a request in a replica's life has its 0 series, which costs a series but no event |
+| 219 | How a Function's log is built (decision 159, Build order 8 step 6). `GET /v1/projects/{id}/functions/{id}/logs` is the log stream of decisions 21 and 103 (`tail`, `follow`, the same limits and NDJSON entries) over the shared runner's pods (namespace `function-runner`, label `app.kubernetes.io/name=function-runner`), with a filter: a line is kept only when it parses as a JSON object whose `"function"` equals the Function's id, and is rewritten as text: the request line (`"msg":"request"`) as `request <outcome> (<ms> ms, <cpuMs> ms CPU)`, a stdout or stderr line as it was written, `droppedBytes` as how much was dropped past the 64 KiB a request keeps, and a component that does not load as `cannot load the component: …`; any other shape, another Function's line and the runner's own are dropped (`src/functions/logs.ts`). `tail` counts the Function's own lines over all replicas, looked for among each replica's last 20 000 lines; with `follow` those come first, from a read of their own, and the followed read starts where it left off. The ClusterRole's `list` on pods and `get` on `pods/log` are cluster-wide, so no new grant | Loki, which Alloy fills with every pod's output (the runner's lines carry the id, so a query could pick them, and it keeps more than the pods); the runner writing each Function's output to a file or stream of its own, or serving it over HTTP; a filter on the id as a substring of the line; `tail` counting the runner's lines | the same path as a Service's log: nothing new to run, retain or secure, and the dashboard's and `oup`'s log views work unchanged. Loki is the platform's and the customer routes do not query it (decision 21 keeps nothing for customers); a per-Function output would need storage and rotation in a runner that holds no files. Parsing and comparing the field, not searching the text, keeps a line that merely mentions an id, or another Function's output that prints it, out. Costs: each request reads up to 20 000 lines per replica (a few MB), so on a busy runner a quiet Function's older lines are not found; what the kubelet has rotated away or a replaced runner pod wrote is gone, as for a Service; a followed stream parses every Function's lines on the control plane and holds one connection per replica; the request line has the outcome, not the HTTP status, which the runner does not log |
+| 220 | Postgres major versions, built ([ADR-0022](docs/adr/0022-postgres-major-versions.md)): a new Postgres server is created on the major its customer picks (`postgresVersion` in `POST …/databases`, `oup pg create --postgres-version`, the dashboard's form), one of 17, 18 and 19 (`POSTGRES_VERSIONS`), by default 18, the newest major past its first minor release (the default moves to 19 with 19.1). A restore runs the major of the backups it reads. The major is shown wherever a server or Database is. The DatabaseConfig names CloudNativePG's `standard` trixie image of each major, pinned by digest (`postgresImages`), and the operator refuses to start without one for every offered major; 17 keeps its digest, so no server restarts. A major leaves the list a year before its end of life; customers are told at least six months ahead and upgraded in an announced window before it (not built: 17 ends in November 2029). The platform's own servers stay on 17. Changes decision 162, where every new server got the newest major; settles Open question 12 (`images/postgres` dropped) | only the newest major (decision 162 as written; 19.0 would be every new server's default before its first fix); 15 to 19 as RDS and Cloud SQL (15 and 16 end in 2027 and 2028); 19 as the default; CloudNativePG's `ClusterImageCatalog` (a second list to keep in step, every Cluster moved to a catalog reference); our own image with pgvector | customers moving from another provider's 17 or 18, or whose extensions lag, need to match their major; most providers default to 18 and offer 19 only once 19.1 is out (Neon offers it now). Three majors is what decision 162 allowed: each is an image to keep pinned and an end of life to carry. `pg_dump` from an older major restores into a newer one, so a migration needs no older major. The `standard` images ship pgvector for every major. Costs: three images; a customer who picks 19.0 takes its early bugs; the end-of-life notice still to build |
+| 221 | A Postgres server's major upgrade, built ([ADR-0022](docs/adr/0022-postgres-major-versions.md)): `PATCH …/postgres-servers/{id}` or `…/databases/{id}` with a newer `postgresVersion`, on its own, only from `ready`, never down (`oup pg upgrade <name> <major>`, `oup pg server upgrade`, the dashboard's Upgrade button). The operator gives the Cluster the new major's image and, in the same change, Barman's `serverName` `<cluster>-pg<major>` (the major a server was created with keeps the Cluster's name, `archive_version`); CloudNativePG stops the instances, runs `pg_upgrade --link` and clones the standby again, and the API reads `upgrading` while `status.pgDataImageInfo.majorVersion` is older or its phase says so. The ScheduledBackup is removed meanwhile and created again afterwards, which takes the new major's first base backup at once. A restore to a time before the latest upgrade reads the previous major's archive into a server on that major, up to the upgrade; that archive (and any older) is deleted the retention window after the upgrade finished, and every major's with the server. The control plane's cleanup pass follows each upgrade until the Cluster runs the new major (finished) or CloudNativePG's `<primary>-major-upgrade` Job failed: then it gives the server its previous major back, which CloudNativePG takes as the rollback, and the API shows `failedUpgrade` until the next upgrade. Builds decision 162. Tried on a Hetzner branch cluster (2026-12-01, CloudNativePG 1.31.0-rc1): servers created on 17.11, 18.7 and 19.0, pgvector 0.8.7 in each and a second Database set up on 19; 17 to 18 through the API took 75 s from the request to `ready` (`pg_upgrade` Job labelled `cnpg.io/cluster`, standby cloned again), the data and pgvector intact, the archive `…-pg18`, the ScheduledBackup back 25 s later with the new major's base backup; a restore to before the upgrade came up on 17 from the old archive, one to the latest on 18, a time in the gap was refused with the bound; 17 to 19 directly took 100 s. A failed `pg_upgrade` was not provoked | one archive across the upgrade (CloudNativePG warns timeline 1 of the new system overwrites the old WAL); no restore to before the upgrade; logical replication into a new server (new connection details, decision 162); a failed upgrade left to a runbook (the server stays down); renaming the ScheduledBackup per major; a database-side flag instead of reading the Job | CloudNativePG documents the upgrade, the `serverName` change and the rollback by the old image ([its docs](https://cloudnative-pg.io/docs/current/postgres_upgrades)); RDS restores to before an upgrade on the old engine. Costs: minutes of downtime for every Database on the server, which PgBouncer cannot bridge; no restore point from the upgrade until the new first base backup; the old archive kept up to 14 days (28 after a second upgrade), and only the previous major restorable; `ANALYZE` afterwards (statistics are not carried over); the failure path tested against a fake Kubernetes, a real `pg_upgrade` failure not provoked; the control plane reads each upgrading server's Cluster and Jobs every cleanup pass |
+| 222 | The console's madAuth offers passkeys (signing in on their own, no second factor: the passkey's user verification is one), e-mail & password and the e-mail link, each with a **required** second factor (a passkey or the authenticator app, which is a second factor only), and Google and GitHub once an operator adds them as providers, with a required second factor too; SMS stays off. `PASSKEY_RP_ID` is the platform domain itself (`console.openupstream.com`, `incus.dev.openupstream.com`), set by `platform.sh`. The methods are applied by an admin with `infra/madauth/sign-in-methods.sh` and an admin API key; providers through madAuth's admin dialog, "Sign-in providers" in the dashboard. madAuth 0.7.9 | e-mail & password only; second factor optional or none; Google and GitHub without a second factor; the parent domain (`openupstream.com`) as the passkeys' domain; `platform.sh` applying the methods on every run with an admin API key kept in a cluster Secret | an Account holds customers' data and its owner's credentials reach every Project, so a phished password must not be enough, as AWS (MFA for root users) and GitHub (2FA for contributors) decided; a provider sign-in without a second factor would let a user with a password and Google skip it. Passkeys cannot be phished and are the easiest way in, so they need nothing more. The console's own host keeps every other page under the parent domain, a customer's included, from asking for console passkeys; it is permanent once users have passkeys. The methods live in madAuth's database, and a credential that can change them would sit in the cluster for one call a year; adding a provider takes an admin's session anyway. Costs: every user sets up a factor at their next sign-in, a lost factor needs an admin's reset, `register-cli.sh` works only before the admin has a factor, and Google and GitHub become parties to the sign-ins of those who choose them |
 
 ## Open questions
 
@@ -2283,8 +2356,9 @@ Decisions table once it is settled.
     pod from the dark Site stays in the other one, so both CloudNativePG
     operator replicas ended up in one Site. A descheduler
     (`RemovePodsViolatingTopologySpreadConstraint`) or a runbook step.
-12. **Is `images/postgres` needed?** CloudNativePG's `standard` images ship
-    pgvector (0.8.7 in `17-standard-trixie`); the tests ran on that image.
+12. ~~**Is `images/postgres` needed?**~~ Settled by decision 220: no.
+    Postgres runs CloudNativePG's `standard` image of each major, which
+    ships pgvector, and `images/postgres` is gone.
 13. **Database access from outside the cluster.** Decision 126's `oup pg
     proxy` reaches a Database from a Member's own machine (run on the dev
     cluster, [ADR-0005](docs/adr/0005-database-access-from-outside.md)).
@@ -2832,16 +2906,36 @@ Decisions table once it is settled.
    named per Function, a Route targeting a Function, website access for
    origin Buckets, `GET /internal/v1/functions` for the operator and the
    components port 8085 for the runner; tested against Postgres in the
-   control plane's tests, not yet on a cluster. Next: the Functions
-   operator writing the runner's
-   ConfigMap with each Function's Secrets and the nodes' addresses, the
-   components, an IngressRoute and Middleware per Route, website access
-   for origin Buckets, and the runner's NetworkPolicy additions (the
-   nodes' addresses on 80 and 443 only, a Project's Services it names as
-   origins, admitted by a policy in that Project's namespace); metering
-   (decision 211: the runner's counters and two usage units); the log
-   stream; `oup function deploy`, the SDK and the dashboard; then ProjectMatch's site on the Incus dev cluster behind
-   `site-router`.
+   control plane's tests, not yet on a cluster. Step 4 done locally
+   (2026-12-01, decision 217): the runner fetches components by digest from
+   the control plane and checks them; its configuration is a Secret,
+   which the Functions operator writes with each Function's Secrets and
+   Variables, origins and the nodes' addresses, and the NetworkPolicies
+   for the nodes and for origin Services; the Routes operator serves
+   Routes to Functions; tested by the operators' unit tests and
+   `function-runner/test.sh`. Step 5 done locally
+   (2026-12-01, decision 218): metering. The runner counts each Function's
+   requests and CPU ms on its metrics port, which Prometheus scrapes; the
+   metering pass writes `function_requests`, `function_cpu_ms` and the
+   Function's `egress_gb` by the hour, and the Project's usage shows each
+   Function's last hour (`oup usage`); tested by `function-runner/test.sh`
+   and the control plane's tests. Step 6 done (2026-12-01): what a
+   customer uses. The log stream (decision 219), `oup function deploy`,
+   `list`, `show`, `delete`, `logs` and `oup route add --function`, the
+   SDK's methods (in the repository, not yet released to npm: a release
+   needs the maintainer), the dashboard's Functions section and Routes to
+   Functions, and the website's product page and guide. Steps 3 to 6 ran
+   end to end on a Hetzner dev cluster (2026-12-01): a Route to the
+   site-router example in front of a Bucket was served from both Sites, a
+   client's `x-oup-function` was overwritten, deleting a routed Function
+   or an origin Bucket was refused, the runner's counters were scraped and
+   the usage showed the last hour, and `oup function deploy` changed only
+   what differed and `oup function logs` showed the Function's requests;
+   the dashboard was looked at against stand-ins for the API and madAuth
+   only. Next: releasing the SDK and `oup`; then ProjectMatch's site on
+   the Incus dev cluster behind `site-router`. Open: admission per
+   Function (Open question 30), and the HTTP status in a request's log
+   line (the runner logs the outcome only).
 9. Updates without downtime (decisions 160–163). PodDisruptionBudgets
    built, and `docs/runbooks/node-maintenance.md` run once on the Incus dev
    cluster (2026-11-28) for one compute node: no API call and no write
@@ -2850,8 +2944,9 @@ Decisions table once it is settled.
    writes), so primaries move before the cordon now. Open: a run with the
    update itself (k3s, a reboot); one 504 from the API during the
    rebalancing restarts, not reproduced;
-   Postgres major versions in the API and dashboard, the upgrade, and the
-   end-of-life notice (decision 162).
+   Postgres major versions in the API and dashboard and the upgrade built
+   (decisions 220 and 221); open: the end-of-life notice (decision 162),
+   needed before 17's end of life in November 2029.
 10. Keys (decisions 167 to 169, [ADR-0012](docs/adr/0012-keys.md)).
     Step 1 built (2026-11-28), tested against Postgres in Docker and run
     on the Incus dev cluster the same day (every `oup key` verb): Keys in

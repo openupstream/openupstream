@@ -20,7 +20,7 @@ let initialized: Promise<string | undefined> | undefined;
 const initialize = (): Promise<string | undefined> =>
     (initialized ??= madauth()
         .then(async ({ Madauth, Password, Passkey, EmailLink, Authenticator }) => {
-            // Every method the console may offer (decision 219); the dialog shows
+            // Every method the console may offer (decision 222); the dialog shows
             // those madAuth has on, and Google's and GitHub's buttons by itself.
             const result = await Madauth.initialize({ providers: [new Password(), new Passkey(), new EmailLink(), new Authenticator()] });
             if (!result.isSuccess) {
@@ -71,9 +71,9 @@ export const sessionEnded = () => madauth().then(({ Madauth }) => Madauth.getSes
 export const signIn = (email?: string) => madauth().then(({ Madauth }) => Madauth.showSignInDialog(email === undefined ? undefined : { email }));
 export const signOut = () => madauth().then(({ Madauth }) => Madauth.signOut());
 export const manageApiKeys = () => madauth().then(({ Madauth }) => Madauth.showManageApiKeysDialog());
-/** The user's sign-in methods and second factors: passkeys, the app, a password, Google, GitHub (decision 219). */
+/** The user's sign-in methods and second factors: passkeys, the app, a password, Google, GitHub (decision 222). */
 export const manageSignInMethods = () => madauth().then(({ Madauth }) => Madauth.showManageSignInMethodsDialog());
-/** For madAuth's admins: add Google, GitHub or another provider and switch it on (decision 219). */
+/** For madAuth's admins: add Google, GitHub or another provider and switch it on (decision 222). */
 export const manageSignInProviders = () => madauth().then(({ Madauth }) => Madauth.showAdminDialog());
 
 /** The API is under `/api` of the dashboard's own host (ARCHITECTURE.md, decision 120). */

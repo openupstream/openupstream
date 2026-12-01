@@ -33,6 +33,9 @@ import {
     DATABASE_MIN_MEMORY_MB,
     DEFAULT_POSTGRES_TIER,
     POSTGRES_TIERS,
+    POSTGRES_VERSIONS,
+    type PostgresVersion,
+    isPostgresVersion,
     DATABASE_NAME_MAX_LENGTH,
     DNS_LABEL,
     postgresNameFor,
@@ -145,10 +148,10 @@ import {
     wasmKind,
 } from '../functions/store.js';
 import { GiB, MiB, databaseMemoryRoom, roomForGrowth, roomForNew, roomForStandby } from '../databases/capacity.js';
-import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
+import { type Archive, type SourceVersions, archiveAt, checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
 import { sealBootstrapOwnerPassword, sealNewAppPassword } from '../databases/credentials.js';
-import { addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer } from '../databases/store.js';
+import { type RestoreSourceRecord, addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer, upgradeServer } from '../databases/store.js';
 import { databasesAt, deleteServer, getRestoreSourceServer, getServer, listServers, postgresNames, restoreServer } from '../databases/servers.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
@@ -159,7 +162,8 @@ import { isTimeZone, scheduleError } from '../jobs/schedule.js';
 import { type ClusterStatus, type ControlPlaneKube, jobStateOf, serviceStateOf, stateOf } from '../kube.js';
 import { capacityReport, measureCapacity } from '../capacity-report.js';
 import { PLATFORM_COMPONENTS, componentPods, instancePods, platformComponent, platformDatabase } from '../platform-report.js';
-import { openLogStream, siteOf } from '../logs/stream.js';
+import { type LogFilter, openLogStream, siteOf } from '../logs/stream.js';
+import { FUNCTION_RUNNER_NAMESPACE, FUNCTION_RUNNER_SELECTOR, functionLogFilter } from '../functions/logs.js';
 import { type ReadSites, type Sites, chooseSite, described, nodesReport, siteReader } from '../sites.js';
 import { MAX_DESCRIPTION_LENGTH, setSiteDescription, siteDescriptions } from '../site-descriptions.js';
 import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
@@ -349,6 +353,12 @@ const projectInput = z.strictObject({
     name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
 });
 
+/** A Postgres major a server can be created with or upgraded to (decision 220). */
+const postgresVersion = z
+    .int()
+    .refine(isPostgresVersion, `one of ${POSTGRES_VERSIONS.join(', ')}`)
+    .transform((version) => version as PostgresVersion);
+
 const databaseInput = z.strictObject({
     name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
     homeSite: siteId.optional(),
@@ -364,6 +374,7 @@ const databaseInput = z.strictObject({
         })
         .optional(),
     tier: z.enum(POSTGRES_TIERS).optional(),
+    postgresVersion: postgresVersion.optional(),
     serverName: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens').optional(),
 }).refine((input) => input.maxStorageGb == null || input.maxStorageGb >= input.storageGb, {
     message: 'at least storageGb',
@@ -414,8 +425,11 @@ const databasePatch = z
         autoGrow: z.boolean().optional(),
         maxStorageGb: z.int().min(1).nullable().optional(),
         tier: z.enum(POSTGRES_TIERS).optional(),
+        postgresVersion: postgresVersion.optional(),
     })
-    .refine((patch) => Object.keys(patch).length > 0, 'memoryMb, storageGb, autoGrow, maxStorageGb or tier');
+    .refine((patch) => Object.keys(patch).length > 0, 'memoryMb, storageGb, autoGrow, maxStorageGb, tier or postgresVersion')
+    // An upgrade takes the server down for minutes (decision 220): on its own, so a resize is never held up by it.
+    .refine((patch) => patch.postgresVersion === undefined || Object.keys(patch).length === 1, 'postgresVersion on its own, not with another change');
 
 const bucketInput = z.strictObject({
     name: z.string().regex(BUCKET_NAME, 'a hostname label of 3 to 63 lowercase letters, digits and hyphens'),
@@ -630,7 +644,7 @@ const functionPatch = z.strictObject({
 
 /** In-cluster connection through the Database's PgBouncer; CloudNativePG's application user and database. */
 /** A Postgres server's sizes (decision 189): a server, or a Database's, under the server's id. */
-type Sized = Pick<PostgresServer, 'id' | 'projectId' | 'name' | 'homeSite' | 'memoryMb' | 'storageGb' | 'maxStorageGb' | 'tier'>;
+type Sized = Pick<PostgresServer, 'id' | 'projectId' | 'name' | 'homeSite' | 'memoryMb' | 'storageGb' | 'maxStorageGb' | 'tier' | 'postgresVersion'>;
 
 /** A Database's server as far as its sizes go: they are the server's, the Kubernetes objects named by the server's id. */
 const serverOf = (database: Database): Sized => ({ ...database, id: database.serverId });
@@ -687,6 +701,28 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return sites.ok ? sites.value.default : undefined;
     };
 
+    /**
+     * The archive of the source's server that holds `targetTime` (archiveAt,
+     * decision 220), once its backups are checked to reach it; or the
+     * response refusing the restore.
+     */
+    const checkArchive = async (
+        c: Context<Env>,
+        server: SourceVersions,
+        source: Pick<RestoreSourceRecord, 'id' | 'deletedAt'> & { readonly projectId: string },
+        targetTime: Date | undefined,
+    ): Promise<Result<Archive, Response>> => {
+        const archive = archiveAt(server, targetTime);
+        const window = await kube.readRecoveryWindow(projectNamespace(source.projectId), clusterName(server), archive.serverName);
+        if (!window.ok) {
+            deps.log?.({ msg: 'cannot read ObjectStore', server: server.id, error: window.error });
+            return err(c.json({ error: 'cannot check the backups now' }, 503));
+        }
+        // The previous major's archive ends at the upgrade; the current one's backups start after it.
+        const upgraded = server.upgradedAt === undefined ? undefined : { to: server.postgresVersion, endsAt: archive.endsAt };
+        const checked = checkRestore(source, window.value, targetTime, new Date(), upgraded);
+        return checked.ok ? ok(archive) : err(c.json({ error: restoreCheckMessage(source.id, checked.error) }, checked.error.kind === 'no-backup' ? 409 : 400));
+    };
     /** The state from the Cluster; `unknown` when Kubernetes cannot be asked, rather than failing the request. */
     const stateFor = async (database: Sized): Promise<DatabaseState> =>
         stateFrom(database, await kube.readCluster(projectNamespace(database.projectId), clusterName(database)));
@@ -1727,7 +1763,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!input.success) {
             return c.json(invalid(input.error.issues), 400);
         }
-        const { homeSite, restoreFrom, autoGrow, maxStorageGb, serverName, tier, ...rest } = input.data;
+        const { homeSite, restoreFrom, autoGrow, maxStorageGb, serverName, tier, postgresVersion, ...rest } = input.data;
         // A held Account learns that first, not after the storage or backup checks.
         const holds = await holdsOf(pool, project.accountId);
         if (holds.length > 0) {
@@ -1741,20 +1777,20 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (room.value !== undefined) {
             return insufficientStorage(c, room.value);
         }
+        let archive: Archive | undefined;
         if (restoreFrom !== undefined) {
             const source = await getRestoreSource(pool, project.id, restoreFrom.databaseId);
             if (source === undefined) {
                 return c.json({ error: `no Database ${restoreFrom.databaseId} in this Project to restore from` }, 400);
             }
-            const window = await kube.readRecoveryWindow(projectNamespace(project.id), clusterName({ id: source.serverId }));
-            if (!window.ok) {
-                deps.log?.({ msg: 'cannot read ObjectStore', database: source.id, error: window.error });
-                return c.json({ error: 'cannot check the backups now' }, 503);
-            }
             const targetTime = restoreFrom.targetTime === undefined ? undefined : new Date(restoreFrom.targetTime);
-            const checked = checkRestore(source, window.value, targetTime, new Date());
+            const checked = await checkArchive(c, source.server, { ...source, projectId: project.id }, targetTime);
             if (!checked.ok) {
-                return c.json({ error: restoreCheckMessage(source.id, checked.error) }, checked.error.kind === 'no-backup' ? 409 : 400);
+                return checked.error;
+            }
+            archive = checked.value;
+            if (postgresVersion !== undefined && postgresVersion !== archive.version) {
+                return c.json({ error: `a restore runs the Postgres major of the backups it reads, ${archive.version}; upgrade the copy afterwards` }, 400);
             }
             // A restore copies the whole server (decision 189): one that held other Databases then is restored as a server.
             const others = (await databasesAt(pool, source.serverId, targetTime)).filter((database) => database.id !== source.id);
@@ -1785,6 +1821,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             ...(maxStorageGb === undefined ? {} : { maxStorageGb }),
             ...(serverName === undefined ? {} : { serverName }),
             ...(tier === undefined ? {} : { tier }),
+            ...(archive === undefined ? (postgresVersion === undefined ? {} : { postgresVersion }) : { postgresVersion: archive.version as PostgresVersion, restoreServerName: archive.serverName }),
             ...(restoreFrom === undefined
                 ? {}
                 : {
@@ -1834,12 +1871,37 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     });
 
     /**
+     * Upgrades a Postgres server to a newer major (decision 220): the
+     * operator gives its Cluster the new major's image, and CloudNativePG
+     * runs `pg_upgrade` with every instance down. Only from `ready`, so not
+     * during another upgrade, a restore or a resize; never down. The same
+     * major again changes nothing. The response refusing it, or undefined.
+     */
+    const upgrade = async (c: Context<Env>, server: Sized, version: PostgresVersion) => {
+        if (version === server.postgresVersion) {
+            return undefined;
+        }
+        if (version < server.postgresVersion) {
+            return c.json({ error: `${server.name} runs Postgres ${server.postgresVersion}; a major cannot be downgraded (restore a backup from before the upgrade instead)` }, 400);
+        }
+        const state = await stateFor(server);
+        if (state !== 'ready') {
+            return c.json({ error: `${server.name} is ${state}; upgrade it once it is ready` }, 409);
+        }
+        const upgraded = await upgradeServer(pool, server.projectId, server.id, server.postgresVersion, version);
+        return upgraded ? undefined : c.json({ error: `${server.name} changed meanwhile; read it again` }, 409);
+    };
+
+    /**
      * Resizes a Postgres server (decisions 110, 111 and 189): storage only
      * grows, a held Account may only shrink memory, and a grow needs room
      * on the nodes of its instances. The response refusing it, or undefined
      * once the row has the new sizes.
      */
     const resize = async (c: Context<Env>, server: Sized, patch: z.infer<typeof databasePatch>) => {
+        if (patch.postgresVersion !== undefined) {
+            return upgrade(c, server, patch.postgresVersion);
+        }
         const { memoryMb, storageGb, autoGrow, maxStorageGb, tier } = patch;
         // A standby and backups cost more (decision 201), so becoming production counts as a grow.
         const addsStandby = tier === 'production' && server.tier === 'development';
@@ -1995,15 +2057,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (source === undefined) {
             return c.json({ error: `no Postgres server ${input.data.restoreFrom.serverId} in this Project to restore from` }, 400);
         }
-        const window = await kube.readRecoveryWindow(projectNamespace(project.id), clusterName(source));
-        if (!window.ok) {
-            deps.log?.({ msg: 'cannot read ObjectStore', server: source.id, error: window.error });
-            return c.json({ error: 'cannot check the backups now' }, 503);
-        }
         const targetTime = input.data.restoreFrom.targetTime === undefined ? undefined : new Date(input.data.restoreFrom.targetTime);
-        const checked = checkRestore(source, window.value, targetTime, new Date());
+        const checked = await checkArchive(c, source, { ...source, projectId: project.id }, targetTime);
         if (!checked.ok) {
-            return c.json({ error: restoreCheckMessage(source.id, checked.error) }, checked.error.kind === 'no-backup' ? 409 : 400);
+            return checked.error;
         }
         const heldThen = await databasesAt(pool, source.id, targetTime);
         if (heldThen.length === 0) {
@@ -2042,6 +2099,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                 ...(input.data.autoGrow === undefined ? {} : { autoGrow: input.data.autoGrow }),
                 ...(input.data.maxStorageGb === undefined ? {} : { maxStorageGb: input.data.maxStorageGb }),
                 tier,
+                archive: checked.value,
             },
             copies,
         );
@@ -3057,9 +3115,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     /**
      * The log stream of the pods `selector` picks in the Project's namespace,
      * as NDJSON, one LogEntry per line (decision 21). 503 when Kubernetes
-     * cannot be asked before it starts.
+     * cannot be asked before it starts. `shared`: the pods are another
+     * namespace's, whose lines the filter picks (a Function's, decision 219).
      */
-    const logs = async (c: Context<Env>, projectId: string, selector: string) => {
+    const logs = async (c: Context<Env>, projectId: string, selector: string, shared?: { namespace: string; filter: LogFilter }) => {
         const query = logQuery.safeParse(c.req.query());
         if (!query.success) {
             return c.json(invalid(query.error.issues), 400);
@@ -3084,8 +3143,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const opened = await openLogStream(
             kube,
             {
-                namespace: projectNamespace(projectId),
+                namespace: shared?.namespace ?? projectNamespace(projectId),
                 selector,
+                filter: shared?.filter,
                 tail: query.data.tail ?? LOG_LIMITS.defaultTailLines,
                 follow,
                 pollMs: deps.logStream?.pollMs ?? LOG_POLL_MS,
@@ -3314,6 +3374,14 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return c.json(updated.value.value);
     });
 
+    // A Function's lines of the shared runner's log (decision 219): only those that carry its id.
+    app.get('/v1/projects/:projectId/functions/:functionId/logs', async (c) => {
+        const fn = await functionOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('functionId'));
+        return fn === undefined
+            ? c.json(notFound, 404)
+            : logs(c, fn.projectId, FUNCTION_RUNNER_SELECTOR, { namespace: FUNCTION_RUNNER_NAMESPACE, filter: functionLogFilter(fn.id) });
+    });
+
     app.delete('/v1/projects/:projectId/functions/:functionId', async (c) => {
         const fn = await functionOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('functionId'));
         if (fn === undefined) {
@@ -3374,12 +3442,13 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (project === undefined) {
             return c.json(notFound, 404);
         }
-        const [listed, names, services, jobs, buckets, pods] = await Promise.all([
+        const [listed, names, services, jobs, buckets, functions, pods] = await Promise.all([
             listServers(pool, project.id),
             postgresNames(pool, project.id),
             listServices(pool, project.id),
             listJobs(pool, project.id),
             listBuckets(pool, project.id),
+            listFunctions(pool, project.id),
             kube.listPods(projectNamespace(project.id), projectPods(project.id)),
         ]);
         // A Database deleted or added between the two reads is left out rather than measured under a wrong name.
@@ -3404,7 +3473,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const sites = new Map(pods.value.map((pod) => [pod.name, pod.nodeName === undefined ? null : (siteOfNode.get(pod.nodeName) ?? null)]));
         const bucketBytes = new Map(sizes.flatMap(([id, size]) => (size.ok ? [[id, size.value] as const] : [])));
         const measured = measurements?.ok === true ? measurements.value : undefined;
-        return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ servers, services, jobs, buckets }, pods.value, sites, measured, bucketBytes)));
+        return c.json(projectUsage(new Date(), measured !== undefined, usageOf({ servers, services, jobs, buckets, functions }, pods.value, sites, measured, bucketBytes)));
     });
 
     app.get('/v1/projects/:projectId/events', async (c) => {

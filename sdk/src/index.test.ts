@@ -54,6 +54,53 @@ test("Keys are managed under their Project's path; delete answers with the Key p
     );
 });
 
+test("Functions are managed under their Project's path; a component goes up as its raw bytes", async (t) => {
+    const fetched = mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) =>
+        init?.method === 'DELETE' ? new Response(null, { status: 202 }) : new Response('{}', { headers: { 'content-type': 'application/json' } }),
+    );
+    t.after(() => fetched.mock.restore());
+    const client = new OpenUpstreamClient({ baseUrl: 'https://api.test', token: 'x' });
+    const bytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00]);
+    await client.uploadFunctionComponent('p1', bytes);
+    await client.listFunctions('p1');
+    await client.getFunction('p1', 'f1');
+    await client.createFunction('p1', { name: 'router', component: `sha256:${'a'.repeat(64)}`, origins: ['site'] });
+    await client.updateFunction('p1', 'f1', { memoryMb: 128 });
+    assert.deepEqual(await client.deleteFunction('p1', 'f1'), { ok: true, value: undefined });
+    await client.createRoute('p1', 'd1', { pathPrefix: '/', functionId: 'f1' });
+    const calls = fetched.mock.calls.map((call) => {
+        const init = call.arguments[1] as RequestInit & { headers: Record<string, string> };
+        return [init.method, call.arguments[0], init.headers['content-type'], init.body];
+    });
+    assert.deepEqual(calls.slice(1), [
+        ['GET', 'https://api.test/v1/projects/p1/functions', undefined, undefined],
+        ['GET', 'https://api.test/v1/projects/p1/functions/f1', undefined, undefined],
+        ['POST', 'https://api.test/v1/projects/p1/functions', 'application/json', `{"name":"router","component":"sha256:${'a'.repeat(64)}","origins":["site"]}`],
+        ['PATCH', 'https://api.test/v1/projects/p1/functions/f1', 'application/json', '{"memoryMb":128}'],
+        ['DELETE', 'https://api.test/v1/projects/p1/functions/f1', undefined, undefined],
+        ['POST', 'https://api.test/v1/projects/p1/domains/d1/routes', 'application/json', '{"pathPrefix":"/","functionId":"f1"}'],
+    ]);
+    const [method, url, contentType, body] = calls[0] ?? [];
+    assert.deepEqual([method, url, contentType], ['POST', 'https://api.test/v1/projects/p1/function-components', 'application/wasm']);
+    assert.ok(body instanceof Uint8Array);
+    assert.deepEqual(Buffer.from(body), bytes, 'the bytes themselves, not JSON');
+});
+
+test("a Function's log is a stream from its own path", async (t) => {
+    const entry = { pod: 'function-runner-a', site: 'hetzner-fsn1', time: '2026-12-01T10:00:00Z', line: 'request done (3 ms, 1 ms CPU)', previous: false };
+    const fetched = mock.method(globalThis, 'fetch', async () => new Response(`${JSON.stringify(entry)}\n`, { headers: { 'content-type': 'application/x-ndjson' } }));
+    t.after(() => fetched.mock.restore());
+    const client = new OpenUpstreamClient({ baseUrl: 'https://api.test', token: 'x' });
+    const logs = await client.functionLogs('p1', 'f1', { tail: 5, follow: true });
+    assert.ok(logs.ok);
+    const entries = [];
+    for await (const value of logs.value) {
+        entries.push(value);
+    }
+    assert.deepEqual(entries, [entry]);
+    assert.equal(fetched.mock.calls[0]?.arguments[0], 'https://api.test/v1/projects/p1/functions/f1/logs?tail=5&follow=true');
+});
+
 test("a Project's usage is read from its own path", async (t) => {
     const usage = { measuredAt: '2026-11-15T10:00:00.000Z', measured: false, resources: [] };
     const fetched = mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(usage), { headers: { 'content-type': 'application/json' } }));

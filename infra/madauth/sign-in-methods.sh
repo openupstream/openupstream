@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Switches on the console's sign-in methods in madAuth (ARCHITECTURE.md,
-# decision 219). Once per installation, after platform.sh, and again when
+# decision 222). Once per installation, after platform.sh, and again when
 # the methods change or a provider is added:
 #
 #   ./sign-in-methods.sh https://console.openupstream.com
@@ -38,7 +38,7 @@ call() { # path, JSON body
 
 current=$(call /auth/admin/settings/get '{}') || { echo "could not read madAuth's settings: is the key an admin's, with madauth:settings:read?" >&2; exit 1; }
 
-# The policy of decision 219, from what the server is configured for.
+# The policy of decision 222, from what the server is configured for.
 methods=$(jq -c '
   .methods as $m
   | if ($m["email-link"].configured | not) then

@@ -6,6 +6,8 @@
 
 mod config;
 mod egress;
+mod fetch;
+mod metrics;
 mod output;
 mod send;
 
@@ -86,6 +88,8 @@ struct Runner {
     /// Whether a configuration has loaded: the pod is ready only then, so a
     /// rollout never replaces a working pod with one that knows no Function.
     loaded: AtomicBool,
+    /// Each Function's requests and CPU milliseconds, for metering.
+    metrics: Arc<metrics::Metrics>,
 }
 
 /// Counts one of something (a request, a connection) until dropped.
@@ -116,11 +120,13 @@ struct Stamp {
 fn main() -> Result<(), String> {
     let config_path = PathBuf::from(std::env::var("FUNCTIONS_CONFIG").map_err(|_| "FUNCTIONS_CONFIG is not set")?);
     let listen = std::env::var("LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+    // Unset: no metrics are served.
+    let metrics_listen = std::env::var("METRICS_LISTEN").ok();
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
-    runtime.block_on(serve(config_path, listen))
+    runtime.block_on(serve(config_path, listen, metrics_listen))
 }
 
-async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
+async fn serve(config_path: PathBuf, listen: String, metrics_listen: Option<String>) -> Result<(), String> {
     let mut engine_config = wasmtime::Config::new();
     engine_config.epoch_interruption(true);
     let engine = Engine::new(&engine_config).map_err(|e| e.to_string())?;
@@ -139,7 +145,13 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
         in_flight: Arc::new(AtomicUsize::new(0)),
         connections: Arc::new(AtomicUsize::new(0)),
         loaded: AtomicBool::new(false),
+        metrics: Arc::new(metrics::Metrics::default()),
     });
+    if let Some(address) = metrics_listen {
+        let listener = TcpListener::bind(&address).await.map_err(|e| format!("cannot listen on {address}: {e}"))?;
+        log(serde_json::json!({ "msg": "serving metrics", "address": address }));
+        tokio::spawn(metrics::serve(listener, runner.metrics.clone()));
+    }
 
     let ticker = runner.engine.clone();
     std::thread::spawn(move || loop {
@@ -147,12 +159,26 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
         ticker.increment_epoch();
     });
 
-    let mut stamp = reload(&runner, &config_path, None);
+    // Loading never waits for a fetch: a component that arrives changes the
+    // stamp, and the next look loads it.
+    let mut stamp = refresh(&runner, &config_path, None);
     let watcher = runner.clone();
+    let watched = config_path.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(RELOAD_INTERVAL).await;
-            stamp = reload(&watcher, &config_path, stamp);
+            stamp = refresh(&watcher, &watched, stamp);
+        }
+    });
+    let fetched = config_path.clone();
+    tokio::spawn(async move {
+        let mut fetcher = fetch::Fetcher::default();
+        loop {
+            if let Ok(config) = std::fs::read_to_string(&fetched).map_err(|e| e.to_string()).and_then(|text| config::parse(&text)) {
+                fetcher.fetch_missing(&config).await;
+                fetcher.remove_unnamed(&config);
+            }
+            tokio::time::sleep(RELOAD_INTERVAL).await;
         }
     });
 
@@ -214,10 +240,11 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads the configuration again when its text or one of its components
-/// changed since `last`. A Function whose component cannot be loaded keeps
-/// its last component, with its new settings.
-fn reload(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
+/// One look at the configuration: loads it again if its text or one of its
+/// components changed since `last`. Fetching the missing components and
+/// removing the ones no Function names is a task of its own (fetch.rs), so
+/// a slow fetch never holds up a change to another Function.
+fn refresh(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
@@ -226,6 +253,13 @@ fn reload(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
         }
     };
     let parsed = config::parse(&text);
+    reload(runner, &text, parsed, last)
+}
+
+/// Loads the configuration again when its text or one of its components
+/// changed since `last`. A Function whose component cannot be loaded keeps
+/// its last component, with its new settings.
+fn reload(runner: &Runner, text: &str, parsed: Result<config::Config, String>, last: Option<Stamp>) -> Option<Stamp> {
     let components = parsed.as_ref().map_or_else(
         |_| Vec::new(),
         |config| {
@@ -263,6 +297,10 @@ fn reload(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
         })
         .collect();
     log(serde_json::json!({ "msg": "configuration loaded", "functions": functions.len() }));
+    // A Function no longer configured drops its series.
+    let named: Vec<(String, Option<String>)> =
+        functions.iter().map(|(id, loaded)| (id.clone(), loaded.config.project_id.clone())).collect();
+    runner.metrics.keep(&named);
     *runner.node_addresses.write().expect("lock") = Arc::new(config.node_addresses);
     *runner.functions.write().expect("lock") = Arc::new(functions);
     runner.loaded.store(true, Ordering::SeqCst);
@@ -277,6 +315,14 @@ fn load(
 ) -> Result<Loaded, String> {
     let bytes = std::fs::read(&function.component).map_err(|e| format!("{}: {e}", function.component.display()))?;
     let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    if let Some(named) = function.digest.as_deref().and_then(config::digest_hex) {
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        if hex != named {
+            // Removed, so that it is fetched again.
+            let _ = std::fs::remove_file(&function.component);
+            return Err(format!("{} is sha256:{hex}, not the Function's sha256:{named}", function.component.display()));
+        }
+    }
     let pre = match compiled.get(&digest) {
         Some(pre) => pre.clone(),
         None => {
@@ -355,10 +401,15 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
     let outparam = store.data_mut().http().new_response_outparam(sender);
     let (incoming, outparam) = match (incoming, outparam) {
         (Ok(incoming), Ok(outparam)) => (incoming, outparam),
-        _ => return plain(StatusCode::BAD_REQUEST, "Bad request.\n"),
+        _ => {
+            runner.metrics.request(&id, function.config.project_id.as_deref(), 0);
+            return plain(StatusCode::BAD_REQUEST, "Bad request.\n");
+        }
     };
     let pre = function.pre.clone();
     let deadline = Duration::from_millis(function.config.timeout_ms);
+    let metrics = runner.metrics.clone();
+    let project = function.config.project_id.clone();
     let task = tokio::spawn(async move {
         let run = async {
             let proxy = pre.instantiate_async(&mut store).await?;
@@ -371,6 +422,8 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
             Err(_) => Outcome::TimedOut,
         };
         drop(store);
+        // Every outcome is a request, billed with the ticks it ran through.
+        metrics.request(&id, project.as_deref(), cpu_ticks.load(Ordering::Relaxed));
         log(serde_json::json!({
             "msg": "request",
             "function": id,
@@ -421,7 +474,7 @@ fn plain(status: StatusCode, text: &str) -> Response<HyperOutgoingBody> {
         .expect("a valid response")
 }
 
-fn log(entry: serde_json::Value) {
+pub(crate) fn log(entry: serde_json::Value) {
     eprintln!("{entry}");
 }
 

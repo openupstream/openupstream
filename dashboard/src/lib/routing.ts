@@ -1,4 +1,4 @@
-import { BUCKET_NAME, type Bucket, type Domain, HOSTNAME, PATH_PREFIX, type Route, type RouteInput, type Service } from '@openupstream/sdk';
+import { BUCKET_NAME, type Bucket, type Domain, type FunctionResource, HOSTNAME, PATH_PREFIX, type Route, type RouteInput, type Service } from '@openupstream/sdk';
 
 /** What is wrong with a new Bucket's name; undefined when nothing is. The API knows whether another Project has it. */
 export const bucketNameProblem = (name: string, existing: readonly Pick<Bucket, 'name'>[]): string | undefined =>
@@ -39,7 +39,7 @@ const customerDomainOf = (defaultHostname: string): string => defaultHostname.sl
  */
 export const ingressOf = (defaultHostname: string): string => `ingress.${customerDomainOf(defaultHostname)}`;
 
-/** What a Route form holds, as typed. `target` is `bucket:<id>` or `service:<id>`. */
+/** What a Route form holds, as typed. `target` is `bucket:<id>`, `service:<id>` or `function:<id>`. */
 export interface RouteFields {
     readonly pathPrefix: string;
     readonly target: string;
@@ -48,15 +48,17 @@ export interface RouteFields {
 
 export const NEW_ROUTE: RouteFields = { pathPrefix: '/', target: '', spaFallback: false };
 
-/** What a Route can go to: every Bucket, and every Service that has a port. */
+/** What a Route can go to: every Bucket, every Service that has a port, and every Function. */
 export interface Targets {
     readonly buckets: readonly Pick<Bucket, 'id' | 'name'>[];
     readonly services: readonly Pick<Service, 'id' | 'name' | 'port'>[];
+    readonly functions: readonly Pick<FunctionResource, 'id' | 'name'>[];
 }
 
-export const targetOptions = ({ buckets, services }: Targets): readonly { readonly value: string; readonly label: string }[] => [
+export const targetOptions = ({ buckets, services, functions }: Targets): readonly { readonly value: string; readonly label: string }[] => [
     ...buckets.map((bucket) => ({ value: `bucket:${bucket.id}`, label: `Bucket ${bucket.name}` })),
     ...services.filter((service) => service.port !== null).map((service) => ({ value: `service:${service.id}`, label: `Service ${service.name}` })),
+    ...functions.map((fn) => ({ value: `function:${fn.id}`, label: `Function ${fn.name}` })),
 ];
 
 /**
@@ -82,19 +84,21 @@ export const routeInput = (
             ? 'Choose what the Route goes to.'
             : kind === 'service'
               ? { pathPrefix, serviceId: id }
-              : other !== undefined && other.target.kind === 'bucket' && other.target.spaFallback !== fields.spaFallback
-                ? `Another Route (${other.pathPrefix}) serves this Bucket ${other.target.spaFallback ? 'with' : 'without'} the fallback to index.html; every Route to one Bucket has the same.`
-                : { pathPrefix, bucketId: id, spaFallback: fields.spaFallback };
+              : kind === 'function'
+                ? { pathPrefix, functionId: id }
+                : other !== undefined && other.target.kind === 'bucket' && other.target.spaFallback !== fields.spaFallback
+                  ? `Another Route (${other.pathPrefix}) serves this Bucket ${other.target.spaFallback ? 'with' : 'without'} the fallback to index.html; every Route to one Bucket has the same.`
+                  : { pathPrefix, bucketId: id, spaFallback: fields.spaFallback };
 };
 
 /** What a Route goes to, in words; a Resource the page does not know (deleted meanwhile) by its kind alone. */
-export const targetLabel = (route: Pick<Route, 'target'>, { buckets, services }: Targets): string => {
+export const targetLabel = (route: Pick<Route, 'target'>, { buckets, services, functions }: Targets): string => {
     const { target } = route;
     return target.kind === 'bucket'
         ? `Bucket ${buckets.find((bucket) => bucket.id === target.bucketId)?.name ?? '(gone)'}${target.spaFallback ? ', paths without an object serve index.html' : ''}`
         : target.kind === 'service'
           ? `Service ${services.find((service) => service.id === target.serviceId)?.name ?? '(gone)'}`
-          : `Function ${target.functionId}`;
+          : `Function ${functions.find((fn) => fn.id === target.functionId)?.name ?? '(gone)'}`;
 };
 
 /** Where S3 clients reach a Bucket: its own hostname, `https://<name>.s3.<customer domain>`. */
@@ -102,7 +106,7 @@ export const bucketEndpoint = (name: string, defaultHostname: string): string =>
 
 /** The addresses a Resource is served at: one per Route to it, on Domains that are routed (the default one, and verified custom ones). */
 export const servedAt = (
-    kind: 'bucket' | 'service',
+    kind: Route['target']['kind'],
     id: string,
     domains: readonly Domain[],
     routes: Readonly<Record<string, readonly Pick<Route, 'pathPrefix' | 'target'>[]>>,
@@ -111,6 +115,10 @@ export const servedAt = (
         .filter((domain) => domain.kind === 'default' || domain.verification.state === 'verified')
         .flatMap((domain) =>
             (routes[domain.id] ?? [])
-                .filter(({ target }) => (target.kind === 'bucket' ? kind === 'bucket' && target.bucketId === id : target.kind === 'service' && kind === 'service' && target.serviceId === id))
+                .filter(({ target }) => target.kind === kind && targetId(target) === id)
                 .map((route) => `https://${domain.hostname}${route.pathPrefix}`),
         );
+
+/** The id of the Resource a Route goes to. */
+const targetId = (target: Route['target']): string =>
+    target.kind === 'bucket' ? target.bucketId : target.kind === 'service' ? target.serviceId : target.functionId;

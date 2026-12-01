@@ -1,4 +1,4 @@
-// Tests for sign-in-methods.sh (ARCHITECTURE.md, decision 219): the
+// Tests for sign-in-methods.sh (ARCHITECTURE.md, decision 222): the
 // settings it sends madAuth for what the server is configured for, and
 // where the token goes. curl is a stub on PATH; nothing reaches a madAuth.
 // Run by `npm test` at the repository root; needs bash and jq.

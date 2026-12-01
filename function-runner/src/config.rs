@@ -1,7 +1,8 @@
 //! The runner's configuration: which Functions exist, the component each one
 //! runs, its limits, its environment and the origins it may reach by name.
-//! In a cluster the Functions operator writes it into a ConfigMap; the runner
-//! reads it again whenever the file changes.
+//! In a cluster the Functions operator writes it into a Secret (it carries
+//! the Functions' Secrets); the runner reads it again whenever the file
+//! changes.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -25,6 +26,11 @@ pub struct Config {
     /// (decision 105). The Functions operator keeps the list current.
     #[serde(default)]
     pub node_addresses: Vec<std::net::IpAddr>,
+    /// Where the runner fetches a component it does not have yet:
+    /// `{componentsUrl}/{projectId}/{digest}`, plain HTTP (the control
+    /// plane's components port in a cluster).
+    #[serde(default)]
+    pub components_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -32,6 +38,14 @@ pub struct Config {
 pub struct FunctionConfig {
     /// The component (`wasi:http/proxy`), a path on the runner's disk.
     pub component: PathBuf,
+    /// `sha256:<hex>` of the component's bytes. With `projectId` and the
+    /// top level's `componentsUrl`, a missing `component` file is fetched
+    /// from there and checked against it.
+    #[serde(default)]
+    pub digest: Option<String>,
+    /// The Project the component belongs to, for the URL it is fetched from.
+    #[serde(default)]
+    pub project_id: Option<String>,
     #[serde(default = "default_memory_mb")]
     pub memory_mb: u64,
     #[serde(default = "default_cpu_ms")]
@@ -99,7 +113,35 @@ fn problems_of(id: &str, function: &FunctionConfig) -> Vec<String> {
         .filter(|name| !is_origin_name(name))
         .map(|name| format!("function {id}: origin name {name:?} is not lowercase letters, digits and dashes"));
     let id_problem = (id.is_empty() || id.len() > 64).then(|| format!("function id {id:?} is not 1 to 64 characters"));
-    id_problem.into_iter().chain(limit_problems).chain(origin_problems).collect()
+    let digest_problem = function
+        .digest
+        .as_deref()
+        .filter(|digest| digest_hex(digest).is_none())
+        .map(|digest| format!("function {id}: digest {digest:?} is not sha256: and 64 lowercase hex digits"));
+    // It goes into a URL path: one segment of plain characters, never `..`.
+    let project_problem = function
+        .project_id
+        .as_deref()
+        .filter(|project| !is_path_segment(project))
+        .map(|project| format!("function {id}: projectId {project:?} is not letters, digits and dashes"));
+    id_problem
+        .into_iter()
+        .chain(limit_problems)
+        .chain(origin_problems)
+        .chain(digest_problem)
+        .chain(project_problem)
+        .collect()
+}
+
+/// The hex part of a `sha256:<hex>` digest, when it is one.
+pub fn digest_hex(digest: &str) -> Option<&str> {
+    digest
+        .strip_prefix("sha256:")
+        .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+fn is_path_segment(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 64 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// An origin's name is a single DNS label, so it can never be mistaken for a
@@ -157,6 +199,22 @@ mod tests {
         let config = parse(r#"{"functions":{},"nodeAddresses":["195.201.10.1","2a01:4f8::1"]}"#).unwrap();
         assert_eq!(config.node_addresses, vec!["195.201.10.1".parse::<std::net::IpAddr>().unwrap(), "2a01:4f8::1".parse().unwrap()]);
         assert!(parse(r#"{"functions":{},"nodeAddresses":["not an address"]}"#).is_err());
+    }
+
+    #[test]
+    fn reads_where_a_component_is_fetched_from() {
+        let hex = "ab".repeat(32);
+        let config = parse(&format!(
+            r#"{{"componentsUrl":"http://cp:8085/components","functions":{{"f1":{{"component":"/c/p1/{hex}.wasm",
+                "digest":"sha256:{hex}","projectId":"p1"}}}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(config.components_url.as_deref(), Some("http://cp:8085/components"));
+        assert_eq!(config.functions["f1"].digest.as_deref(), Some(format!("sha256:{hex}").as_str()));
+        assert_eq!(config.functions["f1"].project_id.as_deref(), Some("p1"));
+        let problems = parse(r#"{"functions":{"f1":{"component":"/c.wasm","digest":"sha256:AB","projectId":"../x"}}}"#).unwrap_err();
+        assert!(problems.contains("digest"), "{problems}");
+        assert!(problems.contains("projectId"), "{problems}");
     }
 
     #[test]

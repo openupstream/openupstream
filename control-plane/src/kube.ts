@@ -53,7 +53,16 @@ export interface ClusterStatus {
      * stays listed after its login is taken away or it is dropped.
      */
     readonly rolesWithPassword?: readonly string[];
+    /**
+     * The major its data directory was last run with
+     * (`status.pgDataImageInfo.majorVersion`): below the server's while
+     * CloudNativePG upgrades it (decision 220); undefined before it first ran.
+     */
+    readonly runningVersion?: number | undefined;
 }
+
+/** CloudNativePG's phase while `pg_upgrade` runs (decision 220). */
+export const MAJOR_UPGRADE_PHASE = 'Upgrading Postgres major version';
 
 /**
  * CloudNativePG's phase once a volume is full: it stops the instance and
@@ -218,8 +227,11 @@ export interface ControlPlaneKube {
      * does not show it.
      */
     podsResizing(namespace: string, name: string, memoryMb: number): Promise<Result<number, string>>;
-    /** The recovery window of the archive of the Cluster `name` in its ObjectStore of that name; undefined when there is no ObjectStore. */
-    readRecoveryWindow(namespace: string, name: string): Promise<Result<RecoveryWindow | undefined, string>>;
+    /**
+     * The recovery window of the archive under `serverName` (default: `name`,
+     * the Cluster's) in the ObjectStore `name`; undefined when there is no ObjectStore.
+     */
+    readRecoveryWindow(namespace: string, name: string, serverName?: string): Promise<Result<RecoveryWindow | undefined, string>>;
     /** undefined when the Deployment does not exist (yet). */
     readDeployment(namespace: string, name: string): Promise<Result<DeploymentStatus | undefined, string>>;
     /** undefined when the CronJob does not exist (yet). */
@@ -285,8 +297,15 @@ export interface ControlPlaneKube {
  */
 export const stateOf = (
     status: ClusterStatus | undefined,
-    wanted?: { readonly memoryMb: number; readonly storageGb: number; readonly tier?: PostgresTier },
+    wanted?: { readonly memoryMb: number; readonly storageGb: number; readonly tier?: PostgresTier; readonly postgresVersion?: number },
 ): DatabaseState => {
+    // Asked for, or under way: every instance is down meanwhile (decision 220).
+    const upgrading =
+        status?.phase === MAJOR_UPGRADE_PHASE ||
+        (status?.runningVersion !== undefined && wanted?.postgresVersion !== undefined && status.runningVersion < wanted.postgresVersion);
+    if (upgrading) {
+        return 'upgrading';
+    }
     if (status === undefined || status.readyInstances === 0) {
         return 'provisioning';
     }
@@ -385,6 +404,7 @@ interface ClusterObject {
         phase?: string;
         currentPrimary?: string;
         managedRolesStatus?: { passwordStatus?: Record<string, unknown> };
+        pgDataImageInfo?: { majorVersion?: number };
     };
 }
 
@@ -565,6 +585,7 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
                 phase: cluster.status?.phase,
                 currentPrimary: cluster.status?.currentPrimary,
                 rolesWithPassword: Object.keys(cluster.status?.managedRolesStatus?.passwordStatus ?? {}),
+                runningVersion: cluster.status?.pgDataImageInfo?.majorVersion,
             });
         },
         podsResizing: async (namespace, name, memoryMb) => {
@@ -574,7 +595,7 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
             );
             return result.ok ? ok(result.value.items.filter((pod) => isResizing(pod, memoryMb)).length) : err(result.error.message);
         },
-        readRecoveryWindow: async (namespace, name) => {
+        readRecoveryWindow: async (namespace, name, serverName = name) => {
             const result = await within(
                 api.read<ObjectStoreObject>({ apiVersion: 'barmancloud.cnpg.io/v1', kind: 'ObjectStore', metadata: { name, namespace } }),
                 timeoutMs,
@@ -582,8 +603,8 @@ export function controlPlaneKube(config: KubeConfig, { timeoutMs = KUBE_CALL_TIM
             if (!result.ok) {
                 return result.error.status === NOT_FOUND ? ok(undefined) : err(result.error.message);
             }
-            // One ObjectStore per Database, its server named like its Cluster.
-            const window = result.value.status?.serverRecoveryWindow?.[name];
+            // One ObjectStore per server, each major's archive under a server name of its own (decision 220).
+            const window = result.value.status?.serverRecoveryWindow?.[serverName];
             return ok({
                 firstRecoverabilityPoint: dateOf(window?.firstRecoverabilityPoint),
                 lastSuccessfulBackupTime: dateOf(window?.lastSuccessfulBackupTime),

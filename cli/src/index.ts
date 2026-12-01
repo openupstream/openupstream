@@ -17,8 +17,9 @@
  *   oup pg create <name> --server <server>   a new Database on an existing Postgres server
  *   oup pg restore <source> <name> [--time <RFC 3339>] …   a new Database as a copy of <source>
  *   oup pg resize <name> [--memory <MB>] [--storage <GB>]   storage only grows
+ *   oup pg upgrade <name> <major>   its server to a newer Postgres major (decision 220)
  *   oup pg proxy <name> [--access read|write|owner] [--port <n>]   the Database on this machine
- *   oup pg server list | show <name> | resize <name> … | delete <name> | restore <server> --name <new>   the Postgres servers (decision 189)
+ *   oup pg server list | show <name> | resize <name> … | upgrade <name> <major> | delete <name> | restore <server> --name <new>   the Postgres servers (decision 189)
  *   oup service list | show <name> | delete <name>
  *   oup service deploy <name> --image <ref> [--port … | --no-port] …
  *   oup service logs <name> [--tail <n>] [-f] [--timestamps]
@@ -27,6 +28,9 @@
  *   oup job run <name> [--env NAME=value] [-- args…]   waits for the outcome
  *   oup job stop <name> <run>
  *   oup job logs <name> [<run>] [--tail <n>] [-f] [--timestamps]   the newest run by default
+ *   oup function list | show <name> | delete <name>   Front Functions (decision 212)
+ *   oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>] [--timeout-ms <n>] [--origin <name>]… …
+ *   oup function logs <name> [--tail <n>] [-f] [--timestamps]
  *   oup secret list | set <NAME> | delete <NAME>   a value is read from stdin
  *   oup key list | create <name> | show <name> | rotate <name> | delete <name> | restore <name>
  *   oup key grant <name> (--service <name> | --job <name>) --access encrypt|decrypt|both
@@ -34,14 +38,14 @@
  *   oup key log <name> [--limit <n>] [--json]   who encrypted and decrypted, kept 30 days
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
- *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | delete <address>
+ *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | add <address> --function <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
  *   oup alerts [--json]   what only you can fix on the Project's Resources, firing now
  *   oup events [--service <name> | --job <name>] [--limit <n>] [--json]   what happened to the Services and Jobs, 30 days
  *   oup site deploy <dir> --bucket <name> [--keep] [--force]
  *   oup version
  *
- * Database, service, job, secret, key, bucket, domain, route, usage, alerts and events commands act on the linked Project; `--project`
+ * Database, service, job, function, secret, key, bucket, domain, route, usage, alerts and events commands act on the linked Project; `--project`
  * or `OUP_PROJECT` names another.
  *
  * `OUP_API_KEY` (a madAuth API key or an Account token) replaces `oup login`, e.g. in CI, with
@@ -59,12 +63,16 @@ import {
     CPU_BURSTS,
     type CpuBurst,
     SERVICE_ROLLOUTS,
+    POSTGRES_VERSIONS,
+    DEFAULT_POSTGRES_VERSION,
+    type PostgresVersion,
     type ServiceRollout,
     DEFAULT_API_URL,
     type Account,
     type ApiResult,
     type DatabaseAccess,
     type Bucket,
+    type FunctionResource,
     type BucketDetails,
     type Key,
     type Domain,
@@ -99,8 +107,9 @@ import {
     strayFlag,
 } from './jobs.js';
 import { formatLogEntry, parseTail } from './logs.js';
-import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore, tierFrom } from './databases.js';
+import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSettings, planRestore, postgresVersionFrom, tierFrom } from './databases.js';
 import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunning } from './services.js';
+import { componentProblem, describeChange, formatBytes, formatFunctions, parseLimit, planFunctionDeploy, shortDigest } from './functions.js';
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
@@ -139,16 +148,18 @@ const USAGE = `usage:
   oup token delete <name> [--account <name|id>]
   oup pg list
   oup pg show <name>
-  oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--max-storage <GB> | --no-auto-grow] [--no-wait]
+  oup pg create <name> [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development] [--postgres-version <major>] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg create <name> --server <server> [--no-wait]
   oup pg create <name> --server-name <new server> … (names the server created with it)
   oup pg restore <source> <name> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site …] [--tier …] [--max-storage <GB> | --no-auto-grow] [--no-wait]
   oup pg resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow] [--no-wait]
+  oup pg upgrade <name> <major> [--no-wait]
   oup pg delete <name>
   oup pg proxy <name> [--access read|write|owner] [--port <n>]
   oup pg server list
   oup pg server show <name>
   oup pg server resize <name> [--memory <MB>] [--storage <GB>] [--tier production|development] [--max-storage <GB> | --no-max-storage] [--auto-grow | --no-auto-grow]
+  oup pg server upgrade <name> <major>
   oup pg server delete <name>
   oup pg server restore <server> --name <new> [--time <RFC 3339>] [--memory <MB>] [--storage <GB>] [--site <site>] [--tier production|development]
   oup service list
@@ -175,6 +186,14 @@ const USAGE = `usage:
   oup job stop <name> <run>
   oup job logs <name> [<run>] [--tail <n>] [-f | --follow] [--timestamps]
   oup job delete <name>
+  oup function list
+  oup function show <name>
+  oup function deploy <name> <file.wasm> [--memory <MB>] [--cpu-ms <n>] [--timeout-ms <n>]
+                      [--origin <name>]… [--no-origins]
+                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
+                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
+  oup function logs <name> [--tail <n>] [-f | --follow] [--timestamps]
+  oup function delete <name>   (refused while a Route goes to it)
   oup secret list
   oup secret set <NAME>        (the value from stdin)
   oup secret delete <NAME>
@@ -200,6 +219,7 @@ const USAGE = `usage:
   oup route list
   oup route add <address> --bucket <name> [--spa]
   oup route add <address> --service <name>
+  oup route add <address> --function <name>
   oup route delete <address>
                <address> is <hostname>/<path>, or /<path> alone for the Project's default Domain
   oup usage [--instances] [--json]
@@ -209,7 +229,7 @@ const USAGE = `usage:
   oup site deploy <dir> --bucket <name> [--keep] [--force]
   oup version
 
-Database, service, job, secret, key, bucket, domain, route, usage, alerts and events commands take --project <name|id>; without
+Database, service, job, function, secret, key, bucket, domain, route, usage, alerts and events commands take --project <name|id>; without
 it, the Project linked to this directory (oup link) or OUP_PROJECT.
 
 pg create gives a Database 256 MB and 1 GB unless told otherwise. pg restore
@@ -226,6 +246,11 @@ has a standby in another Site and point-in-time backups. Changing the tier
 with pg resize adds or removes the standby.
 pg resize grows the storage online; a new memory size restarts the
 instances one after the other (writes pause for seconds).
+--postgres-version picks the Postgres major of the new server (${POSTGRES_VERSIONS.join(', ')}; default
+${DEFAULT_POSTGRES_VERSION}); minor versions are updated for you. pg upgrade moves the server to a
+newer major with pg_upgrade: every Database on it is down for minutes, there
+is no way back, and point-in-time restore reaches back to before the upgrade
+only from the backups of the old major, into a server on that major.
 pg proxy reaches the Database from this machine while it runs: it listens on
 127.0.0.1:5432 (--port for another) and prints the URL to connect with. You
 log in with a Postgres role of your own: --access read (the default) reads
@@ -253,6 +278,19 @@ DATABASE_URL. The flags work like --secret: --database states the whole
 list, --no-databases empties it, --add-database and --remove-database
 change one entry.
 
+A Function (a Front Function: code in front of your site) runs a
+WebAssembly component of the wasi:http/proxy world, built for wasm32-wasip2
+from Rust, Go, JavaScript, Python or another language, at most 32 MiB.
+function deploy uploads the file and creates the Function, or changes what
+differs if one of that name exists, and prints what changed. Each request
+runs in a fresh instance with --memory (1 to 512 MB, default 64), a CPU
+budget of --cpu-ms (default 50) and a deadline of --timeout-ms (at most
+60000, default 30000). --origin names a Bucket or Service of the Project it
+reaches at http://<name>/, stating the whole list; --no-origins empties it.
+Secrets and Variables work as for a Service. Serve it with oup route add
+<address> --function <name>; function logs prints a line per request and
+what it wrote.
+
 --pre-deploy <job> names a Job of the Project that is run, and waited for,
 before each rollout of the Service: a migration, for example. Deploy the
 Job first, so it runs the new image. When its run fails, nothing is rolled
@@ -277,9 +315,9 @@ stdout, once; pipe it into where it is kept, e.g. | gh secret set
 OUP_API_KEY. oup and the SDK use it as OUP_API_KEY. Owners manage tokens
 with oup login; developers list them. delete revokes a token at once.
 
-logs prints the last lines (100 by default) of every replica or of a run,
-with -f also new ones as they are written, for up to an hour. Nothing is
-kept: what a pod wrote before it was replaced is gone.`;
+logs prints the last lines (100 by default) of every replica, of a run or
+of a Function, with -f also new ones as they are written, for up to an
+hour. Nothing is kept: what a pod wrote before it was replaced is gone.`;
 
 const fail = (message: string): never => {
     console.error(`oup: ${message}`);
@@ -465,10 +503,11 @@ const PG_FLAGS = {
     list: [],
     show: [],
     delete: [],
-    create: ['memory', 'storage', 'site', 'tier', 'no-wait', 'max-storage', 'no-auto-grow', 'server', 'server-name'],
+    create: ['memory', 'storage', 'site', 'tier', 'postgres-version', 'no-wait', 'max-storage', 'no-auto-grow', 'server', 'server-name'],
     restore: ['memory', 'storage', 'site', 'tier', 'no-wait', 'time', 'max-storage', 'no-auto-grow'],
     resize: ['memory', 'storage', 'tier', 'no-wait', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'],
     proxy: ['access', 'port'],
+    upgrade: ['no-wait'],
 } as const satisfies Record<string, readonly string[]>;
 
 /**
@@ -495,8 +534,13 @@ async function pgServer(args: string[]): Promise<void> {
             tier: { type: 'string' },
         },
     });
-    const [name] = positionals;
-    if (verb === undefined || !['list', 'show', 'resize', 'delete', 'restore'].includes(verb) || (verb !== 'list' && name === undefined)) {
+    const [name, major] = positionals;
+    if (
+        verb === undefined ||
+        !['list', 'show', 'resize', 'upgrade', 'delete', 'restore'].includes(verb) ||
+        (verb !== 'list' && name === undefined) ||
+        (verb === 'upgrade' && major === undefined)
+    ) {
         return fail(USAGE);
     }
     const sizing = ['memory', 'storage', 'tier', 'max-storage', 'no-max-storage', 'auto-grow', 'no-auto-grow'];
@@ -549,6 +593,21 @@ async function pgServer(args: string[]): Promise<void> {
                       `Restoring ${name} into ${restored.value.name}: ${restored.value.databases.map((database) => database.name).join(', ')} (${restored.value.tier}, ${restored.value.memoryMb} MB, ${restored.value.storageGb} GB). oup pg list shows when they are ready.`,
                   )
                 : fail(restored.error.message);
+        }
+        case 'upgrade': {
+            const server = found();
+            const version = postgresVersionFrom(major);
+            if (!version.ok || version.version === undefined) {
+                return fail(`oup pg server upgrade takes a major version such as ${POSTGRES_VERSIONS.join(', ')}, not ${major ?? ''}`);
+            }
+            const upgraded = await client.updatePostgresServer(project.id, server.id, { postgresVersion: version.version });
+            return upgraded.ok
+                ? console.log(
+                      upgraded.value.postgresVersion === server.postgresVersion
+                          ? `${name} runs Postgres ${server.postgresVersion} already.`
+                          : `Upgrading ${name} from Postgres ${server.postgresVersion} to ${upgraded.value.postgresVersion}: its Databases (${server.databases.map((database) => database.name).join(', ')}) are down for minutes. oup pg server show ${name} says when it is ready.`,
+                  )
+                : fail(upgraded.error.message);
         }
         case 'delete': {
             const server = found();
@@ -607,6 +666,7 @@ async function pg(args: string[]): Promise<void> {
             server: { type: 'string' },
             'server-name': { type: 'string' },
             tier: { type: 'string' },
+            'postgres-version': { type: 'string' },
         },
     });
     if (verb === undefined || !Object.hasOwn(PG_FLAGS, verb)) {
@@ -618,7 +678,7 @@ async function pg(args: string[]): Promise<void> {
         return fail(`oup pg ${verb} does not take --${stray}`);
     }
     const [name, second] = positionals;
-    if ((verb !== 'list' && name === undefined) || (verb === 'restore' && second === undefined)) {
+    if ((verb !== 'list' && name === undefined) || ((verb === 'restore' || verb === 'upgrade') && second === undefined)) {
         return fail(USAGE);
     }
     if (values.site !== undefined && !isSite(values.site)) {
@@ -636,6 +696,10 @@ async function pg(args: string[]): Promise<void> {
         return fail(tier.reason);
     }
     const tierInput = tier.tier === undefined ? {} : { tier: tier.tier };
+    const version = postgresVersionFrom(verb === 'upgrade' ? second : values['postgres-version']);
+    if (!version.ok) {
+        return fail(verb === 'upgrade' ? `oup pg upgrade takes a major version such as ${POSTGRES_VERSIONS.join(', ')}, not ${second ?? ''}` : version.reason);
+    }
     const { client, project } = await inProject(values.project);
     const databases = await client.listDatabases(project.id);
     if (!databases.ok) {
@@ -660,6 +724,19 @@ async function pg(args: string[]): Promise<void> {
         }
         case 'proxy':
             return pgProxy(client, project, found(), values.access, values.port);
+        case 'upgrade': {
+            const database = found();
+            const to = version.version as PostgresVersion;
+            const upgraded = await client.updateDatabase(project.id, database.id, { postgresVersion: to });
+            if (!upgraded.ok) {
+                return fail(upgraded.error.message);
+            }
+            if (database.postgresVersion === to) {
+                return console.log(`${name} runs Postgres ${to} already.`);
+            }
+            console.log(`Upgrading the Postgres server of ${name} from ${database.postgresVersion} to ${to}: its Databases are down for minutes.`);
+            return values['no-wait'] === true ? undefined : waitUpgraded(client, project.id, database.id, name as string, to);
+        }
         case 'resize': {
             const database = found();
             if (memoryMb === undefined && storageGb === undefined && tier.tier === undefined && Object.keys(growth.settings).length === 0) {
@@ -710,6 +787,7 @@ async function pg(args: string[]): Promise<void> {
                               storageGb: storageGb ?? DATABASE_DEFAULTS.storageGb,
                               ...(homeSite === undefined ? {} : { homeSite }),
                               ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
+                              ...(version.version === undefined ? {} : { postgresVersion: version.version }),
                           },
                       }
                     : planRestore(databases.value, {
@@ -729,7 +807,9 @@ async function pg(args: string[]): Promise<void> {
             }
             const { name: createdName, memoryMb: mb, storageGb: gb, homeSite: site, id } = created.value;
             const placement = created.value.tier === 'development' ? `development, one instance in ${site}, no backups` : `primary in ${site}`;
-            console.log(`${verb === 'create' ? 'Created' : 'Restoring into'} ${createdName}: ${mb} MB, ${gb} GB (grows ${growthOf(created.value)}), ${placement}`);
+            console.log(
+                `${verb === 'create' ? 'Created' : 'Restoring into'} ${createdName}: Postgres ${created.value.postgresVersion}, ${mb} MB, ${gb} GB (grows ${growthOf(created.value)}), ${placement}`,
+            );
             if (values['no-wait'] === true) {
                 return;
             }
@@ -792,6 +872,30 @@ async function pgProxy(
 }
 
 /** Until the Database is ready; every state it passes through is reported once. */
+/**
+ * Waits until the upgraded Database is ready again (decision 220): on the
+ * new major, or, when pg_upgrade failed, on the old one, which is then said.
+ */
+async function waitUpgraded(client: OpenUpstreamClient, projectId: string, databaseId: string, name: string, to: number): Promise<void> {
+    // Ready only once it was not: right after the PATCH a Cluster may not say yet that it upgrades.
+    const started = Date.now();
+    let left = false;
+    const ready = await waitUntil(
+        () => client.getDatabase(projectId, databaseId),
+        (database) => {
+            left = left || database.state !== 'ready';
+            return database.state === 'ready' && (left || Date.now() - started > 60_000);
+        },
+        { timeoutMs: 60 * 60_000, intervalMs: 5_000, report: (state) => console.log(`  ${state}`) },
+    );
+    if (!ready.ok) {
+        return fail(`${name} is not ready: ${ready.error}`);
+    }
+    return ready.value.postgresVersion === to
+        ? console.log(`${name} runs Postgres ${to}. Run ANALYZE: pg_upgrade does not carry the planner's statistics over.`)
+        : fail(`the upgrade failed: ${name} runs Postgres ${ready.value.postgresVersion} again, its data as before`);
+}
+
 async function waitReady(client: OpenUpstreamClient, projectId: string, databaseId: string, name: string): Promise<void> {
     // A restore first fetches the base backup and replays WAL; a new memory size restarts both instances.
     const ready = await waitUntil(() => client.getDatabase(projectId, databaseId), (database) => database.state === 'ready', {
@@ -1039,6 +1143,145 @@ async function registryAuthFrom(flags: { 'registry-user'?: string; 'registry-pas
     }
     const password = await readSecretValue('Registry password: ');
     return password === undefined || password === '' ? fail('no registry password on stdin') : { username, password };
+}
+
+/** `oup function`: the Project's Functions, which customers know as Front Functions (decisions 212 and 216). */
+async function fn(args: string[]): Promise<void> {
+    const [verb, ...rest] = args;
+    const { database: _database, 'no-databases': _none, 'add-database': _add, 'remove-database': _remove, ...environmentOptions } = ENVIRONMENT_OPTIONS;
+    const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+            project: { type: 'string' },
+            memory: { type: 'string' },
+            'cpu-ms': { type: 'string' },
+            'timeout-ms': { type: 'string' },
+            origin: { type: 'string', multiple: true },
+            'no-origins': { type: 'boolean' },
+            ...environmentOptions,
+            tail: { type: 'string' },
+            follow: { type: 'boolean', short: 'f' },
+            timestamps: { type: 'boolean' },
+        },
+    });
+    const [name, file] = positionals;
+    if (verb === undefined || !['list', 'show', 'deploy', 'logs', 'delete'].includes(verb) || (verb !== 'list' && name === undefined) || (verb === 'deploy') !== (file !== undefined)) {
+        return fail(USAGE);
+    }
+    const logFlag = (['tail', 'follow', 'timestamps'] as const).find((flag) => values[flag] !== undefined);
+    if (verb !== 'logs' && logFlag !== undefined) {
+        return fail(`oup function ${verb} does not take --${logFlag}`);
+    }
+    const deployFlag = (['memory', 'cpu-ms', 'timeout-ms', 'origin', 'no-origins', ...ENVIRONMENT_FLAGS] as const).find((flag) => values[flag as keyof typeof values] !== undefined);
+    if (verb !== 'deploy' && deployFlag !== undefined) {
+        return fail(`oup function ${verb} does not take --${deployFlag}`);
+    }
+    const { client, project } = await inProject(values.project);
+    const functions = await client.listFunctions(project.id);
+    if (!functions.ok) {
+        return fail(functions.error.message);
+    }
+    const existing = functions.value.find((candidate) => candidate.name === name);
+    const missing = () => fail(`no Function ${name} in ${project.name}; oup function deploy creates one`);
+    switch (verb) {
+        case 'list':
+            console.log(functions.value.length === 0 ? `No Functions in ${project.name}.` : formatFunctions(functions.value).join('\n'));
+            return;
+        case 'show':
+            return existing === undefined ? missing() : console.log(JSON.stringify(existing, null, 2));
+        case 'delete': {
+            if (existing === undefined) {
+                return missing();
+            }
+            const deleted = await client.deleteFunction(project.id, existing.id);
+            return deleted.ok ? console.log(`Deleted ${name}; the runner stops serving it within a minute.`) : fail(deleted.error.message);
+        }
+        case 'logs': {
+            if (existing === undefined) {
+                return missing();
+            }
+            const tail = parseTail(values.tail);
+            if (!tail.ok) {
+                return fail(tail.error);
+            }
+            // The runner's replicas serve every Project's Functions, so which one wrote a line says nothing.
+            return printLogs(await client.functionLogs(project.id, existing.id, logQuery(tail.value, values.follow)), { prefix: false, timestamps: values.timestamps === true });
+        }
+        default:
+            return functionDeploy(client, project, existing, { ...values, name: name as string, file: file as string });
+    }
+}
+
+async function functionDeploy(
+    client: OpenUpstreamClient,
+    project: Project,
+    existing: FunctionResource | undefined,
+    flags: EnvironmentFlags & { name: string; file: string; memory?: string; 'cpu-ms'?: string; 'timeout-ms'?: string; origin?: string[]; 'no-origins'?: boolean },
+): Promise<void> {
+    if (flags.origin !== undefined && flags['no-origins'] === true) {
+        return fail('--origin and --no-origins exclude each other');
+    }
+    const memoryMb = parseLimit('memory', flags.memory);
+    const cpuMs = parseLimit('cpu-ms', flags['cpu-ms']);
+    const timeoutMs = parseLimit('timeout-ms', flags['timeout-ms']);
+    const limit = [memoryMb, cpuMs, timeoutMs].find((parsed) => !parsed.ok);
+    if (limit !== undefined && !limit.ok) {
+        return fail(limit.error);
+    }
+    const environment = await environmentFrom(existing === undefined ? undefined : { ...existing, databases: [] }, flags);
+    const read = await readFile(flags.file).then(
+        (bytes) => ({ ok: true as const, bytes }),
+        (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }),
+    );
+    if (!read.ok) {
+        return fail(`cannot read ${flags.file}: ${read.error}`);
+    }
+    const problem = componentProblem(flags.file, read.bytes.length);
+    if (problem !== undefined) {
+        return fail(problem);
+    }
+    const uploaded = await client.uploadFunctionComponent(project.id, read.bytes);
+    if (!uploaded.ok) {
+        return fail(uploaded.error.message);
+    }
+    const origins = flags['no-origins'] === true ? [] : flags.origin;
+    const plan = planFunctionDeploy(existing, {
+        name: flags.name,
+        component: uploaded.value.digest,
+        ...(memoryMb.ok && memoryMb.value !== undefined ? { memoryMb: memoryMb.value } : {}),
+        ...(cpuMs.ok && cpuMs.value !== undefined ? { cpuMs: cpuMs.value } : {}),
+        ...(timeoutMs.ok && timeoutMs.value !== undefined ? { timeoutMs: timeoutMs.value } : {}),
+        ...(origins === undefined ? {} : { origins: [...new Set(origins)] }),
+        environment: { ...(environment.secrets === undefined ? {} : { secrets: environment.secrets }), ...(environment.variables === undefined ? {} : { variables: environment.variables }) },
+    });
+    const component = `${shortDigest(uploaded.value.digest)} (${formatBytes(uploaded.value.sizeBytes)})`;
+    switch (plan.kind) {
+        case 'unchanged':
+            console.log(`${flags.name} is unchanged: it runs ${component} with these settings already.`);
+            return;
+        case 'create': {
+            const created = await client.createFunction(project.id, plan.input);
+            if (!created.ok) {
+                return fail(created.error.message);
+            }
+            const made = created.value;
+            console.log(`Created ${made.name}: ${component}, ${made.memoryMb} MB, ${made.cpuMs} ms CPU, ${made.timeoutMs} ms timeout`);
+            console.log(`  serve it: oup route add <address> --function ${made.name}`);
+            return;
+        }
+        case 'update': {
+            const updated = await client.updateFunction(project.id, plan.functionId, plan.patch);
+            if (!updated.ok) {
+                return fail(updated.error.message);
+            }
+            console.log(`Changed ${flags.name}; the runner has it within a minute:`);
+            for (const line of describeChange(existing as FunctionResource, plan.patch, uploaded.value.sizeBytes)) {
+                console.log(`  ${line}`);
+            }
+            return;
+        }
+    }
 }
 
 async function job(args: string[]): Promise<void> {
@@ -1536,10 +1779,10 @@ async function route(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
-        options: { project: { type: 'string' }, bucket: { type: 'string' }, service: { type: 'string' }, spa: { type: 'boolean' } },
+        options: { project: { type: 'string' }, bucket: { type: 'string' }, service: { type: 'string' }, function: { type: 'string' }, spa: { type: 'boolean' } },
     });
     const [address] = positionals;
-    const target = values.bucket !== undefined || values.service !== undefined || values.spa !== undefined;
+    const target = values.bucket !== undefined || values.service !== undefined || values.function !== undefined || values.spa !== undefined;
     if (verb === undefined || !['list', 'add', 'delete'].includes(verb) || (verb !== 'list' && address === undefined) || (verb !== 'add' && target)) {
         return fail(USAGE);
     }
@@ -1558,9 +1801,13 @@ async function route(args: string[]): Promise<void> {
         const all = await client.listServices(project.id);
         return all.ok ? all.value : fail(all.error.message);
     };
+    const functions = async (): Promise<FunctionResource[]> => {
+        const all = await client.listFunctions(project.id);
+        return all.ok ? all.value : fail(all.error.message);
+    };
     if (verb === 'list') {
-        const [routes, allBuckets, allServices] = await Promise.all([Promise.all(domains.map((each) => routesOf(each.id))), buckets(), services()]);
-        const lines = formatRoutes(domains, Object.fromEntries(domains.map((each, index) => [each.id, routes[index] ?? []])), allBuckets, allServices);
+        const [routes, allBuckets, allServices, allFunctions] = await Promise.all([Promise.all(domains.map((each) => routesOf(each.id))), buckets(), services(), functions()]);
+        const lines = formatRoutes(domains, Object.fromEntries(domains.map((each, index) => [each.id, routes[index] ?? []])), allBuckets, allServices, allFunctions);
         console.log(lines.length === 0 ? `No Routes in ${project.name}: every path answers 404.` : lines.join('\n'));
         return;
     }
@@ -1572,7 +1819,14 @@ async function route(args: string[]): Promise<void> {
     const where = `${at.hostname}${pathPrefix}`;
     if (verb === 'add') {
         // Only the list the Route's target is in.
-        const input = routeInput(pathPrefix, values, values.bucket === undefined ? [] : await buckets(), values.service === undefined ? [] : await services(), project.name);
+        const input = routeInput(
+            pathPrefix,
+            values,
+            values.bucket === undefined ? [] : await buckets(),
+            values.service === undefined ? [] : await services(),
+            project.name,
+            values.function === undefined ? [] : await functions(),
+        );
         if (!input.ok) {
             return fail(input.error);
         }
@@ -2027,6 +2281,8 @@ const run = async (): Promise<void> => {
             return service(rest);
         case 'job':
             return job(rest);
+        case 'function':
+            return fn(rest);
         case 'secret':
             return secret(rest);
         case 'key':

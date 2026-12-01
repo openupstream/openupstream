@@ -1,11 +1,11 @@
 ---
 title: Domains and Routes
-description: Use a Project's default hostname, add a custom domain with a TXT record and a CNAME, and route path prefixes to Buckets and Services.
+description: Use a Project's default hostname, add a custom domain with a TXT record and a CNAME, and route path prefixes to Buckets, Services and Functions.
 ---
 
 A **Domain** is a hostname that serves a Project. A **Route** sends
-everything below a path prefix of a Domain to a Bucket or a Service of the
-same Project. Domains and Routes are managed on the dashboard's Project
+everything below a path prefix of a Domain to a Bucket, a Service or a
+[Front Function](/docs/front-functions/) of the same Project. Domains and Routes are managed on the dashboard's Project
 page, with `oup domain` and `oup route`
 ([command line reference](/docs/reference/cli/)), or through the API, shown
 here with the [SDK](/docs/reference/sdk/) next to the commands.
@@ -69,6 +69,7 @@ Things to know:
 oup route add www.example.com --bucket my-site --spa
 oup route add www.example.com/api --service api
 oup route add /docs --bucket my-docs
+oup route add www.example.com/de --function router
 ```
 
 An address is the hostname with the path; a path alone, as in the last
@@ -77,14 +78,15 @@ line, means the Project's default Domain. The same through the API:
 ```ts
 await client.createRoute(projectId, domainId, { pathPrefix: '/', bucketId, spaFallback: true });
 await client.createRoute(projectId, domainId, { pathPrefix: '/api', serviceId });
+await client.createRoute(projectId, domainId, { pathPrefix: '/de', functionId });
 ```
 
 - A path prefix is `/` or `/segment/segment`, without a trailing slash, and
   unique per Domain.
 - The longest prefix wins.
-- A Service gets the path as it came, prefix included. For a Bucket the
-  prefix is stripped.
-- A Bucket or Service that a Route targets cannot be deleted.
+- A Service and a Function get the path as it came, prefix included. For
+  a Bucket the prefix is stripped.
+- A Bucket, Service or Function that a Route targets cannot be deleted.
 - Deleting a custom domain deletes its Routes.
 
 ```sh
@@ -95,7 +97,7 @@ oup domain delete www.example.com
 ```
 
 `oup domain list` shows the default Domain too. Deleting a Route leaves
-the Bucket or Service it went to; a Bucket without Routes is no longer
+the Bucket, Service or Function it went to; a Bucket without Routes is no longer
 served.
 
 A frontend with its API on one hostname is two Routes, as above: no CORS

@@ -8,7 +8,7 @@
  * The API surface is defined here first and implemented in control-plane/.
  */
 
-export const SDK_VERSION = '0.21.0';
+export const SDK_VERSION = '0.22.0';
 
 export * from './model.js';
 export * from './internal.js';
@@ -32,6 +32,10 @@ import type {
     DatabaseProxy,
     DatabaseProxyInput,
     Domain,
+    FunctionComponent,
+    FunctionInput,
+    FunctionPatch,
+    FunctionResource,
     Id,
     JobDetails,
     JobInput,
@@ -415,7 +419,7 @@ export class OpenUpstreamClient {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(domainId)}/routes`);
     }
 
-    /** Serves a Bucket below a path prefix of the Domain, within one operator pass. */
+    /** Serves a Bucket, a Service or a Function below a path prefix of the Domain, within one operator pass. */
     createRoute(projectId: Id, domainId: Id, input: RouteInput): Promise<ApiResult<Route>> {
         return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(domainId)}/routes`, input);
     }
@@ -524,6 +528,52 @@ export class OpenUpstreamClient {
         );
     }
 
+    /**
+     * Uploads a Function's component, the bytes of a WebAssembly component of
+     * the `wasi:http/proxy` world (at most FUNCTION_LIMITS.maxComponentBytes),
+     * and answers its digest, which a Function names. The same bytes again
+     * answer the same digest.
+     */
+    uploadFunctionComponent(projectId: Id, bytes: Uint8Array): Promise<ApiResult<FunctionComponent>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/function-components`, undefined, { bytes, contentType: 'application/wasm' });
+    }
+
+    /** The Project's Functions (Front Functions to customers). */
+    listFunctions(projectId: Id): Promise<ApiResult<FunctionResource[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/functions`);
+    }
+
+    getFunction(projectId: Id, functionId: Id): Promise<ApiResult<FunctionResource>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/functions/${encodeURIComponent(functionId)}`);
+    }
+
+    /** Creates a Function running a component uploaded before; the runner serves it within one operator pass. */
+    createFunction(projectId: Id, input: FunctionInput): Promise<ApiResult<FunctionResource>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/functions`, input);
+    }
+
+    /** Changes a Function: another component, limits, origins, Secrets or Variables; each list or map replaces the whole one. */
+    updateFunction(projectId: Id, functionId: Id, patch: FunctionPatch): Promise<ApiResult<FunctionResource>> {
+        return this.#call('PATCH', `/v1/projects/${encodeURIComponent(projectId)}/functions/${encodeURIComponent(functionId)}`, patch);
+    }
+
+    /** Deletes the Function; refused while a Route targets it. */
+    deleteFunction(projectId: Id, functionId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/functions/${encodeURIComponent(functionId)}`);
+    }
+
+    /**
+     * The Function's log, as a stream of entries; `signal` ends it early:
+     * a line per request (outcome, wall and CPU time) and each line it wrote
+     * on stdout or stderr. `tail` counts the Function's own lines.
+     */
+    functionLogs(projectId: Id, functionId: Id, query: LogQuery = {}, signal?: AbortSignal): Promise<ApiResult<AsyncIterable<LogEntry>>> {
+        return this.#stream(
+            `/v1/projects/${encodeURIComponent(projectId)}/functions/${encodeURIComponent(functionId)}/logs${logSearch(query)}`,
+            signal,
+        );
+    }
+
     /** The Project's Secrets, names only: a value is never returned. */
     listSecrets(projectId: Id): Promise<ApiResult<Secret[]>> {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/secrets`);
@@ -626,15 +676,23 @@ export class OpenUpstreamClient {
         return { ok: false, error: { status: response.value.ok ? 0 : response.value.status, message } };
     }
 
-    async #call<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+    /** `body` is sent as JSON; `raw` as it is, with its own content type (a component's bytes). */
+    async #call<T>(method: string, path: string, body?: unknown, raw?: { readonly bytes: Uint8Array; readonly contentType: string }): Promise<ApiResult<T>> {
+        const sent =
+            raw !== undefined
+                ? // A copy on its own ArrayBuffer, which fetch's BodyInit takes (a Buffer's may be shared).
+                  { contentType: raw.contentType, body: new Uint8Array(raw.bytes) }
+                : body === undefined
+                  ? undefined
+                  : { contentType: 'application/json', body: JSON.stringify(body) };
         const response = await fetch(`${this.baseUrl}${path}`, {
             method,
             ...this.#auth,
             headers: {
                 ...this.#auth.headers,
-                ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+                ...(sent === undefined ? {} : { 'content-type': sent.contentType }),
             },
-            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            ...(sent === undefined ? {} : { body: sent.body }),
         }).then(
             (value) => ({ ok: true as const, value }),
             (error: unknown) => ({ ok: false as const, error: { status: 0, message: error instanceof Error ? error.message : String(error) } }),

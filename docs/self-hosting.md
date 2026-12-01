@@ -80,6 +80,7 @@ Other names that are ours today and need yours:
 | What | Where |
 | --- | --- |
 | The backup bucket | `infra/dev-cluster/database-config.json` (section 4) |
+| The Postgres image of each major (`postgresImages`, decision 220), pinned by digest: CloudNativePG's `standard` images; a new digest of a major is its next minor release and restarts its servers | `infra/dev-cluster/database-config.json` |
 | madAuth's public URL | `MADAUTH_ISSUER` in `infra/dev-cluster/platform.sh` (on the dev cluster `http://localhost:8787`) |
 | Our hostname (`console.openupstream.com`: the dashboard, madAuth under `/auth`, the API under `/api`) | decisions 67, 120 and 123; `PLATFORM_DOMAIN`, defaults in `infra/dev-cluster/lib.sh` |
 | The website (`https://openupstream.com`), whose form posts to the waitlist, only with `SIGNUP=closed` | decision 215; `WEBSITE_URL` for `infra/dev-cluster/platform.sh` (section 9) |
@@ -630,7 +631,7 @@ decision 87), as a client an admin registers once per madAuth:
 
 The console offers passkeys, the authenticator app, the e-mail link,
 e-mail & password and, once you add them, Google and GitHub (ARCHITECTURE.md,
-decision 219). Every sign-in but a passkey's asks for a second factor, a
+decision 222). Every sign-in but a passkey's asks for a second factor, a
 passkey or the app, which each user sets up at their first sign-in after
 the switch. madAuth keeps which methods are on in its database, so
 `platform.sh` gives it only what they need: `PASSKEY_RP_ID`, the platform
