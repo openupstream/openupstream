@@ -77,7 +77,7 @@ export function ServiceCard(props: {
                 <code>{service.image}</code> at <code>{shortDigest(service.imageDigest)}</code>, deployed {new Date(service.deployedAt).toLocaleString()}
                 <br />
                 {service.replicas} {service.replicas === 1 ? 'replica' : 'replicas'}, {service.memoryMb} MB memory and {service.cpuMillicores} millicores each ({burstLabel(service.cpuBurst)}),{' '}
-                {service.rollout === 'stopFirst' && 'stopped before each rollout, '}
+                {service.rollout === 'stopFirst' && 'old containers stopped first on a deploy, '}
                 {service.port === null ? 'a worker without a port' : `port ${service.port}`}
                 {service.homeSite !== null && (
                     <>
