@@ -5,9 +5,18 @@ template: splash
 hero:
   tagline: Open source cloud infrastructure, hosted in the EU or self-hosted on your servers. Postgres, object storage, static sites and containers.
   actions:
+    # One of the two shows: the waitlist while sign-up is closed, else sign-up (src/lib/signup.ts).
     - text: Join the waitlist
-      link: /waitlist
+      link: /waitlist/
       icon: right-arrow
+      attrs:
+        data-when: closed
+    - text: Create an account
+      link: https://console.openupstream.com/
+      icon: right-arrow
+      attrs:
+        data-when: open
+        data-console: /
     - text: Read the docs
       link: /docs/
       variant: secondary
@@ -20,7 +29,7 @@ hero:
 :::note[Status: self-host it today; the hosted service is not open yet]
 You can [install openupstream on your own servers](/docs/self-hosting/)
 today. Nobody runs it in production yet, so expect rough edges. To hear
-when the hosted service opens, [join the waitlist](/waitlist). These pages
+when the hosted service opens, [join the waitlist](/waitlist/). These pages
 describe version 1 and say where something is planned and not built.
 :::
 

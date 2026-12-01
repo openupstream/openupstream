@@ -143,7 +143,7 @@ PLATFORM_DOMAIN=home.dev.example.com CUSTOMER_DOMAIN=home.dev.example.app CLUSTE
 ```
 
 with `KUBECONFIG` as above and every setting the install was given
-(`MAIL`, `SIGNUP`, `SIGNUP_ALLOW`, `INITIAL_ADMIN_EMAIL`, `CLI_CLIENT_ID`,
+(`MAIL`, `SIGNUP`, `SIGNUP_ALLOW`, `WEBSITE_URL`, `INITIAL_ADMIN_EMAIL`, `CLI_CLIENT_ID`,
 `UPLINK_MBIT`, …): `platform.sh` writes the ConfigMaps again from its
 environment, so a setting left out goes back to its default. What the
 cluster has now:

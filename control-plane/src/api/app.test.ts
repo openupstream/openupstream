@@ -100,7 +100,6 @@ let prometheusAlerts: PrometheusAlerts = async () => ok([]);
 const domainDeps = {
     customerDomain: 'openupstream.test',
     platformDomain: 'platform.test',
-    waitlistDomain: 'welcome.test',
     lookupTxt: async (name: string) => (dnsDown ? err('ETIMEOUT') : ok(txt.get(name) ?? [])),
     registry: fakeRegistry(),
     kek: (() => {
@@ -377,6 +376,15 @@ describe('the dashboard: the session cookie from a page of the same origin', () 
 describe('authentication', () => {
     test('health needs no token', async () => {
         assert.equal((await api.request('/v1/health')).status, 200);
+    });
+
+    test("whether sign-up is open, without a token and to any origin: the website's waitlist asks it (decision 215)", async () => {
+        const open = await api.request('/v1/signup', { headers: { origin: 'https://openupstream.test' } });
+        assert.equal(open.status, 200);
+        assert.equal(open.headers.get('access-control-allow-origin'), '*');
+        assert.deepEqual(await open.json(), { signup: 'open' });
+        const closed = createApi({ pool: db.pool, kube, storage, ...domainDeps, signup: 'closed', authenticate: async () => err({ kind: 'invalid', reason: 'none' }) });
+        assert.deepEqual(await (await closed.request('/v1/signup')).json(), { signup: 'closed' });
     });
 
     test("the CLI asks where to sign in without a token; 404 when no CLI client is registered", async () => {
@@ -2337,29 +2345,11 @@ describe('Custom domains', () => {
         for (const hostname of ['localhost', 'a..example', '-a.example', 'a_b.example', `${'a'.repeat(64)}.example`, 'shop.example/x']) {
             assert.equal((await claim(projectId, hostname)).status, 400, hostname);
         }
-        for (const hostname of ['openupstream.test', 'x.openupstream.test', 'api.platform.test', 'welcome.test', 'www.welcome.test']) {
+        for (const hostname of ['openupstream.test', 'x.openupstream.test', 'api.platform.test']) {
             assert.equal((await claim(projectId, hostname)).status, 400, hostname);
         }
         assert.equal((await claim(projectId, 'www.shop.example')).status, 409);
         assert.equal((await claim(projectId, 'www.shop.example', 'bob')).status, 404);
-    });
-
-    test("the website's Project may claim the waitlist's host, and nothing else of ours; the claim still needs its proof", async () => {
-        const withWebsite = createApi({ ...apiDeps, websiteProjectId: projectId });
-        const claimThere = async (pid: string, hostname: string) =>
-            withWebsite.request(domains(pid), {
-                method: 'POST',
-                headers: { authorization: `Bearer ${await token('alice')}`, 'content-type': 'application/json' },
-                body: JSON.stringify({ hostname }),
-            });
-        for (const hostname of ['www.welcome.test', 'openupstream.test', 'api.platform.test']) {
-            assert.equal((await claimThere(projectId, hostname)).status, 400, hostname);
-        }
-        const other = await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'not-the-website' });
-        assert.equal((await claimThere(((await other.json()) as Project).id, 'welcome.test')).status, 400);
-        const response = await claimThere(projectId, 'welcome.test');
-        assert.equal(response.status, 201);
-        assert.equal(pending((await response.json()) as Domain).name, '_openupstream.welcome.test');
     });
 
     test('verifying looks the TXT record up now; the first claim verified gets the hostname', async () => {

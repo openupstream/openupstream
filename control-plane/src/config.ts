@@ -2,7 +2,7 @@
  * The control plane's settings, from its environment (control-plane/deploy).
  * Every problem is reported at once, before anything starts.
  */
-import { DNS_LABEL, KEYS_PORT, PLATFORM, UUID, projectNamespace } from '@openupstream/sdk';
+import { DNS_LABEL, KEYS_PORT, PLATFORM, projectNamespace } from '@openupstream/sdk';
 import { BACKUP_ENDPOINT, CLUSTER_PREFIX } from './backups.js';
 import { retentionInterval } from './cleanup.js';
 import type { GarageConfig } from './garage.js';
@@ -73,12 +73,12 @@ export interface Config {
      * Database's disk use from Postgres (decision 124).
      */
     readonly databaseVolumes: 'dedicated' | 'shared';
-    /** The waitlist page while hosted sign-up is closed (decision 86); undefined: not served. */
+    /** SIGNUP, as madAuth has it (decision 86): `GET /v1/signup` tells the website (decision 215). */
+    readonly signup: 'open' | 'closed';
+    /** The waitlist while sign-up is closed (decisions 86 and 215); undefined: not served. */
     readonly waitlist?: WaitlistConfig;
     /** How the control plane's own e-mails, the invitations (decision 142), go out; undefined: none, inviting is refused. */
     readonly mail?: MailConfig;
-    /** The Project that may claim the waitlist's host as a custom domain, to serve the website there (decision 132). */
-    readonly websiteProjectId?: string;
 }
 
 /** SES as `from` in `region`, with the send-only key in AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or the log (dev cluster, tests). */
@@ -111,13 +111,11 @@ function mailFrom(env: Env, problems: string[]): MailConfig | undefined {
 }
 
 export interface WaitlistConfig {
-    /** Its public URL, without a trailing slash; the e-mails link here. */
-    readonly url: string;
     readonly port: number;
-    /** The Impressum shown at /imprint, plain text. */
-    readonly imprint: string;
-    /** How its e-mails go out: SES as `from` in `region`, or to the log (dev cluster). */
-    readonly mail: { readonly kind: 'ses'; readonly from: string; readonly region: string } | { readonly kind: 'log' };
+    /** The website, without a trailing slash: its pages have the form, the privacy notice and the Impressum. */
+    readonly websiteUrl: string;
+    /** How its e-mails go out: the control plane's MAIL. */
+    readonly mail: MailConfig;
 }
 
 /** The ServiceAccounts the internal API answers by default. */
@@ -224,12 +222,12 @@ export function configFrom(env: Env): Result<Config, string[]> {
     if (!Number.isFinite(cleanupSeconds) || cleanupSeconds < 1) {
         problems.push('CLEANUP_INTERVAL_SECONDS must be a number of seconds, at least 1');
     }
-    const waitlist = waitlistFrom(env, problems);
     const mail = mailFrom(env, problems);
-    const websiteProjectId = env['WEBSITE_PROJECT_ID'] || undefined;
-    if (websiteProjectId !== undefined && !UUID.test(websiteProjectId)) {
-        problems.push('WEBSITE_PROJECT_ID must be the id of a Project');
+    const signup = env['SIGNUP'] ?? 'open';
+    if (signup !== 'open' && signup !== 'closed') {
+        problems.push('SIGNUP must be open or closed');
     }
+    const waitlist = signup === 'closed' ? waitlistFrom(env, mail, problems) : undefined;
     if (
         problems.length > 0 ||
         retention === undefined ||
@@ -272,54 +270,29 @@ export function configFrom(env: Env): Result<Config, string[]> {
         cleanupIntervalMs: cleanupSeconds * 1000,
         prometheusUrl: env['PROMETHEUS_URL'] || undefined,
         databaseVolumes: databaseVolumes === 'shared' ? 'shared' : 'dedicated',
+        signup: signup === 'closed' ? 'closed' : 'open',
         ...(waitlist === undefined ? {} : { waitlist }),
         ...(mail === undefined ? {} : { mail }),
-        ...(websiteProjectId === undefined ? {} : { websiteProjectId }),
     });
 }
 
 /**
- * WAITLIST_URL turns the waitlist on. It then needs WAITLIST_IMPRINT, as a
- * German page needs an Impressum, and WAITLIST_MAIL (`ses` with MAIL_FROM,
- * SES_REGION and the send-only key, or `log`), as double opt-in needs an
- * e-mail. Problems are added to `problems`.
+ * SIGNUP=closed turns the waitlist on. It then needs WEBSITE_URL, the
+ * website whose pages have its form, privacy notice and Impressum, and
+ * MAIL, as double opt-in sends an e-mail. Problems are added to `problems`.
  */
-function waitlistFrom(env: Env, problems: string[]): WaitlistConfig | undefined {
-    const url = (env['WAITLIST_URL'] ?? '').replace(/\/+$/, '');
-    if (url === '') {
-        return undefined;
-    }
+function waitlistFrom(env: Env, mail: MailConfig | undefined, problems: string[]): WaitlistConfig | undefined {
     const before = problems.length;
-    if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
-        problems.push('WAITLIST_URL must be an http(s) URL, e.g. https://openupstream.com');
-    }
-    const imprint = (env['WAITLIST_IMPRINT'] ?? '').trim();
-    if (imprint === '') {
-        problems.push('WAITLIST_IMPRINT is not set: the Impressum the waitlist page shows');
+    const websiteUrl = (env['WEBSITE_URL'] ?? '').replace(/\/+$/, '');
+    if (!URL.canParse(websiteUrl) || !/^https?:$/.test(new URL(websiteUrl).protocol)) {
+        problems.push('SIGNUP=closed needs WEBSITE_URL, the http(s) URL of the website with the waitlist form, e.g. https://openupstream.com');
     }
     const waitlistPort = port(env['WAITLIST_PORT'], 8082);
     if (waitlistPort === undefined) {
         problems.push('WAITLIST_PORT must be a port number');
     }
-    const mail = ((): WaitlistConfig['mail'] | undefined => {
-        switch (env['WAITLIST_MAIL']) {
-            case 'ses': {
-                const from = env['MAIL_FROM'] ?? '';
-                const region = env['SES_REGION'] ?? '';
-                if (from === '' || region === '' || !env['AWS_ACCESS_KEY_ID'] || !env['AWS_SECRET_ACCESS_KEY']) {
-                    problems.push('WAITLIST_MAIL=ses needs MAIL_FROM, SES_REGION and AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY');
-                    return undefined;
-                }
-                return { kind: 'ses', from, region };
-            }
-            case 'log':
-                return { kind: 'log' };
-            default:
-                problems.push('WAITLIST_MAIL must be ses or log: double opt-in sends an e-mail');
-                return undefined;
-        }
-    })();
-    return problems.length > before || mail === undefined || waitlistPort === undefined
-        ? undefined
-        : { url, port: waitlistPort, imprint, mail };
+    if (mail === undefined) {
+        problems.push('SIGNUP=closed needs MAIL (ses or log): the waitlist sends an e-mail to confirm each address');
+    }
+    return problems.length > before || mail === undefined || waitlistPort === undefined ? undefined : { port: waitlistPort, websiteUrl, mail };
 }

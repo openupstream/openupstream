@@ -111,45 +111,51 @@ test("an inline JWKS replaces madAuth's; MADAUTH_URL must be a URL", () => {
 
 const waitlistEnv = {
     ...env,
-    WAITLIST_URL: 'https://openupstream.com/',
-    WAITLIST_IMPRINT: 'Dora Example\nExample Street 1\n12345 Berlin\nhello@openupstream.test\n',
-    WAITLIST_MAIL: 'ses',
+    SIGNUP: 'closed',
+    WEBSITE_URL: 'https://openupstream.com/',
+    MAIL: 'ses',
     MAIL_FROM: 'no-reply@openupstream.com',
     SES_REGION: 'eu-central-1',
     AWS_ACCESS_KEY_ID: 'AKIA',
     AWS_SECRET_ACCESS_KEY: 'secret',
 };
 
-test('the waitlist is off unless WAITLIST_URL is set', () => {
+test('sign-up is open and the waitlist off unless SIGNUP=closed', () => {
     const config = configFrom(env);
     assert.ok(config.ok);
+    assert.equal(config.value.signup, 'open');
     assert.equal(config.value.waitlist, undefined);
+    const withWebsite = configFrom({ ...waitlistEnv, SIGNUP: 'open' });
+    assert.ok(withWebsite.ok);
+    assert.equal(withWebsite.value.waitlist, undefined, 'WEBSITE_URL alone turns nothing on');
+    const bad = configFrom({ ...env, SIGNUP: 'waitlist' });
+    assert.deepEqual(bad.ok ? [] : bad.error, ['SIGNUP must be open or closed']);
 });
 
-test('the waitlist: its URL without the trailing slash, its port, Impressum and SES', () => {
+test('SIGNUP=closed: the waitlist with its port, the website without the trailing slash, and MAIL', () => {
     const config = configFrom(waitlistEnv);
     assert.ok(config.ok);
+    assert.equal(config.value.signup, 'closed');
     assert.deepEqual(config.value.waitlist, {
-        url: 'https://openupstream.com',
         port: 8082,
-        imprint: 'Dora Example\nExample Street 1\n12345 Berlin\nhello@openupstream.test',
+        websiteUrl: 'https://openupstream.com',
         mail: { kind: 'ses', from: 'no-reply@openupstream.com', region: 'eu-central-1' },
     });
-    const logged = configFrom({ ...env, WAITLIST_URL: 'http://localhost:8082', WAITLIST_IMPRINT: 'x', WAITLIST_MAIL: 'log' });
+    const logged = configFrom({ ...env, SIGNUP: 'closed', WEBSITE_URL: 'http://localhost:4321', MAIL: 'log' });
     assert.ok(logged.ok);
     assert.deepEqual(logged.value.waitlist?.mail, { kind: 'log' });
 });
 
-test('a waitlist needs an Impressum and a way to send its e-mails', () => {
-    const bad = configFrom({ ...env, WAITLIST_URL: 'openupstream.com', WAITLIST_PORT: 'x' });
+test('a waitlist needs the website and a way to send its e-mails', () => {
+    const bad = configFrom({ ...env, SIGNUP: 'closed', WEBSITE_URL: 'openupstream.com', WAITLIST_PORT: 'x' });
     assert.deepEqual(bad.ok ? [] : bad.error, [
-        'WAITLIST_URL must be an http(s) URL, e.g. https://openupstream.com',
-        'WAITLIST_IMPRINT is not set: the Impressum the waitlist page shows',
+        'SIGNUP=closed needs WEBSITE_URL, the http(s) URL of the website with the waitlist form, e.g. https://openupstream.com',
         'WAITLIST_PORT must be a port number',
-        'WAITLIST_MAIL must be ses or log: double opt-in sends an e-mail',
+        'SIGNUP=closed needs MAIL (ses or log): the waitlist sends an e-mail to confirm each address',
     ]);
-    const noKey = configFrom({ ...waitlistEnv, AWS_SECRET_ACCESS_KEY: '' });
-    assert.deepEqual(noKey.ok ? [] : noKey.error, ['WAITLIST_MAIL=ses needs MAIL_FROM, SES_REGION and AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY']);
+    const { AWS_ACCESS_KEY_ID: _, ...withoutKey } = waitlistEnv;
+    const noKey = configFrom(withoutKey);
+    assert.deepEqual(noKey.ok ? [] : noKey.error, ['MAIL=ses needs MAIL_FROM, SES_REGION and AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY', 'SIGNUP=closed needs MAIL (ses or log): the waitlist sends an e-mail to confirm each address']);
 });
 
 test('the key-encryption key with its id; a malformed key is reported', () => {
@@ -159,17 +165,6 @@ test('the key-encryption key with its id; a malformed key is reported', () => {
     assert.equal(config.value.kek.key.length, 32);
     const bad = configFrom({ ...env, SECRETS_KEK: 'too short' });
     assert.deepEqual(bad.ok ? [] : bad.error, ['SECRETS_KEK: the key-encryption key must be 32 bytes in standard base64']);
-});
-
-test("WEBSITE_PROJECT_ID names the Project that may claim the waitlist's host; it must be an id", () => {
-    const config = configFrom({ ...waitlistEnv, WEBSITE_PROJECT_ID: '7b0c1c0e-5d0a-4a43-9f3e-2f6f2b7f7a11' });
-    assert.ok(config.ok);
-    assert.equal(config.value.websiteProjectId, '7b0c1c0e-5d0a-4a43-9f3e-2f6f2b7f7a11');
-    const without = configFrom(waitlistEnv);
-    assert.ok(without.ok);
-    assert.equal(without.value.websiteProjectId, undefined);
-    const bad = configFrom({ ...waitlistEnv, WEBSITE_PROJECT_ID: 'website' });
-    assert.deepEqual(bad.ok ? [] : bad.error, ['WEBSITE_PROJECT_ID must be the id of a Project']);
 });
 
 test('BACKUP_PREFIX becomes the backup folder and must be a plain name', () => {
