@@ -54,6 +54,11 @@ Around them:
   current CPU and memory use of every database, service and job, with
   each database's disk use.
 
+**Deploy from Git**: a GitHub Action
+([`actions/deploy`](actions/deploy/action.yml)) builds your repository's
+Dockerfile in your own CI, pushes the image to your registry (GHCR by
+default) and deploys it to your Services and Jobs, pinned by digest.
+
 Not offered, on purpose: queues (use `SELECT … FOR UPDATE SKIP LOCKED` on your
 Postgres), transactional mail, DNS, CDN. The full list and the reasons are
 in [docs/scope.md](docs/scope.md).

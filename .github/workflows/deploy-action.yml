@@ -1,0 +1,39 @@
+name: Deploy action
+
+# Runs the deploy action we publish (actions/deploy, ARCHITECTURE.md
+# decision 229) as a customer's workflow would, when it changes: it builds
+# the notes demo app and pushes it to GHCR, as
+# ghcr.io/openupstream/deploy-action-test (a private package nothing
+# pulls), tagged with the commit. It names no Services or Jobs, so it
+# deploys nothing: there is no cluster to deploy to here. deploy.sh, which
+# the deploy step runs, is tested by `npm test` (actions/deploy/
+# deploy.test.mjs). Pull requests from forks get no token that can push.
+
+on:
+  push:
+    branches: ['**', '!gh-readonly-queue/**']
+    paths:
+      - actions/deploy/**
+      - .github/workflows/deploy-action.yml
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./actions/deploy
+        id: deploy
+        with:
+          image: ghcr.io/${{ github.repository_owner }}/deploy-action-test
+          file: examples/Dockerfile
+          build-args: APP=notes
+      - name: The action names the image it pushed, pinned by digest
+        env:
+          IMAGE: ${{ steps.deploy.outputs.image }}
+          DIGEST: ${{ steps.deploy.outputs.digest }}
+        run: |
+          test "$IMAGE" = "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/deploy-action-test:$GITHUB_SHA@$DIGEST"
+          docker buildx imagetools inspect "$IMAGE"

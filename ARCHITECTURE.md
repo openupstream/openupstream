@@ -30,7 +30,8 @@ defined in [GLOSSARY.md](GLOSSARY.md).
   88 s after a whole Site went dark, see Postgres).
 - Queues, mail, DNS, CDN, log analytics. See `docs/scope.md`.
 - Own hardware. Everything runs on rented servers (Hetzner, OVHcloud, netcup).
-- Building images from source. Customers bring a built image.
+- Building images on the platform. Customers bring a built image, or build
+  it in their own CI with our GitHub Action (decision 229).
 
 ## Components
 
@@ -993,6 +994,19 @@ digest (#55).
   Secret and rendered as an `imagePullSecret`. Every deploy resolves the tag to
   a digest and pins it, so restarts and rescheduling run the same image. We do
   not run a registry.
+- Deploy from a Git repository happens in the customer's CI (decision 229,
+  [ADR-0023](docs/adr/0023-deploy-from-git-in-the-customers-ci.md)): the
+  GitHub Action `openupstream/openupstream/actions/deploy` builds the
+  repository's Dockerfile, pushes the image to the customer's registry
+  (`ghcr.io/<owner>/<repository>` with the run's `GITHUB_TOKEN` by
+  default), tagged with the commit, and deploys
+  `<repository>:<sha>@<digest>` with `oup` to the Services and Jobs it
+  names, Jobs first. They must exist: the action changes only the image,
+  and checks the names before it builds. Without names it builds and
+  pushes only. Its own steps beyond other actions are
+  `actions/deploy/deploy.sh`, tested with a fake `oup`; the workflow
+  `deploy-action.yml` runs the action's build and push on every change to
+  it.
 - Three modes: Service (HTTP, 1..N replicas, no scale-to-zero), Cron job,
   One-off job (started through the API only).
 - Under the `gvisor` RuntimeClass. Plain runc with untrusted images is not
@@ -2089,7 +2103,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 12 | Self-managed k3s, no managed Kubernetes | Hetzner managed Kubernetes, Cloudfleet, Syself | Hetzner sells no managed Kubernetes (checked 2026-10-16); third-party control planes add a subprocessor and still leave us the nodes, gVisor and storage |
 | 13 | Account → Project → Resources; "tenant" is not a domain term | Account as the isolation unit; environments inside a Project | a Project is the isolation and lifecycle unit (namespace, delete-all), like an Azure resource group; staging and prod are separate Projects |
 | 14 | Custom domains need a TXT ownership proof; every Project gets a default hostname | trust the first claim | the routing table is keyed by Domain; without a proof one Account could take another's hostname and certificate |
-| 15 | Images from any registry with a pull secret, pinned by digest; no own registry | run a registry, build from source | least to operate; digest pinning makes restarts and failover reschedules run the same image. A registry outage during a Site failure can block restarts (Open question 5) |
+| 15 | (Since decision 229 an image can be built from a Git repository in the customer's own CI, with our GitHub Action; the platform still builds nothing.) Images from any registry with a pull secret, pinned by digest; no own registry | run a registry, build from source | least to operate; digest pinning makes restarts and failover reschedules run the same image. A registry outage during a Site failure can block restarts (Open question 5) |
 | 16 | Egress = HTTP response bytes through Traefik; Service-initiated connections not billed | per-pod byte accounting in the CNI | Traefik already exports per-router byte counters; no CNI gives per-pod internet bytes out of the box, and traffic on the Hetzner and OVH dedicated servers is unmetered |
 | 17 | Replicated resources metered in logical units, counted once | bill per copy | the customer sees what they configured or stored; unit prices cover the copies |
 | 18 | Usage events in the control plane's Database, ~~hourly rollups to Stripe Billing Meters~~ (rating, invoices and payments: superseded by #74) | OpenMeter self-hosted, OpenMeter Cloud, Lago | self-hosted OpenMeter needs Kafka and ClickHouse, too much for one operator; ~~Stripe already rates and invoices~~ |
@@ -2303,6 +2317,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 226 | One privacy notice, the website's (`/privacy/`), covers the website, the waitlist and the console: a person's login, sessions with their IP address, Google and GitHub sign-in, API keys, Memberships, invitations, the console's cookies and storage, logs (14 days) and backups (gone within three weeks), the providers, and that a Project's data is processed for its Account under a data processing agreement. The control plane reads `WEBSITE_URL` whenever it is set and answers `GET /v1/legal` (no token) with the notice's and the Impressum's addresses; the dashboard links both in a footer on every page, and none on an installation without a website. "Delete my login" (`/delete-login`) calls madAuth's account deletion (a sign-in within two minutes, the app's code when set up); madAuth's `user.deleted` then removes the person from every Account (decision 143). The dashboard holds it back while the person is the only owner of an Account with another Member or a Project. The notice has a date of its own; the waitlist keeps storing its consent text's version | a notice of the console's own in the dashboard, from a file per installation; deletion by e-mail to the operator, done by an admin; deleting the login also when it leaves another person's Projects without an owner | providers such as Hetzner, Scaleway and DigitalOcean keep one policy on their website for site and console; the website already owns `/privacy` and `/imprint` (decision 215), and the dashboard is one static build for every installation. Self-service erasure is what Art. 12(2) and 17 GDPR favour, and an admin's deletion would not revoke Google's access. The hold-back is in the dashboard only, so madAuth's API still deletes a login that owns Accounts, as before; an Account its owner leaves empty stays, with nobody in it. To be checked by a lawyer before the hosted service opens (Gate before the first invoice); the notice names no payment or invoicing provider until billing exists |
 | 227 | Admission per Function (settles Open question 30). A Function has `concurrency`, 1–100, default 10: at most that many of its requests run at once in each runner replica, one replica per compute Site, so per Site (twice that while both Sites are up). One more is answered at once `429 Too Many Requests` with `Retry-After: 1` and a plain-text body naming the limit, without instantiating the guest and without counting it in `oup_function_requests_total` or `oup_function_cpu_ms_total` (not billed). Below it, the platform's own guard: each running request reserves its Function's `memoryMb` from the replica's pool, `MEMORY_POOL_MB` (1536 in the manifest), and one that does not fit is answered `503 Service Unavailable` with `Retry-After: 1` (our capacity, not the customer's limit), not run, not billed. Both refusals count in `oup_function_refused_total{function, project, reason="concurrency" \| "runner-full"}` on the metrics port and log a line with the Function's id, which its log shows (`refused: 10 requests already running (concurrency 10)`); the platform alert `FunctionRunnerFull` fires on any `runner-full` refusal in 10 minutes. A reservation is a guard released on every outcome (an answer, a failure, a timeout, a panic). The runner stays fixed at two replicas of 2 GiB (from 1 GiB), revisited with traffic numbers. The field is in the API, the SDK, `FunctionRow`, the runner's configuration, `oup function deploy --concurrency` and the dashboard's card | a memory pool with a share per Project (rejected: what a request gets would depend on what other Projects run, neither predictable nor repeatable); counting each instance's actual memory with wasmtime's limiter (a request refused in the middle, when it grows, unpredictable for the customer); a cap per Function and a cap per Project (two limits to explain and to set); a brief queue before the 503 (holds connections and memory in Traefik and the runner for requests that may still fail, and hides the overload); scaling the runner with an HPA (memory per replica is what fills, an HPA on it lags the burst, and a replica per Site is what Traefik in each Site reaches); 503 for the customer's own limit (Open question 30's first idea) | the models followed are Lambda's reserved concurrency (a cap per function, beyond it a throttle, 429 at the API) and Cloud Run's concurrency per instance (requests at once per instance, default 80, max 1000): one number the customer sets and can reason about, the same answer every time, whatever other Projects do. 429 tells the customer it is their limit and lets clients and CDNs back off by `Retry-After`; 503 for the pool says the platform is out of room, which is ours to fix and alerts. Refusing before instantiation costs no CPU, memory or log beyond one line, so a refused request is not billed. Reserving the configured `memoryMb` rather than measuring makes the guard exact and decided up front: a request admitted never fails for memory others use. 1536 of 2048 MiB leaves 512 MiB for the runner, its compiled components and buffers (39–120 MiB measured). Costs: the limit is per replica, so twice the number while both Sites are up and halved during a Site outage, when one replica serves everything; the guard can still refuse when many Functions run at their caps at once (e.g. three at 512 MB fill a replica), which is our capacity problem and alerts; about 2 GiB more node memory for the two runner replicas' limits, not billed; two more series per Function and replica in Prometheus (`oup_function_refused_total` by reason, from 0) |
 | 228 | The website's home page compares list prices with Render, Fly.io and Railway at matching sizes (Postgres with a standby at 2 GB and 10 GB, an always-on Service of 1 CPU and 2 GB, egress per GB, workspace fees), dated, before VAT, each provider's prices in its own currency with the ECB rate of that day, notes on what each price includes and links to the providers' pages; it says where ours are not the lowest (shared-CPU machines, Cloudflare R2's free egress). The "Why openupstream" list names the design points: two regions at two providers, deploys and platform updates without downtime (decisions 146, 161, 163), no cold starts, the standby and CPU in the Postgres price, no plan or seat fees | our prices only, with no names; a dated table on the billing page; no price claim | named figures convince more than a general claim; comparative advertising in Germany must be objective and verifiable (§ 6 UWG), so every figure is dated and sourced and the comparison is re-checked whenever our prices change and at least every three months, and a figure that can no longer be confirmed is removed |
+| 229 | Deploy from a Git repository happens in the customer's CI, not on the platform ([ADR-0023](docs/adr/0023-deploy-from-git-in-the-customers-ci.md)): a GitHub Action in this repository, `openupstream/openupstream/actions/deploy@<sha>`, builds the Dockerfile with BuildKit, pushes to the customer's registry (GHCR with the run's `GITHUB_TOKEN` by default, the repository's name lowercased), tags it with the commit SHA and deploys `<repository>:<sha>@<digest>` through `oup` (a version pinned in the action) to the Services and Jobs it names, Jobs first so a pre-deploy Job runs the new image, each waited for, stopping at the first failure. It changes only the image: the names must exist, checked before the build. Without names it only builds and pushes, giving the pinned image as output. A private image needs a long-lived read-only token as `pull-username`/`pull-password` (GHCR: a classic token with `read:packages`), not the `GITHUB_TOKEN`, which expires with the run. It authenticates with an Account token in a secret until OIDC trust rules (decision 145) exist. Dockerfile only; GitLab CI gets a documented job | a builder on the platform with a registry of ours and a GitHub App, as Render, Railway, Heroku and Koyeb run (BuildKit or buildpacks on their machines), or a remote builder per organization as Fly.io; `oup` building on the developer's machine, as Kamal; the action creating Services and Jobs from inputs | no customer code runs at build time on shared nodes, and no registry, builder, GitHub App or build minutes to operate and bill (decision 15 stands); GHCR comes with every repository; configuration kept in one place, `oup` and the dashboard, so CI holds no sizes or Secrets. Cost: the customer needs a registry and, for a private image, a token for pulls; a platform builder stays possible next to it (Open question 49) |
 
 ## Open questions
 
@@ -2693,6 +2708,22 @@ Decisions table once it is settled.
       providers (Longhorn, DRBD); and a deploy that starts the new pod
       before stopping the old one (decision 146) needs a volume both can
       mount at once, or the Service must stop first (decision 161).
+
+49. **A builder on the platform** (decision 229). Deploying from a Git
+    repository now needs the customer's CI and a registry of theirs, and a
+    private image a token for pulls. What Render, Railway, Heroku and
+    Koyeb do instead: a GitHub App, builds on their machines (BuildKit, or
+    buildpacks, Nixpacks or Railpack for a repository without a
+    Dockerfile) and a registry of theirs. Costs here: running customers'
+    builds on shared nodes under gVisor (rootless BuildKit), a registry on
+    Garage with access per Project, garbage collection and a price per GB,
+    a GitHub App and its tokens, build minutes billed. Smaller steps first,
+    each possible on its own: buildpacks or Railpack in the action for a
+    repository without a Dockerfile; the action in a repository of its own
+    for the GitHub Marketplace; a GitLab CI component; OIDC trust rules
+    (decision 145) so CI stores no secret; the commit a Service runs shown
+    on the dashboard, from the image's `org.opencontainers.image.revision`
+    label.
 
 ## Build order
 
@@ -3319,6 +3350,13 @@ Decisions table once it is settled.
     as `crashed` with exit 255 (reason `Unknown`); such stops are now left
     out (#214), which only a unit test covers so far. The dashboard's
     events list was not looked at (`oup events` read the same route).
+
+18. Deploy from a Git repository (decision 229,
+    [ADR-0023](docs/adr/0023-deploy-from-git-in-the-customers-ci.md)).
+    Built: the GitHub Action `actions/deploy` with its script, tested
+    with a fake `oup` (`npm test`), and the workflow `deploy-action.yml`,
+    which runs the action's build and push in GitHub Actions on every
+    change to it; the website's page "Deploy from Git".
 
 ### After v1: ProjectMatch
 

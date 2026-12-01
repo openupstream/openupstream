@@ -15,7 +15,8 @@ oup service deploy api --image ghcr.io/acme/api:v3 --port 8080
 
 `oup service deploy` brings the Service to what the flags say. It creates
 the Service the first time; later it changes what differs, and flags you
-leave out keep what the Service has.
+leave out keep what the Service has. To build and deploy every push to
+your repository, see [Deploy from Git](/docs/deploy-from-git/).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |

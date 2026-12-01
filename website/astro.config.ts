@@ -69,6 +69,7 @@ export default defineConfig({
                         { label: 'Static sites', slug: 'docs/static-sites' },
                         { label: 'Services', slug: 'docs/services' },
                         { label: 'Jobs', slug: 'docs/jobs' },
+                        { label: 'Deploy from Git', slug: 'docs/deploy-from-git' },
                         { label: 'Front Functions', slug: 'docs/front-functions' },
                         { label: 'Domains and Routes', slug: 'docs/domains' },
                         { label: 'Secrets', slug: 'docs/secrets' },

@@ -1,0 +1,183 @@
+# Deploys a Git repository to openupstream from the repository's own
+# GitHub Actions workflow (ARCHITECTURE.md decision 229, ADR-0023): builds
+# its Dockerfile, pushes the image to a registry of the customer's (GHCR by
+# default), tagged with the commit, and deploys that image, pinned by digest,
+# to the Services and Jobs it names. Without services and jobs it only
+# builds and pushes. Documented on the website, docs/deploy-from-git.
+#
+# uses: openupstream/openupstream/actions/deploy@<commit SHA>
+name: Deploy to openupstream
+description: Build the repository's Dockerfile, push the image and deploy it to openupstream Services and Jobs.
+author: openupstream
+branding:
+  icon: upload-cloud
+  color: blue
+
+inputs:
+  api-key:
+    description: An Account token (oup token create ci --developer) or an API key, from a secret. Needed to deploy.
+    required: false
+    default: ''
+  project:
+    description: Name or id of the Project to deploy to. Needed to deploy.
+    required: false
+    default: ''
+  services:
+    description: Services to deploy the image to, separated by spaces, commas or newlines. Each must exist.
+    required: false
+    default: ''
+  jobs:
+    description: Jobs to deploy the image to, deployed before the Services. Each must exist.
+    required: false
+    default: ''
+  image:
+    description: The image repository to push to, without a tag. Default ghcr.io/<owner>/<repository>, lowercased.
+    required: false
+    default: ''
+  context:
+    description: The build context.
+    required: false
+    default: .
+  file:
+    description: The Dockerfile. Default <context>/Dockerfile.
+    required: false
+    default: ''
+  target:
+    description: The Dockerfile stage to build.
+    required: false
+    default: ''
+  build-args:
+    description: Build arguments, one NAME=value per line.
+    required: false
+    default: ''
+  registry-username:
+    description: User that pushes to the image's registry. Default the workflow's actor (for GHCR).
+    required: false
+    default: ${{ github.actor }}
+  registry-password:
+    description: Password or token that pushes to the image's registry. Default the workflow's GITHUB_TOKEN (for GHCR, with packages write). Empty skips the login.
+    required: false
+    default: ${{ github.token }}
+  pull-username:
+    description: User the platform pulls a private image with. Leave empty for a public image, or to keep credentials stored before.
+    required: false
+    default: ''
+  pull-password:
+    description: A long-lived read-only token the platform stores to pull a private image on every restart. Not the GITHUB_TOKEN, which expires with the run.
+    required: false
+    default: ''
+  wait:
+    description: Wait until each Service is running and each Job is ready (true), or return once they are deploying (false).
+    required: false
+    default: 'true'
+  cache:
+    description: Cache build layers in the GitHub Actions cache.
+    required: false
+    default: 'true'
+  api-url:
+    description: The openupstream API, for an installation of your own. Default https://console.openupstream.com/api.
+    required: false
+    default: ''
+  cli-version:
+    description: The version of @openupstream/cli (oup) to deploy with.
+    required: false
+    default: 0.16.0
+
+outputs:
+  image:
+    description: The image pushed, as <repository>:<commit>@<digest>.
+    value: ${{ steps.pushed.outputs.image }}
+  digest:
+    description: The digest of the image pushed.
+    value: ${{ steps.build.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Name the image
+      id: name
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DEPLOYS: ${{ inputs.services != '' || inputs.jobs != '' }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/deploy.sh" name >>"$GITHUB_OUTPUT"
+        echo "deploys=$DEPLOYS" >>"$GITHUB_OUTPUT"
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: steps.name.outputs.deploys == 'true'
+      with:
+        node-version: 24
+
+    - name: Install oup
+      if: steps.name.outputs.deploys == 'true'
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+      run: npm install --global --no-fund --no-audit "@openupstream/cli@$CLI_VERSION"
+
+    # Before the build, so a misspelt name fails in seconds.
+    - name: Check the Services and Jobs exist
+      if: steps.name.outputs.deploys == 'true'
+      shell: bash
+      env:
+        OUP_API_KEY: ${{ inputs.api-key }}
+        OUP_PROJECT: ${{ inputs.project }}
+        OUP_API_URL: ${{ inputs.api-url }}
+        SERVICES: ${{ inputs.services }}
+        JOBS: ${{ inputs.jobs }}
+        PULL_USERNAME: ${{ inputs.pull-username }}
+        PULL_PASSWORD: ${{ inputs.pull-password }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/deploy.sh" check
+
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      if: inputs.registry-password != ''
+      with:
+        registry: ${{ steps.name.outputs.registry }}
+        username: ${{ inputs.registry-username }}
+        password: ${{ inputs.registry-password }}
+
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      id: build
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.file }}
+        target: ${{ inputs.target }}
+        build-args: ${{ inputs.build-args }}
+        push: true
+        tags: ${{ steps.name.outputs.repository }}:${{ github.sha }}
+        labels: |
+          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          org.opencontainers.image.revision=${{ github.sha }}
+        cache-from: ${{ inputs.cache == 'true' && format('type=gha,scope={0}', steps.name.outputs.repository) || '' }}
+        cache-to: ${{ inputs.cache == 'true' && format('type=gha,mode=max,scope={0}', steps.name.outputs.repository) || '' }}
+
+    - name: The image pushed
+      id: pushed
+      shell: bash
+      env:
+        REPOSITORY: ${{ steps.name.outputs.repository }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+      run: |
+        [[ $DIGEST == sha256:* ]] || { echo "::error::the build reported no digest" >&2; exit 1; }
+        echo "image=$REPOSITORY:$GITHUB_SHA@$DIGEST" >>"$GITHUB_OUTPUT"
+        echo "Pushed $REPOSITORY:$GITHUB_SHA@$DIGEST"
+
+    - name: Deploy
+      if: steps.name.outputs.deploys == 'true'
+      shell: bash
+      env:
+        OUP_API_KEY: ${{ inputs.api-key }}
+        OUP_PROJECT: ${{ inputs.project }}
+        OUP_API_URL: ${{ inputs.api-url }}
+        SERVICES: ${{ inputs.services }}
+        JOBS: ${{ inputs.jobs }}
+        IMAGE_REF: ${{ steps.pushed.outputs.image }}
+        PULL_USERNAME: ${{ inputs.pull-username }}
+        PULL_PASSWORD: ${{ inputs.pull-password }}
+        WAIT: ${{ inputs.wait }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/deploy.sh" deploy
