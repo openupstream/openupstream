@@ -100,7 +100,8 @@ prices are on the [billing page](/docs/billing/#prices).
 | | openupstream | Render | Fly.io | Railway |
 | --- | --- | --- | --- | --- |
 | Postgres with a standby, 2 GB memory, 10 GB storage | **€45.80** | $86 | $74.80 | – |
-| Always-on Service, 1 CPU, 2 GB memory | **€23.36** | $25 | $33 (dedicated CPU), $13.39 (shared CPU) | $40 at full use |
+| Always-on Service, 1 CPU, 2 GB memory | **€23.36** | $25 | $33 (dedicated CPU) | $40 at full use |
+| Always-on Service, shared CPU up to 1 core, 2 GB memory | **€18.25** (a quarter core guaranteed) | – | $13.39 | $20 + $20 per vCPU used |
 | Egress, per GB | **€0.01** | $0.15 | $0.02 | $0.05 |
 | Fee per workspace, per month | **none** | $0 (Hobby, one seat) or $25 (Pro) | – | $5 or $20, spent on usage |
 
@@ -114,14 +115,15 @@ A dash means we did not compare it.
   includes high availability; storage is $0.28 per GB. Heroku offers high
   availability from [Premium-0](https://www.heroku.com/pricing): 4 GB of
   memory and 64 GB of storage for $200, €100.40 here.
-- **Services.** Our CPU is a guaranteed core that may also use idle
-  cores, up to twice it. Render's plan is
-  [1c-2g](https://render.com/pricing). Fly.io's
+- **Services.** In the first row our CPU is a guaranteed core that may
+  also use idle cores, up to twice it. In the second it is a guaranteed
+  quarter core that may use idle cores up to a whole one (a CPU burst of
+  4×). Render's plan is [1c-2g](https://render.com/pricing). Fly.io's
   [performance-1x](https://fly.io/docs/about/pricing/) is a dedicated
-  core; its shared-cpu-2x guarantees a fraction of a core and costs less
-  than ours. [Railway](https://railway.com/pricing) bills what a Service
-  uses, $10 per GB and $20 per vCPU a month, so an idle one costs less
-  there.
+  core; its shared-cpu-2x guarantees a smaller fraction of a core than
+  our quarter and costs less. [Railway](https://railway.com/pricing)
+  bills what a Service uses, $10 per GB and $20 per vCPU a month, so an
+  idle one costs less there.
 - **Egress.** Render includes 5 GB to 1 TB a month, depending on the
   plan. Fly.io's price is for North America and Europe. AWS charges $0.09
   per GB to the internet after 100 GB a month; Cloudflare R2 charges
