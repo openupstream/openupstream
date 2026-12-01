@@ -108,6 +108,13 @@ A customer container image that runs to completion, with its command,
 resources and timeout. A Cron job or the source of One-off jobs, or both.
 _Avoid_: task, function
 
+**Guaranteed CPU**:
+The share of its server's CPU a Service's or Job's container, or a
+Postgres instance, gets at least when the server is busy: the CPU
+configured, or a quarter core per GB of a Postgres instance's memory. It
+is what is billed; idle cores are used beyond it for free.
+_Avoid_: dedicated core, reserved vCPU
+
 **CPU burst**:
 How far a Service or Job may use idle CPU of its server beyond the CPU it
 configured: not at all (1×), up to twice it (2×, the default) or up to

@@ -70,8 +70,12 @@ standby runs in the Frankfurt region.
 - **Reducing memory restarts both instances** one after the other.
   Connections through the pooler are held meanwhile and queries wait about
   15 seconds. Adding memory does not restart them.
-- **CPU follows memory.** There is no separate CPU size: for more
-  guaranteed CPU, give the Database more memory.
+- **CPU follows memory.** There is no separate CPU size: each instance
+  is guaranteed a quarter core per GB and has no CPU limit, so it also
+  uses the idle cores of its machine. When the machine is busy, its CPU is
+  divided in proportion to what each is guaranteed, never below that
+  ([an example](/docs/databases/#cpu)). For more guaranteed CPU, give the
+  Database more memory.
 - **A major upgrade takes the server down for minutes**, with every
   Database on it, and cannot be undone. Point-in-time restore to before
   the upgrade comes from the old major's backups, for 14 days.
@@ -83,7 +87,9 @@ Per Postgres server, by memory (GB-hours of the configured size, which
 includes the CPU that comes with it) and storage (GB-hours). Production
 and development servers each have prices of their own. A production
 server's standby and backups are included in the unit price, and
-Databases sharing a server cost nothing extra.
+Databases sharing a server cost nothing extra. The smallest production
+server, 256 MB and 1 GB, costs €5.68 net in a 730-hour month; see
+[Prices](/docs/billing/#prices).
 
 ## How to use it
 

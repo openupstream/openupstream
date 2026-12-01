@@ -114,6 +114,38 @@ production are separate Projects.
 - A Project's Services and Jobs reach its Databases directly, and get
   their URLs and the Secrets they name as environment variables.
 
+## CPU
+
+Every container of a Service or Job and every instance of a Postgres
+server has a **guaranteed CPU**: for a Service or Job, the CPU you
+configure; for a Postgres instance, a quarter core per GB of its memory.
+It is a share of the server it runs on, not a core of its own:
+
+- **When the server is busy**, everything on it that wants CPU gets at
+  least its guaranteed CPU. A server never holds more guaranteed CPU than
+  it has cores, so the guarantee always holds. What is left over goes to
+  those that want more, in proportion to their guaranteed CPU: on 4 cores,
+  a database guaranteed 2 cores and one guaranteed a quarter core, both
+  fully loaded, get about 3.6 and 0.4 cores.
+- **When cores are idle**, a container uses them beyond its guaranteed
+  CPU, up to its CPU burst (once, twice or four times its CPU) for a
+  Service or Job, and with no limit for a Postgres instance.
+- **When a quiet neighbour gets busy again**, it gets its share back
+  within milliseconds, taken from whoever was using the idle cores.
+
+On a server with 4 cores, a 1 GB Postgres server is guaranteed a
+quarter core:
+
+| The server is | A query that needs 40 ms of CPU takes |
+| --- | --- |
+| mostly idle | 40 ms, on an idle core |
+| fully busy | up to 160 ms: the database still gets at least its quarter core |
+
+You pay for the guaranteed CPU (for a Postgres server, in the price of
+its memory); what a container uses of idle cores is not counted. For
+more speed when servers are busy, give a Service more CPU or a Postgres
+server more memory.
+
 ## Sites
 
 A **Site** is one location of one hosting provider, treated as one unit
