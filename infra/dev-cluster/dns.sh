@@ -8,6 +8,12 @@
 #   ./dns.sh           create or replace the A records
 #   ./dns.sh --delete  remove them (infra/dev-cluster-hetzner/down.sh does)
 #
+# A compute node that is cordoned, or named in DNS_WITHOUT (node names,
+# space-separated), gets no record and loses the ones it has: how node
+# maintenance takes a node out before its work and, run again after the
+# uncordon, puts it back (docs/runbooks/node-maintenance.md, decision
+# 231). When that would leave no node, nothing is changed.
+#
 # DNS_DOMAIN is the domain the names belong to: a bunny.net zone or a name
 # inside one (e.g. home.dev.openupstream.com in the zone
 # dev.openupstream.com). DNS_NAMES are relative to it, `@` for DNS_DOMAIN
@@ -86,13 +92,32 @@ monitor() { # ip → monitor type
 }
 
 # Each compute node's (check_sites) Site and IPv4 address, ExternalIP
-# before InternalIP.
-nodes=$(kubectl get nodes -l "$COMPUTE_LABEL=true" -o json | jq -r --arg zone "$ZONE_LABEL" '.items[] |
+# before InternalIP, whether it stays in DNS (`in`, `cordoned` or
+# `without`), and its name.
+read -r -a WITHOUT <<<"${DNS_WITHOUT:-}"
+compute=$(kubectl get nodes -l "$COMPUTE_LABEL=true" -o json)
+all=$(jq -r --arg zone "$ZONE_LABEL" --argjson without "$(printf '%s\n' ${WITHOUT[@]+"${WITHOUT[@]}"} | jq -R 'select(. != "")' | jq -s .)" '.items[] |
+  (.metadata.name // "-") as $name | (.spec.unschedulable == true) as $cordoned |
   [(.metadata.labels[$zone] // "-"),
    ([.status.addresses[] | select(.type == "ExternalIP" and (.address | test("^[0-9.]+$"))) | .address] +
     [.status.addresses[] | select(.type == "InternalIP" and (.address | test("^[0-9.]+$"))) | .address])[0] // empty] |
-  select(length == 2) | join(" ")')
-[[ -n $nodes ]] || { echo "no compute node ($COMPUTE_LABEL=true) with an IPv4 address" >&2; exit 1; }
+  select(length == 2) |
+  . + [(if ($without | index($name)) then "without" elif $cordoned then "cordoned" else "in" end), $name] | join(" ")' <<<"$compute")
+[[ -n $all ]] || { echo "no compute node ($COMPUTE_LABEL=true) with an IPv4 address" >&2; exit 1; }
+# A name in DNS_WITHOUT that is no compute node is a typo: the node meant
+# would stay in DNS.
+for name in ${WITHOUT[@]+"${WITHOUT[@]}"}; do
+  jq -e --arg n "$name" 'any(.items[]; .metadata.name == $n)' <<<"$compute" >/dev/null ||
+    { echo "DNS_WITHOUT names $name, which is no compute node ($COMPUTE_LABEL=true)" >&2; exit 1; }
+done
+nodes=$(awk '$3 == "in" {print $1, $2}' <<<"$all")
+[[ -n $nodes ]] || { echo "every compute node is cordoned or in DNS_WITHOUT: the records stay as they are" >&2; exit 1; }
+while read -r site ip state name; do
+  case $state in
+    cordoned) echo "$name ($site, $ip) is cordoned: left out of DNS" ;;
+    without) echo "$name ($site, $ip) is in DNS_WITHOUT: left out of DNS" ;;
+  esac
+done <<<"$all"
 
 # New records first, then the stale ones, so the names always resolve.
 IPS=()

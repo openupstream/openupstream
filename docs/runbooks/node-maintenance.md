@@ -62,25 +62,24 @@ Databases: skip steps 2, 3, 5 and 9 there.
 
 Each compute node has its own A records at bunny.net (`infra/dev-cluster/dns.sh`,
 TTL 60 s), under two domains: the platform's hostname (`ingress.sh`) and the
-customer domain's `*` and `*.s3` (`garage.sh`). `dns.sh` writes a record
-for every compute node, cordoned or not, so it cannot take one out.
-List the node's records in both zones, check that they are only the
-installation's, then delete them:
+customer domain's `*` and `*.s3` (`garage.sh`). `dns.sh` leaves out a
+node named in `DNS_WITHOUT`: it deletes that node's records once the
+other node's are there, and refuses when no node would be left (decision
+231). Run it in `infra/dev-cluster` for both domains, and for any further
+host that points at the nodes (the website's, `docs/self-hosting.md`):
 
 ```bash
-KEY=$(tr -d ' \n\r' < ~/.config/openupstream/bunny-api-key)
-bunny() { curl -fsS -H "AccessKey: $KEY" "$@"; }
-zone_id() { bunny "https://api.bunny.net/dnszone?search=$1" | jq -r --arg z "$1" '.Items[] | select(.Domain == $z) | .Id'; }
-records() { # zone, node address → record id and name per line
-  bunny "https://api.bunny.net/dnszone/$(zone_id "$1")" | jq -r --arg ip "$2" '.Records[] | select(.Type == 0 and .Value == $ip) | "\(.Id) \(.Name)"'
-}
-records <platform zone> <node address>
-records <customer zone> <node address>
+DNS_WITHOUT=<node> DNS_DOMAIN=<platform domain> ./dns.sh
 ```
 
 ```bash
-bunny -X DELETE "https://api.bunny.net/dnszone/$(zone_id <zone>)/records/<record id>"
+DNS_WITHOUT=<node> DNS_DOMAIN=<customer domain> DNS_NAMES='* *.s3' ./dns.sh
 ```
+
+From the cordon in step 4 until the uncordon `dns.sh` leaves the node out
+by itself, so an install script run during the work does not put it back.
+Not yet run on a cluster this way: the first run deleted the records by
+hand.
 
 Then wait until the node's address is gone from the answers, so browsers
 stop sending requests to its Traefik (otherwise they wait for the health
@@ -177,8 +176,9 @@ kubectl uncordon <node>
 
 - The node is `Ready`, and its standbys have caught up: every Database has 2
   ready instances again (15 s after the uncordon on the first run).
-- Put the node's records back into DNS, under both domains, as
-  `ingress.sh` and `garage.sh` call `infra/dev-cluster/dns.sh`:
+- Put the node's records back into DNS, under every domain of step 2,
+  with `infra/dev-cluster/dns.sh` as `ingress.sh` and `garage.sh` call
+  it, now that the node is no longer cordoned:
 
 ```bash
 DNS_DOMAIN=<platform domain> ./dns.sh
