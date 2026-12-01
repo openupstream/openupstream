@@ -70,8 +70,10 @@ standby runs in the Frankfurt region.
 - **Reducing memory restarts both instances** one after the other.
   Connections through the pooler are held meanwhile and queries wait about
   15 seconds. Adding memory does not restart them.
-- **CPU follows memory.** There is no separate CPU size: for more
-  guaranteed CPU, give the Database more memory.
+- **CPU follows memory.** There is no separate CPU size: each instance
+  is guaranteed a quarter core per GB and has no CPU limit, so it also
+  uses the idle cores of its server. For more guaranteed CPU, give the
+  Database more memory.
 - **A major upgrade takes the server down for minutes**, with every
   Database on it, and cannot be undone. Point-in-time restore to before
   the upgrade comes from the old major's backups, for 14 days.

@@ -44,7 +44,9 @@ with German VAT (19%).
 | Function CPU time | €0.02 per million ms | €0.0238 |
 
 A production server's price includes its standby in a second Site, the
-CPU that comes with its memory and 14 days of point-in-time restore.
+CPU that comes with its memory (a quarter core per GB guaranteed on each
+instance, with no CPU limit, so it also uses idle cores) and 14 days of
+point-in-time restore.
 
 ## Example: a production app
 

@@ -15,7 +15,7 @@ oup pg create main --memory 512 --storage 10
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--memory <MB>` | 256 | Memory of each instance. It also sets the CPU each instance is guaranteed: a quarter core per GB. 256 MB is the smallest. |
+| `--memory <MB>` | 256 | Memory of each instance. It also sets the CPU each instance is guaranteed: a quarter core per GB; with no CPU limit, it also uses idle cores. 256 MB is the smallest. |
 | `--storage <GB>` | 1 | Size of each instance's volume. |
 | `--site <site>` | the default Site | The Home site, one of `oup sites`. The standby runs in another one. |
 | `--tier production\|development` | production | What the server is for; see below. |
