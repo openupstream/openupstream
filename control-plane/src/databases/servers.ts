@@ -55,6 +55,19 @@ export async function getServer(pool: pg.Pool, projectId: string, id: string): P
     return rows.map(toServer)[0];
 }
 
+/**
+ * The name of each live Database's database in Postgres (`postgres_name`;
+ * null: `app`, before decision 189), by the Database's id, for the
+ * per-Database sizes of the usage (decision 206).
+ */
+export async function postgresNames(pool: pg.Pool, projectId: string): Promise<Map<string, string | null>> {
+    const { rows } = await pool.query<{ id: string; postgres_name: string | null }>(
+        'select id, postgres_name from databases where project_id = $1 and server_id is not null and deleted_at is null',
+        [projectId],
+    );
+    return new Map(rows.map((row) => [row.id, row.postgres_name]));
+}
+
 /** Marks the server and every Database on it deleted, in one statement; false when there was no such live server. */
 export async function deleteServer(pool: pg.Pool, projectId: string, id: string): Promise<boolean> {
     const { rowCount } = await pool.query(

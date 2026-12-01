@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Bucket, Job, PostgresServer, Service } from '@openupstream/sdk';
+import type { Bucket, Job, Service } from '@openupstream/sdk';
 import type { PodInfo } from '../kube.js';
 import { err, ok } from '../result.js';
-import { cpuQuery, diskQuery, measure, memoryQuery, usageOf } from './live.js';
+import { type ProjectRows, cpuQuery, databaseSizeQuery, diskQuery, measure, memoryQuery, usageOf } from './live.js';
 
 const PROJECT = '10000000-0000-4000-8000-000000000001';
 const DB = '20000000-0000-4000-8000-000000000001';
@@ -12,7 +12,7 @@ const JOB = '40000000-0000-4000-8000-000000000001';
 const BUCKET = '50000000-0000-4000-8000-000000000001';
 const NAMESPACE = `project-${PROJECT}`;
 
-const database = { id: DB, projectId: PROJECT, name: 'main', memoryMb: 512, storageGb: 10, databases: [{ id: DB, name: 'main' }] } as PostgresServer;
+const database: ProjectRows['servers'][number] = { id: DB, name: 'main', memoryMb: 512, storageGb: 10, databases: [{ id: DB, name: 'main', postgresName: 'main' }] };
 const service = { id: SVC, projectId: PROJECT, name: 'web', replicas: 2, memoryMb: 256, cpuMillicores: 250 } as Service;
 const job = { id: JOB, projectId: PROJECT, name: 'report', memoryMb: 128, cpuMillicores: 100 } as Job;
 const bucket = { id: BUCKET, projectId: PROJECT, name: 'assets' } as Bucket;
@@ -64,6 +64,12 @@ const measurements = {
         [`db-${DB}-1`, 300_000_000],
         [`db-${DB}-2`, 310_000_000],
     ]),
+    databaseBytes: new Map([
+        [`db-${DB}-1`, new Map([['main', 120_000_000], ['postgres', 8_000_000]])],
+        [`db-${DB}-2`, new Map([['main', 121_000_000]])],
+        // A PgBouncer exports no database sizes; one would not count.
+        [`db-${DB}-pooler-7fc97584bb-8ppj5`, new Map([['main', 999_000_000]])],
+    ]),
 };
 
 test('each Resource with its instances, summed; a Database\'s disk is its fullest instance', () => {
@@ -80,6 +86,9 @@ test('each Resource with its instances, summed; a Database\'s disk is its fulles
     // Without the PgBouncer's 20 MB: only the instances have the Database's size.
     assert.deepEqual(db?.memoryBytes, { used: 270_000_000, allocated: 2 * 512 * 2 ** 20 });
     assert.deepEqual(db?.storageBytes, { used: 310_000_000, allocated: 10 * 2 ** 30 });
+    // Each Database's own size, on its fullest Postgres instance.
+    assert.deepEqual(db?.databases, [{ id: DB, name: 'main', storageBytes: 121_000_000 }]);
+    assert.equal(svc?.databases, undefined);
 
     assert.deepEqual(
         svc?.instances.map((instance) => [instance.name, instance.state, instance.restarts, instance.startedAt, instance.memoryBytes]),
@@ -118,6 +127,7 @@ test('without measurements the instances are listed and nothing is used; a Datab
         ['2', null, null, null],
     ]);
     assert.deepEqual(db?.storageBytes, { used: null, allocated: 10 * 2 ** 30 });
+    assert.deepEqual(db?.databases, [{ id: DB, name: 'main', storageBytes: null }]);
     assert.deepEqual(svc?.instances, []);
     assert.deepEqual(svc?.memoryBytes, { used: null, allocated: 2 * 256 * 2 ** 20 });
     assert.equal(assets?.storageBytes.used, null);
@@ -125,7 +135,45 @@ test('without measurements the instances are listed and nothing is used; a Datab
     assert.deepEqual(alone?.memoryBytes, { used: null, allocated: 512 * 2 ** 20 });
 });
 
-test('the three queries are asked for the Project\'s namespace; a volume\'s figure is found by its claim, Postgres\'s by its pod', async () => {
+test("each Database of a server is found by its database's name in Postgres, `app` before decision 189", () => {
+    const added = '60000000-0000-4000-8000-000000000001';
+    const server = { ...database, databases: [{ id: DB, name: 'main', postgresName: null }, { id: added, name: 'auth', postgresName: 'auth' }] };
+    const sizes = { ...measurements, databaseBytes: new Map([[`db-${DB}-1`, new Map([['app', 5000], ['main', 1], ['auth', 7000]])]]) };
+    const [usage] = usageOf({ servers: [server], services: [], jobs: [], buckets: [] }, [pod(`db-${DB}-1`, 'Running')], new Map(), sizes, new Map());
+    assert.deepEqual(usage?.databases, [
+        { id: DB, name: 'main', storageBytes: 5000 },
+        { id: added, name: 'auth', storageBytes: 7000 },
+    ]);
+});
+
+test('each Postgres database\'s size is read per pod', async () => {
+    const answer = await measure(
+        async (query) =>
+            ok(
+                query === databaseSizeQuery(NAMESPACE)
+                    ? [
+                          { labels: { pod: `db-${DB}-1`, datname: 'main' }, value: 10 },
+                          { labels: { pod: `db-${DB}-1`, datname: 'auth' }, value: 20 },
+                          { labels: { pod: `db-${DB}-2`, datname: 'main' }, value: 11 },
+                          { labels: { pod: `db-${DB}-2` }, value: 99 },
+                      ]
+                    : [],
+            ),
+        PROJECT,
+        'dedicated',
+    );
+    assert.ok(answer.ok);
+    assert.deepEqual(
+        [...answer.value.databaseBytes].map(([pod, sizes]) => [pod, [...sizes]]),
+        [
+            [`db-${DB}-1`, [['main', 10], ['auth', 20]]],
+            [`db-${DB}-2`, [['main', 11]]],
+        ],
+    );
+    assert.equal(databaseSizeQuery(NAMESPACE), `max by (pod, datname) (cnpg_pg_database_size_bytes{namespace="${NAMESPACE}"})`);
+});
+
+test('the queries are asked for the Project\'s namespace; a volume\'s figure is found by its claim, Postgres\'s by its pod', async () => {
     const asked: string[] = [];
     const prometheus = (label: string) => async (query: string) => {
         asked.push(query);
@@ -136,7 +184,7 @@ test('the three queries are asked for the Project\'s namespace; a volume\'s figu
     };
     const dedicated = await measure(prometheus('persistentvolumeclaim'), PROJECT, 'dedicated');
     assert.ok(dedicated.ok);
-    assert.deepEqual(asked, [cpuQuery(NAMESPACE), memoryQuery(NAMESPACE), diskQuery(NAMESPACE, 'dedicated')]);
+    assert.deepEqual(asked, [cpuQuery(NAMESPACE), memoryQuery(NAMESPACE), diskQuery(NAMESPACE, 'dedicated'), databaseSizeQuery(NAMESPACE)]);
     assert.deepEqual([...dedicated.value.diskBytes], [[`db-${DB}-1`, 7]]);
     assert.deepEqual([...dedicated.value.cpuCores], [[`db-${DB}-1`, 7]]);
     assert.match(diskQuery(NAMESPACE, 'dedicated'), /^max by \(persistentvolumeclaim\) \(kubelet_volume_stats_used_bytes\{namespace="project-1/);
@@ -153,7 +201,7 @@ test('Prometheus not answering one query is an error', async () => {
 
 test("an added Database's Poolers are instances of its server (decision 189)", () => {
     const added = '60000000-0000-4000-8000-000000000001';
-    const server = { ...database, databases: [{ id: DB, name: 'main' }, { id: added, name: 'auth' }] };
+    const server = { ...database, databases: [{ id: DB, name: 'main', postgresName: 'main' }, { id: added, name: 'auth', postgresName: 'auth' }] };
     const pod = (name: string) => ({ name, nodeName: 'n1', containers: [{ restartCount: 0 }], ready: true }) as unknown as PodInfo;
     const [usage] = usageOf({ servers: [server], services: [], jobs: [], buckets: [] }, [pod(`db-${DB}-1`), pod(`db-${added}-pooler-7d9f-abcde`)], new Map(), undefined, new Map());
     assert.deepEqual(usage?.instances.map((instance) => [instance.name, instance.role]), [

@@ -79,3 +79,34 @@ test('CPU beyond what was given reads as a guaranteed share, not a cap (decision
     assert.equal(formatGuaranteed({ used: 10, allocated: null }, formatCpu), '0.01 CPU');
     assert.equal(formatGuaranteed({ used: null, allocated: null }, formatCpu), '-');
 });
+
+test("a Postgres server's Databases below it with their own size (decision 206)", () => {
+    const server: ProjectUsage = {
+        ...usage,
+        resources: [
+            {
+                ...usage.resources[0]!,
+                kind: 'postgres_server',
+                databases: [
+                    { id: 'd1', name: 'main', storageBytes: 120 * 2 ** 20 },
+                    { id: 'd2', name: 'auth', storageBytes: null },
+                ],
+            },
+            usage.resources[1]!,
+        ],
+    };
+    assert.deepEqual(formatUsage(server, 'shop', { instances: false }).slice(0, 5), [
+        'KIND             NAME       CPU       MEMORY             STORAGE',
+        'Postgres server  main       0.01 CPU  80.0 MB of 512 MB  167 MB of 10.0 GB',
+        '  Database       main                                    120 MB',
+        '  Database       auth                                    -',
+        'Bucket           acme-site  -         -                  2.0 KB',
+    ]);
+    assert.deepEqual(formatUsage(server, 'shop', { instances: true }).slice(1, 6), [
+        'Postgres server  main       0.01 CPU  80.0 MB of 512 MB  167 MB of 10.0 GB',
+        '  Database       main                                    120 MB',
+        '  Database       auth                                    -',
+        '    database 1       hetzner-fsn1  running                 0.01 CPU  80.0 MB  167 MB',
+        '    pooler pooler-x  not placed    restarting, 2 restarts  -         -        -',
+    ]);
+});

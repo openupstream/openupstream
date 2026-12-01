@@ -77,7 +77,7 @@ What it does now:
     Resource and instance, what happened and Kubernetes' message.
   - Databases: a card per Postgres server (decision 196) with its sizes,
     Site, usage and resize, and its Databases inside, each with its state,
-    connection details and delete; create a Database with a server of its
+    its own size (decision 206), connection details and delete; create a Database with a server of its
     own (name, memory, storage, Site) or on an existing server
   - Services: list with state, image and digest; deploy (name, image,
     port or none for a worker, replicas, memory, CPU, Site), change,

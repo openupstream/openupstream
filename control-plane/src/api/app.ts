@@ -109,7 +109,7 @@ import { checkRestore, restoreCheckMessage } from '../databases/restore.js';
 import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/roles.js';
 import { sealBootstrapOwnerPassword, sealNewAppPassword } from '../databases/credentials.js';
 import { addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer } from '../databases/store.js';
-import { databasesAt, deleteServer, getRestoreSourceServer, getServer, listServers, restoreServer } from '../databases/servers.js';
+import { databasesAt, deleteServer, getRestoreSourceServer, getServer, listServers, postgresNames, restoreServer } from '../databases/servers.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
 import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
@@ -2860,13 +2860,19 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (project === undefined) {
             return c.json(notFound, 404);
         }
-        const [servers, services, jobs, buckets, pods] = await Promise.all([
+        const [listed, names, services, jobs, buckets, pods] = await Promise.all([
             listServers(pool, project.id),
+            postgresNames(pool, project.id),
             listServices(pool, project.id),
             listJobs(pool, project.id),
             listBuckets(pool, project.id),
             kube.listPods(projectNamespace(project.id), projectPods(project.id)),
         ]);
+        // A Database deleted or added between the two reads is left out rather than measured under a wrong name.
+        const servers = listed.map((server) => ({
+            ...server,
+            databases: server.databases.flatMap((database) => (names.has(database.id) ? [{ ...database, postgresName: names.get(database.id) ?? null }] : [])),
+        }));
         if (!pods.ok) {
             deps.log?.({ msg: 'usage: cannot list the pods', projectId: project.id, error: pods.error });
             return c.json({ error: 'cannot read the instances now' }, 503);

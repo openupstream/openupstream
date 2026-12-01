@@ -23,7 +23,7 @@ import {
 } from '@openupstream/sdk';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api, refused } from '../lib/session';
-import { TIER_CHOICES, databaseNameProblem, databaseSizes, databaseUrlVariable, groupByServer, placementOf, resizeOf } from '../lib/usage';
+import { TIER_CHOICES, databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, groupByServer, placementOf, resizeOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
 import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
@@ -718,16 +718,24 @@ function PostgresServerCard(props: {
             {usage !== undefined && <Usage usage={usage} />}
             <ul className="server-databases">
                 {databases.map((database) => (
-                    <DatabaseRow key={database.id} database={database} server={databases.length === 1 ? name : undefined} onDelete={() => props.onDelete(database)} />
+                    <DatabaseRow
+                        key={database.id}
+                        database={database}
+                        storageBytes={databaseStorageOf(usage, database.id)}
+                        server={databases.length === 1 ? name : undefined}
+                        onDelete={() => props.onDelete(database)}
+                    />
                 ))}
             </ul>
         </li>
     );
 }
 
-/** One Database in its server's card: its state, how to reach it, and its delete. */
+/** One Database in its server's card: its state, its own size, how to reach it, and its delete. */
 function DatabaseRow(props: {
     readonly database: DatabaseDetails;
+    /** Its own data on the server (decision 206); null: not measured. */
+    readonly storageBytes: number | null;
     /** Set when it is its server's last Database, which a delete removes with it. */
     readonly server: string | undefined;
     readonly onDelete: () => Promise<string | undefined>;
@@ -740,6 +748,11 @@ function DatabaseRow(props: {
             <div className="resource-head">
                 <span>
                     <small>Database</small> <strong>{database.name}</strong> <span className={`state ${database.state}`}>{database.state}</span>
+                    {props.storageBytes !== null && (
+                        <small className="database-storage" title="Its own data, as Postgres counts it. The server's storage also holds the WAL and Postgres's own databases.">
+                            {formatBytes(props.storageBytes)} stored
+                        </small>
+                    )}
                 </span>
                 <span className="actions">
                     <button

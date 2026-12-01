@@ -3,7 +3,7 @@
  * is tested without an API. The number formats are the dashboard's
  * (`dashboard/src/lib/usage.ts`), which cannot be imported from here.
  */
-import type { Instance, Measured, ProjectUsage, ResourceUsage } from '@openupstream/sdk';
+import type { DatabaseStorage, Instance, Measured, ProjectUsage, ResourceUsage } from '@openupstream/sdk';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
@@ -56,6 +56,9 @@ const resourceRow = (resource: ResourceUsage): string[] => [
     formatMeasured(resource.storageBytes, formatBytes),
 ];
 
+/** A Database below its Postgres server, with its own size only (decision 206): CPU and memory are the server's. */
+const databaseRow = (database: DatabaseStorage): string[] => ['  Database', database.name, '', '', database.storageBytes === null ? '-' : formatBytes(database.storageBytes)];
+
 const orDash = <T>(value: T | null, format: (value: T) => string): string => (value === null ? '-' : format(value));
 
 const instanceRow = (instance: Instance): string[] => [
@@ -69,22 +72,29 @@ const instanceRow = (instance: Instance): string[] => [
 
 /**
  * The Project's Resources with what each uses now of what it was given,
- * and with `instances` every running copy below its Resource. Says when
- * nothing is measured, and that this is not what is billed.
+ * each Postgres server's Databases below it with their own size, and with
+ * `instances` every running copy below its Resource. Says when nothing is
+ * measured, and that this is not what is billed.
  */
 export const formatUsage = (usage: ProjectUsage, project: string, options: { readonly instances: boolean }): string[] => {
     if (usage.resources.length === 0) {
         return [`No Resources in ${project}.`];
     }
     const header = ['KIND', 'NAME', 'CPU', 'MEMORY', 'STORAGE'];
-    const rows = table([header, ...usage.resources.map(resourceRow)]);
+    // Each Resource's rows: its own, then its Databases', all in one table so the columns line up.
+    const rowsOf = usage.resources.map((resource) => [resourceRow(resource), ...(resource.databases ?? []).map(databaseRow)]);
+    const rows = table([header, ...rowsOf.flat()]);
+    const firstRowOf = rowsOf.map((_, index) => 1 + rowsOf.slice(0, index).reduce((sum, list) => sum + list.length, 0));
     // One table for the instances of all Resources, so their columns line up down the page.
     const instanceLines = table(usage.resources.flatMap((resource) => resource.instances.map(instanceRow)), '    ');
     const firstOf = usage.resources.map((_, index) => usage.resources.slice(0, index).reduce((sum, resource) => sum + resource.instances.length, 0));
     const lines = options.instances
         ? [
               rows[0] ?? '',
-              ...usage.resources.flatMap((resource, index) => [rows[index + 1] ?? '', ...instanceLines.slice(firstOf[index] ?? 0, (firstOf[index] ?? 0) + resource.instances.length)]),
+              ...usage.resources.flatMap((resource, index) => [
+                  ...rows.slice(firstRowOf[index] ?? 0, (firstRowOf[index] ?? 0) + (rowsOf[index]?.length ?? 0)),
+                  ...instanceLines.slice(firstOf[index] ?? 0, (firstOf[index] ?? 0) + resource.instances.length),
+              ]),
           ]
         : rows;
     return [

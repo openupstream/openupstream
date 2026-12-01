@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseNameProblem, databaseSizes, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, groupByServer, resizeOf, serversOf, usedShare } from './usage';
+import type { ResourceUsage } from '@openupstream/sdk';
+import { databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, groupByServer, resizeOf, serversOf, usedShare } from './usage';
 
 test('bytes in the largest unit, CPU in CPUs', () => {
     assert.deepEqual([0, 512, 1024, 138_092_544, 2 ** 30, 1.5 * 2 ** 30, 250 * 2 ** 30, 2 ** 50].map(formatBytes), ['0 B', '512 B', '1.0 KB', '132 MB', '1.0 GB', '1.5 GB', '250 GB', '1024 TB']);
@@ -82,4 +83,28 @@ test('CPU beyond what was given reads as a guaranteed share, not a cap (decision
     assert.equal(formatGuaranteed({ used: null, allocated: 250 }, formatCpu), '0.25 CPU guaranteed');
     assert.equal(formatGuaranteed({ used: 129, allocated: null }, formatCpu), '0.13 CPU');
     assert.equal(formatGuaranteed({ used: null, allocated: null }, formatCpu), undefined);
+});
+
+test("a Database's own size from its server's usage, null when not measured (decision 206)", () => {
+    const none = { used: null, allocated: null };
+    const server: ResourceUsage = {
+        kind: 'postgres_server',
+        id: 's',
+        name: 'main',
+        cpuMillicores: none,
+        memoryBytes: none,
+        storageBytes: none,
+        instances: [],
+        databases: [
+            { id: 'a', name: 'main', storageBytes: 312 * 2 ** 20 },
+            { id: 'b', name: 'auth', storageBytes: null },
+        ],
+    };
+    assert.equal(databaseStorageOf(server, 'a'), 312 * 2 ** 20);
+    assert.equal(databaseStorageOf(server, 'b'), null);
+    assert.equal(databaseStorageOf(server, 'c'), null);
+    // An API before decision 206 sends no `databases`.
+    const { databases: _, ...older } = server;
+    assert.equal(databaseStorageOf(older, 'a'), null);
+    assert.equal(databaseStorageOf(undefined, 'a'), null);
 });

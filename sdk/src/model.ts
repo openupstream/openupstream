@@ -1427,6 +1427,19 @@ export interface Measured {
 }
 
 /**
+ * One Database's own data on its Postgres server (decision 206): its size
+ * as Postgres counts it (`pg_database_size`), on the server's fullest
+ * instance. The server's storage holds more than its Databases' sum: the
+ * WAL, Postgres's own databases and free space.
+ */
+export interface DatabaseStorage {
+    id: Id;
+    name: string;
+    /** null: not measured. */
+    storageBytes: number | null;
+}
+
+/**
  * A Resource's current use (ARCHITECTURE.md, decision 124): the sum over
  * its instances for CPU and memory (a Database's memory: its Postgres
  * instances only, as only they have its size); for a Database's storage
@@ -1442,6 +1455,8 @@ export interface ResourceUsage {
     memoryBytes: Measured;
     storageBytes: Measured;
     instances: Instance[];
+    /** A Postgres server's Databases, oldest first, each with its own size (decision 206; SDK 0.17.0). Absent for other kinds. */
+    databases?: DatabaseStorage[];
 }
 
 export interface ProjectUsage {

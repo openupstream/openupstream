@@ -1,4 +1,4 @@
-import { DATABASE_MIN_MEMORY_MB, DNS_LABEL, type Database, type Measured, type PostgresTier } from '@openupstream/sdk';
+import { DATABASE_MIN_MEMORY_MB, DNS_LABEL, type Database, type Measured, type PostgresTier, type ResourceUsage } from '@openupstream/sdk';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
@@ -34,6 +34,10 @@ export const formatGuaranteed = (measured: Measured, format: (value: number) => 
         : measured.used === null && measured.allocated !== null
           ? `${format(measured.allocated)} guaranteed`
           : formatMeasured(measured, format);
+
+/** A Database's own size from its server's usage (decision 206); null: not measured, or an API before it. */
+export const databaseStorageOf = (usage: ResourceUsage | undefined, databaseId: string): number | null =>
+    usage?.databases?.find((database) => database.id === databaseId)?.storageBytes ?? null;
 
 export const usedShare = (measured: Measured): number | undefined =>
     measured.used === null || measured.allocated === null || measured.allocated <= 0 ? undefined : Math.min(1, Math.max(0, measured.used / measured.allocated));
