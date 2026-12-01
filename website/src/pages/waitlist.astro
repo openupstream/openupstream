@@ -12,11 +12,12 @@ import { consoleUrl } from '../lib/signup.ts';
 const console = consoleUrl(process.env['CONSOLE_URL']);
 ---
 
-<StarlightPage frontmatter={{ title: 'Join the waitlist', description: 'Hear by e-mail when the hosted openupstream service opens for sign-up.' }}>
+{/* One title for both cases: the page is the same file whether sign-up is open or closed. */}
+<StarlightPage frontmatter={{ title: 'Sign-up', description: 'Create your openupstream account, or join the waitlist while sign-up is closed.' }}>
     <div data-when="closed">
         <p>
-            The hosted service is not open for sign-up yet. Leave your e-mail address, and we write to you once, when it opens. Until then you can
-            <a href="/docs/self-hosting/">run openupstream yourself</a>.
+            The hosted service is not open for sign-up yet. Join the waitlist: leave your e-mail address, and we write to you once, when it opens. Until
+            then you can <a href="/docs/self-hosting/">run openupstream yourself</a>.
         </p>
         <form class="waitlist" method="post" action={`${console}/waitlist`}>
             <input type="hidden" name="consent_version" value={CONSENT.version} />
