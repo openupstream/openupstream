@@ -8,7 +8,7 @@ import { type PassLog, databasesPass, runPasses, wakeup } from './loop.js';
 import type { DatabaseConfig } from './manifests.js';
 
 const config: DatabaseConfig = {
-    postgresImage: 'ghcr.io/cloudnative-pg/postgresql:17-standard-trixie',
+    postgresImages: { '17': 'postgres:17@sha256:'.padEnd(80, '0'), '18': 'postgres:18@sha256:'.padEnd(80, '0'), '19': 'postgres:19@sha256:'.padEnd(80, '0') },
     storageClass: 'local-path',
     backup: { bucket: 'b', prefix: 'c1', credentialsSecret: 'backup-s3', retention: '7d', schedule: '0 0 3 * * *' },
 };

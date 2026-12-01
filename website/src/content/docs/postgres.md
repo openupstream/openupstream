@@ -1,6 +1,6 @@
 ---
 title: Postgres
-description: Managed Postgres hosted in Germany. One instance per Database with a standby in a second site, automatic failover, point-in-time recovery and pgvector.
+description: Managed Postgres 17, 18 or 19 hosted in Germany. One instance per Database with a standby in a second site, automatic failover, point-in-time recovery and pgvector.
 ---
 
 A Database is one Postgres instance of your own, running in two sites. The
@@ -46,6 +46,10 @@ standby runs in the Frankfurt region.
   Postgres's write-ahead log and the rest. When storage is nearly full and
   will not grow by itself, the Project shows an
   [alert](/docs/alerts/).
+- **The Postgres version you choose.** Postgres 17, 18 or 19 (18 unless you
+  pick another). Minor releases are installed for you; the major changes
+  only when you upgrade, with one command or a button, and a major is
+  offered until a year before PostgreSQL stops supporting it.
 - **pgvector** is enabled in every Database.
 - **Always on.** A Database never sleeps, so the first query is as fast as
   the next. The smallest size is 256 MB of memory and 1 GB of storage.
@@ -68,6 +72,9 @@ standby runs in the Frankfurt region.
   15 seconds. Adding memory does not restart them.
 - **CPU follows memory.** There is no separate CPU size: for more
   guaranteed CPU, give the Database more memory.
+- **A major upgrade takes the server down for minutes**, with every
+  Database on it, and cannot be undone. Point-in-time restore to before
+  the upgrade comes from the old major's backups, for 14 days.
 - **No scale to zero.** An idle Database costs its memory and storage.
 
 ## Billing
@@ -86,4 +93,4 @@ oup pg create main --memory 512 --storage 10
 
 A Service or Job that names the Database on its deploy (`--database
 main`) then finds it in `DATABASE_URL`, as a Postgres role of its own. The [Databases guide](/docs/databases/) covers connecting,
-resizing, failover and restoring.
+resizing, upgrading, failover and restoring.
