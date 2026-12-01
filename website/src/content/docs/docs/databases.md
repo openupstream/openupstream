@@ -15,7 +15,7 @@ oup pg create main --memory 512 --storage 10
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--memory <MB>` | 256 | Memory of each instance. It also sets the CPU each instance is guaranteed: a quarter core per GB; with no CPU limit, it also uses idle cores. 256 MB is the smallest. |
+| `--memory <MB>` | 256 | Memory of each instance. It also sets the CPU each instance is guaranteed: a quarter core per GB; with no CPU limit, it also uses idle cores (see [CPU](#cpu)). 256 MB is the smallest. |
 | `--storage <GB>` | 1 | Size of each instance's volume. |
 | `--site <site>` | the default Site | The Home site, one of `oup sites`. The standby runs in another one. |
 | `--tier production\|development` | production | What the server is for; see below. |
@@ -34,6 +34,32 @@ with its Postgres major, sizes, Site and usage, and its Databases inside, each w
 state, its own size and how to connect. It creates a Database there, on a
 server of its own or on an existing one, resizes and upgrades a server
 and deletes a Database.
+
+### CPU
+
+Each instance is guaranteed a quarter core per GB of its memory: 63
+millicores at 256 MB, a quarter core at 1 GB, a whole core at 4 GB. It
+has no CPU limit:
+
+- **While the machine it runs on has idle cores**, it uses them, so a query runs at
+  full speed on a free core.
+- **When the machine is busy**, its CPU is divided among everything that
+  wants it in proportion to what each is guaranteed. Each gets at least
+  its guaranteed CPU, and a share of what is left over.
+
+For example, a machine with 4 cores runs two busy Postgres servers and
+nothing else, one with 8 GB of memory and one with 1 GB:
+
+| Postgres server | Guaranteed | Gets while both are fully loaded |
+| --- | --- | --- |
+| 8 GB | 2 cores | about 3.6 cores |
+| 1 GB | a quarter core | about 0.4 core, never less than a quarter core |
+
+A query runs on one core at most (with up to two parallel workers), so a
+server with fewer busy connections than cores leaves the rest to the
+other. For more guaranteed CPU, give the server more memory; what it uses
+of idle cores costs nothing. See also [how CPU is
+shared](/docs/concepts/#cpu).
 
 ### Production or development
 
