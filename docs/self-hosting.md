@@ -464,7 +464,7 @@ production servers exist; that part is written then.
 
 ## 6. Amazon SES: madAuth's e-mails
 
-madAuth's e-mails (address confirmation, password reset) go out through
+madAuth's e-mails (address confirmation, password reset, sign-in link) go out through
 Amazon SES in an EU region, sent by the madAuth sidecar (#66). Ours: region
 `eu-central-1` (Frankfurt), domain `openupstream.com`, sender
 `no-reply@openupstream.com`. Route 53 is not needed; the records go wherever
@@ -601,7 +601,7 @@ using them needs nothing. Steps 2 to 4 are once per package (`sdk`, then
 5. Later versions: a `sdk-v<version>` or `cli-v<version>` tag, then an
    approval on GitHub (sdk/README.md and cli/README.md, "Releasing").
 
-## 8. The CLI's sign-in
+## 8. Sign-in: the CLI and the sign-in methods
 
 `oup login` signs in with madAuth's device authorization grant (ARCHITECTURE.md,
 decision 87), as a client an admin registers once per madAuth:
@@ -620,12 +620,56 @@ decision 87), as a client an admin registers once per madAuth:
    infra/madauth/register-cli.sh https://console.openupstream.com
    ```
 
-   It prints `CLI_CLIENT_ID=mc_…`. An admin with a second factor adds the
-   client in the browser instead, as the script's header shows.
+   It prints `CLI_CLIENT_ID=mc_…`. An admin with a second factor, as
+   everyone has after step 5, adds the client in the browser instead, as
+   the script's header shows.
 3. Set `CLI_CLIENT_ID` for the control plane (`platform.sh` takes it from
    the environment) and roll it out. `GET /v1/login` then answers, and
    `oup login --api https://console.openupstream.com/api` works: it opens
    the dashboard, which shows the approval dialog.
+
+The console offers passkeys, the authenticator app, the e-mail link,
+e-mail & password and, once you add them, Google and GitHub (ARCHITECTURE.md,
+decision 219). Every sign-in but a passkey's asks for a second factor, a
+passkey or the app, which each user sets up at their first sign-in after
+the switch. madAuth keeps which methods are on in its database, so
+`platform.sh` gives it only what they need: `PASSKEY_RP_ID`, the platform
+domain, and the e-mail link's `email.send_signin_link` among the sidecar's
+webhook events. Passkeys belong to that host for good: moving the console
+to another host later locks out the users who sign in with a passkey alone
+until an admin resets their sign-in. Register the CLI first (step 2 signs
+in with a password alone), then:
+
+4. **Optionally, Google and GitHub.** Each needs an OAuth app of your own,
+   with `https://<your platform domain>/auth/providers/<google|github>/callback`
+   as its redirect URI (madAuth's `docs/server.md`, "Google Cloud Console
+   setup" and "GitHub OAuth App setup"; for GitHub untick "Expire user
+   access tokens"). Create it and its client secret yourself, then in the
+   dashboard, as an admin, open "Sign-in providers" (next to "Platform"),
+   add the provider with its client ID and secret, and switch it on. The
+   secret goes into madAuth's database, encrypted, and nowhere else.
+5. **Switch the methods on**, with an API key of yours: in the dashboard,
+   your menu, "API keys", create one with the scopes
+   `madauth:settings:read` and `madauth:settings:write`, and paste it when
+   the script asks:
+
+   ```bash
+   infra/madauth/sign-in-methods.sh https://console.openupstream.com
+   ```
+
+   It sets the methods above and prints what the sign-in dialog now offers,
+   which `curl https://console.openupstream.com/auth/config` shows too.
+   Delete the key afterwards. Run it again after adding a provider: it
+   switches Google and GitHub on once they are added, and gives every
+   provider that is on a required second factor. Before the first admin
+   exists, madAuth's setup token from its log works in place of the key.
+6. **Sign in again** and set up a passkey or the app when asked; your menu,
+   "Sign-in methods", adds more and shows the recovery codes left. A user
+   who lost every second factor needs an admin, who resets their sign-in
+   with madAuth's `POST /auth/admin/sign-in/reset` (or
+   `Madauth.admin.resetSignIn` in the browser's console); check that the
+   request comes from them first, since the address alone then gets the
+   account back.
 
 ## 9. Sign-up and the waitlist
 

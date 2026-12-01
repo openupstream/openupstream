@@ -6,8 +6,13 @@ calls the API itself through `@openupstream/sdk`.
 
 What it does now:
 
-- sign-in and sign-up with madAuth's dialog (`@madauth/web`, e-mail and
-  password), sign-out, and the dialog for the Member's API keys
+- sign-in and sign-up with madAuth's dialog (`@madauth/web`: passkeys,
+  e-mail and password, the e-mail link, Google and GitHub once added, each
+  but a passkey with a required second factor; decision 219), sign-out,
+  and madAuth's dialogs for the Member's sign-in methods (passkeys, the
+  authenticator app and its recovery codes, sessions) and API keys
+- for madAuth's admins, "Sign-in providers": madAuth's admin dialog, which
+  adds Google, GitHub or another provider and switches it on (decision 219)
 - the approval dialog of `oup login`, when opened with
   `?madauth_device=<code>` (decision 87)
 - an Account on the first visit (decision 62)
@@ -16,7 +21,8 @@ What it does now:
   several (kept in the browser's storage; a Project's page shows its own
   Account); "Projects", "Account" and "CLI", the current one marked; for
   madAuth's admins the operator's pages under "Admin"; and the user's
-  e-mail address, which opens their API keys and the sign-out
+  e-mail address, which opens their sign-in methods, API keys and the
+  sign-out
 - Projects (`/`), of the Account shown: list, each with how many
   Databases, Services, Jobs and Buckets it holds (decision 175), and
   create; a Project is deleted at the end of its page's Overview. A Member
@@ -169,11 +175,17 @@ prefix, to the control plane at `API_URL` (default
 
 - a madAuth server with `MADAUTH_ISSUER` and `ALLOWED_ORIGINS` set to
   `http://localhost:3000` and e-mail and password on, e.g.
-  `npx @madauth/server@0.7.0 init --app-url http://localhost:3000 --password --webhook-url http://127.0.0.1:8788/webhooks`
-  and `npx @madauth/server@0.7.0 start --env-file .env`, with the control
+  `npx @madauth/server@0.7.9 init --app-url http://localhost:3000 --password --webhook-url http://127.0.0.1:8788/webhooks`
+  and `npx @madauth/server@0.7.9 start --env-file .env`, with the control
   plane's sidecar as its webhook receiver
   (`WEBHOOK_SECRET=… MAIL=log node control-plane/dist/madauth-sidecar.js`
-  writes the e-mails, with their codes, to its log)
+  writes the e-mails, with their codes, to its log). The sidecar checks
+  the `WEBHOOK_SECRET` signature, which `init` no longer writes: add one to
+  `.env` from `npx @madauth/server@0.7.9 generate-webhook-secret`. For the
+  cluster's sign-in methods (decision 219), also add
+  `PASSKEY_RP_ID=localhost` and `platform.sh`'s `WEBHOOK_EVENTS`, then pipe
+  the setup token from madAuth's log into
+  `infra/madauth/sign-in-methods.sh http://localhost:3000`
 - the control plane with `AUTH_ISSUER=http://localhost:3000` and
   `MADAUTH_URL=http://localhost:8787`. Accounts and Projects need
   only its Postgres, once the platform's rows are in it: the first start

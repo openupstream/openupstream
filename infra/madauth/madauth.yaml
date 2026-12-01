@@ -10,7 +10,8 @@
 #
 # Needs the Secret madauth (MADAUTH_SIGNING_KEY, the same on every replica,
 # and WEBHOOK_SECRET) and the ConfigMap madauth-config (MADAUTH_ISSUER,
-# ALLOWED_ORIGINS, WEBHOOK_EVENTS, optionally INITIAL_ADMIN_EMAIL, and for
+# ALLOWED_ORIGINS, PASSKEY_RP_ID, WEBHOOK_EVENTS, optionally
+# INITIAL_ADMIN_EMAIL, and for
 # the sidecar MAIL, MAIL_FROM, SES_REGION, SIGNUP, SIGNUP_ALLOW,
 # SIGNUP_MESSAGE), and with MAIL=ses the Secret madauth-ses (the
 # send-only key, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY). The control plane's image is
@@ -55,7 +56,7 @@ spec:
         runAsNonRoot: true
       containers:
         - name: madauth
-          image: ghcr.io/inouiw/madauth-server:0.7.0@sha256:ca15f74ad1f03433065b8cdfdd81533f5a819910172538244137a2a0e5c2796e
+          image: ghcr.io/inouiw/madauth-server:0.7.9@sha256:9f82478393a81f64dc919a812368076841ea734669a7d8fecd3c491ed0a6df0d
           env:
             - name: DATABASE_URL
               valueFrom:
