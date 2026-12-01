@@ -6,6 +6,7 @@
 
 mod config;
 mod egress;
+mod fetch;
 mod output;
 mod send;
 
@@ -147,12 +148,13 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
         ticker.increment_epoch();
     });
 
-    let mut stamp = reload(&runner, &config_path, None);
+    let mut fetcher = fetch::Fetcher::default();
+    let mut stamp = refresh(&runner, &config_path, None, &mut fetcher).await;
     let watcher = runner.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(RELOAD_INTERVAL).await;
-            stamp = reload(&watcher, &config_path, stamp);
+            stamp = refresh(&watcher, &config_path, stamp, &mut fetcher).await;
         }
     });
 
@@ -214,10 +216,10 @@ async fn serve(config_path: PathBuf, listen: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads the configuration again when its text or one of its components
-/// changed since `last`. A Function whose component cannot be loaded keeps
-/// its last component, with its new settings.
-fn reload(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
+/// One look at the configuration: fetches the components it names that are
+/// missing (fetch.rs), loads it again if anything changed since `last`, and
+/// removes the fetched components it no longer names.
+async fn refresh(runner: &Runner, path: &Path, last: Option<Stamp>, fetcher: &mut fetch::Fetcher) -> Option<Stamp> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
@@ -226,6 +228,20 @@ fn reload(runner: &Runner, path: &Path, last: Option<Stamp>) -> Option<Stamp> {
         }
     };
     let parsed = config::parse(&text);
+    if let Ok(config) = &parsed {
+        fetcher.fetch_missing(config).await;
+    }
+    let stamp = reload(runner, &text, parsed.clone(), last);
+    if let Ok(config) = &parsed {
+        fetcher.remove_unnamed(config);
+    }
+    stamp
+}
+
+/// Loads the configuration again when its text or one of its components
+/// changed since `last`. A Function whose component cannot be loaded keeps
+/// its last component, with its new settings.
+fn reload(runner: &Runner, text: &str, parsed: Result<config::Config, String>, last: Option<Stamp>) -> Option<Stamp> {
     let components = parsed.as_ref().map_or_else(
         |_| Vec::new(),
         |config| {
@@ -277,6 +293,14 @@ fn load(
 ) -> Result<Loaded, String> {
     let bytes = std::fs::read(&function.component).map_err(|e| format!("{}: {e}", function.component.display()))?;
     let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    if let Some(named) = function.digest.as_deref().and_then(config::digest_hex) {
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        if hex != named {
+            // Removed, so that it is fetched again.
+            let _ = std::fs::remove_file(&function.component);
+            return Err(format!("{} is sha256:{hex}, not the Function's sha256:{named}", function.component.display()));
+        }
+    }
     let pre = match compiled.get(&digest) {
         Some(pre) => pre.clone(),
         None => {
@@ -421,7 +445,7 @@ fn plain(status: StatusCode, text: &str) -> Response<HyperOutgoingBody> {
         .expect("a valid response")
 }
 
-fn log(entry: serde_json::Value) {
+pub(crate) fn log(entry: serde_json::Value) {
     eprintln!("{entry}");
 }
 

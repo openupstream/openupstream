@@ -4,10 +4,13 @@
 # (min(2, compute Sites), ADR-0007), under gVisor as a second wall around
 # wasmtime's sandbox.
 #
-# Its configuration, the ConfigMap function-runner-config, is not part of
-# this file: platform.sh creates it empty once, and the Functions operator
-# owns it from then on (Build order 8), so applying this file again never
-# takes a Function away. The runner reads it again within 2 s of a change.
+# Its configuration, the Secret function-runner-config (a Secret, since it
+# carries each Function's Secrets, decision 217), is not part of this file:
+# platform.sh creates it empty once, and the Functions operator
+# (operators/deploy/functions-operator.yaml) owns it from then on, so
+# applying this file again never takes a Function away. The runner reads it
+# again within 2 s of a change, which the kubelet brings to the pod within
+# about a minute.
 #
 # The image is pinned by digest when applied (infra/dev-cluster/platform.sh).
 apiVersion: v1
@@ -92,12 +95,14 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: config, mountPath: /config, readOnly: true}
-            # The components the configuration names; the Functions
-            # operator decides how they get here (Build order 8).
+            # The components the configuration names, which the runner
+            # fetches by digest from the control plane's components port
+            # and checks (function-runner/src/fetch.rs); each replica
+            # fetches its own after a restart.
             - {name: components, mountPath: /components}
       volumes:
         - name: config
-          configMap: {name: function-runner-config}
+          secret: {secretName: function-runner-config}
         - name: components
           emptyDir: {sizeLimit: 1Gi}
 ---
@@ -140,15 +145,18 @@ spec:
         - {port: 8080, protocol: TCP}
 ---
 # Where the runner connects: DNS, Garage's website endpoint (a Function's
-# Bucket origins), Traefik's pods (the platform's public hostnames, rewritten
-# by the node's hostPort as for a customer pod, decision 104) and the
-# internet without the private and reserved ranges, as a Service's egress
-# (EGRESS_EXCEPT_V4 and _V6 in operators/src/kubernetes.ts: change them
-# together). The runner's own check (function-runner/src/egress.rs) is what
-# keeps one Project's Function off another's origins. Not here yet, since a
-# static file cannot list them: the nodes' own addresses, open on 80 and 443
-# only (decision 105), and the Project Services a Function names; the
-# Functions operator adds both (Build order 8). Until then no Function runs.
+# Bucket origins), the control plane's components port (the runner's own
+# fetches), the pods of customer Projects' namespaces (a Function's Service
+# origins, each also admitted by the policy function-origins the Functions
+# operator puts into that Project's namespace), Traefik's pods (the
+# platform's public hostnames, rewritten by the node's hostPort as for a
+# customer pod, decision 104) and the internet without the private and
+# reserved ranges, as a Service's egress (EGRESS_EXCEPT_V4 and _V6 in
+# operators/src/kubernetes.ts: change them together). The runner's own check
+# (function-runner/src/egress.rs) is what keeps one Project's Function off
+# another's origins (ADR-0010). The nodes' own addresses, open on 80 and 443
+# only (decision 105), cannot be listed in a static file: the Functions
+# operator keeps them in the policy function-runner-nodes.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -169,6 +177,19 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/name: garage}}
       ports:
         - {port: 3902, protocol: TCP}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: project-00000000-0000-4000-8000-000000000002}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: control-plane}}
+      ports:
+        - {port: 8085, protocol: TCP}
+    # Customer Projects' namespaces carry the Project label the operators
+    # set (LABELS.projectId in operators/src/kubernetes.ts); the platform
+    # Project's is left out.
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - {key: openupstream.io/project-id, operator: Exists}
+              - {key: kubernetes.io/metadata.name, operator: NotIn, values: [project-00000000-0000-4000-8000-000000000002]}
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
           podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}

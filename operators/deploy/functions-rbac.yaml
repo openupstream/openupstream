@@ -1,0 +1,80 @@
+# What the Functions reconcile pass (src/functions/reconcile.ts) may do:
+# read each Function's own Secret fn-<id>-env in its Project's namespace,
+# read and write the runner's configuration, the Secret
+# function-runner-config in function-runner, list and watch the nodes,
+# and apply and prune its NetworkPolicies (function-runner-nodes in
+# function-runner, function-origins in Project namespaces). Server-side
+# apply is a PATCH that creates missing objects, so every applied kind
+# needs `patch` and `create`; pruning lists by label and deletes.
+#
+# Reading Secrets is cluster-wide, since Project namespaces are created at
+# run time and RBAC cannot select namespaces or names by pattern: `get`
+# only, by name, never `list` or `watch`. It writes no Secret outside
+# function-runner.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: functions-operator
+  namespace: openupstream-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openupstream-functions-operator
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, patch, list, delete]
+  # The nodes' addresses, which the runner reaches on 80 and 443 only
+  # (decision 105): listed every pass, watched to start a pass when a node
+  # joins or changes its addresses.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openupstream-functions-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openupstream-functions-operator
+subjects:
+  - kind: ServiceAccount
+    name: functions-operator
+    namespace: openupstream-system
+---
+# The runner's configuration only. `create` cannot be limited to a name;
+# platform.sh creates the Secret before the operator runs, so the apply is
+# a patch of it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: functions-operator
+  namespace: function-runner
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [function-runner-config]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: functions-operator
+  namespace: function-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: functions-operator
+subjects:
+  - kind: ServiceAccount
+    name: functions-operator
+    namespace: openupstream-system
