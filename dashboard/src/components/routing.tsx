@@ -301,7 +301,7 @@ function RouteForm(props: {
         setBusy(false);
     };
     if (options.length === 0) {
-        return <small>A Route goes to a Bucket or to a Service with a port: create one first.</small>;
+        return <small>A Route goes to a Bucket, to a Service with a port or to a Function: create one first.</small>;
     }
     return (
         <form onSubmit={(event) => void submit(event)}>
@@ -332,7 +332,7 @@ function RouteForm(props: {
             </button>
             <small>
                 Everything below the path goes there. A Bucket gets the path without the prefix, and with &quot;Single-page app&quot; a path without an object serves index.html; a Service
-                gets the path as it came.
+                and a Function get the path as it came.
             </small>
             {problem !== undefined && problem.about === typed && <small role="alert">{problem.text}</small>}
         </form>

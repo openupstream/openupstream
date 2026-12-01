@@ -1,6 +1,6 @@
 ---
 title: Logs
-description: Read and follow what a Service's replicas and a Job's Runs write. Logs are a live stream; nothing is stored.
+description: Read and follow what a Service's replicas, a Job's Runs and a Function's requests write. Logs are a live stream; nothing is stored.
 ---
 
 A container's output on stdout and stderr is its log. openupstream shows it
@@ -31,6 +31,19 @@ oup job logs nightly <run> --follow
 
 Without a Run, you get the newest one's output. `--follow` ends when the
 Run has finished. Runs, and so their output, are kept for a day.
+
+## A Function
+
+```sh
+oup function logs router
+oup function logs router --follow
+```
+
+A [Front Function](/docs/front-functions/#logs) has a line per request,
+with its outcome, its wall time and its CPU time, followed by what the
+request wrote on stdout and stderr (the first 64 KiB of each). `--tail`,
+`--follow` and `--timestamps` work as for a Service; `--tail` counts the
+Function's own lines.
 
 ## In the dashboard
 

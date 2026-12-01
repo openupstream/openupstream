@@ -55,6 +55,7 @@ field the API objected to.
 | Buckets | `listBuckets`, `createBucket`, `getBucket`, `deleteBucket` |
 | Domains and Routes | `listDomains`, `createDomain`, `verifyDomain`, `deleteDomain`, `listRoutes`, `createRoute`, `deleteRoute` |
 | Services | `listServices`, `createService`, `getService`, `updateService`, `deployService`, `deleteService`, `serviceLogs` |
+| Front Functions | `uploadFunctionComponent`, `listFunctions`, `createFunction`, `getFunction`, `updateFunction`, `deleteFunction`, `functionLogs` |
 | Jobs | `listJobs`, `createJob`, `getJob`, `updateJob`, `deployJob`, `deleteJob`, `startJobRun`, `listJobRuns`, `getJobRun`, `deleteJobRun`, `jobRunLogs` |
 | Secrets | `listSecrets`, `putSecret`, `deleteSecret` |
 | Keys | `listKeys`, `createKey`, `getKey`, `rotateKey`, `deleteKey`, `restoreKey`, `putKeyGrant`, `deleteKeyGrant`, `listKeyCalls` |
@@ -76,6 +77,9 @@ Some calls do more than their name says:
   time, with every Database it held then.
 - `deployService` and `deployJob` resolve the image's tag again and pin
   what it points at now.
+- `uploadFunctionComponent` sends a component's bytes (a `Uint8Array`,
+  such as what `readFile` returns) as `application/wasm` and answers its
+  digest, which `createFunction` and `updateFunction` take as `component`.
 
 ## Keys from inside a container
 
