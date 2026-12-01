@@ -120,7 +120,7 @@ what the control plane sees.
 | `GET /v1/projects` | the Projects of the caller's Accounts, each with `resources`: `{databases, services, jobs, buckets}`, how many it holds (decision 175); a Project reached through a grant alone comes without it |
 | `POST /v1/projects` | `{accountId, name}` → 201, with its default Domain `<name>-<random>.<CUSTOMER_DOMAIN>`; 409 if the name is taken in the Account |
 | `GET /v1/projects/{id}` | |
-| `GET /v1/projects/{id}/usage` | what each Resource uses now: `{measuredAt, measured, resources: [{kind, id, name, cpuMillicores, memoryBytes, storageBytes: {used, allocated}, instances: [{name, role, site, state, restarts, startedAt, cpuMillicores, memoryBytes, storageBytes}]}]}`; `used` is null where nothing was measured. 503 when the cluster does not answer |
+| `GET /v1/projects/{id}/usage` | what each Resource uses now: `{measuredAt, measured, resources: [{kind, id, name, cpuMillicores, memoryBytes, storageBytes: {used, allocated}, instances: [{name, role, site, state, restarts, startedAt, cpuMillicores, memoryBytes, storageBytes}], databases?: [{id, name, storageBytes}]}]}`; `databases` only for a Postgres server, each Database's own size (decision 206); `used` and `storageBytes` are null where nothing was measured. 503 when the cluster does not answer |
 | `GET /v1/projects/{id}/events` | what happened to the Project's Services and Jobs in the last 30 days (decision 203), newest first: `[{id, happenedAt, resource: {kind, id, name}, instance, kind, exitCode, summary, message}]`, `kind` one of `out_of_memory`, `crashed`, `exited`, `evicted`, `name` null for a deleted Resource; `?limit=` 1 to 500 (100), `?resource=` a Service's or Job's id. Recorded by the events pass (`src/events/record.ts`) every 30 s |
 | `GET /v1/projects/{id}/alerts` | the Project's customer alerts firing now (decision 199): `{checkedAt, available, alerts: [{name, resource: {kind, id, name}, instance, severity, summary, fix, since}]}`, newest first, from Prometheus's alerts API; `available` false (and no alerts) without Prometheus or when it does not answer |
 | `DELETE /v1/projects/{id}` | 202: the Project and its Databases and Buckets are deleted, see Cleanup; its Domains and Routes at once |
@@ -457,11 +457,14 @@ and lists the hour in `metered_hours`; an hour whose figures cannot all be
 read waits for the next pass. It also needs `PROMETHEUS_URL`.
 
 `src/usage/live.ts` is what the API's `/usage` answers (decision 124): the
-Project's pods from Kubernetes as instances of its Resources, with three
+Project's pods from Kubernetes as instances of its Resources, with four
 Prometheus queries for their CPU (the CPU agent's counter as a two-minute
-rate), memory (the pod cgroup's working set) and, for Database instances,
-disk: the volume's used bytes, or with `DATABASE_VOLUMES=shared`
-Postgres's databases plus WAL. Without `PROMETHEUS_URL`, or when
+rate), memory (the pod cgroup's working set), for Database instances
+disk (the volume's used bytes, or with `DATABASE_VOLUMES=shared`
+Postgres's databases plus WAL), and each Postgres database's size
+(`cnpg_pg_database_size_bytes` by pod and `datname`), which gives each
+Database of a server its own size on the server's fullest instance
+(decision 206). Without `PROMETHEUS_URL`, or when
 Prometheus does not answer, `measured` is false and only Buckets, sized by
 Garage, have a `used`.
 

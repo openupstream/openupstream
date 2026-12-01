@@ -618,6 +618,12 @@ td select {
     border-top: 1px solid var(--line);
 }
 
+/* A Database's own size next to its state (decision 206). */
+.database-storage {
+    margin-left: 0.5rem;
+    color: var(--muted);
+}
+
 /* Customer alerts (decision 199): the menu's count and the Overview's notice while one fires, and the list in the Alerts section. */
 .sections small.firing,
 .state.firing {

@@ -57,7 +57,7 @@ import { parseKeyEncryptionKey } from '../secrets/envelope.js';
 import { kekTask } from '../secrets/kek-task.js';
 import type { PrometheusAlerts, PrometheusQuery } from '../prometheus.js';
 import { err, ok } from '../result.js';
-import { cpuQuery, diskQuery, memoryQuery } from '../usage/live.js';
+import { cpuQuery, databaseSizeQuery, diskQuery, memoryQuery } from '../usage/live.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { fakeStorage } from '../testing/storage.js';
 import { type NodeLabels, sitesOf } from '../sites.js';
@@ -3225,8 +3225,15 @@ describe("Usage: what a Project's Resources use now", () => {
     });
 
     test('each Resource with its instances and what Prometheus measured, for Members only', async () => {
+        const pod = `db-${database.id}-1`;
         prometheusAnswers = async (query) =>
-            ok([{ labels: { pod: `db-${database.id}-1` }, value: query === cpuQuery(namespace) ? 0.25 : query === memoryQuery(namespace) ? 1000 : query === diskQuery(namespace, 'shared') ? 2000 : -1 }]);
+            query === databaseSizeQuery(namespace)
+                ? // Postgres's own database is not a Database of the Project.
+                  ok([
+                      { labels: { pod, datname: 'main' }, value: 1500 },
+                      { labels: { pod, datname: 'postgres' }, value: 400 },
+                  ])
+                : ok([{ labels: { pod }, value: query === cpuQuery(namespace) ? 0.25 : query === memoryQuery(namespace) ? 1000 : query === diskQuery(namespace, 'shared') ? 2000 : -1 }]);
         const response = await call('GET', `/v1/projects/${projectId}/usage`, 'alice');
         assert.equal(response.status, 200);
         const usage = (await response.json()) as ProjectUsage;
@@ -3243,6 +3250,7 @@ describe("Usage: what a Project's Resources use now", () => {
                 instances: [
                     { name: '1', role: 'database', site: 'ovh-lim', state: 'running', restarts: 1, startedAt: '2026-11-15T10:00:00.000Z', cpuMillicores: 250, memoryBytes: 1000, storageBytes: 2000 },
                 ],
+                databases: [{ id: database.id, name: 'main', storageBytes: 1500 }],
             },
         ]);
         assert.equal((await call('GET', `/v1/projects/${projectId}/usage`, 'bob')).status, 404);
@@ -3255,6 +3263,7 @@ describe("Usage: what a Project's Resources use now", () => {
         assert.equal(usage.measured, false);
         assert.deepEqual(usage.resources[0]?.memoryBytes, { used: null, allocated: 512 * 2 ** 20 });
         assert.deepEqual(usage.resources[0]?.instances.map((instance) => [instance.name, instance.state, instance.cpuMillicores]), [['1', 'running', null]]);
+        assert.deepEqual(usage.resources[0]?.databases, [{ id: database.id, name: 'main', storageBytes: null }]);
     });
 
     test('the cluster not answering is a 503', async () => {

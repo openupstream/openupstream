@@ -12,12 +12,16 @@
  *   volumes are directories of the node's disk and report that disk's use
  *   (`shared`, a single node's local-path), Postgres's databases plus its
  *   WAL, which leaves out temporary files.
+ * - Each Database's own size (decision 206): Postgres's `pg_database_size`
+ *   per instance, as CloudNativePG exports it; its fullest instance, as
+ *   for the server's disk.
  *
  * Without Prometheus, or when it does not answer, the pods are still
  * listed and nothing is measured.
  */
 import {
     type Bucket,
+    type DatabaseStorage,
     type PostgresServer,
     type Instance,
     type InstanceRole,
@@ -30,6 +34,7 @@ import {
     type Service,
     type Site,
     UUID,
+    postgresNamesOf,
     projectNamespace,
 } from '@openupstream/sdk';
 import type { PodInfo } from '../kube.js';
@@ -58,16 +63,28 @@ export const diskQuery = (namespace: string, volumes: 'dedicated' | 'shared'): s
         ? `max by (persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace="${namespace}", persistentvolumeclaim=~"db-.*"})`
         : `sum by (pod) (cnpg_pg_database_size_bytes{namespace="${namespace}"}) + on (pod) sum by (pod) (cnpg_collector_pg_wal{namespace="${namespace}", value="size"})`;
 
+/** Bytes per Postgres database (`datname`) on each Database instance, by pod. */
+export const databaseSizeQuery = (namespace: string): string => `max by (pod, datname) (cnpg_pg_database_size_bytes{namespace="${namespace}"})`;
+
 /** Per pod; undefined: nothing was measured. */
 export interface Measurements {
     readonly cpuCores: ReadonlyMap<string, number>;
     readonly memoryBytes: ReadonlyMap<string, number>;
     readonly diskBytes: ReadonlyMap<string, number>;
+    /** Per pod, each Postgres database's bytes by its name. */
+    readonly databaseBytes: ReadonlyMap<string, ReadonlyMap<string, number>>;
+}
+
+/** A Database of a server with the name of its database in Postgres (`postgres_name`; `app` before decision 189). */
+export interface ServerDatabase {
+    readonly id: string;
+    readonly name: string;
+    readonly postgresName: string | null;
 }
 
 export interface ProjectRows {
     /** Postgres servers (decision 189): what runs and is sized, under the server's id. */
-    readonly servers: readonly Pick<PostgresServer, 'id' | 'name' | 'memoryMb' | 'storageGb' | 'databases'>[];
+    readonly servers: readonly (Pick<PostgresServer, 'id' | 'name' | 'memoryMb' | 'storageGb'> & { readonly databases: readonly ServerDatabase[] })[];
     readonly services: readonly Service[];
     readonly jobs: readonly Job[];
     readonly buckets: readonly Bucket[];
@@ -103,6 +120,14 @@ const largest = (values: readonly (number | null)[]): number | null => {
 
 const round = (value: number | undefined): number | null => (value === undefined || !Number.isFinite(value) ? null : Math.round(value));
 
+/** Each Database of a server with its size on the server's fullest Postgres instance (`pods`); null where none reports it. */
+const databasesOf = (databases: readonly ServerDatabase[], pods: readonly string[], measurements: Measurements | undefined): DatabaseStorage[] =>
+    databases.map((database) => {
+        const postgresName = postgresNamesOf(database.postgresName === null ? {} : { postgresName: database.postgresName }).database;
+        const sizes = pods.map((pod) => round(measurements?.databaseBytes.get(pod)?.get(postgresName)));
+        return { id: database.id, name: database.name, storageBytes: largest(sizes) };
+    });
+
 /**
  * Each Resource with its instances and what they use. `sites` gives a
  * pod's Site by its name; `bucketBytes` a Bucket's size by its id, where
@@ -117,6 +142,8 @@ export function usageOf(
     bucketBytes: ReadonlyMap<string, number>,
 ): ResourceUsage[] {
     const instances = new Map<string, Instance[]>();
+    // Each server's Postgres instances' pods, where its Databases' sizes are measured.
+    const postgresPods = new Map<string, string[]>();
     // A Database added to a server has Poolers named after its own id: they are its server's instances too.
     const serverOf = new Map(rows.servers.flatMap((server) => server.databases.map((database) => [database.id, server.id] as const)));
     for (const pod of pods) {
@@ -146,6 +173,9 @@ export function usageOf(
         };
         const key = `${kind} ${kind === 'postgres_server' ? (serverOf.get(id) ?? id) : id}`;
         instances.set(key, [...(instances.get(key) ?? []), instance]);
+        if (role === 'database') {
+            postgresPods.set(key, [...(postgresPods.get(key) ?? []), pod.name]);
+        }
     }
     const of = (kind: ResourceKind, id: string): Instance[] => [...(instances.get(`${kind} ${id}`) ?? [])].sort((a, b) => a.name.localeCompare(b.name));
     const used = (list: readonly Instance[], field: 'cpuMillicores' | 'memoryBytes'): number | null => sum(list.filter((instance) => !ended(instance)).map((instance) => instance[field]));
@@ -166,6 +196,7 @@ export function usageOf(
                 memoryBytes: { used: used(postgres, 'memoryBytes'), allocated: database.memoryMb * MIB * Math.max(1, members) },
                 storageBytes: { used: largest(list.map((instance) => instance.storageBytes)), allocated: database.storageGb * GIB },
                 instances: list,
+                databases: databasesOf(database.databases, postgresPods.get(`postgres_server ${database.id}`) ?? [], measurements),
             };
         }),
         ...rows.services.map((service): ResourceUsage => {
@@ -210,10 +241,22 @@ export function usageOf(
 const byLabel = (samples: readonly PrometheusSample[], label: string): Map<string, number> =>
     new Map(samples.flatMap((sample) => (sample.labels[label] === undefined ? [] : [[sample.labels[label], sample.value] as const])));
 
-/** The three queries for a Project's namespace; an error when Prometheus does not answer one of them. */
+/** Each pod's samples by their `datname`. */
+const byPodAndDatabase = (samples: readonly PrometheusSample[]): Map<string, ReadonlyMap<string, number>> =>
+    samples.reduce((pods, sample) => {
+        const { pod, datname } = sample.labels;
+        return pod === undefined || datname === undefined ? pods : pods.set(pod, new Map([...(pods.get(pod) ?? []), [datname, sample.value]]));
+    }, new Map<string, ReadonlyMap<string, number>>());
+
+/** The four queries for a Project's namespace; an error when Prometheus does not answer one of them. */
 export async function measure(prometheus: PrometheusQuery, projectId: string, volumes: 'dedicated' | 'shared'): Promise<Result<Measurements, string>> {
     const namespace = projectNamespace(projectId);
-    const [cpu, memory, disk] = await Promise.all([prometheus(cpuQuery(namespace)), prometheus(memoryQuery(namespace)), prometheus(diskQuery(namespace, volumes))]);
+    const [cpu, memory, disk, databases] = await Promise.all([
+        prometheus(cpuQuery(namespace)),
+        prometheus(memoryQuery(namespace)),
+        prometheus(diskQuery(namespace, volumes)),
+        prometheus(databaseSizeQuery(namespace)),
+    ]);
     if (!cpu.ok) {
         return cpu;
     }
@@ -223,10 +266,14 @@ export async function measure(prometheus: PrometheusQuery, projectId: string, vo
     if (!disk.ok) {
         return disk;
     }
+    if (!databases.ok) {
+        return databases;
+    }
     return ok({
         cpuCores: byLabel(cpu.value, 'pod'),
         memoryBytes: byLabel(memory.value, 'pod'),
         diskBytes: byLabel(disk.value, volumes === 'dedicated' ? 'persistentvolumeclaim' : 'pod'),
+        databaseBytes: byPodAndDatabase(databases.value),
     });
 }
 
