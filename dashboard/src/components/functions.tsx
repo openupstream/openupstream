@@ -3,7 +3,7 @@
 import type { FunctionResource, ResourceUsage } from '@openupstream/sdk';
 import { useState } from 'react';
 import { environmentSummary } from '../lib/environment';
-import { componentSummary, deployCommand, lastHourSummary, limitsSummary, originsSummary } from '../lib/functions';
+import { componentSummary, concurrencySummary, deployCommand, lastHourSummary, limitsSummary, originsSummary } from '../lib/functions';
 import { Logs } from './logs';
 
 /**
@@ -51,6 +51,8 @@ export function FunctionCard(props: {
                 <code>{componentSummary(fn)}</code>, deployed {new Date(fn.updatedAt).toLocaleString()}
                 <br />
                 {limitsSummary(fn)}
+                <br />
+                {concurrencySummary(fn)}
                 {lines.map((line) => (
                     <span key={line}>
                         <br />

@@ -11,7 +11,10 @@
  * - `{"function":id,"stream":…,"droppedBytes":…}` when it wrote more than
  *   the runner keeps;
  * - `{"msg":"cannot load the function","function":id,"error":…}` when its
- *   component does not compile or instantiate.
+ *   component does not compile or instantiate;
+ * - `{"msg":"refused","function":id,"reason":"concurrency","running":…,"concurrency":…}`
+ *   or `{"msg":"refused","function":id,"reason":"runner-full","memoryMb":…,…}`
+ *   for a request answered 429 or 503 without running (decision 227).
  *
  * Every other line, another Function's or the runner's own, is dropped.
  */
@@ -50,6 +53,19 @@ const objectOf = (line: string): Record<string, unknown> | undefined => {
 
 const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
+/** A request answered without running (decision 227): past the Function's concurrency (429), or the runner full (503). */
+const refusalLine = (record: Record<string, unknown>): string => {
+    if (record['reason'] === 'concurrency') {
+        const running = count(record['running']);
+        const concurrency = count(record['concurrency']);
+        return `refused: ${running ?? '?'} requests already running (concurrency ${concurrency ?? '?'})`;
+    }
+    if (record['reason'] === 'runner-full') {
+        return 'refused: the runner is full, answered 503 (our capacity, not your limit)';
+    }
+    return `refused: ${typeof record['reason'] === 'string' ? record['reason'] : 'unknown reason'}`;
+};
+
 /**
  * The readable line for one of the runner's lines, or undefined when it is
  * not the Function `functionId`'s (or of a shape this does not know).
@@ -65,6 +81,9 @@ export const functionLogLine = (functionId: string, line: string): string | unde
         const cpuMs = count(record['cpuMs']);
         const outcome = typeof record['outcome'] === 'string' ? record['outcome'] : 'unknown';
         return `request ${outcome} (${ms ?? '?'} ms, ${cpuMs ?? '?'} ms CPU)`;
+    }
+    if (msg === 'refused') {
+        return refusalLine(record);
     }
     if (msg === 'cannot load the function') {
         return `cannot load the component: ${typeof record['error'] === 'string' ? record['error'] : 'unknown error'}`;

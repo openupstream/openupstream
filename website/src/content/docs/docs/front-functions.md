@@ -106,6 +106,7 @@ minute; a request already running finishes on the old one.
 | `--memory <MB>` | 64 | Memory of one request's instance, 1 to 512. |
 | `--cpu-ms <n>` | 50 | CPU budget of one request in milliseconds, up to 60000. |
 | `--timeout-ms <n>` | 30000 | Deadline of one whole response in milliseconds, up to 60000. |
+| `--concurrency <n>` | 10 | Requests that run at once per site, 1 to 100; one more gets 429. |
 | `--origin <name>` | none | A Bucket or Service of the Project it reaches; repeat it for more. |
 | `--no-origins` | | Takes every origin away. |
 | `--secret <NAME>`, `--env <NAME>=<value>`, … | none | Its Secrets and Variables, as for a [Service](/docs/secrets/). |
@@ -115,7 +116,7 @@ oup function list
 oup function show router
 ```
 
-`oup function list` shows each Function with its limits, its component's
+`oup function list` shows each Function with its limits and concurrency, its component's
 digest and size, and its origins; `oup function show` prints one as JSON.
 
 ## Route a path to it
@@ -178,12 +179,15 @@ request done (3 ms, 1 ms CPU)
 GET /index.html
 request failed: used up its CPU budget of 50 ms: … (51 ms, 51 ms CPU)
 request timed out (30000 ms, 2 ms CPU)
+refused: 10 requests already running (concurrency 10)
 ```
 
 - The request's line comes first, with its outcome, its wall time and its
   CPU time; the lines it wrote on stdout and stderr follow it.
 - A request keeps the first 64 KiB of each; the rest is dropped, and a line
   says how many bytes.
+- A request refused because the Function already ran its `--concurrency`
+  gets a `refused` line; so does one refused because the runner was full.
 - A component that does not load says so, with the error.
 - Without flags you get the Function's last 100 lines. `--tail <n>`
   changes the number, `--follow` goes on with new lines for up to an hour
@@ -210,6 +214,25 @@ Each request runs in a fresh instance with the Function's limits:
 - **No files and no sockets.** Nothing is kept between requests, and HTTP
   to the origins and the internet is the only way out.
 
+And at most `--concurrency` of a Function's requests run at the same
+time, 10 by default, from 1 to 100:
+
+- **Per site.** The limit holds in each of our two compute sites, which
+  both serve your Function, so while both are up up to twice that many
+  run at once, and during a site outage the remaining site alone runs at
+  most that many.
+- **One more is answered at once** with `429 Too Many Requests`,
+  `Retry-After: 1` and a short text naming the limit. Your code does not
+  run for it, and it is not billed. The log shows a `refused` line.
+- **What to do about 429s.** Raise `--concurrency` if your Function is
+  meant to take more at once (each request still gets its own memory), or
+  make it faster: requests that wait long on a slow origin hold their
+  place. Clients that retry after `Retry-After` see the next free place.
+  The limit keeps one busy Function from slowing your others, and a
+  runaway client from running up your bill.
+- **A 503 with `Retry-After: 1`** means our runner was full, not your
+  limit: it is ours to fix, and we are alerted. Retry it.
+
 A Function that fails (a panic, an error from the handler) answers 502
 `The function failed`, and its log shows the error.
 
@@ -226,7 +249,7 @@ runner stops serving it within a minute.
 ## In the dashboard
 
 On the Project page, "Functions" shows each Function with its component's
-digest and size, its limits, origins, Secrets and Variables, and its
+digest and size, its limits and concurrency, origins, Secrets and Variables, and its
 requests and CPU time over the last hour. Routes to a Function are added
 and deleted there too, and a Function deleted. Deploying a component is
 done with `oup function deploy`.
@@ -234,7 +257,7 @@ done with `oup function deploy`.
 ## Billing
 
 A Function is billed by its requests, whatever their outcome, and by its
-CPU time; memory and wall time are included, and its responses count as
+CPU time (a request refused with 429 or 503 never ran and is not billed); memory and wall time are included, and its responses count as
 egress. `oup usage` shows each Function's requests and CPU time over the
 last hour. See [Usage and billing](/docs/billing/).
 

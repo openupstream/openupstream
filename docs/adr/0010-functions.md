@@ -132,7 +132,8 @@ removes the header before the function sees it.
   gVisor sandbox then still stands between it and the node. That is the
   price of a few MB per Project instead of 135 MB or more.
 - One Project can still crowd the runner with requests; the limits are per
-  request. Admission per Function (a concurrency cap) is open.
+  request. Admission per Function (a concurrency cap) was left open here;
+  decision 227 settles it.
 - Measured on a 2-CPU container (2026-11-28, prototype): the runner takes
   39 MiB with one Function and 40 MiB with 50 that run the same component
   (they share its compilation); each distinct component adds about

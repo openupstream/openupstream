@@ -3188,6 +3188,7 @@ describe('Functions (decisions 159 and 216)', () => {
                 memoryMb: 64,
                 cpuMs: 50,
                 timeoutMs: 30000,
+                concurrency: 10,
                 origins: [],
                 secrets: [],
                 variables: {},
@@ -3209,7 +3210,7 @@ describe('Functions (decisions 159 and 216)', () => {
     test('input is checked: names, limits within the runner maxima, a component of this Project', async () => {
         assert.equal((await created({ name: 'taken' })).name, 'taken');
         assert.equal((await create({ name: 'taken' })).status, 409);
-        for (const body of [{ name: 'Bad_Name' }, { name: 'ok', memoryMb: 513 }, { name: 'ok', cpuMs: 0 }, { name: 'ok', timeoutMs: 60001 }, { name: 'ok', component: 'sha256:xyz' }, { name: 'ok', extra: 1 }]) {
+        for (const body of [{ name: 'Bad_Name' }, { name: 'ok', memoryMb: 513 }, { name: 'ok', cpuMs: 0 }, { name: 'ok', timeoutMs: 60001 }, { name: 'ok', concurrency: 0 }, { name: 'ok', concurrency: 101 }, { name: 'ok', concurrency: 2.5 }, { name: 'ok', component: 'sha256:xyz' }, { name: 'ok', extra: 1 }]) {
             assert.equal((await create(body)).status, 400, JSON.stringify(body));
         }
         const unknown = await create({ name: 'ok', component: `sha256:${'0'.repeat(64)}` });
@@ -3219,8 +3220,9 @@ describe('Functions (decisions 159 and 216)', () => {
         const theirs = ((await (await call('POST', '/v1/projects', 'fran', { accountId, name: 'other' })).json()) as Project).id;
         const theirDigest = ((await (await upload(component('theirs'), 'fran', 'application/wasm', theirs)).json()) as FunctionComponent).digest;
         assert.equal((await create({ name: 'ok', component: theirDigest })).status, 400);
-        const max = await created({ name: 'biggest', memoryMb: 512, cpuMs: 60000, timeoutMs: 60000 });
-        assert.deepEqual([max.memoryMb, max.cpuMs, max.timeoutMs], [512, 60000, 60000]);
+        const max = await created({ name: 'biggest', memoryMb: 512, cpuMs: 60000, timeoutMs: 60000, concurrency: 100 });
+        assert.deepEqual([max.memoryMb, max.cpuMs, max.timeoutMs, max.concurrency], [512, 60000, 60000, 100]);
+        assert.equal((await created({ name: 'single', concurrency: 1 })).concurrency, 1);
     });
 
     test('origins: Buckets and Services of the Project by name; a Bucket origin is served as a website', async () => {
@@ -3267,16 +3269,18 @@ describe('Functions (decisions 159 and 216)', () => {
     test('changed: every field but the name; new origins replace the old, a Bucket no longer used stops being served', async () => {
         const edge = ((await (await call('GET', fns(), 'fran')).json()) as FunctionResource[]).find((fn) => fn.name === 'edge') as FunctionResource;
         const next = ((await (await upload(component('site-router v2'))).json()) as FunctionComponent).digest;
-        const response = await call('PATCH', fns(`/${edge.id}`), 'fdev', { component: next, memoryMb: 128, cpuMs: 100, timeoutMs: 5000, origins: ['api'], variables: { MODE: 'live' } });
+        const response = await call('PATCH', fns(`/${edge.id}`), 'fdev', { component: next, memoryMb: 128, cpuMs: 100, timeoutMs: 5000, concurrency: 25, origins: ['api'], variables: { MODE: 'live' } });
         assert.equal(response.status, 200);
         const changed = (await response.json()) as FunctionResource;
         assert.deepEqual(
-            [changed.component, changed.memoryMb, changed.cpuMs, changed.timeoutMs, changed.origins, changed.variables],
-            [next, 128, 100, 5000, [{ name: 'api', kind: 'service', id: api2.id }], { MODE: 'live' }],
+            [changed.component, changed.memoryMb, changed.cpuMs, changed.timeoutMs, changed.concurrency, changed.origins, changed.variables],
+            [next, 128, 100, 5000, 25, [{ name: 'api', kind: 'service', id: api2.id }], { MODE: 'live' }],
         );
         assert.ok(changed.updatedAt > edge.updatedAt);
         assert.equal(storage.websites.has(garageId(site)), false, 'no Route nor Function uses it any more');
         assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { name: 'renamed' })).status, 400);
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { concurrency: 101 })).status, 400);
+        assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { concurrency: 0 })).status, 400);
         assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { origins: ['worker'] })).status, 400);
         assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fran', { component: `sha256:${'0'.repeat(64)}` })).status, 400);
         assert.equal((await call('PATCH', fns(`/${edge.id}`), 'fnone', { memoryMb: 1 })).status, 404);
@@ -3357,6 +3361,7 @@ describe('Functions (decisions 159 and 216)', () => {
             memoryMb: 64,
             cpuMs: 50,
             timeoutMs: 30000,
+            concurrency: 10,
             secrets: [],
             variables: { A: '1' },
             envVersion: '',

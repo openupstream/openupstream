@@ -1,7 +1,8 @@
 //! What metering bills a Function by (decision 211): its requests and the
 //! CPU milliseconds they ran through, as Prometheus counters with one series
 //! per Function, served on a listener of their own (`METRICS_LISTEN`) that
-//! only Prometheus reaches, never on the request port.
+//! only Prometheus reaches, never on the request port. Beside them, the
+//! requests refused before they ran (decision 227), which are not billed.
 
 use bytes::Bytes;
 use http_body_util::Full;
@@ -19,6 +20,27 @@ struct Counts {
     project: Option<String>,
     requests: u64,
     cpu_ms: u64,
+    refused_concurrency: u64,
+    refused_runner_full: u64,
+}
+
+/// Why a request was refused before it ran (decision 227).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The Function already runs its `concurrency` requests here: 429.
+    Concurrency,
+    /// The runner's memory pool has no room for the request: 503.
+    RunnerFull,
+}
+
+impl Refusal {
+    /// The `reason` label and the log line's `reason`.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Refusal::Concurrency => "concurrency",
+            Refusal::RunnerFull => "runner-full",
+        }
+    }
 }
 
 /// The counters of every Function the configuration names, by id.
@@ -58,6 +80,19 @@ impl Metrics {
         entry.cpu_ms += cpu_ms;
     }
 
+    /// One request of the Function refused before it ran; not a request
+    /// `request` counts, so not billed.
+    pub fn refused(&self, id: &str, refusal: Refusal) {
+        let mut counts = self.functions.lock().expect("lock");
+        let Some(entry) = counts.get_mut(id) else {
+            return;
+        };
+        match refusal {
+            Refusal::Concurrency => entry.refused_concurrency += 1,
+            Refusal::RunnerFull => entry.refused_runner_full += 1,
+        }
+    }
+
     /// The counters in Prometheus's text format.
     pub fn render(&self) -> String {
         let counts = self.functions.lock().expect("lock").clone();
@@ -68,9 +103,24 @@ impl Metrics {
                 .collect();
             format!("# HELP {name} {help}\n# TYPE {name} counter\n{lines}")
         };
+        let refused_name = "oup_function_refused_total";
+        let refused: String = counts
+            .iter()
+            .flat_map(|(id, c)| {
+                [(Refusal::Concurrency, c.refused_concurrency), (Refusal::RunnerFull, c.refused_runner_full)].map(
+                    |(refusal, value)| {
+                        let function = labels(id, c.project.as_deref());
+                        format!("{refused_name}{{{function},reason=\"{}\"}} {value}\n", refusal.reason())
+                    },
+                )
+            })
+            .collect();
         [
             series("oup_function_requests_total", "Requests a Function finished, whatever their outcome.", |c| c.requests),
             series("oup_function_cpu_ms_total", "The 1 ms ticks the requests' instances ran through.", |c| c.cpu_ms),
+            format!(
+                "# HELP {refused_name} Requests refused before they ran: the Function's concurrency, or the runner's memory pool full.\n# TYPE {refused_name} counter\n{refused}"
+            ),
         ]
         .concat()
     }
@@ -132,6 +182,15 @@ mod tests {
         assert!(text.contains("oup_function_requests_total{function=\"a\",project=\"p1\"} 2\n"), "{text}");
         assert!(text.contains("oup_function_cpu_ms_total{function=\"a\",project=\"p1\"} 7\n"), "{text}");
         assert!(text.contains("oup_function_requests_total{function=\"b\"} 0\n"), "{text}");
+        assert!(text.contains("oup_function_refused_total{function=\"a\",project=\"p1\",reason=\"concurrency\"} 0\n"), "{text}");
+        metrics.refused("a", Refusal::Concurrency);
+        metrics.refused("a", Refusal::RunnerFull);
+        metrics.refused("a", Refusal::RunnerFull);
+        let text = metrics.render();
+        assert!(text.contains("oup_function_refused_total{function=\"a\",project=\"p1\",reason=\"concurrency\"} 1\n"), "{text}");
+        assert!(text.contains("oup_function_refused_total{function=\"a\",project=\"p1\",reason=\"runner-full\"} 2\n"), "{text}");
+        assert!(text.contains("oup_function_refused_total{function=\"b\",reason=\"runner-full\"} 0\n"), "{text}");
+        assert!(text.contains("oup_function_requests_total{function=\"a\",project=\"p1\"} 2\n"), "refusals are not requests: {text}");
         metrics.keep(&[("b".into(), None)]);
         assert!(!metrics.render().contains("function=\"a\""));
         // A request of a dropped Function finishing afterwards brings nothing back.

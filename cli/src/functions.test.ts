@@ -14,6 +14,7 @@ const existing: FunctionResource = {
     memoryMb: 64,
     cpuMs: 50,
     timeoutMs: 30_000,
+    concurrency: 10,
     origins: [{ name: 'site', kind: 'bucket', id: 'b1' }],
     secrets: ['TOKEN'],
     variables: { MODE: 'live' },
@@ -24,10 +25,10 @@ const existing: FunctionResource = {
 test("a new Function is created with only what the flags give; the API's defaults do the rest", () => {
     assert.deepEqual(planFunctionDeploy(undefined, { name: 'router', component: digest('a') }), { kind: 'create', input: { name: 'router', component: digest('a') } });
     assert.deepEqual(
-        planFunctionDeploy(undefined, { name: 'router', component: digest('a'), memoryMb: 128, cpuMs: 10, timeoutMs: 5000, origins: ['site', 'api'], environment: { secrets: ['TOKEN'], variables: { MODE: 'live' } } }),
+        planFunctionDeploy(undefined, { name: 'router', component: digest('a'), memoryMb: 128, cpuMs: 10, timeoutMs: 5000, concurrency: 20, origins: ['site', 'api'], environment: { secrets: ['TOKEN'], variables: { MODE: 'live' } } }),
         {
             kind: 'create',
-            input: { name: 'router', component: digest('a'), memoryMb: 128, cpuMs: 10, timeoutMs: 5000, origins: ['site', 'api'], secrets: ['TOKEN'], variables: { MODE: 'live' } },
+            input: { name: 'router', component: digest('a'), memoryMb: 128, cpuMs: 10, timeoutMs: 5000, concurrency: 20, origins: ['site', 'api'], secrets: ['TOKEN'], variables: { MODE: 'live' } },
         },
     );
 });
@@ -35,16 +36,16 @@ test("a new Function is created with only what the flags give; the API's default
 test('the same component and settings change nothing; flags left out keep what the Function has', () => {
     assert.deepEqual(planFunctionDeploy(existing, { name: 'router', component: digest('a') }), { kind: 'unchanged', functionId: existing.id });
     assert.deepEqual(
-        planFunctionDeploy(existing, { name: 'router', component: digest('a'), memoryMb: 64, origins: ['site'], environment: { secrets: ['TOKEN'], variables: { MODE: 'live' } } }),
+        planFunctionDeploy(existing, { name: 'router', component: digest('a'), memoryMb: 64, concurrency: 10, origins: ['site'], environment: { secrets: ['TOKEN'], variables: { MODE: 'live' } } }),
         { kind: 'unchanged', functionId: existing.id },
     );
 });
 
 test('a change sends only what differs', () => {
-    assert.deepEqual(planFunctionDeploy(existing, { name: 'router', component: digest('b'), memoryMb: 128, cpuMs: 50 }), {
+    assert.deepEqual(planFunctionDeploy(existing, { name: 'router', component: digest('b'), memoryMb: 128, cpuMs: 50, concurrency: 1 }), {
         kind: 'update',
         functionId: existing.id,
-        patch: { component: digest('b'), memoryMb: 128 },
+        patch: { component: digest('b'), memoryMb: 128, concurrency: 1 },
     });
     assert.deepEqual(planFunctionDeploy(existing, { name: 'router', component: digest('a'), origins: [], environment: { variables: {} } }), {
         kind: 'update',
@@ -55,8 +56,14 @@ test('a change sends only what differs', () => {
 
 test('what changed, a line per field', () => {
     assert.deepEqual(
-        describeChange(existing, { component: digest('b'), timeoutMs: 1000, origins: ['site', 'api'], secrets: [] }, 1536),
-        [`component sha256:aaaaaaaaaaaa → sha256:bbbbbbbbbbbb (1.5 KB)`, 'timeout 30000 → 1000 ms', 'origins site → site, api', 'Secrets TOKEN → none'],
+        describeChange(existing, { component: digest('b'), timeoutMs: 1000, concurrency: 50, origins: ['site', 'api'], secrets: [] }, 1536),
+        [
+            `component sha256:aaaaaaaaaaaa → sha256:bbbbbbbbbbbb (1.5 KB)`,
+            'timeout 30000 → 1000 ms',
+            'concurrency 10 → 50 requests per Site',
+            'origins site → site, api',
+            'Secrets TOKEN → none',
+        ],
     );
 });
 
@@ -64,7 +71,8 @@ test("limits are whole numbers within the runner's ranges", () => {
     assert.deepEqual(parseLimit('memory', undefined), { ok: true, value: undefined });
     assert.deepEqual(parseLimit('memory', '512'), { ok: true, value: 512 });
     assert.deepEqual(parseLimit('cpu-ms', '1'), { ok: true, value: 1 });
-    for (const [flag, value] of [['memory', '513'], ['memory', '0'], ['cpu-ms', '1.5'], ['timeout-ms', '60001'], ['timeout-ms', '-1'], ['cpu-ms', '']] as const) {
+    assert.deepEqual(parseLimit('concurrency', '100'), { ok: true, value: 100 });
+    for (const [flag, value] of [['memory', '513'], ['memory', '0'], ['cpu-ms', '1.5'], ['timeout-ms', '60001'], ['timeout-ms', '-1'], ['cpu-ms', ''], ['concurrency', '0'], ['concurrency', '101']] as const) {
         const parsed = parseLimit(flag, value);
         assert.ok(!parsed.ok && parsed.error.startsWith(`--${flag} takes a whole number`), `${flag} ${value}`);
     }
@@ -82,6 +90,6 @@ test('Functions in a list; sizes and digests as people read them', () => {
     assert.deepEqual([formatBytes(900), formatBytes(2048), formatBytes(2_300_000)], ['900 B', '2.0 KB', '2.2 MB']);
     assert.deepEqual(
         formatFunctions([existing, { ...existing, name: 'plain', origins: [] }]).map((line) => line.replace(/ +/g, ' ')),
-        ['router 64 MB 50 ms CPU 30000 ms sha256:aaaaaaaaaaaa (2.2 MB) origins: site', 'plain 64 MB 50 ms CPU 30000 ms sha256:aaaaaaaaaaaa (2.2 MB)'],
+        ['router 64 MB 50 ms CPU 30000 ms 10 at once sha256:aaaaaaaaaaaa (2.2 MB) origins: site', 'plain 64 MB 50 ms CPU 30000 ms 10 at once sha256:aaaaaaaaaaaa (2.2 MB)'],
     );
 });

@@ -303,6 +303,8 @@ export interface FunctionRow {
     readonly memoryMb: number;
     readonly cpuMs: number;
     readonly timeoutMs: number;
+    /** Requests of the Function that run at once in one runner replica (decision 227). */
+    readonly concurrency: number;
     readonly secrets: readonly string[];
     readonly variables: Readonly<Record<string, string>>;
     readonly envVersion: string;
@@ -326,6 +328,7 @@ export const isFunctionRow = (value: unknown): value is FunctionRow =>
     typeof value['memoryMb'] === 'number' &&
     typeof value['cpuMs'] === 'number' &&
     typeof value['timeoutMs'] === 'number' &&
+    typeof value['concurrency'] === 'number' &&
     Array.isArray(value['secrets']) &&
     value['secrets'].every((name: unknown) => typeof name === 'string') &&
     isRecord(value['variables']) &&

@@ -2,7 +2,10 @@
 //! Traefik sends each request of a Route that targets a Function here, with
 //! the Function's id in `x-oup-function`. Every request gets a fresh instance
 //! of the Function's `wasi:http/proxy` component, with a memory limit, a CPU
-//! budget and a deadline of its own.
+//! budget and a deadline of its own. Admission (decision 227) comes first:
+//! at most a Function's `concurrency` requests run at once (429 beyond it),
+//! and every running request holds its Function's memory limit from the
+//! runner's pool, `MEMORY_POOL_MB` (503 when the pool has no room).
 
 mod config;
 mod egress;
@@ -16,6 +19,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
+use hyper::header::{HeaderValue, RETRY_AFTER};
 use hyper::{Request, Response, StatusCode};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -71,6 +75,10 @@ struct Loaded {
     digest: [u8; 32],
     pre: ProxyPre<Instance>,
     origins: Arc<BTreeMap<String, config::Origin>>,
+    /// The Function's requests running in this replica, against its
+    /// `concurrency`; kept across reloads, so a changed configuration
+    /// never forgets the requests that still run.
+    running: Arc<AtomicU64>,
 }
 
 type Functions = BTreeMap<String, Arc<Loaded>>;
@@ -90,6 +98,12 @@ struct Runner {
     loaded: AtomicBool,
     /// Each Function's requests and CPU milliseconds, for metering.
     metrics: Arc<metrics::Metrics>,
+    /// The memory pool every running request reserves its Function's
+    /// `memoryMb` from (`MEMORY_POOL_MB`), the platform's own guard below
+    /// the pod's limit; none when unset.
+    memory_pool_mb: Option<u64>,
+    /// The megabytes the running requests hold of the pool.
+    memory_reserved: Arc<AtomicU64>,
 }
 
 /// Counts one of something (a request, a connection) until dropped.
@@ -108,6 +122,31 @@ impl Drop for Count {
     }
 }
 
+/// A share of something limited (one of a Function's concurrent requests,
+/// megabytes of the memory pool), held until dropped: on every outcome of
+/// a request, a timeout or a panic included.
+struct Reservation {
+    held: Arc<AtomicU64>,
+    amount: u64,
+}
+
+impl Reservation {
+    /// Takes `amount` of `held` when that keeps it within `limit`; what is
+    /// held already when it would not.
+    fn take(held: &Arc<AtomicU64>, amount: u64, limit: u64) -> Result<Reservation, u64> {
+        held.try_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
+            now.checked_add(amount).filter(|after| *after <= limit)
+        })
+        .map(|_| Reservation { held: held.clone(), amount })
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.held.fetch_sub(self.amount, Ordering::SeqCst);
+    }
+}
+
 /// What the configuration was last loaded from: the file's text and the
 /// modification times of the components it names, so a component replaced
 /// at the same path is loaded again too.
@@ -122,11 +161,21 @@ fn main() -> Result<(), String> {
     let listen = std::env::var("LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
     // Unset: no metrics are served.
     let metrics_listen = std::env::var("METRICS_LISTEN").ok();
+    // Unset: no memory guard (the tests).
+    let memory_pool_mb = std::env::var("MEMORY_POOL_MB")
+        .ok()
+        .map(|text| text.parse::<u64>().ok().filter(|mb| *mb > 0).ok_or_else(|| format!("MEMORY_POOL_MB {text:?} is not a positive number")))
+        .transpose()?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
-    runtime.block_on(serve(config_path, listen, metrics_listen))
+    runtime.block_on(serve(config_path, listen, metrics_listen, memory_pool_mb))
 }
 
-async fn serve(config_path: PathBuf, listen: String, metrics_listen: Option<String>) -> Result<(), String> {
+async fn serve(
+    config_path: PathBuf,
+    listen: String,
+    metrics_listen: Option<String>,
+    memory_pool_mb: Option<u64>,
+) -> Result<(), String> {
     let mut engine_config = wasmtime::Config::new();
     engine_config.epoch_interruption(true);
     let engine = Engine::new(&engine_config).map_err(|e| e.to_string())?;
@@ -146,6 +195,8 @@ async fn serve(config_path: PathBuf, listen: String, metrics_listen: Option<Stri
         connections: Arc::new(AtomicUsize::new(0)),
         loaded: AtomicBool::new(false),
         metrics: Arc::new(metrics::Metrics::default()),
+        memory_pool_mb,
+        memory_reserved: Arc::new(AtomicU64::new(0)),
     });
     if let Some(address) = metrics_listen {
         let listener = TcpListener::bind(&address).await.map_err(|e| format!("cannot listen on {address}: {e}"))?;
@@ -286,13 +337,14 @@ fn reload(runner: &Runner, text: &str, parsed: Result<config::Config, String>, l
     let functions: Functions = config
         .functions
         .into_iter()
-        .filter_map(|(id, function)| match load(runner, &function, &mut compiled) {
-            Ok(loaded) => Some((id, Arc::new(loaded))),
-            Err(e) => {
-                log(serde_json::json!({ "msg": "cannot load the function", "function": id, "error": e }));
-                previous.get(&id).map(|kept| {
-                    (id, Arc::new(loaded(&function, kept.pre.clone(), kept.digest)))
-                })
+        .filter_map(|(id, function)| {
+            let running = previous.get(&id).map_or_else(|| Arc::new(AtomicU64::new(0)), |kept| kept.running.clone());
+            match load(runner, &function, &mut compiled, running.clone()) {
+                Ok(loaded) => Some((id, Arc::new(loaded))),
+                Err(e) => {
+                    log(serde_json::json!({ "msg": "cannot load the function", "function": id, "error": e }));
+                    previous.get(&id).map(|kept| (id, Arc::new(loaded(&function, kept.pre.clone(), kept.digest, running))))
+                }
             }
         })
         .collect();
@@ -312,6 +364,7 @@ fn load(
     runner: &Runner,
     function: &config::FunctionConfig,
     compiled: &mut HashMap<[u8; 32], ProxyPre<Instance>>,
+    running: Arc<AtomicU64>,
 ) -> Result<Loaded, String> {
     let bytes = std::fs::read(&function.component).map_err(|e| format!("{}: {e}", function.component.display()))?;
     let digest: [u8; 32] = Sha256::digest(&bytes).into();
@@ -333,12 +386,55 @@ fn load(
             pre
         }
     };
-    Ok(loaded(function, pre, digest))
+    Ok(loaded(function, pre, digest, running))
 }
 
 /// A Function ready to serve with these settings and this component.
-fn loaded(function: &config::FunctionConfig, pre: ProxyPre<Instance>, digest: [u8; 32]) -> Loaded {
-    Loaded { config: function.clone(), digest, pre, origins: Arc::new(function.origins.clone()) }
+fn loaded(function: &config::FunctionConfig, pre: ProxyPre<Instance>, digest: [u8; 32], running: Arc<AtomicU64>) -> Loaded {
+    Loaded { config: function.clone(), digest, pre, origins: Arc::new(function.origins.clone()), running }
+}
+
+/// Admits a request of the Function, or answers it at once without running
+/// it (decision 227): 429 when the Function already runs its `concurrency`
+/// requests here, the customer's own limit; 503 when the runner's memory
+/// pool has no room for its `memoryMb`, the platform's capacity. A refused
+/// request is counted and logged, not billed. The reservations are held
+/// until the request's instance is done.
+fn admit(runner: &Runner, id: &str, function: &Loaded) -> Result<(Reservation, Option<Reservation>), Response<HyperOutgoingBody>> {
+    let concurrency = function.config.concurrency;
+    let slot = Reservation::take(&function.running, 1, concurrency).map_err(|running| {
+        runner.metrics.refused(id, metrics::Refusal::Concurrency);
+        log(serde_json::json!({
+            "msg": "refused",
+            "function": id,
+            "reason": metrics::Refusal::Concurrency.reason(),
+            "running": running,
+            "concurrency": concurrency,
+        }));
+        refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            &format!("Too many requests: this function runs at most {concurrency} at once (its concurrency).\n"),
+        )
+    })?;
+    let memory_mb = function.config.memory_mb;
+    let memory = runner
+        .memory_pool_mb
+        .map(|pool_mb| {
+            Reservation::take(&runner.memory_reserved, memory_mb, pool_mb).map_err(|reserved_mb| {
+                runner.metrics.refused(id, metrics::Refusal::RunnerFull);
+                log(serde_json::json!({
+                    "msg": "refused",
+                    "function": id,
+                    "reason": metrics::Refusal::RunnerFull.reason(),
+                    "memoryMb": memory_mb,
+                    "reservedMb": reserved_mb,
+                    "poolMb": pool_mb,
+                }));
+                refusal(StatusCode::SERVICE_UNAVAILABLE, "The function runner is busy; try again in a second.\n")
+            })
+        })
+        .transpose()?;
+    Ok((slot, memory))
 }
 
 async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<HyperOutgoingBody> {
@@ -356,6 +452,10 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
         return plain(StatusCode::NOT_FOUND, "No such function.\n");
     };
     req.headers_mut().remove(FUNCTION_HEADER);
+    let admitted = match admit(runner, &id, &function) {
+        Ok(admitted) => admitted,
+        Err(refused) => return refused,
+    };
     let in_flight = Count::new(&runner.in_flight);
     let scheme = match req.headers().get("x-forwarded-proto").map(|v| v.as_bytes()) {
         Some(b"https") => Scheme::Https,
@@ -422,6 +522,7 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
             Err(_) => Outcome::TimedOut,
         };
         drop(store);
+        drop(admitted);
         // Every outcome is a request, billed with the ticks it ran through.
         metrics.request(&id, project.as_deref(), cpu_ticks.load(Ordering::Relaxed));
         log(serde_json::json!({
@@ -472,6 +573,13 @@ fn plain(status: StatusCode, text: &str) -> Response<HyperOutgoingBody> {
         .header("cache-control", "no-store")
         .body(body)
         .expect("a valid response")
+}
+
+/// A refusal before the request ran: the client may try again in a second.
+fn refusal(status: StatusCode, text: &str) -> Response<HyperOutgoingBody> {
+    let mut response = plain(status, text);
+    response.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    response
 }
 
 pub(crate) fn log(entry: serde_json::Value) {
