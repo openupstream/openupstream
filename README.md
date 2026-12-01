@@ -36,7 +36,7 @@ containers behind one routing table, with a dashboard, an API and a CLI
 | **Object storage** | S3-compatible buckets, every object stored in three sites | storage GB-h, egress GB |
 | **Static sites** | A public bucket served at your domain, SPA fallback, TLS | through object storage |
 | **Containers** | Your image from any registry as an HTTP service, cron job or one-off job, sandboxed with gVisor | CPU-hours, memory GB-h, egress GB |
-| **Front Functions** (new) | Your WebAssembly component in front of your site, answering a route's requests: rewrite, redirect, answer, call your buckets, services and the internet | requests, CPU time, egress GB |
+| **Front Functions** | Your WebAssembly component in front of your site, answering a route's requests: rewrite, redirect, answer, call your buckets, services and the internet | requests, CPU time, egress GB |
 
 Around them:
 
