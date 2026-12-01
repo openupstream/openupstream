@@ -250,7 +250,8 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   runs what it ran before, and `oup` exits 1 and says where the run's
   output is; the next deploy runs it again. `--no-pre-deploy` takes it
   off. A deploy without either leaves it as it is.
-- `oup service list` (with the URL of a public Service), `oup service show <name>` (JSON, with the Secrets it
+- `oup service list` (with the URL of a public Service), `oup service show <name>` (JSON, with `privateUrl`,
+  where the Project's other Services and its Jobs reach it, `http://<name>:<port>`; the Secrets it
   names, its Variables with their values, and under `overridden` those the
   platform's own variable of that name replaces),
   `oup service delete <name>` (refused while a Route serves it; a public

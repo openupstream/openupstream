@@ -14,7 +14,7 @@
  * serves like any other. It goes with the Service, or when the Service is
  * made private again.
  */
-import { type CpuBurst, type ServiceRollout, type DefinitionDatabaseAccess, type NamedDatabase, type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret } from '@openupstream/sdk';
+import { type CpuBurst, type ServiceRollout, type DefinitionDatabaseAccess, type NamedDatabase, type PreDeployState, type RowDatabase, type Service, type ServiceRow, type Site, serviceEnvSecret, servicePrivateUrl } from '@openupstream/sdk';
 import { envVersionSql } from '../environment/version.js';
 import pg from 'pg';
 import { ACCOUNT_HELD, FOREIGN_KEY_VIOLATION, SERVICE_ORIGIN, SERVICE_ROUTED, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
@@ -96,6 +96,7 @@ const toService = (row: Row): Service => ({
     preDeployJobId: row.pre_deploy_job_id,
     preDeploy: row.pre_deploy_state === null ? null : { state: row.pre_deploy_state, runId: row.pre_deploy_run },
     publicHostname: row.public_hostname,
+    privateUrl: servicePrivateUrl({ name: row.name, port: row.port, projectId: row.project_id }),
     createdAt: row.created_at.toISOString(),
 });
 

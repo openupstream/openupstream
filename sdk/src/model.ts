@@ -956,6 +956,14 @@ export interface Service {
      * Domains.
      */
     publicHostname: string | null;
+    /**
+     * Where the Project's other Services and its Jobs reach it without it
+     * being public (decision 233): `http://<name>:<port>`, a name that
+     * resolves inside the Project only. Plain HTTP, not through the
+     * ingress. Null for a worker (no port), and for a Service whose name
+     * the platform uses itself.
+     */
+    privateUrl: string | null;
     createdAt: Timestamp;
 }
 
