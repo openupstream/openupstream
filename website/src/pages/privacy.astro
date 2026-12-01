@@ -1,47 +1,131 @@
 ---
-// The privacy notice for the website and the waitlist (ARCHITECTURE.md,
-// decision 215); its version is the consent text's, which the waitlist
-// stores with each address.
+// The privacy notice for the website, the waitlist and the console
+// (ARCHITECTURE.md, decisions 215 and 226): the dashboard links it through
+// `GET /v1/legal`. It has its own date; the waitlist stores the version of
+// its consent text (CONSENT), not of this notice. Another installation
+// changes what is not true for it (docs/self-hosting.md, section 9).
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import { CONFIRM_WITHIN, CONSENT } from '../../../control-plane/src/waitlist/consent.ts';
+import { CONFIRM_WITHIN } from '../../../control-plane/src/waitlist/consent.ts';
+
+/** When this notice last changed in substance. */
+const CHANGED = '1 December 2026';
 ---
 
-<StarlightPage frontmatter={{ title: 'Privacy notice', description: 'What the openupstream website and its waitlist store, why, and your rights.' }}>
-    <p>This notice covers this website, with its product pages and documentation, and the waitlist. The hosted service itself is not open yet.</p>
+<StarlightPage frontmatter={{ title: 'Privacy notice', description: 'What the openupstream website, its waitlist and the console store, why, for how long, and your rights.' }}>
+    <p>
+        This notice covers this website, with its product pages and documentation, the waitlist, and the console: the dashboard, its API, the <code>oup</code> command
+        line tool's sign-in and the e-mails they send. It does not cover the data customers keep in their own Projects (below).
+    </p>
+
     <h2 id="responsible">Who is responsible</h2>
     <p>The person named in the <a href="/imprint/">imprint</a> is the controller under the GDPR. Write to the address given there for anything below.</p>
-    <h2 id="waitlist">What we store, and why</h2>
-    <p>
-        When you join the waitlist, the form sends your e-mail address to our server at the dashboard's host, and we store it with when you asked, when you
-        confirmed, and which consent text you agreed to. We use the address for one purpose: to tell you when the hosted service opens for sign-up. The legal
-        basis is your consent (Art. 6(1)(a) GDPR); the timestamps are our record of it.
-    </p>
-    <p>
-        We send you an e-mail to confirm your address first. If you do not confirm within {CONFIRM_WITHIN}, we delete it. Once we have sent the e-mail that
-        sign-up is open, we delete the list.
-    </p>
-    <h2 id="withdrawing">Withdrawing your consent</h2>
-    <p>Every e-mail from the waitlist has a link that deletes your address at once. You can also write to us. Withdrawing does not affect what happened before.</p>
-    <h2 id="processors">Who else processes it</h2>
-    <ul>
-        <li>The list is stored in our database on rented servers in Germany (Hetzner and OVHcloud), with backups at Hetzner in Nuremberg.</li>
-        <li>
-            The e-mails are sent through Amazon Simple Email Service in its Frankfurt region, by Amazon Web Services EMEA SARL, Luxembourg, as our processor.
-            Amazon is a US group, so a transfer to the US cannot be ruled out; it is covered by the EU–US Data Privacy Framework and the EU standard contractual
-            clauses in AWS's data processing addendum.
-        </li>
-    </ul>
+
     <h2 id="visiting">Visiting this website</h2>
     <p>
-        Its pages set no cookies and load nothing from anyone else; each page asks our dashboard's server whether sign-up is open, to offer the waitlist or
-        sign-up. The pages keep your choice of a light or dark theme and the state of the navigation in your browser's own storage, so the pages look the same
-        on your next visit; neither is sent to us. To deliver the pages and protect them from abuse, our servers process your IP address, and the request is
-        written to our server logs (Art. 6(1)(f) GDPR).
+        Its pages set no cookies and load nothing from anyone else; each page asks our console's server whether sign-up is open, to offer the waitlist or sign-up.
+        The pages keep your choice of a light or dark theme and the state of the navigation in your browser's own storage, so the pages look the same on your next
+        visit; neither is sent to us.
     </p>
+
+    <h2 id="waitlist">The waitlist</h2>
+    <p>
+        When you join the waitlist, the form sends your e-mail address to our server at the console's host, and we store it with when you asked, when you confirmed,
+        and which consent text you agreed to. We use the address for one purpose: to tell you when the hosted service opens for sign-up. The legal basis is your
+        consent (Art. 6(1)(a) GDPR); the timestamps are our record of it.
+    </p>
+    <p>
+        We send you an e-mail to confirm your address first. If you do not confirm within {CONFIRM_WITHIN}, we delete it. Once we have sent the e-mail that sign-up is
+        open, we delete the list. Every e-mail from the waitlist has a link that deletes your address at once; you can also write to us. Withdrawing your consent does
+        not affect what happened before.
+    </p>
+
+    <h2 id="console">The console</h2>
+    <p>
+        To give you the service you signed up for, we process the following (Art. 6(1)(b) GDPR, a contract with you or the Account you act for), each for as long as
+        it says:
+    </p>
+    <ul>
+        <li>
+            <strong>Your login:</strong> your e-mail address, the name you give, and how you sign in: a hash of your password, the public keys of your passkeys and the
+            names you give them, your authenticator app's secret (encrypted) and hashes of its recovery codes. We keep it until you delete your login.
+        </li>
+        <li>
+            <strong>Sign-in with Google or GitHub</strong>, only if you choose it: Google or GitHub tells us your e-mail address, your name and an id of your account
+            there, and learns that you sign in to openupstream. For GitHub we keep an access token (encrypted), only to withdraw our access at GitHub when you delete
+            your login. What Google (Google Ireland Limited) and GitHub (GitHub, Inc., USA) do on their side is theirs, under their own privacy policies; GitHub may
+            transfer data to the US, under the EU–US Data Privacy Framework.
+        </li>
+        <li>
+            <strong>Your sessions:</strong> for each sign-in, when and how you signed in, the browser and operating system (by name only) and your IP address. You see
+            them, and end them, under "Sign-in methods"; the installation's administrators see them too, to help you and to stop misuse (Art. 6(1)(f) GDPR, keeping
+            your login safe). A session is deleted when you sign out or end it, and otherwise 30 days after it was last used; you keep at most 50.
+        </li>
+        <li>
+            <strong>Your API keys:</strong> their names, scopes, expiry and when each was last used (to the hour), and a hash of the key. Until you delete the key or it
+            expires.
+        </li>
+        <li>
+            <strong>Your Memberships:</strong> which Accounts you belong to, your role or grants there, and your e-mail address, which the Account's other Members see.
+            Until you leave the Account or an owner removes you.
+        </li>
+        <li>
+            <strong>Invitations:</strong> the invited address and the address of the owner who sent it, deleted 30 days after the invitation was accepted, declined,
+            revoked or expired.
+        </li>
+        <li>
+            <strong>E-mails we send you:</strong> confirmation and sign-in codes, password resets, invitations, and warnings to an Account's owners before an Account
+            token expires.
+        </li>
+        <li>
+            <strong>On your computer:</strong> the console keeps your session in cookies of its own host (<code>madauth_session</code> for 8 hours,
+            <code>madauth_renewal</code> and <code>madauth_session_expires</code> for 30 days, and, during a sign-in, cookies that last 10 minutes) and, in your
+            browser's storage, which Account you last looked at and, while you accept an invitation, its link. They are needed for the service you asked for (§ 25(2)
+            No. 2 TDDDG); there is no analytics and no tracking. <code>oup login</code> keeps its tokens and your address in a file on your computer, which
+            <code>oup logout</code> deletes.
+        </li>
+    </ul>
+
+    <h2 id="deleting">Deleting your login</h2>
+    <p>
+        In the console, your menu has "Delete my login". It deletes your login with everything above that belongs to it, ends your sessions and removes you from every
+        Account. If you are the only owner of an Account that still has other Members or Projects, first give it another owner or empty it, so nobody else's Projects
+        are left without one. What stays: the Accounts and their Projects, which belong to their owners; your address as the sender of invitations, until 30 days after
+        they ended; records that an API key of yours was revoked, without your address; and copies in logs and backups until they expire (below). You can also write to
+        us, and we delete it for you.
+    </p>
+
+    <h2 id="projects">Data in your Projects</h2>
+    <p>
+        What an Account keeps in its Projects (its Databases, Buckets, Services and their data) we process on the Account's behalf, as its processor under a data
+        processing agreement (Art. 28 GDPR), not under this notice. The Account is responsible for it and for telling the people concerned.
+    </p>
+
+    <h2 id="logs">Server logs and backups</h2>
+    <p>
+        To deliver the website and the console and to protect them from abuse, our servers process your IP address, and each request is written to our server logs
+        with the address, the time and the page asked for (Art. 6(1)(f) GDPR). We keep these logs for 14 days. Our own databases, which hold the console's data above,
+        are backed up continuously, with a full copy every week, and backups are kept for 14 days: something deleted is gone from every copy within three weeks
+        at most.
+    </p>
+
+    <h2 id="processors">Who else processes it</h2>
+    <ul>
+        <li>
+            Everything runs on servers we rent in Germany: Hetzner in Falkenstein and Nuremberg (also the backups), OVHcloud in Limburg, and netcup in Nuremberg (a copy
+            of the server logs).
+        </li>
+        <li>
+            The e-mails are sent through Amazon Simple Email Service in its Frankfurt region, by Amazon Web Services EMEA SARL, Luxembourg, as our processor. Amazon is a
+            US group, so a transfer to the US cannot be ruled out; it is covered by the EU–US Data Privacy Framework and the EU standard contractual clauses in AWS's
+            data processing addendum.
+        </li>
+        <li>Google and GitHub, only for the sign-ins of those who choose them (above).</li>
+    </ul>
+
     <h2 id="rights">Your rights</h2>
     <p>
         You have the right to access, rectification, erasure, restriction of processing and data portability, and to object to processing based on legitimate
         interests. You may also complain to a data protection supervisory authority.
     </p>
-    <p>Version {CONSENT.version}</p>
+    <p>Last changed {CHANGED}</p>
 </StarlightPage>

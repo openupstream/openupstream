@@ -690,8 +690,12 @@ To close it, as the hosted service does until it can invoice:
    `CONSOLE_URL=https://<your platform domain>` and `IMPRINT_FILE` (who runs
    the service, a postal address, an e-mail address; § 5 DDG) and deployed
    with `oup site deploy` (`website/README.md`). Read the privacy notice
-   (`website/src/pages/privacy.astro`) and change what is not true for
-   you, such as the providers it names.
+   (`website/src/pages/privacy.astro`), which covers the website, the
+   waitlist and the console, and change what is not true for you, such as
+   the providers it names and how long your logs and backups are kept.
+   `platform.sh` passes `WEBSITE_URL` to the control plane with sign-up open
+   too: the dashboard then links that notice and the Impressum on every
+   page (decision 226).
 2. **Run `platform.sh` with sign-up closed**, your own address allowed so
    you can still create users:
 

@@ -20,6 +20,7 @@ import type {
     BucketInput,
     CapacityReport,
     CliLogin,
+    LegalPages,
     CustomDomainInput,
     DatabaseDetails,
     DatabaseInput,
@@ -131,6 +132,11 @@ export class OpenUpstreamClient {
 
     cliLogin(): Promise<ApiResult<CliLogin>> {
         return this.#call('GET', '/v1/login');
+    }
+
+    /** The installation's privacy notice and Impressum; 404 when it names no website. */
+    legalPages(): Promise<ApiResult<LegalPages>> {
+        return this.#call('GET', '/v1/legal');
     }
 
     /** The Accounts the caller is a Member of. */

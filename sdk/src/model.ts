@@ -1525,6 +1525,15 @@ export interface CliLogin {
     clientId: string;
 }
 
+/**
+ * Where the installation's privacy notice and Impressum are (`GET /v1/legal`,
+ * no token needed; 404 when it names no website), for the dashboard's links.
+ */
+export interface LegalPages {
+    privacyUrl: string;
+    imprintUrl: string;
+}
+
 /** The TXT record that proves an Account owns a custom domain. */
 export interface TxtRecord {
     name: string;

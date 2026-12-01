@@ -223,6 +223,8 @@ export interface ApiDeps {
     readonly lookupTxt: TxtLookup;
     /** Where `oup login` signs in (decision 87); without it, `GET /v1/login` answers 404. */
     readonly cliLogin?: { readonly issuer: string; readonly clientId: string };
+    /** The website with the privacy notice and the Impressum (WEBSITE_URL, no trailing slash), for `GET /v1/legal` (decision 226). */
+    readonly websiteUrl?: string;
     /**
      * The dashboard (decision 120): its browser sends no header but madAuth's
      * session cookie, which this checks. Without it the API reads no cookie.
@@ -857,6 +859,15 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         c.header('access-control-allow-origin', '*');
         c.header('cache-control', 'public, max-age=60');
         return c.json({ signup: deps.signup ?? 'open' });
+    });
+
+    // Before the authentication: the dashboard links the privacy notice and the Impressum, signed in or not (decision 226).
+    app.get('/v1/legal', (c) => {
+        if (deps.websiteUrl === undefined) {
+            return c.json(notFound, 404);
+        }
+        c.header('cache-control', 'public, max-age=300');
+        return c.json({ privacyUrl: `${deps.websiteUrl}/privacy/`, imprintUrl: `${deps.websiteUrl}/imprint/` });
     });
 
     // Before the authentication below: the CLI asks this before it has a token.
