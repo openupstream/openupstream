@@ -151,8 +151,9 @@ const deployment = (row: ServiceRow): KubeObject => {
             replicas: service.replicas,
             selector: { matchLabels: { [SERVICE_ID_LABEL]: service.id } },
             // overlap: a new version starts before an old one stops, so a single replica is never down for a rollout.
+            // All new pods start at once (decision 230), so a deploy takes as long with ten replicas as with one.
             // stopFirst (decision 161): every old pod is gone before a new one starts, for an app that must not run twice.
-            strategy: service.rollout === 'stopFirst' ? { type: 'Recreate' } : { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } },
+            strategy: service.rollout === 'stopFirst' ? { type: 'Recreate' } : { type: 'RollingUpdate', rollingUpdate: { maxSurge: '100%', maxUnavailable: 0 } },
             // Nothing probes a worker: it must run for 5 s before it replaces an old pod, so one that crashes at start does not.
             ...(service.port === null ? { minReadySeconds: WORKER_MIN_READY_SECONDS } : {}),
             template: {

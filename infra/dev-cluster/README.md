@@ -215,7 +215,9 @@ Let's Encrypt issuers and Traefik on the compute nodes, and points
 `PLATFORM_DOMAIN` at them as a bunny.net record
 (`dns.sh`), health-checked when there are two to choose from and they are
 public addresses (private ones, as on the Incus dev cluster, cannot be
-checked from outside).
+checked from outside). A cordoned compute node, or one named in
+`DNS_WITHOUT`, gets no record and loses the ones it has (decision 231;
+[node maintenance](../../docs/runbooks/node-maintenance.md)).
 
 `garage.sh` runs Garage with three nodes in three Sites, or one node with one copy
 (`infra/garage`), generates its RPC
