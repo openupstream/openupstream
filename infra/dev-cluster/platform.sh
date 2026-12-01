@@ -63,6 +63,11 @@ PLATFORM_DB=db-00000000-0000-4000-8000-000000000003
 AUTH_DB=db-00000000-0000-4000-8000-000000000004
 # madAuth's public URL: the issuer of its tokens, and the only app origin.
 MADAUTH_ISSUER=https://$PLATFORM_DOMAIN
+# Passkeys belong to the console's own host (decision 222), so no other page
+# under the parent domain can ask for them. Permanent once users have
+# passkeys: moving the console to another host locks out those who sign in
+# with a passkey alone until an admin resets their sign-in.
+PASSKEY_RP_ID=$PLATFORM_DOMAIN
 MAIL=${MAIL:-ses}
 MAIL_FROM=${MAIL_FROM:-no-reply@openupstream.com}
 SES_PROFILE=${SES_PROFILE:-openupstream-ses}
@@ -140,7 +145,8 @@ fi
 kubectl -n "$PLATFORM_NS" create configmap madauth-config --dry-run=client -o yaml \
   --from-literal=MADAUTH_ISSUER="$MADAUTH_ISSUER" \
   --from-literal=ALLOWED_ORIGINS="$MADAUTH_ISSUER" \
-  --from-literal=WEBHOOK_EVENTS=email.send_verification,email.send_password_reset,email.send_already_registered,email.send_password_reset_no_password,user.signing_up,user.deleted,user.api_key_revoked \
+  --from-literal=PASSKEY_RP_ID="$PASSKEY_RP_ID" \
+  --from-literal=WEBHOOK_EVENTS=email.send_verification,email.send_password_reset,email.send_already_registered,email.send_password_reset_no_password,email.send_signin_link,user.signing_up,user.deleted,user.api_key_revoked \
   --from-literal=MAIL="$MAIL" \
   --from-literal=MAIL_FROM="$MAIL_FROM" \
   --from-literal=SES_REGION="${SES_REGION:-eu-central-1}" \
