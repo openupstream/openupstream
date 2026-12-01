@@ -36,64 +36,13 @@ NAME=${2:-}
 [[ $ACTION == list || $NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid name: $NAME" >&2; exit 2; }
 
 export KUBECONFIG=${KUBECONFIG:-$(state_dir)/kubeconfig}
-DATABASES=clusters.postgresql.cnpg.io
-# On the Databases this script hibernated, so it wakes only those, not one
-# someone hibernated on purpose. A snapshot keeps the label with them.
-MARK=openupstream.io/snapshot-hibernated
-
 volumes() { # the compute Sites' block volumes
   for site in "${SITES[@]}"; do
     [[ $site == "$QUORUM_SITE" ]] || volume_name "$site"
   done
 }
-no_postgres() {
-  local pods
-  pods=$(kubectl get pods -A -l cnpg.io/podRole=instance -o name) || return 1
-  [[ -z $pods ]]
-}
-# Databases exist once the platform is installed; before that, nothing to do.
-databases() { [[ -f $KUBECONFIG && -n $(kubectl get "$DATABASES" -A -o name 2>/dev/null) ]]; }
-hibernate() {
-  databases || return 0
-  echo "hibernating the Databases"
-  local namespace name
-  kubectl get "$DATABASES" -A -o json |
-    jq -r '.items[] | select(.metadata.annotations["cnpg.io/hibernation"] != "on") | "\(.metadata.namespace) \(.metadata.name)"' |
-    while read -r namespace name; do
-      kubectl -n "$namespace" label "$DATABASES" "$name" "$MARK=true" --overwrite >/dev/null
-      kubectl -n "$namespace" annotate "$DATABASES" "$name" cnpg.io/hibernation=on --overwrite >/dev/null
-    done
-  until_ok "every Postgres instance to stop" no_postgres
-}
-# The snapshot (or a failed attempt) left the Databases hibernated. Right
-# after a start the API, and then CloudNativePG's admission webhook, refuse
-# for a while, so both are retried.
-api_ready() { kubectl get --raw /readyz >/dev/null 2>&1; }
-unhibernate() {
-  local marked
-  marked=$(kubectl get "$DATABASES" -A -l "$MARK" -o name 2>/dev/null) || return 1
-  [[ -z $marked ]] && return 0
-  kubectl annotate "$DATABASES" -A -l "$MARK" cnpg.io/hibernation=off --overwrite >/dev/null 2>&1 &&
-    kubectl label "$DATABASES" -A -l "$MARK" "$MARK-" >/dev/null 2>&1
-}
-wake() {
-  [[ -f $KUBECONFIG ]] || return 0
-  until_ok "the Kubernetes API" api_ready
-  echo "waking the Databases"
-  until_ok "CloudNativePG to accept the wake-up" unhibernate
-}
-# All three at once, so the cluster goes down in one step; then each must
-# report Stopped, or the snapshot would be of a running VM.
-stop_all() {
-  local site
-  for site in "${SITES[@]}"; do incus stop "$(instance "$site")" 2>/dev/null & done
-  wait
-  for site in "${SITES[@]}"; do
-    [[ $(vm_state "$site" | jq -r .status) == Stopped ]] ||
-      { echo "$(instance "$site") did not stop" >&2; return 1; }
-  done
-}
-start_all() { for site in "${SITES[@]}"; do incus start "$(instance "$site")" 2>/dev/null || true; done; }
+
+refuse_during_exclusive
 
 # A failure anywhere, a wait that gives up included (until_ok exits, which
 # no ERR trap sees), starts the VMs and wakes the Databases again instead of

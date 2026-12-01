@@ -14,13 +14,24 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const stubs = mkdtempSync(join(tmpdir(), 'dev-cluster-incus-stubs-'));
 
-// incus: every call goes to $STUB_LOG; `snapshot show` and `storage volume
+// incus: every call goes to $STUB_LOG; the host lease is a file (below); `snapshot show` and `storage volume
 // snapshot show` fail for the names in MISSING_STUB; a call containing
 // FAIL_STUB fails.
 writeFileSync(
     join(stubs, 'incus'),
     `#!/usr/bin/env bash
 echo "incus $*" >>"$STUB_LOG"
+# The host lease is the file $LEASE_STUB, when set: a profile that POST
+# creates only once, PUT replaces, DELETE removes and GET prints.
+if [[ -n \${LEASE_STUB:-} && "$*" == query*profiles* ]]; then
+  case "$*" in
+    "query -X POST -d "*) [[ ! -e $LEASE_STUB ]] || exit 1; printf '%s' "$5" >"$LEASE_STUB" ;;
+    "query -X PUT -d "*) printf '%s' "$5" >"$LEASE_STUB" ;;
+    "query -X DELETE "*) rm "$LEASE_STUB" ;;
+    *) cat "$LEASE_STUB" 2>/dev/null || exit 1 ;;
+  esac
+  exit 0
+fi
 case "$*" in
   "query "*) printf '{"status":"%s"}\\n' "\${STATUS_STUB:-Stopped}" ;;
   "snapshot show "* | "storage volume snapshot show "*)
@@ -230,4 +241,75 @@ test('down.sh with SKIP_DNS deletes the VMs and the compute volumes', () => {
     assert.ok(calls(log).includes('delete --force oup-site-3'), log);
     assert.ok(calls(log).includes('storage volume delete default oup-site-2-lvm'), log);
     assert.ok(!calls(log).some((call) => call.includes('site-3-lvm')), log);
+});
+
+const leaseFile = () => join(mkdtempSync(join(tmpdir(), 'incus-lease-')), 'lease');
+
+test('the host lease has one holder at a time, who can take it again and release it', () => {
+    const env = { LEASE_STUB: leaseFile() };
+    assert.equal(run('./lease.sh show', env).stdout, 'free\n');
+    assert.equal(run('./lease.sh take pr-1', env).status, 0);
+    assert.match(run('./lease.sh show', env).stdout, /^pr-1 cluster until /);
+    const second = run('./lease.sh take pr-2 exclusive', env);
+    assert.equal(second.status, 3);
+    assert.match(second.stderr, /held by pr-1 \(cluster\)/);
+    assert.equal(run('./lease.sh take pr-1', env).status, 0, 'taking it again renews it');
+    assert.equal(run('./lease.sh take pr-1 exclusive', env).status, 1, 'not in another mode');
+    assert.equal(run('./lease.sh release pr-2', env).status, 1);
+    assert.equal(run('./lease.sh release pr-1', env).status, 0);
+    assert.equal(run('./lease.sh take pr-2 exclusive', env).status, 0);
+    assert.match(run('./lease.sh show', env).stdout, /^pr-2 exclusive until /);
+});
+
+test('an expired lease is not taken over: its holder\'s cluster is removed first', () => {
+    const env = { LEASE_STUB: leaseFile() };
+    assert.equal(run('./lease.sh take pr-1', { ...env, LEASE_HOURS: '-1' }).status, 0);
+    assert.match(run('./lease.sh show', env).stdout, /\(expired\)/);
+    const taken = run('./lease.sh take pr-2', env);
+    assert.equal(taken.status, 4);
+    assert.match(taken.stderr, /branch-cluster\.sh down pr-1/);
+    const state = mkdtempSync(join(tmpdir(), 'incus-state-'));
+    assert.equal(run('SKIP_DNS=1 ./branch-cluster.sh down pr-1', { ...env, STATE: state }).status, 0);
+    assert.equal(run('./lease.sh take pr-2', env).status, 0);
+});
+
+test('an exclusive lease keeps the other clusters\' VMs stopped', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig };
+    run('./lease.sh take pr-7 exclusive', env);
+    for (const command of ['./up.sh', './snapshot.sh create before', './power.sh start']) {
+        const refused = run(command, env);
+        assert.equal(refused.status, 1, command);
+        assert.match(refused.stderr, /leased exclusively to pr-7/);
+        assert.doesNotMatch(refused.log, /incus (start|stop|init)/, command);
+    }
+    assert.equal(run('./power.sh start', { ...env, LEASE_HOLDER: 'pr-7' }).status, 0, 'the holder gives the host back');
+    run('./lease.sh release pr-7', env);
+    run('./lease.sh take pr-8', env);
+    assert.equal(run('./snapshot.sh list', env).status, 0, 'a branch cluster beside the main one blocks nothing');
+});
+
+test('branch-cluster.sh down deletes the branch\'s VMs, starts a stopped main cluster and releases the lease', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATE: mkdtempSync(join(tmpdir(), 'incus-state-')), MAIN_STATE: stubs };
+    run('./lease.sh take pr-7 exclusive', env);
+    const other = run('SKIP_DNS=1 ./branch-cluster.sh down pr-9', env);
+    assert.equal(other.status, 1);
+    assert.doesNotMatch(other.log, /incus delete/);
+    const { status, log } = run('SKIP_DNS=1 ./branch-cluster.sh down pr-7', env);
+    assert.equal(status, 0);
+    const order = log.trim().split('\n').filter((call) => /^incus (delete|start|query -X DELETE)/.test(call));
+    assert.deepEqual(order.slice(0, 3), ['incus delete --force oup-pr-7-site-1', 'incus delete --force oup-pr-7-site-2', 'incus delete --force oup-pr-7-site-3']);
+    assert.deepEqual(order.slice(3, 6), ['incus start oup-site-1', 'incus start oup-site-2', 'incus start oup-site-3']);
+    assert.match(order.at(-1), /^incus query -X DELETE \/1\.0\/profiles\/oup-host-lease/);
+    assert.equal(run('./lease.sh show', env).stdout, 'free\n');
+});
+
+test('branch-cluster.sh up --exclusive takes the lease, then stops the main cluster before it creates VMs', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATUS_STUB: 'Running', WAIT_SECONDS: '0', STATE: mkdtempSync(join(tmpdir(), 'incus-state-')), MAIN_STATE: stubs };
+    // The stubbed VMs never report an address, so up.sh gives up there:
+    // what counts is the order before it.
+    const { log } = run('./branch-cluster.sh up pr-7 --exclusive', env);
+    const order = log.trim().split('\n').filter((call) => /^incus (stop|init)/.test(call) || call.includes('-X POST'));
+    assert.match(order[0], /-X POST/);
+    assert.deepEqual(order.slice(1, 4).sort(), ['incus stop oup-site-1', 'incus stop oup-site-2', 'incus stop oup-site-3']);
+    assert.match(run('./lease.sh show', env).stdout, /^pr-7 exclusive/);
 });

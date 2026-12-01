@@ -45,14 +45,18 @@ DEPLOY_BRANCH=${DEPLOY_BRANCH-main}
 IMAGE=${IMAGE:-images:ubuntu/24.04/cloud}
 K3S_VERSION=${K3S_VERSION:-v1.36.5+k3s1}
 BRIDGE=${BRIDGE:-br0}
-# Sized for a 32 GB mini PC whose integrated GPU keeps 4 GB, so Linux sees
-# 28: 10 + 10 + 4 GiB, leaving about 4 GiB for the host.
+# Sized for a 32 GB mini PC that also holds one small branch cluster
+# (branch-cluster.sh, decision 207): 8 + 8 + 3 GiB here, 4 + 4 + 2 GiB
+# there, and the rest for the host.
 COMPUTE_CPUS=${COMPUTE_CPUS:-6}
-COMPUTE_MEMORY=${COMPUTE_MEMORY:-10GiB}
+COMPUTE_MEMORY=${COMPUTE_MEMORY:-8GiB}
 QUORUM_CPUS=${QUORUM_CPUS:-2}
-QUORUM_MEMORY=${QUORUM_MEMORY:-4GiB}
+QUORUM_MEMORY=${QUORUM_MEMORY:-3GiB}
 ROOT_SIZE=${ROOT_SIZE:-60GiB}
 VOLUME_SIZE=${VOLUME_SIZE:-40GiB}
+
+# Starting VMs during someone's load test would spoil it.
+refuse_during_exclusive
 
 [[ ${#SITES[@]} -eq 3 ]] ||
   { echo "SITES needs three Site ids: two compute Sites, then the third" >&2; exit 1; }
