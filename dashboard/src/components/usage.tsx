@@ -2,7 +2,7 @@
 
 import type { Instance, Measured, ResourceUsage } from '@openupstream/sdk';
 import { instancesSummary } from '../lib/sections';
-import { formatBytes, formatCpu, formatGuaranteed, formatMeasured, formatStorageSplit, storageSplitOf, usedShare } from '../lib/usage';
+import { formatBytes, formatCpu, formatGuaranteed, formatMeasured, storageSplitOf, storageSplitParts, usedShare } from '../lib/usage';
 import { SiteName } from './sites';
 
 /**
@@ -21,7 +21,7 @@ export function Usage({ usage }: { readonly usage: ResourceUsage }) {
                     label="Storage"
                     measured={usage.storageBytes}
                     format={formatBytes}
-                    detail={split === undefined ? undefined : formatStorageSplit(split)}
+                    detail={split === undefined ? undefined : storageSplitParts(split)}
                     detailTitle="WAL: Postgres's write-ahead log, kept for the standby, backups and recovery. Other: Postgres's own databases, temporary files and the filesystem."
                 />
             </div>
@@ -86,8 +86,8 @@ function Meter(props: {
     readonly measured: Measured;
     readonly format: (value: number) => string;
     readonly guaranteed?: boolean;
-    /** A line below the bar: what the figure is made of. */
-    readonly detail?: string | undefined;
+    /** Below the bar, what the figure is made of: parts that wrap between, never inside. */
+    readonly detail?: readonly string[] | undefined;
     readonly detailTitle?: string;
 }) {
     const text = (props.guaranteed === true ? formatGuaranteed : formatMeasured)(props.measured, props.format);
@@ -103,7 +103,12 @@ function Meter(props: {
             )}
             {props.detail !== undefined && (
                 <small className="meter-detail" title={props.detailTitle}>
-                    {props.detail}
+                    {props.detail.map((part, index) => (
+                        <span key={part}>
+                            {index > 0 && ' · '}
+                            <span className="nowrap">{part}</span>
+                        </span>
+                    ))}
                 </small>
             )}
         </div>

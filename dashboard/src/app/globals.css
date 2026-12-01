@@ -285,6 +285,10 @@ code {
     color: var(--muted);
 }
 
+.meter-detail .nowrap {
+    white-space: nowrap;
+}
+
 table {
     width: 100%;
     margin-top: 0.75rem;

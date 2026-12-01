@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ResourceUsage } from '@openupstream/sdk';
-import { databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, formatStorageSplit, groupByServer, resizeOf, serversOf, storageSplitOf, usedShare } from './usage';
+import { databaseNameProblem, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, formatCpu, formatGuaranteed, formatMeasured, groupByServer, resizeOf, serversOf, storageSplitOf, storageSplitParts, usedShare } from './usage';
 
 test('bytes in the largest unit, CPU in CPUs', () => {
     assert.deepEqual([0, 512, 1024, 138_092_544, 2 ** 30, 1.5 * 2 ** 30, 250 * 2 ** 30, 2 ** 50].map(formatBytes), ['0 B', '512 B', '1.0 KB', '132 MB', '1.0 GB', '1.5 GB', '250 GB', '1024 TB']);
@@ -127,7 +127,8 @@ test("a Postgres server's storage split into its Databases, WAL and the rest (de
     };
     const split = storageSplitOf(server);
     assert.deepEqual(split, { databases: 20 * MB, wal: 577 * MB, other: 94 * MB });
-    assert.equal(formatStorageSplit(split!), '20.0 MB Databases · 577 MB WAL · 94.0 MB other');
+    // Each part stays whole when the line wraps.
+    assert.deepEqual(storageSplitParts(split!), ['20.0 MB Databases', '577 MB WAL', '94.0 MB other']);
     // Figures from different instances never make the rest negative.
     assert.equal(storageSplitOf({ ...server, walBytes: 700 * MB })?.other, 0);
     // Not all of it measured, or an API before decision 207: no split.
