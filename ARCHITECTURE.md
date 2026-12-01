@@ -2603,9 +2603,13 @@ Decisions table once it is settled.
     (the kubelet runs the readiness probe as soon as the startup probe
     passes), a deploy 4.5 to 9.4 s, a worker 7.8 to 8.8 s, one with a
     pre-deploy Job 11.5 to 14.2 s. `maxSurge` of the replica count is
-    settled by decision 230: a second replica starts with the first
-    (it came 2 to 3 s later; not measured again on a cluster). Still
-    open: the pre-deploy run itself (5 to 8 s for a 3 s command).
+    settled by decision 230: a second replica starts with the first.
+    Measured on a Hetzner dev cluster (2026-12-01) with the Deployment
+    the Services operator plans, applied by hand, three rollouts of
+    `nginx-unprivileged` each: two replicas 2.0 to 2.9 s (3.8 to 4.1 s
+    with `maxSurge: 1`), four replicas 2.8 to 3.0 s (8.2 to 8.8 s), the
+    new pods created in the same second, two in each Site. Still open:
+    the pre-deploy run itself (5 to 8 s for a 3 s command).
 
 39. **Writes the control plane's Database loses in a failover or a
     restore.** Replication and archiving are asynchronous (decision 4), so

@@ -78,8 +78,11 @@ DNS_WITHOUT=<node> DNS_DOMAIN=<customer domain> DNS_NAMES='* *.s3' ./dns.sh
 
 From the cordon in step 4 until the uncordon `dns.sh` leaves the node out
 by itself, so an install script run during the work does not put it back.
-Not yet run on a cluster this way: the first run deleted the records by
-hand.
+Run on a Hetzner dev cluster on 2026-12-01, without the maintenance
+around it: with `DNS_WITHOUT` the node's record went and the other's
+stayed, a plain run left the cordoned node out and put it back after the
+uncordon, and naming the last node left was refused. The first run of
+this runbook deleted the records by hand.
 
 Then wait until the node's address is gone from the answers, so browsers
 stop sending requests to its Traefik (otherwise they wait for the health
