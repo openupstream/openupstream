@@ -25,11 +25,12 @@ const database = (id: string, owner: Project = project): Database => ({
     autoGrow: true,
     maxStorageGb: null,
     tier: 'production',
+    postgresVersion: 17,
     createdAt: '2026-10-17T00:00:00Z',
 });
 const orders = database('5d1c2a33-90b4-4c8f-8f3e-6c2b9d0e7f44');
 const config: DatabaseConfig = {
-    postgresImage: 'ghcr.io/openupstream/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000',
+    postgresImages: { '17': 'postgres:17@sha256:'.padEnd(80, '0'), '18': 'postgres:18@sha256:'.padEnd(80, '0'), '19': 'postgres:19@sha256:'.padEnd(80, '0') },
     storageClass: 'topolvm-provisioner',
     backup: { bucket: 'openupstream-backups', prefix: 'c1', credentialsSecret: 'backup-s3', retention: '30d', schedule: '0 0 3 * * *' },
 };

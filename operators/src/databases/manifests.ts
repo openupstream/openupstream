@@ -43,6 +43,8 @@ import {
     databaseRoleSecret,
     type PostgresNames,
     type PostgresTier,
+    POSTGRES_VERSIONS,
+    archiveServerName,
     poolerName,
     postgresNamesOf,
     readPoolerName,
@@ -301,7 +303,19 @@ export interface LiveCluster {
      * A ScheduledBackup takes its first base backup when it is created.
      */
     readonly backupReady?: boolean;
+    /**
+     * The major its data directory last ran with
+     * (`status.pgDataImageInfo.majorVersion`); absent before it first ran.
+     */
+    readonly runningVersion?: number;
 }
+
+/**
+ * Whether the server's Cluster runs an older major than the row asks for:
+ * CloudNativePG's upgrade is asked for or under way (decision 220).
+ */
+export const isUpgrading = (database: Pick<Database, 'postgresVersion'>, live: LiveCluster | undefined): boolean =>
+    live?.runningVersion !== undefined && live.runningVersion < postgresVersionOf(database);
 
 /** The plugin's sidecar in an instance pod (an init container that keeps running). */
 export const PLUGIN_SIDECAR = 'plugin-barman-cloud';
@@ -330,9 +344,11 @@ export const liveClusterOf = (cluster: Readonly<Record<string, unknown>>): LiveC
     const spec = cluster['spec'] as Cluster['spec'] | undefined;
     const memoryMb = numberIn(spec?.resources?.limits?.['memory'], 'Mi');
     const sharedBuffersMb = numberIn(spec?.postgresql?.parameters?.['shared_buffers'], 'MB');
+    const runningVersion = (cluster['status'] as { readonly pgDataImageInfo?: { readonly majorVersion?: unknown } } | undefined)?.pgDataImageInfo?.majorVersion;
     return {
         ...(memoryMb === undefined ? {} : { memoryMb }),
         ...(sharedBuffersMb === undefined ? {} : { sharedBuffersMb }),
+        ...(typeof runningVersion === 'number' ? { runningVersion } : {}),
     };
 };
 
@@ -503,15 +519,23 @@ export const CLUSTER_PREFIX = /^[a-z0-9][a-z0-9-]{0,62}$/;
  * prefix every cluster would archive into the same folders again.
  */
 export function databaseConfigProblem(config: Partial<DatabaseConfig>): string | undefined {
-    return CLUSTER_PREFIX.test(config.backup?.prefix ?? '')
-        ? undefined
-        : 'backup.prefix must be the cluster id (lowercase letters, digits, dashes)';
+    const missing = POSTGRES_VERSIONS.filter((version) => !config.postgresImages?.[version]);
+    return !CLUSTER_PREFIX.test(config.backup?.prefix ?? '')
+        ? 'backup.prefix must be the cluster id (lowercase letters, digits, dashes)'
+        : missing.length > 0
+          ? `postgresImages needs an image for every major a server can be created with: ${missing.join(', ')} missing`
+          : undefined;
 }
 
 /** Platform settings that are the same for every Database. */
 export interface DatabaseConfig {
-    /** Our Postgres image (`images/postgres`), pinned by digest. */
-    readonly postgresImage: string;
+    /**
+     * The Postgres image of each major (decision 220), by the major as a
+     * string, pinned by digest: one for every major in POSTGRES_VERSIONS,
+     * and one for an older major servers still run. A new digest of a
+     * major is its next minor release, which restarts its servers.
+     */
+    readonly postgresImages: Readonly<Record<string, string>>;
     /** The TopoLVM StorageClass on the compute Sites' NVMe. */
     readonly storageClass: string;
     readonly backup: {
@@ -563,7 +587,8 @@ export type DatabaseManifestError =
     | { readonly kind: 'invalid-memory'; readonly memoryMb: number }
     | { readonly kind: 'memory-below-floor'; readonly memoryMb: number; readonly minimumMb: number }
     | { readonly kind: 'invalid-storage'; readonly storageGb: number }
-    | { readonly kind: 'invalid-role'; readonly id: string; readonly access: string };
+    | { readonly kind: 'invalid-role'; readonly id: string; readonly access: string }
+    | { readonly kind: 'no-image'; readonly postgresVersion: number };
 
 export { clusterName, poolerName, readPoolerName } from '@openupstream/sdk';
 
@@ -609,6 +634,26 @@ const validate = (project: Project, database: Database, roles: readonly (Databas
     return checks.filter(([valid]) => !valid).map(([, error]) => error);
 };
 
+/**
+ * A server's Postgres major: absent from a control plane before decision
+ * 220, whose servers all ran 17.
+ */
+export const postgresVersionOf = (database: Pick<Database, 'postgresVersion'>): number => (database as Partial<Database>).postgresVersion ?? 17;
+
+/** What the operator knows of a server beyond its Database row: the major archived under its Cluster's name. */
+export interface ArchiveOf {
+    /** Absent: its postgresVersion (a control plane before decision 220). */
+    readonly archiveVersion?: number;
+}
+
+/** Barman's server name for the server's backups of its current major (archiveServerName). */
+export const archiveNameOf = (database: Pick<Database, 'id' | 'postgresVersion'> & ArchiveOf): string =>
+    archiveServerName(database, postgresVersionOf(database), database.archiveVersion ?? postgresVersionOf(database));
+
+/** The image of the server's major; undefined when the DatabaseConfig has none. */
+export const postgresImageFor = (config: DatabaseConfig, database: Pick<Database, 'postgresVersion'>): string | undefined =>
+    config.postgresImages[String(postgresVersionOf(database))];
+
 const labelsFor = (project: Project, database: Database): Record<string, string> => ({
     [LABELS.projectId]: project.id,
     [LABELS.projectName]: project.name,
@@ -653,8 +698,9 @@ const objectStoreFor = (meta: ObjectMeta, config: DatabaseConfig): ObjectStoreMa
 
 const clusterFor = (
     meta: ObjectMeta,
-    database: Database,
+    database: Database & ArchiveOf,
     config: DatabaseConfig,
+    image: string,
     roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[],
     live: LiveCluster | undefined,
     appCredentials: boolean,
@@ -665,7 +711,8 @@ const clusterFor = (
     metadata: meta,
     spec: {
         instances: instancesFor(config.layout, database.tier).database,
-        imageName: config.postgresImage,
+        // A newer major than the running one is CloudNativePG's offline in-place upgrade (decision 220).
+        imageName: image,
         ...PRIMARY_RESTART,
         ...RESIZE_IN_PLACE,
         // Pods, Services and PVCs carry the labels too, so usage can be
@@ -734,7 +781,8 @@ const clusterFor = (
                       {
                           name: BARMAN_CLOUD_PLUGIN,
                           isWALArchiver: true,
-                          parameters: { barmanObjectName: meta.name },
+                          // Each major archives under a name of its own, changed with the image (decision 220).
+                          parameters: { barmanObjectName: meta.name, ...(archiveNameOf(database) === meta.name ? {} : { serverName: archiveNameOf(database) }) },
                       },
                   ],
               }),
@@ -852,6 +900,11 @@ export interface RestoreSource {
      * latest point the source's archive reaches.
      */
     readonly targetTime?: string | undefined;
+    /**
+     * The source's archive that holds the target time (archiveServerName,
+     * decision 220); absent: the one under the source's Cluster name.
+     */
+    readonly serverName?: string | undefined;
 }
 
 export type RestoreError =
@@ -904,7 +957,7 @@ const RESTORE_SOURCE = 'origin';
  */
 export function restoredDatabaseManifests(
     project: Project,
-    database: Database,
+    database: Database & ArchiveOf,
     config: DatabaseConfig,
     source: RestoreSource,
     roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
@@ -952,7 +1005,7 @@ export function restoredDatabaseManifests(
                         name: RESTORE_SOURCE,
                         plugin: {
                             name: BARMAN_CLOUD_PLUGIN,
-                            parameters: { barmanObjectName: archive, serverName: archive },
+                            parameters: { barmanObjectName: archive, serverName: source.serverName ?? archive },
                         },
                     },
                 ],
@@ -970,15 +1023,19 @@ export function restoredDatabaseManifests(
  */
 export function databaseManifests(
     project: Project,
-    database: Database,
+    database: Database & ArchiveOf,
     config: DatabaseConfig,
     roles: readonly (DatabaseRoleRow | DefinitionRoleRow)[] = [],
     live?: LiveCluster,
     appCredentials = false,
     cleanup = false,
 ): Result<DatabaseManifests, DatabaseManifestError[]> {
-    const errors = validate(project, database, roles);
-    if (errors.length > 0) {
+    const image = postgresImageFor(config, database);
+    const errors: DatabaseManifestError[] = [
+        ...validate(project, database, roles),
+        ...(image === undefined ? [{ kind: 'no-image' as const, postgresVersion: postgresVersionOf(database) }] : []),
+    ];
+    if (errors.length > 0 || image === undefined) {
         return err(errors);
     }
     const namespace = projectNamespace(project.id);
@@ -987,13 +1044,14 @@ export function databaseManifests(
     const cluster = clusterName(database);
     return ok({
         objectStore: objectStoreFor(meta(cluster), config),
-        cluster: clusterFor(meta(cluster), database, config, roles, live, appCredentials, cleanup),
+        cluster: clusterFor(meta(cluster), database, config, image, roles, live, appCredentials, cleanup),
         pooler: poolerFor(meta(poolerName(database)), cluster, config, database),
         ...(instancesFor(config.layout, database.tier).database > 1 ? { readPooler: poolerFor(meta(readPoolerName(database)), cluster, config, database, 'ro') } : {}),
         // A ScheduledBackup takes its first base backup when it is created, so not before the
         // instances run the plugin: one made while a development server's pods restarted to
         // become production failed, and the next was a week away (Incus, 2026-11-30).
-        ...(isDevelopment(database) || live?.backupReady === false ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
+        // Nor while an upgrade runs: created again once it is done, it takes the new major's first base backup (decision 220).
+        ...(isDevelopment(database) || live?.backupReady === false || isUpgrading(database, live) ? {} : { scheduledBackup: scheduledBackupFor(meta(cluster), config) }),
     });
 }
 
@@ -1097,7 +1155,7 @@ const mergeRoles = (entries: readonly ReturnType<typeof managedRoleFor>[]): Retu
  */
 export function serverManifests(
     project: Project,
-    server: { readonly id: string; readonly name: string; readonly initdbName: string; readonly retiredPostgresNames: readonly string[] },
+    server: { readonly id: string; readonly name: string; readonly initdbName: string; readonly retiredPostgresNames: readonly string[] } & ArchiveOf,
     members: readonly ServerDatabase[],
     config: DatabaseConfig,
     live?: LiveCluster,
@@ -1108,7 +1166,14 @@ export function serverManifests(
     if (head === undefined) {
         return err([]);
     }
-    const serverDatabase: Database = { ...head.database, id: server.id, name: server.name, postgresName: server.initdbName, serverId: server.id };
+    const serverDatabase: Database & ArchiveOf = {
+        ...head.database,
+        id: server.id,
+        name: server.name,
+        postgresName: server.initdbName,
+        serverId: server.id,
+        ...(server.archiveVersion === undefined ? {} : { archiveVersion: server.archiveVersion }),
+    };
     const rowErrors = members.flatMap((member) => validate(project, member.database, member.roles ?? []));
     const base =
         restore === undefined
