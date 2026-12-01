@@ -70,14 +70,16 @@ deletes it all.
    settings as Variables (decision 170); a Secret that none names reaches
    no container.
 7. **Log stream**: a live tail of a Service's or job's output.
-8. **Functions**: code of the customer's that answers a Route's requests
+8. **Front Functions** (Functions for short, decision 212): code of the customer's that answers a Route's requests
    itself, as a CloudFront Function or Lambda@Edge does: a WebAssembly
    component (`wasi:http/proxy`, from Rust, Go, JavaScript, Python and
    more) that may rewrite, redirect, answer, call the Project's Buckets
    and Services by name and the internet, and read or write bodies. Each
    request runs in a fresh instance with its own memory limit, CPU budget
-   and deadline, in one shared runner (decision 159). Designed, the runner
-   built; the API, `oup function` and billing are not built yet.
+   and deadline (at most 60 s), in one shared runner (decision 159).
+   Billed by requests and CPU time, memory included (decision 211).
+   Designed, the runner built; the API, `oup function` and metering are
+   not built yet.
 9. **Keys**: encryption keys that never leave the platform. A Service or
    Job encrypts and decrypts small values (up to 4096 bytes) through a
    call, with a permission per Service for each direction, so the Service
@@ -88,7 +90,8 @@ deletes it all.
 Billed by memory GB-h (configured limit), CPU-hours of Services and Jobs
 (configured CPU, at a price for each CPU burst: 1×, 2× or 4×; what a
 pod uses beyond it is not counted), storage GB-h and egress GB (HTTP
-responses served to the internet). A Postgres server's memory and
+responses served to the internet), and a Function's requests and CPU
+time (decision 211). A Postgres server's memory and
 storage have prices of their own, for production and for development
 servers (decisions 200 and 201): its standby, CPU and backups are in
 them. Copies in other Sites are
