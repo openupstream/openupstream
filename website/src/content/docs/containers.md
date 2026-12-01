@@ -46,7 +46,9 @@ Bring a container image from any registry and run it in one of three ways:
 
 - **No scale to zero, and no autoscaling.** A Service runs the number of
   replicas you set.
-- **No image builds, and no registry.** You build and push the image.
+- **No image builds on the platform, and no registry.** You build and push
+  the image, in your own CI with our GitHub Action if you like: every push
+  is built and deployed. See [Deploy from Git](/docs/deploy-from-git/).
 - **No persistent disk.** A container may write 2 GiB of scratch data,
   which is gone with the container. Data belongs in a Database or a Bucket.
 - **300 Mbit/s per container** in each direction.

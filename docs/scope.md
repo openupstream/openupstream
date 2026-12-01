@@ -63,6 +63,9 @@ deletes it all.
    version before it stops the old one, unless the Service is set to stop
    first (for apps that must never run twice). Each pod has 2 GiB of scratch disk and 300 Mbit/s each
    way, less while its node's uplink is nearly full.
+   Deploy from a Git repository: our GitHub Action builds the Dockerfile
+   in the customer's CI, pushes to their registry and deploys the image
+   pinned by digest to the Services and Jobs it names (decision 229).
 5. **Routing**: `Domain → [(path prefix → Bucket | Service | Function)]` per Project,
    automatic TLS. Every Project gets a default hostname, and a Service may
    ask for one of its own (public, decision 182); custom domains are
@@ -162,8 +165,11 @@ e-mail 14 days before a token expires.
   storage will not grow), and what happened to your Services and Jobs
   (a stop for memory, a crash, an eviction) for 30 days (decision 203),
   but you define no alerts of your own and nothing is mailed.
-- **Building images.** Bring a built image from any registry; we do not build
-  from source or host a registry.
+- **Building images on the platform.** Bring a built image from any
+  registry; we do not build from source or host a registry. To deploy from
+  a Git repository, our GitHub Action builds the image in your own CI,
+  pushes it to your registry and deploys it (decision 229); other CI
+  systems run the same three steps.
 - **Scale-to-zero databases.** A cold start of 5–15 s on the first query is a
   worse experience than paying a few cents a day for an idle instance.
 - **Synchronous multi-site writes.** RPO is seconds, not zero.

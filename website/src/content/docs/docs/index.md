@@ -1,6 +1,6 @@
 ---
 title: Documentation
-description: How to use openupstream. Guides for Databases, Buckets, static sites, Services, Jobs, Front Functions, Domains, Secrets, Keys, logs, alerts and usage, and the reference for oup, the API and the SDK.
+description: How to use openupstream. Guides for Databases, Buckets, static sites, Services, Jobs, deploying from Git, Front Functions, Domains, Secrets, Keys, logs, alerts and usage, and the reference for oup, the API and the SDK.
 ---
 
 These pages say how to use openupstream. What each product is, and what to
@@ -26,7 +26,8 @@ something is planned and not built.
 ## Three ways to work
 
 - **`oup`**, the command line tool, for your terminal and your CI. See the
-  [reference](/docs/reference/cli/).
+  [reference](/docs/reference/cli/). On GitHub, a GitHub Action builds
+  and deploys every push: [Deploy from Git](/docs/deploy-from-git/).
 - **The dashboard**, at `console.openupstream.com` for the hosted service.
   Its Project page shows every Resource with its state, what it uses now,
   the alerts and what happened, and creates, changes and deletes most
@@ -49,7 +50,9 @@ something is planned and not built.
 - **Stored logs and alerts of your own.** There is a
   [live log stream](/docs/logs/), and nothing is kept. A fixed set of
   [alerts](/docs/alerts/) shows what only you can fix; nothing is mailed.
-- **Building images.** Bring a built image from any registry.
+- **Building images on the platform.** Bring a built image from any
+  registry, or build it in your own CI: see
+  [Deploy from Git](/docs/deploy-from-git/).
 - **Databases that scale to zero.** A Database is always on.
 - **Synchronous writes across sites.** After the loss of a whole site, the
   last seconds of writes can be missing.
