@@ -2279,8 +2279,8 @@ Decisions table once it is settled.
     step (decision 97). Options: the same automatic binding
     (`BUCKET_<NAME>_…` for every Bucket of the Project, read from Garage by
     the control plane), an explicit binding per Service, or keeping the
-    copy. A binding would put Bucket secrets into `project-secrets` or a
-    Secret of their own, which the control plane must keep in step when a
+    copy. A binding would put Bucket secrets into the Service's own
+    Secret (decision 170) or a Secret of their own, which the control plane must keep in step when a
     Bucket's key is replaced.
 20. ~~**Customer pods reach the nodes' own ports.**~~ Settled by decision
     105: the egress policies leave the nodes' addresses out but for 80 and
@@ -2592,8 +2592,9 @@ Decisions table once it is settled.
    `oup site deploy` with its cache headers (2026-10-31, #88): a second
    deploy uploaded nothing, a new build only its changed files with the
    index last and deleted the old bundle, and the served headers matched.
-   Left: the approval page
+   Done since: the approval page
    for `oup login` at madAuth's `loginUrl`, which the dashboard has
+   (`?madauth_device=`, `dashboard/src/lib/session.ts`)
    (decision 116; run locally 2026-11-15 against madAuth 0.7.0 and the
    control plane: sign-up with the code from the e-mail, the session
    cookie accepted by the API from the dashboard's origin, an Account,
@@ -2607,8 +2608,8 @@ Decisions table once it is settled.
    `down.sh` removing the record), and reaches the API under `/api` of its own
    host (decision 120; on the Hetzner dev cluster 2026-11-15: the route
    with the prefix stripped on both compute nodes, the cookie accepted
-   only with `Sec-Fetch-Site: same-origin`, `oup` with an API key); the
-   production DNS zones.
+   only with `Sec-Fetch-Site: same-origin`, `oup` with an API key). Left:
+   the production DNS zones.
 3. Containers, Service mode. Done on the dev cluster (2026-10-31): the
    NetworkPolicy `project-isolation` in every Project namespace (#89),
    gVisor on the compute nodes and the RuntimeClass `gvisor` (#90),
@@ -2848,7 +2849,15 @@ Decisions table once it is settled.
     `secrets`). Checked on the Incus dev cluster (2026-11-29): with
     ProjectMatch installed, the update to step 1 rolled each of its four
     Services once onto a Secret of its own with the same 52 names, and
-    nothing restarted without its values.
+    nothing restarted without its values. The platform's part of step 3
+    built (2026-11-29, #134): `project-secrets` is no longer written, a
+    migration queued each Project's for removal, the limit of 512 KiB
+    applies to the Secrets one Service or Job names instead of a whole
+    Project, a Project holds at most 1000 Secrets, and the operators no
+    longer read it. Left: ProjectMatch's install, and
+    dropping the deletion of `project-secrets` the control plane still
+    does on every write (`control-plane/src/secrets/render.ts`) in the
+    release after.
 12. Databases named per Service and Job, with a role of its own (decision
     173, [ADR-0014](docs/adr/0014-a-container-reaches-the-databases-its-definition-names.md)).
     Step 1, built (2026-11-29): the pre-deploy Job, which the maintainer
@@ -2913,9 +2922,9 @@ Decisions table once it is settled.
     refused while a definition names one) on `…/postgres-servers`,
     `serverId` on every Database, `oup pg server list|show|resize|delete`,
     and usage metered and shown per server, under the new kind
-    `postgres_server` (events from before stay `database`). Left for
-    step 2: the dashboard's servers, which show nothing a Database's card
-    does not while every server holds one Database. Step 1: Postgres servers as rows and resources,
+    `postgres_server` (events from before stay `database`). The
+    dashboard's servers followed (2026-11-29, #190, decision 196): one
+    card per Postgres server with its Databases as rows. Step 1: Postgres servers as rows and resources,
     the migration that gives each existing Database a server of its own
     under its id, the API (`…/postgres-servers`), `oup pg server`, the sdk
     and the dashboard, and a new server's per-Database layout. Step 2: a
