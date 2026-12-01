@@ -92,6 +92,7 @@ unhibernate() {
 }
 wake() {
   [[ -f $KUBECONFIG ]] || return 0
+  lease_blocks && return 0
   until_ok "the Kubernetes API" api_ready
   echo "waking the Databases"
   until_ok "CloudNativePG to accept the wake-up" unhibernate
@@ -107,7 +108,16 @@ stop_all() {
       { echo "$(instance "$site") did not stop" >&2; return 1; }
   done
 }
-start_all() { for site in "${SITES[@]}"; do incus start "$(instance "$site")" 2>/dev/null || true; done; }
+# Not under someone else's host lease: a snapshot that was under way when a
+# load test took the host leaves its VMs stopped, and the load test's
+# `down` starts them.
+start_all() {
+  if lease_blocks; then
+    echo "not starting the VMs: the host is leased to $LEASE_BLOCKER for a load test, whose end starts them" >&2
+    return 0
+  fi
+  for site in "${SITES[@]}"; do incus start "$(instance "$site")" 2>/dev/null || true; done
+}
 
 # The host lease (decision 208): one Incus profile on the host, created by
 # whoever has the host to itself for a load test (lease.sh,
@@ -125,11 +135,20 @@ lease_read() {
 # refuses for every cluster but the holder's own, unless the holder itself
 # asks (LEASE_HOLDER, as load-test-cluster.sh does when it gives the host
 # back).
-refuse_during_lease() {
+# Succeeds when someone else holds the host; LEASE_BLOCKER says who and
+# until when.
+lease_blocks() {
   local holder expires
   read -r holder expires <<<"$(lease_read)"
-  [[ -n ${holder:-} && $PREFIX != "$MAIN_PREFIX-$holder" && ${LEASE_HOLDER:-} != "$holder" ]] || return 0
-  echo "the host is leased to $holder for a load test until $(date -r "$expires" 2>/dev/null || date -d "@$expires"):" \
+  [[ -n ${holder:-} && $PREFIX != "$MAIN_PREFIX-$holder" && ${LEASE_HOLDER:-} != "$holder" ]] || return 1
+  LEASE_BLOCKER="$holder until $(date -r "$expires" 2>/dev/null || date -d "@$expires")"
+}
+refuse_during_lease() {
+  lease_blocks || return 0
+  echo "the host is leased to $LEASE_BLOCKER for a load test:" \
     "the other clusters stay stopped meanwhile (./lease.sh show)" >&2
   exit 1
 }
+# A free lease and a host that does not answer both read as nothing:
+# lease.sh asks this first.
+host_answers() { incus query "$R/1.0" >/dev/null 2>&1; }

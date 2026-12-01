@@ -42,8 +42,6 @@ volumes() { # the compute Sites' block volumes
   done
 }
 
-refuse_during_lease
-
 # A failure anywhere, a wait that gives up included (until_ok exits, which
 # no ERR trap sees), starts the VMs and wakes the Databases again instead of
 # leaving the cluster down. After a failed restore some VMs may be restored
@@ -66,6 +64,7 @@ case $ACTION in
     done
     ;;
   create)
+    refuse_during_lease
     HIBERNATED=1
     hibernate
     STOPPED=1
@@ -87,6 +86,7 @@ case $ACTION in
       incus storage volume snapshot show "$R$POOL" "$volume" "$NAME" >/dev/null ||
         { echo "volume $volume has no snapshot $NAME" >&2; exit 1; }
     done
+    refuse_during_lease
     # Hibernated here too, so a failed restore does not boot the old VMs
     # into a failover; best effort, since a broken cluster is what one
     # restores from. The restored Databases are hibernated either way.

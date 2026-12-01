@@ -30,6 +30,8 @@ ACTION=${1:-}
 HOLDER=${2:-}
 [[ $ACTION == show || $HOLDER =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
 
+host_answers || { echo "the Incus host does not answer: is INCUS_REMOTE set and the host reachable?" >&2; exit 1; }
+
 at() { date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M'; }
 body() { # the profile with a new expiry
   jq -n --arg name "$LEASE" --arg holder "$HOLDER" \
@@ -43,16 +45,18 @@ try_take() {
   incus query -X POST -d "$(body)" "$R/1.0/profiles" >/dev/null 2>&1 && return 0
   read -r holder expires <<<"$(lease_read)"
   if [[ -z ${holder:-} ]]; then
-    echo "cannot create the profile $LEASE, and no lease is there: is the host reachable (INCUS_REMOTE)?" >&2
+    # Released since the attempt above: once more.
+    incus query -X POST -d "$(body)" "$R/1.0/profiles" >/dev/null 2>&1 && return 0
+    echo "cannot create the profile $LEASE on the host, and no lease is there" >&2
     exit 1
   fi
   if [[ $holder == "$HOLDER" ]]; then
-    renew
+    renew || { echo "could not renew the lease" >&2; exit 1; }
     return 0
   fi
   if (($(date +%s) >= expires)); then
     echo "the lease of $holder expired $(at "$expires"). Its cluster may still be there and the long-lived one stopped:" \
-      "./load-test-cluster.sh down $holder puts the host back" >&2
+      "./load-test-cluster.sh down $holder (with its domains, or SKIP_DNS=1) puts the host back" >&2
     exit 4
   fi
   HELD="held by $holder until $(at "$expires")"

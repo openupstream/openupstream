@@ -160,7 +160,8 @@ per command.
   `infra/dev-cluster-incus/load-test-cluster.sh up pr-<number>` takes the
   host lease, stops the long-lived cluster and creates the test's own
   (its README, "Load tests"). Its apps are down meanwhile, so keep the
-  test short and always finish with `down`, also after a failure. When
+  test short and always finish with `down` (with the domains it was
+  installed on, or `SKIP_DNS=1`), also after a failure. When
   the lease is held, wait (`WAIT_MINUTES`) or do other work first; never
   release or clean up another holder's lease before it has expired.
 
@@ -190,9 +191,9 @@ per command.
   `kubectl`: merge the pull request first, then follow "Update" in
   `infra/dev-cluster-incus/README.md`, which also names the one kubeconfig
   to use, with the latest `origin/main`, never an older commit. The
-  install scripts refuse anything else there, and everything while a load
-  test holds the host lease. A branch is tried on a cluster of its own, as
-  above.
+  install scripts refuse anything else there. While a load test holds the
+  host lease the cluster is stopped: wait for it to end. A branch is tried
+  on a cluster of its own, as above.
 - Afterwards, check the result yourself with a read-only call (`dig`, a
   `get` or `list` command) and record setup that others will repeat in
   `docs/self-hosting.md`.

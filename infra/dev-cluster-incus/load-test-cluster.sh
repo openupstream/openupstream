@@ -8,12 +8,13 @@
 # of its own (../dev-cluster-hetzner), which stops nothing here.
 #
 #   ./load-test-cluster.sh up <name>
-#   ./load-test-cluster.sh down <name>
+#   ./load-test-cluster.sh down <name>     with the domains, or SKIP_DNS=1
 #
 # <name> is pr-<number> for the pull request, or issue-<number> before one
 # exists. The VMs are oup-<name>-site-1 … -3 (MAIN_PREFIX in front), and
 # the k3s token and kubeconfig are in the main checkout's .state-<name>,
-# which every git worktree on this machine finds (STATE names another).
+# which every git worktree on this machine finds (TEST_STATE names
+# another; STATE stays the long-lived cluster's, as for the other scripts).
 #
 # `up` takes the host lease (lease.sh; held by someone else: exit code 3,
 # or WAIT_MINUTES to wait), stops the long-lived cluster (power.sh: its
@@ -40,10 +41,8 @@ ACTION=${1:-}
 NAME=${2:-}
 [[ $NAME =~ ^[a-z0-9][a-z0-9-]*$ && $# -eq 2 ]] || usage
 
-# STATE is the load test cluster's folder here; the long-lived cluster's
-# is always the main checkout's (MAIN_STATE names another).
-MAIN_STATE=${MAIN_STATE:-$(STATE='' state_dir)}
-TEST_STATE=${STATE:-$(dirname "$MAIN_STATE")/.state-$NAME}
+MAIN_STATE=$(state_dir)
+TEST_STATE=${TEST_STATE:-$(dirname "$MAIN_STATE")/.state-$NAME}
 long_lived() { PREFIX=$MAIN_PREFIX STATE=$MAIN_STATE KUBECONFIG=$MAIN_STATE/kubeconfig "$@"; }
 load_test() { PREFIX=$MAIN_PREFIX-$NAME STATE=$TEST_STATE "$@"; }
 

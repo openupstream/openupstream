@@ -119,8 +119,10 @@ named after it, or a [single node](../dev-cluster/README.md#a-single-node).
 Only a load test puts a second cluster on this host, with the host to
 itself (see [Load tests](#load-tests)).
 
-No update, snapshot or start runs while a load test holds the host lease:
-the scripts refuse, and the cluster is stopped anyway.
+While a load test holds the host lease the cluster is stopped, so an
+update fails until the test's `down` has started it again; `up.sh`,
+`snapshot.sh create` and `restore` and `power.sh start` refuse by
+themselves.
 
 A change to the nodes' setup (`infra/node/sysctl.sh`,
 `infra/swap/setup.sh`, gVisor) reaches running VMs only through `./up.sh`
@@ -214,12 +216,12 @@ INCUS_REMOTE=um790 ./lease.sh show
 
 A second session's `up` gets "held by pr-212 until …" and exit code 3
 (`WAIT_MINUTES=60` tries every minute for an hour instead). While it is
-held, `up.sh`, `snapshot.sh` and `power.sh start` refuse for every other
-cluster. It lasts `LEASE_HOURS` (default 3); `./lease.sh renew pr-212`
+held, `up.sh`, `snapshot.sh create` and `restore` and `power.sh start`
+refuse for every other cluster. It lasts `LEASE_HOURS` (default 3); `./lease.sh renew pr-212`
 extends it. Nobody takes over an expired lease silently: `take` then exits
 with 4 and names the holder, whose VMs may still be there and the
 long-lived cluster stopped, and `./load-test-cluster.sh down <holder>`
-puts the host back. Ask before doing that to a lease that has not
+(with its domains, or `SKIP_DNS=1`) puts the host back. Ask before doing that to a lease that has not
 expired.
 
 `power.sh stop` and `start` also serve a change of the VMs' sizes

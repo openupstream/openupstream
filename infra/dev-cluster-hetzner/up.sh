@@ -38,7 +38,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 STATE=.state
 NAME=${NAME:-}
-[[ -z $NAME || $NAME =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "NAME takes lowercase letters, digits and hyphens" >&2; exit 1; }
+# A label value and a server name: at most 63 characters with the prefix
+# and the Site in front and behind, ending in a letter or digit.
+[[ -z $NAME || ( $NAME =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ && ${#NAME} -le 30 ) ]] ||
+  { echo "NAME takes up to 30 lowercase letters, digits and hyphens, e.g. pr-212" >&2; exit 1; }
 PREFIX=${PREFIX:-oup-dev${NAME:+-$NAME}}
 # Every resource carries both labels: the first finds all dev clusters, the
 # second this one.

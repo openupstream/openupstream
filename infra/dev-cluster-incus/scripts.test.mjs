@@ -262,13 +262,13 @@ test('the host lease has one holder at a time, who can take it again and release
 });
 
 test('an expired lease is not taken over: its holder\'s cluster is removed first', () => {
-    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, MAIN_STATE: stubs };
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATE: stubs };
     assert.equal(run('./lease.sh take pr-1', { ...env, LEASE_HOURS: '-1' }).status, 0);
     assert.match(run('./lease.sh show', env).stdout, /\(expired\)/);
     const taken = run('./lease.sh take pr-2', env);
     assert.equal(taken.status, 4);
     assert.match(taken.stderr, /load-test-cluster\.sh down pr-1/);
-    assert.equal(run('SKIP_DNS=1 ./load-test-cluster.sh down pr-1', { ...env, STATE: tempState() }).status, 0);
+    assert.equal(run('SKIP_DNS=1 ./load-test-cluster.sh down pr-1', { ...env, TEST_STATE: tempState() }).status, 0);
     assert.equal(run('./lease.sh take pr-2', env).status, 0);
 });
 
@@ -278,16 +278,33 @@ test('the lease keeps the other clusters\' VMs stopped', () => {
     for (const command of ['./up.sh', './snapshot.sh create before', './power.sh start']) {
         const refused = run(command, env);
         assert.equal(refused.status, 1, command);
-        assert.match(refused.stderr, /leased to pr-7 for a load test/);
+        assert.match(refused.stderr, /leased to pr-7 until .* for a load test/);
         assert.doesNotMatch(refused.log, /incus (start|stop|init)/, command);
     }
     assert.equal(run('./power.sh start', { ...env, LEASE_HOLDER: 'pr-7' }).status, 0, 'the holder gives the host back');
+    for (const command of ['./snapshot.sh list', './snapshot.sh delete before']) assert.equal(run(command, env).status, 0, command);
     run('./lease.sh release pr-7', env);
     assert.equal(run('./power.sh start', env).status, 0);
 });
 
+test('a snapshot under way when a load test takes the host does not start the VMs again', () => {
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig };
+    run('./lease.sh take pr-7', env);
+    const { stderr, log } = run('source ./lib.sh; start_all; wake', env);
+    assert.match(stderr, /not starting the VMs: the host is leased to pr-7/);
+    assert.doesNotMatch(log, /incus start|kubectl/);
+});
+
+test('lease.sh says so when the host does not answer, instead of reading the lease as free', () => {
+    for (const command of ['./lease.sh show', './lease.sh release pr-1', './lease.sh take pr-1']) {
+        const { status, stderr } = run(command, { LEASE_STUB: leaseFile(), FAIL_STUB: 'query /1.0' });
+        assert.equal(status, 1, command);
+        assert.match(stderr, /does not answer/);
+    }
+});
+
 test('load-test-cluster.sh up takes the lease, then stops the long-lived cluster before it creates VMs', () => {
-    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATUS_STUB: 'Running', WAIT_SECONDS: '0', STATE: tempState(), MAIN_STATE: stubs };
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATUS_STUB: 'Running', WAIT_SECONDS: '0', TEST_STATE: tempState(), STATE: stubs };
     // The stubbed VMs never stop or report an address, so the run gives up
     // on the way: what counts is the order before it.
     const { log } = run('./load-test-cluster.sh up pr-7', env);
@@ -301,7 +318,7 @@ test('load-test-cluster.sh up takes the lease, then stops the long-lived cluster
 });
 
 test('load-test-cluster.sh down deletes its VMs, starts the long-lived cluster and releases the lease last', () => {
-    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, STATE: tempState(), MAIN_STATE: stubs };
+    const env = { LEASE_STUB: leaseFile(), KUBECONFIG: kubeconfig, TEST_STATE: tempState(), STATE: stubs };
     run('./lease.sh take pr-7', env);
     const other = run('SKIP_DNS=1 ./load-test-cluster.sh down pr-9', env);
     assert.equal(other.status, 1);
