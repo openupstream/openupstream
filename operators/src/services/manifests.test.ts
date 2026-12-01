@@ -136,6 +136,20 @@ test('a row without a CPU burst (a control plane from before decision 198) burst
     assert.equal((podOf(deployment).spec.containers[0]?.resources as { limits: Record<string, string> }).limits['cpu'], '500m');
 });
 
+test('a stopFirst Service stops its old pods before new ones start (decision 161); overlap is the default and keeps the version', () => {
+    const deployment = (rollout?: 'overlap' | 'stopFirst') =>
+        planServices([row(rollout === undefined ? {} : { rollout })], NODE_BLOCKS).find((o) => o.kind === 'Deployment') as unknown as {
+            metadata: { annotations: Record<string, string> };
+            spec: { strategy: unknown };
+        };
+    assert.deepEqual(deployment('stopFirst').spec.strategy, { type: 'Recreate' });
+    assert.deepEqual(deployment('overlap').spec.strategy, { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } });
+    assert.deepEqual(deployment().spec.strategy, deployment('overlap').spec.strategy, 'a row from before decision 161 overlaps');
+    const version = (d: ReturnType<typeof deployment>) => d.metadata.annotations['openupstream.io/spec-version'];
+    assert.equal(version(deployment('overlap')), version(deployment()), 'overlap leaves the version as it was');
+    assert.notEqual(version(deployment('stopFirst')), version(deployment('overlap')));
+});
+
 test("the template requests the memory the sizing pass measured as of the last deploy, below the limit it pays for (decision 193)", () => {
     const deployment = (memoryRequestMb?: number) =>
         planServices([{ ...row({ memoryMb: 1024 }), ...(memoryRequestMb === undefined ? {} : { memoryRequestMb }) }], NODE_BLOCKS).find((o) => o.kind === 'Deployment');

@@ -56,6 +56,8 @@ import {
     SITE_ID,
     CPU_BURSTS,
     type CpuBurst,
+    SERVICE_ROLLOUTS,
+    type ServiceRollout,
     DEFAULT_API_URL,
     type Account,
     type ApiResult,
@@ -147,7 +149,8 @@ const USAGE = `usage:
   oup service list
   oup service show <name>
   oup service deploy <name> --image <ref> [--port <n> | --no-port] [--public | --no-public] [--replicas <n>] [--memory <MB>]
-                     [--cpu <millicores>] [--cpu-burst 1|2|4] [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
+                     [--cpu <millicores>] [--cpu-burst 1|2|4] [--rollout overlap|stopFirst] [--site <site>]
+                     [--registry-user <user> --registry-password-stdin] [--no-wait]
                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
                      [--database <name>[:owner]]… [--no-databases] [--add-database <name>[:owner]]… [--remove-database <name>]…
@@ -442,6 +445,12 @@ const cpuBurstFrom = (value: string | undefined): CpuBurst | undefined => {
     const burst = CPU_BURSTS.find((each) => `${each}` === value.replace(/x$/i, ''));
     return burst ?? fail(`--cpu-burst takes ${CPU_BURSTS.join(', ')} (times the configured CPU), not ${value}`);
 };
+
+/** `--rollout`: overlap or stopFirst (decision 161). */
+const rolloutFrom = (value: string | undefined): ServiceRollout | undefined =>
+    value === undefined
+        ? undefined
+        : (SERVICE_ROLLOUTS.find((each) => each === value) ?? fail(`--rollout takes ${SERVICE_ROLLOUTS.join(' or ')}, not ${value}`));
 
 /** A Site id's form; whether the Site exists, the API says (oup sites lists them). */
 const isSite = (value: string): value is Site => SITE_ID.test(value);
@@ -807,6 +816,7 @@ async function service(args: string[]): Promise<void> {
             memory: { type: 'string' },
             cpu: { type: 'string' },
             'cpu-burst': { type: 'string' },
+            rollout: { type: 'string' },
             site: { type: 'string' },
             'registry-user': { type: 'string' },
             'registry-password-stdin': { type: 'boolean' },
@@ -871,7 +881,7 @@ async function serviceDeploy(
     client: OpenUpstreamClient,
     project: Project,
     existing: Parameters<typeof planServiceDeploy>[0],
-    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; public?: boolean; 'no-public'?: boolean; replicas?: string; memory?: string; cpu?: string; 'cpu-burst'?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
+    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; public?: boolean; 'no-public'?: boolean; replicas?: string; memory?: string; cpu?: string; 'cpu-burst'?: string; rollout?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
 ): Promise<void> {
     if (flags.image === undefined) {
         return fail('oup service deploy needs --image');
@@ -906,6 +916,7 @@ async function serviceDeploy(
     const memoryMb = count('memory', flags.memory);
     const cpuMillicores = count('cpu', flags.cpu);
     const cpuBurst = cpuBurstFrom(flags['cpu-burst']);
+    const rollout = rolloutFrom(flags.rollout);
     const desired: DesiredService = {
         name: flags.name,
         image: flags.image,
@@ -914,6 +925,7 @@ async function serviceDeploy(
         ...(memoryMb === undefined ? {} : { memoryMb }),
         ...(cpuMillicores === undefined ? {} : { cpuMillicores }),
         ...(cpuBurst === undefined ? {} : { cpuBurst }),
+        ...(rollout === undefined ? {} : { rollout }),
         ...(flags.site === undefined || !isSite(flags.site) ? {} : { homeSite: flags.site }),
         ...(registryAuth === undefined ? {} : { registryAuth }),
         environment,

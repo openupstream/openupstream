@@ -9,7 +9,7 @@
  * at now. Flags left out keep what the Service has; on creation they take
  * the defaults below, and it names no Secret and has no Variable.
  */
-import type { CpuBurst, RegistryAuth, ServiceDetails, ServiceInput, ServicePatch, ServiceState, Site } from '@openupstream/sdk';
+import type { CpuBurst, RegistryAuth, ServiceRollout, ServiceDetails, ServiceInput, ServicePatch, ServiceState, Site } from '@openupstream/sdk';
 import { type DesiredEnvironment, environmentChange } from './environment.js';
 import { waitUntil } from './wait.js';
 
@@ -26,6 +26,8 @@ export interface DesiredService {
     readonly cpuMillicores?: number;
     /** How far it may use idle CPU beyond cpuMillicores (decision 198); left out: as it is, or the API's default on creation. */
     readonly cpuBurst?: CpuBurst;
+    /** How its pods are replaced on a rollout (decision 161); left out: as it is, or the API's default on creation. */
+    readonly rollout?: ServiceRollout;
     readonly homeSite?: Site;
     readonly registryAuth?: RegistryAuth;
     /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
@@ -60,6 +62,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
                 memoryMb: desired.memoryMb ?? DEFAULTS.memoryMb,
                 cpuMillicores: desired.cpuMillicores ?? DEFAULTS.cpuMillicores,
                 ...(desired.cpuBurst === undefined ? {} : { cpuBurst: desired.cpuBurst }),
+                ...(desired.rollout === undefined ? {} : { rollout: desired.rollout }),
                 ...(desired.homeSite === undefined ? {} : { homeSite: desired.homeSite }),
                 ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
                 ...desired.environment,
@@ -74,8 +77,9 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
         memoryMb: desired.memoryMb,
         cpuMillicores: desired.cpuMillicores,
         cpuBurst: desired.cpuBurst,
+        rollout: desired.rollout,
         homeSite: desired.homeSite,
-    }) as [keyof ServicePatch, number | Site | null | undefined][]).filter(([key, value]) => value !== undefined && existing[key as keyof ServiceDetails] !== value);
+    }) as [keyof ServicePatch, number | string | null | undefined][]).filter(([key, value]) => value !== undefined && existing[key as keyof ServiceDetails] !== value);
     const environment = environmentChange(existing, desired.environment ?? {});
     const preDeploy = desired.preDeployJobId === undefined || desired.preDeployJobId === existing.preDeployJobId ? {} : { preDeployJobId: desired.preDeployJobId };
     const publicity = desired.public === undefined || desired.public === (existing.publicHostname !== null) ? {} : { public: desired.public };

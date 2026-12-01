@@ -15,6 +15,7 @@ const existing: ServiceDetails = {
     memoryMb: 256,
     cpuMillicores: 250,
     cpuBurst: 2,
+    rollout: 'overlap',
     port: 8080,
     homeSite: null,
     registryAuth: false,
@@ -80,6 +81,19 @@ test('--cpu-burst goes to a new Service only when given, and to an existing one 
         kind: 'update',
         serviceId: existing.id,
         patch: { cpuBurst: 1, image: 'ghcr.io/acme/api:v1' },
+    });
+});
+
+test('--rollout goes to a new Service only when given, and to an existing one only when it differs (decision 161)', () => {
+    const created = planServiceDeploy(undefined, { name: 'api', image: 'nginx', port: 80, rollout: 'stopFirst' });
+    assert.ok(created.kind === 'create' && created.input.rollout === 'stopFirst');
+    const defaulted = planServiceDeploy(undefined, { name: 'api', image: 'nginx', port: 80 });
+    assert.ok(defaulted.kind === 'create' && !('rollout' in defaulted.input), "left out, the API's default");
+    assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: 'ghcr.io/acme/api:v1', rollout: 'overlap' }), { kind: 'redeploy', serviceId: existing.id });
+    assert.deepEqual(planServiceDeploy(existing, { name: 'api', image: 'ghcr.io/acme/api:v1', rollout: 'stopFirst' }), {
+        kind: 'update',
+        serviceId: existing.id,
+        patch: { rollout: 'stopFirst', image: 'ghcr.io/acme/api:v1' },
     });
 });
 

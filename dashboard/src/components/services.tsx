@@ -4,6 +4,7 @@ import { type NamedDatabase, type ResourceUsage, type ServiceDetails, type Servi
 import { type FormEvent, type ReactNode, useState } from 'react';
 import {
     CPU_BURST_CHOICES,
+    ROLLOUT_CHOICES,
     NEW_SERVICE,
     type ServiceFields,
     type ServiceWanted,
@@ -76,6 +77,7 @@ export function ServiceCard(props: {
                 <code>{service.image}</code> at <code>{shortDigest(service.imageDigest)}</code>, deployed {new Date(service.deployedAt).toLocaleString()}
                 <br />
                 {service.replicas} {service.replicas === 1 ? 'replica' : 'replicas'}, {service.memoryMb} MB memory and {service.cpuMillicores} millicores each ({burstLabel(service.cpuBurst)}),{' '}
+                {service.rollout === 'stopFirst' && 'old containers stopped first on a deploy, '}
                 {service.port === null ? 'a worker without a port' : `port ${service.port}`}
                 {service.homeSite !== null && (
                     <>
@@ -278,6 +280,16 @@ function FieldsForm(props: {
                 <select value={fields.cpuBurst} onChange={set('cpuBurst')}>
                     {CPU_BURST_CHOICES.map((choice) => (
                         <option key={choice.value} value={String(choice.value)}>
+                            {choice.label}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            <label>
+                Rollout
+                <select value={fields.rollout} onChange={set('rollout')}>
+                    {ROLLOUT_CHOICES.map((choice) => (
+                        <option key={choice.value} value={choice.value}>
                             {choice.label}
                         </option>
                     ))}

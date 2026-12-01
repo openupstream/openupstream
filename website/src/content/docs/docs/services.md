@@ -27,6 +27,7 @@ leave out keep what the Service has.
 | `--memory <MB>` | 256 | Memory of each replica. |
 | `--cpu <millicores>` | 250 | CPU guaranteed to and billed for each replica. |
 | `--cpu-burst 1\|2\|4` | 2 | How far each replica may use idle cores beyond its CPU: never, up to twice or up to four times it. Your configured CPU is billed per hour at the price of the burst you choose; what a replica uses beyond it is not counted. |
+| `--rollout overlap\|stopFirst` | overlap | How a deploy replaces containers; see [Images and rollouts](#images-and-rollouts). |
 | `--site <site>` | | Where a single replica runs, one of `oup sites`. |
 | `--no-wait` | | Return before the Service is running. |
 
@@ -53,6 +54,13 @@ deploys Services too, from public images.
   seconds to arrive is cut, rollout or not.
 - During a rollout the old and the new version both serve, so a change to
   your Database must work with both.
+- An app that must never run twice at once, such as a bot that polls one
+  chat or a scheduler without a lock, can deploy with `--rollout stopFirst`:
+  every old container stops before a new one starts, so each deploy costs
+  seconds of downtime. If a server fails, its replacement can start while
+  the old container may still be running; an app that must hold the
+  guarantee there too needs its own lock, for example a Postgres advisory
+  lock.
 - A Service is `deploying` until its containers run what you last asked
   for, then `running`, or `degraded` when some of them do not.
 

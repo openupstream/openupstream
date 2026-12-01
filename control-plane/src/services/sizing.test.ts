@@ -67,6 +67,7 @@ async function service(memoryMb = 1024) {
         memoryMb,
         cpuMillicores: 250,
         cpuBurst: 2 as const,
+        rollout: 'overlap' as const,
         port: 8080,
         homeSite: null,
         registryAuth: null,
