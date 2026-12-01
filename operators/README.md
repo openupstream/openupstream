@@ -16,7 +16,12 @@ Traefik already implements is configured, not reimplemented.
   bootstraps from another Database's backups, until the restore is
   recorded as finished. The Cluster carries the callers' own roles
   (`managed.roles`, decision 126) with the grants of their level and the
-  password from the Secret the control plane writes. Pure functions;
+  password from the Secret the control plane writes. The Cluster runs the
+  DatabaseConfig's image of the server's Postgres major (`postgresImages`,
+  decision 220); a newer major than the Cluster runs is CloudNativePG's
+  upgrade, given a Barman `serverName` of its own (`<cluster>-pg<major>`)
+  and no ScheduledBackup until it is done, so the new major's first base
+  backup follows at once (decision 221). Pure functions;
   invalid input comes back as a list of errors.
 - `src/databases/tunnel.ts`: a Project's database tunnel (decision 126,
   ADR-0005), applied with its namespace once a row names its tunnel host

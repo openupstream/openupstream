@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DatabaseDetails } from '@openupstream/sdk';
-import { formatDatabases, formatServers, growthOf, growthSettings, planRestore, tierFrom } from './databases.js';
+import { formatDatabases, formatServers, growthOf, growthSettings, planRestore, postgresVersionFrom, tierFrom } from './databases.js';
 
 const orders: DatabaseDetails = {
     id: '55555555-5555-4555-8555-555555555555',
@@ -13,6 +13,7 @@ const orders: DatabaseDetails = {
     autoGrow: true,
     maxStorageGb: null,
     tier: 'production',
+    postgresVersion: 18,
     createdAt: '2026-11-01T00:00:00Z',
     state: 'ready',
     connection: { host: 'db-x-pooler', port: 5432, database: 'app', user: 'app' },
@@ -54,7 +55,7 @@ test('--time needs its zone', () => {
 
 test('the list shows what a Database was restored from', () => {
     const [line] = formatDatabases([{ ...orders, restoredFrom: { databaseId: 'abc', targetTime: '2026-11-10T09:30:00.000Z' } }]);
-    assert.match(line ?? '', /^orders\s+ready\s+ovh-lim\s+production\s+1024 MB\s+20 GB  auto\s+restored from abc at 2026-11-10T09:30:00.000Z$/);
+    assert.match(line ?? '', /^orders\s+ready\s+ovh-lim\s+production\s+PG 18\s+1024 MB\s+20 GB  auto\s+restored from abc at 2026-11-10T09:30:00.000Z$/);
 });
 
 test('auto-grow: auto, with a maximum, or manual', () => {
@@ -84,13 +85,14 @@ test('oup pg server list: one line per server, with its tier, sizes, growth and 
         autoGrow: true,
         maxStorageGb: null,
         tier: 'development' as const,
+        postgresVersion: 17,
         createdAt: '2026-11-29T00:00:00Z',
         databases: [
             { id: 'a', name: 'main' },
             { id: 'b', name: 'auth' },
         ],
     };
-    assert.deepEqual(formatServers([server]), ['main                     hetzner-fsn1  development    512 MB    4 GB  auto          main, auth']);
+    assert.deepEqual(formatServers([server]), ['main                     hetzner-fsn1  development PG 17    512 MB    4 GB  auto          main, auth']);
 });
 
 test('--tier: production or development, also prod and dev; nothing else (decision 201)', () => {
@@ -98,4 +100,13 @@ test('--tier: production or development, also prod and dev; nothing else (decisi
     assert.deepEqual(tierFrom('dev'), { ok: true, tier: 'development' });
     assert.deepEqual(tierFrom('production'), { ok: true, tier: 'production' });
     assert.equal(tierFrom('staging').ok, false);
+});
+
+test('--postgres-version: a major number, which the API checks; nothing else (decision 220)', () => {
+    assert.deepEqual(postgresVersionFrom(undefined), { ok: true, version: undefined });
+    assert.deepEqual(postgresVersionFrom('18'), { ok: true, version: 18 });
+    assert.deepEqual(postgresVersionFrom('20'), { ok: true, version: 20 }, 'a major this CLI does not know yet');
+    for (const wrong of ['18.1', 'latest', '', '018', 'v18']) {
+        assert.equal(postgresVersionFrom(wrong).ok, false, wrong);
+    }
 });

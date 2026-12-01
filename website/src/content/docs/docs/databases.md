@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: Create a Postgres Database for production or development, connect to it from Services and Jobs, resize it, let its storage grow, and restore it to a point in time.
+description: Create a Postgres Database for production or development on the Postgres version you choose, connect to it from Services and Jobs, resize and upgrade it, let its storage grow, and restore it to a point in time.
 ---
 
 A Database is one Postgres instance with a primary in its Home site and a
@@ -19,6 +19,7 @@ oup pg create main --memory 512 --storage 10
 | `--storage <GB>` | 1 | Size of each instance's volume. |
 | `--site <site>` | the default Site | The Home site, one of `oup sites`. The standby runs in another one. |
 | `--tier production\|development` | production | What the server is for; see below. |
+| `--postgres-version <major>` | 18 | The Postgres major: 17, 18 or 19. See [Postgres versions](#postgres-versions). |
 | `--max-storage <GB>` | none | How far storage may grow by itself. |
 | `--no-auto-grow` | | Storage only changes when you resize it. |
 | `--no-wait` | | Return before the instances are ready. |
@@ -26,13 +27,13 @@ oup pg create main --memory 512 --storage 10
 A create is refused when the Sites lack the room for the size you asked
 for, instead of leaving a Database that never starts.
 
-`oup pg list` shows each Database with its tier and how its storage
+`oup pg list` shows each Database with its tier, its Postgres major and how its storage
 grows (`auto`, `auto ≤ 40 GB` or `manual`); `oup pg show main` prints one
 as JSON. The dashboard's Project page shows a card per Postgres server
-with its sizes, Site and usage, and its Databases inside, each with its
+with its Postgres major, sizes, Site and usage, and its Databases inside, each with its
 state, its own size and how to connect. It creates a Database there, on a
-server of its own or on an existing one, resizes a server and deletes a
-Database.
+server of its own or on an existing one, resizes and upgrades a server
+and deletes a Database.
 
 ### Production or development
 
@@ -236,6 +237,47 @@ named after it; `oup pg server list` shows them, and
 `oup pg server resize main --memory 1024` does the same as above. Usage
 is shown and billed per server.
 
+## Postgres versions
+
+A server runs the Postgres major you pick when you create it: 17, 18 or
+19. Without `--postgres-version` it is 18, the newest major that has had
+its first bug-fix release; the default moves to 19 with 19.1. Minor
+versions (security and bug fixes) are installed for you, with a rolling
+restart of the instances. A restore runs the major of the backups it
+reads.
+
+| Major | Supported by PostgreSQL until |
+| --- | --- |
+| 17 | November 2029 |
+| 18 | November 2030 |
+| 19 | November 2031 |
+
+The major changes only when you ask:
+
+```sh
+oup pg upgrade main 19
+```
+
+- The upgrade runs `pg_upgrade` on the server: **every Database on it is
+  down for minutes**, and the server reads `upgrading`. The standby is
+  copied anew afterwards. Pick a quiet time.
+- There is no way back to the older major. Point-in-time restore does not
+  cross the upgrade: a time before it is restored from the old major's
+  backups into a new server on the old major, for 14 days after the
+  upgrade; a time after it, from the new major's backups, which start with
+  a full backup right after the upgrade.
+- Run `ANALYZE` in each Database afterwards: `pg_upgrade` does not carry
+  the planner's statistics over, and queries can be slow until they are
+  gathered again.
+- If `pg_upgrade` fails, the server is started again on its old major with
+  its data as before, and `oup pg server show` says the upgrade failed.
+- `oup pg server upgrade main 19` does the same for a server by its name;
+  the dashboard's server card has an Upgrade button.
+
+A major stops being offered for new servers a year before PostgreSQL
+stops supporting it. Servers still on it are told at least six months
+ahead and upgraded in an announced window before its end of life.
+
 ## Storage that grows by itself
 
 Once the fuller of the two volumes is 90% used, storage grows by half, at
@@ -284,6 +326,9 @@ oup pg restore main main-restored --time 2026-11-10T09:30:00Z
   within the backup retention window of 14 days.
 - A development server has no backups of its own: it can be restored only
   to a time it was production.
+- The copy runs the Postgres major of the backups it is made from: after an
+  upgrade, a time before it gives a server on the old major (see
+  [Postgres versions](#postgres-versions)).
 - Point your application at the new Database, with its own
   `DATABASE_URL_<NAME>`, once it looks right.
 

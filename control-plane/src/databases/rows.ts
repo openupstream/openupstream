@@ -22,6 +22,9 @@ interface Row {
     auto_grow: boolean;
     max_storage_gb: number | null;
     tier: PostgresTier;
+    postgres_version: number;
+    archive_version: number;
+    restore_server_name: string | null;
     database_created_at: Date;
     app_credentials: boolean;
     cleanup: boolean;
@@ -49,7 +52,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
     const definitionRoles = await definitionRolesByDatabase(pool);
     const { rows } = await pool.query<Row>(`
         select p.id as project_id, p.account_id, p.name as project_name, p.created_at as project_created_at,
-               d.id as database_id, d.name as database_name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.tier,
+               d.id as database_id, d.name as database_name, s.home_site, s.memory_mb, s.storage_gb, s.auto_grow, s.max_storage_gb, s.tier, s.postgres_version, s.archive_version, s.restore_server_name,
                d.created_at as database_created_at, d.restore_source_id, s.restore_target_time, s.restore_finished_at,
                d.postgres_name, d.server_id, s.name as server_name, s.layout, s.initdb_name, s.retired_postgres_names,
                d.setup_at is not null as set_up, d.app_password is not null as app_credentials,
@@ -83,6 +86,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                 autoGrow: row.auto_grow,
                 maxStorageGb: row.max_storage_gb,
                 tier: row.tier,
+                postgresVersion: row.postgres_version,
                 createdAt: row.database_created_at.toISOString(),
                 ...restoreOf(row),
                 ...(row.postgres_name === null ? {} : { postgresName: row.postgres_name }),
@@ -99,6 +103,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                 name: row.server_name,
                 layout: row.layout,
                 tier: row.tier,
+                archiveVersion: row.archive_version,
                 ...(row.initdb_name === null ? {} : { initdbName: row.initdb_name }),
                 retiredPostgresNames: row.retired_postgres_names,
                 ...(row.server_restore_source_id !== null && row.server_restore_finished_at === null
@@ -106,6 +111,7 @@ export async function listDatabaseRows(pool: pg.Pool, customerDomain?: string): 
                           restoringFrom: {
                               serverId: row.server_restore_source_id,
                               ...(row.server_restore_target_time === null ? {} : { targetTime: row.server_restore_target_time.toISOString() }),
+                              ...(row.restore_server_name === null ? {} : { serverName: row.restore_server_name }),
                           },
                       }
                     : {}),
