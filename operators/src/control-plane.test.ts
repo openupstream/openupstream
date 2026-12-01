@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { INTERNAL_DATABASES_PATH, PLATFORM } from '@openupstream/sdk';
-import { controlPlaneRows, parseJobRows, parseRoutings, parseRows, parseServiceRows } from './control-plane.js';
+import { controlPlaneRows, parseFunctionRows, parseJobRows, parseRoutings, parseRows, parseServiceRows } from './control-plane.js';
 
 const rows = [{ project: PLATFORM.project, database: PLATFORM.database }];
 
@@ -84,6 +84,33 @@ test('the routing table is checked for its shape', () => {
     assert.equal(parseRoutings([{ ...routing, kind: 'other' }]).ok, false);
     assert.equal(parseRoutings([{ ...routing, routes: [{ id: 'r' }] }]).ok, false);
     assert.equal(parseRoutings({}).ok, false);
+    // Routes to Functions (decision 216), kept apart from the others.
+    const functionRoutes = [{ id: 'r2', pathPrefix: '/api', kind: 'function', functionId: 'f' }];
+    assert.ok(parseRoutings([{ ...routing, functionRoutes }]).ok);
+    assert.equal(parseRoutings([{ ...routing, functionRoutes: [{ ...functionRoutes[0], functionId: 1 }] }]).ok, false);
+    assert.equal(parseRoutings([{ ...routing, functionRoutes: {} }]).ok, false);
+});
+
+test('Functions from the control plane are checked for their shape', () => {
+    const row = {
+        id: 'f',
+        projectId: 'p',
+        componentDigest: `sha256:${'a'.repeat(64)}`,
+        memoryMb: 64,
+        cpuMs: 50,
+        timeoutMs: 30000,
+        secrets: ['TOKEN'],
+        variables: { MODE: 'live' },
+        envVersion: 'v1',
+        origins: [
+            { name: 'site', kind: 'bucket', bucketId: 'b', bucketName: 'shop-site' },
+            { name: 'api', kind: 'service', serviceId: 's', port: 8080 },
+        ],
+    };
+    assert.deepEqual(parseFunctionRows([row]), { ok: true, value: [row] });
+    assert.equal(parseFunctionRows([{ ...row, origins: [{ name: 'api', kind: 'service', serviceId: 's' }] }]).ok, false);
+    assert.equal(parseFunctionRows([{ ...row, secrets: [1] }]).ok, false);
+    assert.equal(parseFunctionRows({}).ok, false);
 });
 
 test('Services from the control plane: only rows with an image pinned by digest, a Site id and a port or none', () => {

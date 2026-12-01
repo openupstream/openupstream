@@ -388,3 +388,129 @@ fn lets_running_requests_finish_on_sigterm() {
     assert!(status.success(), "{status:?}");
     assert!(runner.log().contains(r#""msg":"stopping","requests":1"#), "{}", runner.log());
 }
+
+/// A stand-in for the control plane's components port: serves `body` at
+/// `/components/<project>/<digest>` while it is set, 503 before; counts the
+/// requests.
+struct Components {
+    address: SocketAddr,
+    body: Arc<Mutex<Option<Vec<u8>>>>,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl Components {
+    fn start(body: Option<Vec<u8>>) -> Components {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let body = Arc::new(Mutex::new(body));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let (served, seen) = (body.clone(), requests.clone());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                let _: Vec<String> = (&mut reader).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+                let path = request_line.split(' ').nth(1).unwrap_or("/").to_string();
+                seen.lock().unwrap().push(path);
+                let answer = served.lock().unwrap().clone();
+                let _ = match answer {
+                    Some(bytes) => {
+                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/wasm\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len())
+                            .and_then(|_| stream.write_all(&bytes))
+                    }
+                    None => write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                };
+            }
+        });
+        Components { address, body, requests }
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}/components", self.address)
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
+
+/// A configuration with one Function, `fetched`, running the component of
+/// `digest`, which the runner has to fetch into `directory`.
+fn fetching_config(components: &Components, directory: &std::path::Path, hex: &str) -> serde_json::Value {
+    serde_json::json!({
+        "componentsUrl": components.url(),
+        "functions": {
+            "fetched": {
+                "component": directory.join(PROJECT).join(format!("{hex}.wasm")),
+                "digest": format!("sha256:{hex}"),
+                "projectId": PROJECT,
+                "env": {"GREETING": "fetched"}
+            }
+        }
+    })
+}
+
+fn components_directory() -> PathBuf {
+    std::env::temp_dir().join(format!("function-runner-components-{}", free_port()))
+}
+
+#[test]
+fn fetches_a_missing_component_and_serves_it() {
+    let bytes = std::fs::read(component("MISBEHAVE_WASM")).unwrap();
+    let hex = sha256_hex(&bytes);
+    let components = Components::start(Some(bytes.clone()));
+    let directory = components_directory();
+    // A component of a Function that is gone, left from before.
+    std::fs::create_dir_all(directory.join(PROJECT)).unwrap();
+    let stale = directory.join(PROJECT).join(format!("{}.wasm", "0".repeat(64)));
+    std::fs::write(&stale, b"old").unwrap();
+
+    let runner = Runner::start(&fetching_config(&components, &directory, &hex));
+    runner.wait_for(|log| log.contains("\"component fetched\""), "the fetch");
+    runner.wait_for(|log| log.contains(r#""functions":1,"msg":"configuration loaded""#), "the fetched component loaded");
+    assert_eq!(runner.get("fetched", "/env").body(), "fetched");
+    assert_eq!(components.requests.lock().unwrap().clone(), vec![format!("/components/{PROJECT}/sha256:{hex}")]);
+    assert_eq!(std::fs::read(directory.join(PROJECT).join(format!("{hex}.wasm"))).unwrap(), bytes);
+    assert!(!stale.exists(), "a component no Function names is removed");
+
+    // The Function goes: its component goes too, and its directory with it.
+    std::fs::write(&runner.config, r#"{"functions":{}}"#).unwrap();
+    runner.wait_for(|log| log.matches("\"component removed\"").count() >= 2, "the removal");
+    runner.wait_for(|_| !directory.join(PROJECT).exists(), "the empty directory removed");
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn refuses_a_component_whose_bytes_do_not_match_its_digest() {
+    let wanted = sha256_hex(&std::fs::read(component("MISBEHAVE_WASM")).unwrap());
+    let components = Components::start(Some(std::fs::read(component("SITE_ROUTER_WASM")).unwrap()));
+    let directory = components_directory();
+    let runner = Runner::start(&fetching_config(&components, &directory, &wanted));
+    runner.wait_for(|log| log.contains("cannot fetch the component") && log.contains("refused: its bytes are sha256:"), "the refusal");
+    assert_eq!(runner.get("fetched", "/env").status, 404, "no Function without its component");
+    assert!(!directory.join(PROJECT).join(format!("{wanted}.wasm")).exists(), "nothing written");
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn tries_a_failed_fetch_again() {
+    let bytes = std::fs::read(component("MISBEHAVE_WASM")).unwrap();
+    let hex = sha256_hex(&bytes);
+    let components = Components::start(None);
+    let directory = components_directory();
+    let runner = Runner::start(&fetching_config(&components, &directory, &hex));
+    runner.wait_for(|log| log.contains("status 503"), "the failed fetch");
+    assert_eq!(runner.get("fetched", "/env").status, 404);
+
+    *components.body.lock().unwrap() = Some(bytes);
+    runner.wait_for(|log| log.contains("\"component fetched\""), "the fetch tried again");
+    runner.wait_for(|log| log.contains(r#""functions":1,"msg":"configuration loaded""#), "the component loaded");
+    assert_eq!(runner.get("fetched", "/env").body(), "fetched");
+    let attempts = components.requests.lock().unwrap().len();
+    assert_eq!(attempts, 2, "once, then again after the retry interval, not on every reload");
+    let _ = std::fs::remove_dir_all(directory);
+}

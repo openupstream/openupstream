@@ -8,22 +8,27 @@ of its own. Traefik sends a Function's Route here with the Function's id in
 
 ## Configuration
 
-`FUNCTIONS_CONFIG` names a JSON file (a ConfigMap in the cluster), read again
-within 2 s whenever its text or one of the components it names changes;
-`LISTEN` the address, default `0.0.0.0:8080`.
+`FUNCTIONS_CONFIG` names a JSON file (in the cluster the Secret
+`function-runner-config`, which the Functions operator writes: it carries
+the Functions' Secrets), read again within 2 s whenever its text or one of
+the components it names changes; `LISTEN` the address, default
+`0.0.0.0:8080`.
 
 ```json
 {
+  "componentsUrl": "http://control-plane.<platform namespace>.svc.cluster.local:8085/components",
   "functions": {
     "<function id>": {
-      "component": "/components/<digest>.wasm",
+      "component": "/components/<project id>/<hex>.wasm",
+      "digest": "sha256:<hex>",
+      "projectId": "<project id>",
       "memoryMb": 64,
       "cpuMs": 50,
       "timeoutMs": 30000,
       "env": { "SITE_RULES": "{…}" },
       "origins": {
-        "site": { "address": "garage-web.garage:3902", "host": "<bucket>.web" },
-        "api": { "address": "svc-<id>.project-<id>:8080" }
+        "site": { "address": "garage.garage.svc.cluster.local:3902", "host": "<bucket>" },
+        "api": { "address": "svc-<id>.project-<id>.svc.cluster.local:8080" }
       }
     }
   },
@@ -31,6 +36,20 @@ within 2 s whenever its text or one of the components it names changes;
 }
 ```
 
+- `component` is a path on the runner's disk. When the file is missing and
+  the Function has a `digest` and a `projectId` and the configuration a
+  `componentsUrl`, the runner fetches
+  `{componentsUrl}/{projectId}/{digest}` (plain HTTP, the control plane's
+  components port in the cluster), refuses a body whose SHA-256 is not the
+  digest, and writes it to the path through a temporary file and a rename,
+  creating the directory, in a task of its own, so a slow fetch never
+  holds up loading the configuration. A failed fetch is logged and tried again every
+  10 s; meanwhile the Function stays on the component it had, or is
+  absent (404), and the other Functions load regardless. A loaded file
+  whose bytes do not match the digest is removed, so it is fetched again.
+  Files of the directories it fetches into that no Function names any more
+  are removed. The fetch is the runner's own request, not subject to the
+  egress check below.
 - `memoryMb` (1–512, default 64), `cpuMs` (1–60000, default 50) and
   `timeoutMs` (1–60000, default 30000) apply to each request. The CPU
   budget counts the 1 ms ticks the guest runs through; waiting on the
@@ -75,10 +94,16 @@ function-runner/Dockerfile .`) builds a distroless image that runs as uid
 [`infra/function-runner/function-runner.yaml`](../infra/function-runner/function-runner.yaml)
 runs it in the namespace `function-runner`, two replicas in two compute
 Sites under gVisor, with NetworkPolicies that admit only Traefik and let
-it reach DNS, Garage's website endpoint, Traefik's pods and the internet
-without the private ranges. `infra/dev-cluster/platform.sh` applies it and
-creates its ConfigMap `function-runner-config` empty, once; the Functions
-operator will own it.
+it reach DNS, Garage's website endpoint, the control plane's components
+port, customer Projects' pods, Traefik's pods and the internet without the
+private ranges; the Functions operator adds the nodes' addresses on 80 and
+443 (`function-runner-nodes`) and, in each Project whose Functions name a
+Service, a policy admitting the runner to those Services' pods.
+`infra/dev-cluster/platform.sh` applies it, creates its Secret
+`function-runner-config` empty, once, and installs the Functions operator
+(`operators/src/functions`), which owns that Secret from then on. A
+replica fetches its components into its `emptyDir` again after a
+restart.
 
 ## Building and testing
 
@@ -97,7 +122,8 @@ docker run --rm -v "$PWD/..":/repo -w /repo rust:1-bookworm bash -c 'rustup targ
 (ProjectMatch's CloudFront Function, ported) and the test function
 [`misbehave`](tests/guests/misbehave), which loops, allocates 256 MB,
 sleeps past its deadline and calls private addresses, then runs the unit
-tests and `tests/runner.rs` against the built binary.
+tests and `tests/runner.rs` against the built binary, with stand-ins for a
+Bucket's website endpoint and the control plane's components port.
 
 ## Measured
 

@@ -1,0 +1,62 @@
+# The Functions operator (ARCHITECTURE.md, "Functions"; decisions 216 and
+# 217): one reconcile pass every 30 s, and whenever the Functions (a
+# long-poll of the control plane) or the nodes change. It writes the
+# runner's configuration, the Secret function-runner-config in the namespace
+# function-runner, with each Function's component digest, limits,
+# environment and origins and the nodes' addresses, and the NetworkPolicies
+# function-runner-nodes and, per Project whose Functions name a Service,
+# function-origins. One replica: the pass is idempotent, and a restart in
+# the other Site only delays changes; the runner keeps serving what it has.
+#
+# Needs functions-rbac.yaml, and the control plane's FUNCTIONS_CALLERS to
+# name its ServiceAccount (the default does). The image is the operators'
+# image, pinned by digest when applied (infra/dev-cluster/platform.sh).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: functions-operator
+  namespace: openupstream-system
+  labels: {app.kubernetes.io/name: functions-operator}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: functions-operator}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: functions-operator}
+    spec:
+      serviceAccountName: functions-operator
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: openupstream.io/compute-site, operator: In, values: ["true"]}
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: functions-operator
+          image: ghcr.io/openupstream/operators:main
+          env:
+            - {name: OPERATOR, value: functions}
+            - {name: CONTROL_PLANE_URL, value: "http://control-plane.project-00000000-0000-4000-8000-000000000002.svc:8081"}
+            - {name: TOKEN_PATH, value: /var/run/secrets/openupstream/control-plane/token}
+          volumeMounts:
+            - {name: control-plane-token, mountPath: /var/run/secrets/openupstream/control-plane, readOnly: true}
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 192Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        # A token only the control plane accepts (audience), rotated by the
+        # kubelet; the operator reads it before every pass.
+        - name: control-plane-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: openupstream-control-plane
+                  expirationSeconds: 3600
+                  path: token

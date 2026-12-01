@@ -32,8 +32,8 @@
 #    nodes' uplink speed in Mbit/s, for nodes whose interface reports none
 #    (VMs) or more than the line carries; unset, the interface's own.
 # 10. the Functions runner (decision 159) in its namespace, with an empty
-#    configuration created once; until the Functions operator exists it
-#    serves no Function.
+#    configuration (a Secret) created once, and the Functions operator,
+#    which writes it from the control plane's Functions (decision 217).
 #
 # Images come from GHCR, pinned by digest: by default the ones built for the
 # current commit (.github/workflows/images.yml). Override with IMAGE_TAG, a
@@ -287,14 +287,25 @@ sed -e "s#ghcr.io/openupstream/operators:main#$OPERATORS_IMAGE#" \
   kubectl apply -f - >/dev/null
 kubectl -n openupstream-system rollout status daemonset/bandwidth-agent --timeout=5m
 
-# The Functions runner (decision 159). Its configuration is created empty
-# once and then belongs to the Functions operator, so a run of this script
-# never takes a Function away; the manifest does not carry it.
+# The Functions runner (decision 159). Its configuration, a Secret since it
+# carries the Functions' Secrets (decision 217), is created empty once and
+# then belongs to the Functions operator, so a run of this script never
+# takes a Function away; the manifest does not carry it. The ConfigMap it
+# was before goes once no pod mounts it.
 kubectl create namespace function-runner --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-if ! kubectl -n function-runner get configmap function-runner-config >/dev/null 2>&1; then
-  kubectl -n function-runner create configmap function-runner-config \
+if ! kubectl -n function-runner get secret function-runner-config >/dev/null 2>&1; then
+  kubectl -n function-runner create secret generic function-runner-config \
     --from-literal=functions.json='{"functions": {}}' >/dev/null
 fi
 sed "s#ghcr.io/openupstream/function-runner:main#$FUNCTION_RUNNER_IMAGE#" "$ROOT/infra/function-runner/function-runner.yaml" | replicas |
   kubectl apply -f - >/dev/null
 kubectl -n function-runner rollout status deployment/function-runner --timeout=5m
+kubectl -n function-runner delete configmap function-runner-config --ignore-not-found >/dev/null
+
+# The Functions operator, which writes the runner's configuration and its
+# NetworkPolicies (decision 217); after the runner, whose namespace holds
+# the operator's Role.
+kubectl apply -f "$ROOT/operators/deploy/functions-rbac.yaml" >/dev/null
+sed "s#ghcr.io/openupstream/operators:main#$OPERATORS_IMAGE#" "$ROOT/operators/deploy/functions-operator.yaml" |
+  kubectl apply -f - >/dev/null
+kubectl -n openupstream-system rollout status deployment/functions-operator --timeout=5m

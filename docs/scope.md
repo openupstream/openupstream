@@ -84,8 +84,9 @@ deletes it all.
    Built: the runner, and the API (decision 216): a component is uploaded
    by its bytes (at most 32 MiB) and a Function names it, its limits, the
    Buckets and Services it reaches and its Secrets and Variables; a Route
-   may target it. Not built yet: the Functions operator that gives them
-   to the runner, `oup function`, the SDK's methods, the dashboard and
+   may target it; the Functions operator gives them to the runner and a
+   Route to a Function is served (decision 217), not yet run on a cluster.
+   Not built yet: `oup function`, the SDK's methods, the dashboard and
    metering.
 9. **Keys**: encryption keys that never leave the platform. A Service or
    Job encrypts and decrypts small values (up to 4096 bytes) through a

@@ -4,7 +4,8 @@
  * ServiceAccount, so each has only the rights it needs.
  *
  * Environment:
- * - OPERATOR: `databases` (default), `routes`, `services` or `jobs`
+ * - OPERATOR: `databases` (default), `routes`, `services`, `jobs` or
+ *   `functions`
  * - CONTROL_PLANE_URL: the control plane's internal API, e.g.
  *   http://control-plane.project-<id>.svc:8081
  * - TOKEN_PATH: the projected ServiceAccount token for the control plane's
@@ -20,12 +21,13 @@
  */
 import { readFile } from 'node:fs/promises';
 import { KubeConfig } from '@kubernetes/client-node';
-import { INTERNAL_DATABASES_PATH, INTERNAL_JOBS_PATH, INTERNAL_SERVICES_PATH } from '@openupstream/sdk';
-import { controlPlaneJobs, controlPlaneRoutings, controlPlaneRows, controlPlaneServices, controlPlaneWatch } from './control-plane.js';
+import { INTERNAL_DATABASES_PATH, INTERNAL_FUNCTIONS_PATH, INTERNAL_JOBS_PATH, INTERNAL_SERVICES_PATH } from '@openupstream/sdk';
+import { controlPlaneFunctions, controlPlaneJobs, controlPlaneRoutings, controlPlaneRows, controlPlaneServices, controlPlaneWatch } from './control-plane.js';
 import { type PassLog, databasesPass, runPasses, wakeup } from './databases/loop.js';
 import { databaseConfigProblem, type DatabaseConfig } from './databases/manifests.js';
 import { runGuard } from './databases/pause.js';
 import { followRows } from './follow.js';
+import { functionsPass } from './functions/loop.js';
 import { jobsPass } from './jobs/loop.js';
 import { kubeFrom } from './kube.js';
 import { nodesFor } from './nodes.js';
@@ -45,8 +47,8 @@ const required = (name: string): string => {
 };
 
 const operator = process.env['OPERATOR'] ?? 'databases';
-if (operator !== 'databases' && operator !== 'routes' && operator !== 'services' && operator !== 'jobs') {
-    log({ msg: 'OPERATOR must be databases, routes, services or jobs', operator });
+if (operator !== 'databases' && operator !== 'routes' && operator !== 'services' && operator !== 'jobs' && operator !== 'functions') {
+    log({ msg: 'OPERATOR must be databases, routes, services, jobs or functions', operator });
     process.exit(1);
 }
 const controlPlaneUrl = required('CONTROL_PLANE_URL');
@@ -112,14 +114,26 @@ const jobs = (): (() => Promise<PassLog>) => {
     return () => jobsPass(fetchJobs, listNodes, kube);
 };
 
-const passes = { databases, routes, services, jobs } as const;
+const functions = (): (() => Promise<PassLog>) => {
+    const fetchFunctions = controlPlaneFunctions(controlPlaneUrl, token);
+    const listNodes = nodesFor(kubeConfig, wait.wake, log, stop.signal);
+    return () => functionsPass(fetchFunctions, listNodes, kube);
+};
+
+const passes = { databases, routes, services, jobs, functions } as const;
 const pass = await passes[operator]();
 log({ msg: `${operator} operator started`, controlPlaneUrl, intervalMs });
 // Next to the Databases pass: Poolers are paused while a primary restarts (decision 152).
 const guard = operator === 'databases' ? runGuard(kube, log, stop.signal) : Promise.resolve();
 // A deploy waits for the Services operator, a pre-deploy run for the Jobs operator, and a Service's or Job's role in a
-// Database for the Databases operator: all three are woken by a change (decision 178).
-const followed = { databases: INTERNAL_DATABASES_PATH, services: INTERNAL_SERVICES_PATH, jobs: INTERNAL_JOBS_PATH } as const;
+// Database for the Databases operator: all three are woken by a change (decision 178), and so is the Functions
+// operator, so a changed Function reaches the runner within seconds.
+const followed = {
+    databases: INTERNAL_DATABASES_PATH,
+    services: INTERNAL_SERVICES_PATH,
+    jobs: INTERNAL_JOBS_PATH,
+    functions: INTERNAL_FUNCTIONS_PATH,
+} as const;
 const follower =
     operator !== 'routes'
         ? followRows(controlPlaneWatch(controlPlaneUrl, followed[operator], token), wait.wake, log, stop.signal)

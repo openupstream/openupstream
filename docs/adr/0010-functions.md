@@ -8,7 +8,10 @@ Amended by decision 211 (billing; the deadline at most 60 s), decision
 API: components kept per Project by digest in the control plane's
 Database instead of a platform Bucket; a Function's environment is the
 Secrets and Variables it names, as for a Service under decision 170, not
-all of the Project's Secrets) in ARCHITECTURE.md.
+all of the Project's Secrets) and decision 217 (the runner's configuration
+is a Secret written by the Functions operator; the runner fetches each
+component by digest from the control plane and checks it, instead of the
+operator placing it) in ARCHITECTURE.md.
 
 ## Context
 
