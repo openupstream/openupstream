@@ -116,6 +116,9 @@ oup key log site-passwords
 
 Every call is recorded for 30 days: when, which Service or Job, the
 outcome, the Key's version and the context. Values are never recorded.
+Equal calls within a minute, by the same Service or Job with the same
+context and outcome, are one line with their number (`ok ×1200`) and the
+time of the first.
 The Project's page on the dashboard shows the same under "Keys".
 
 ## Limits

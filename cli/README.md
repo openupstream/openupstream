@@ -347,7 +347,8 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   key show <name>` lists them. People cannot encrypt or decrypt.
 - `oup key log <name> [--limit <n>] [--json]`: who encrypted and decrypted
   with the Key, newest first: when, which Service or Job, the outcome, the
-  Key's version and the context. Kept 30 days; values are never recorded.
+  Key's version and the context, one line for the equal calls of a minute
+  with their number. Kept 30 days; values are never recorded.
   In Node, `@openupstream/sdk/keys` makes the calls: `const result = await
   keys().encrypt('site-passwords', password, { user: id })`.
 - `oup bucket list`, `oup bucket create <name>`, `oup bucket show <name>`

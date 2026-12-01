@@ -1458,6 +1458,7 @@ export const KEY_CALL_LIMITS = {
 export interface KeyCall {
     /** Grows with time; the `before` of the next page. */
     id: string;
+    /** When the call was made; the first of them when the record stands for several. */
     at: Timestamp;
     holder: 'service' | 'job';
     holderId: Id;
@@ -1473,7 +1474,11 @@ export interface KeyCall {
     outcome: 'ok' | 'forbidden' | 'pending-deletion' | 'invalid' | 'cannot-decrypt' | 'rate-limited';
     /** The Key's version that encrypted or was asked to decrypt; null when the call did not get that far. */
     version: number | null;
-    /** 1, or for `rate-limited` how many calls the record stands for. */
+    /**
+     * How many calls the record stands for: equal calls within a minute (the
+     * same Service or Job, operation, outcome, version and context) are one
+     * record.
+     */
     calls: number;
     /** The context as sent, which is not secret and is stored; null when none could be read. */
     context: Record<string, string> | null;
