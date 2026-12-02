@@ -1,0 +1,50 @@
+name: OIDC end-to-end (temporary, PR 256)
+
+# A one-off test of decision 234 against the dev cluster pr-256, removed
+# before the pull request merges. Its token ids are no secrets: only this
+# repository's runs on their branch can exchange them.
+
+on:
+  push:
+    branches: [oidc-trust-rules]
+    paths: [.github/workflows/oidc-e2e.yml]
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OUP_API_URL: https://pr-256.dev.openupstream.com/api
+      OUP_PROJECT: shop
+      BRANCH_TOKEN: d1dc2643-3a33-4211-aad1-8828762e45c0
+      MAIN_TOKEN: 3a9b065f-c9f1-4faf-a77a-9dec7cd7a88d
+      IMAGE_REF: ghcr.io/openupstream/example-memory-hog:bba651db7d572862ed966ff7d5bdd2f744c18c62@sha256:08fd8e5a2da32bb342288f1794b19a662d0e3dd0349c7a1b6b8ae9c2b1b81843
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      # The dev cluster's certificate is from Let's Encrypt staging.
+      - name: Trust Let's Encrypt staging
+        run: |
+          curl -fsS https://letsencrypt.org/certs/staging/letsencrypt-stg-root-x1.pem https://letsencrypt.org/certs/staging/letsencrypt-stg-root-x2.pem >"$RUNNER_TEMP/staging.pem"
+          cat /etc/ssl/certs/ca-certificates.crt "$RUNNER_TEMP/staging.pem" >"$RUNNER_TEMP/bundle.pem"
+          echo "CURL_CA_BUNDLE=$RUNNER_TEMP/bundle.pem" >>"$GITHUB_ENV"
+          echo "NODE_EXTRA_CA_CERTS=$RUNNER_TEMP/staging.pem" >>"$GITHUB_ENV"
+      - name: The action's script deploys with this branch's token and the published oup 0.16.0
+        run: |
+          npm install --global --no-fund --no-audit @openupstream/cli@0.16.0
+          SERVICES=hog OUP_ACCOUNT_TOKEN_ID=$BRANCH_TOKEN bash actions/deploy/deploy.sh check
+          SERVICES=hog OUP_ACCOUNT_TOKEN_ID=$BRANCH_TOKEN bash actions/deploy/deploy.sh deploy
+      - name: This branch's oup exchanges by itself
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build -w sdk -w cli
+          OUP_ACCOUNT_TOKEN_ID=$BRANCH_TOKEN node cli/dist/index.js service show hog | jq '{image, imageDigest}'
+      - name: The token that trusts main refuses this branch
+        run: |
+          if out=$(OUP_ACCOUNT_TOKEN_ID=$MAIN_TOKEN node cli/dist/index.js service list 2>&1); then echo "unexpected success: $out"; exit 1; fi
+          echo "$out"
+          grep -q 'no trust rule of this Account token names the run: github repository openupstream/openupstream, branch oidc-trust-rules' <<<"$out"
