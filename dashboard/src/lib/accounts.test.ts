@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sourceRangesLabel, grantsLabel, invitationTokenFrom, invitationProblem, invitationReach, invitationTokenOf, sameAddress, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf } from './accounts';
+import { sourceRangesLabel, grantsLabel, invitationTokenFrom, invitationProblem, invitationReach, invitationTokenOf, sameAddress, isCurrentPage, isExpired, isLastOwner, reachLabel, roleLabel, shownAccount, storageOf, trustLabel } from './accounts';
 
 const account = (id: string) => ({ id, name: id, createdAt: '2026-11-15T00:00:00Z', holds: [] });
 
@@ -40,6 +40,7 @@ test('an Account token is expired from its expiry on', () => {
     const now = new Date('2026-11-29T12:00:00Z');
     assert.equal(isExpired({ expiresAt: '2026-11-29T12:00:00Z' }, now), true);
     assert.equal(isExpired({ expiresAt: '2026-11-29T12:00:01Z' }, now), false);
+    assert.equal(isExpired({ expiresAt: null }, now), false, 'a token for CI does not expire');
 });
 
 test('only an owner without another owner beside them is the last one', () => {
@@ -95,4 +96,14 @@ test("after madAuth's verification link the page takes the token it kept; the fr
 test('an Account token is usable from anywhere, or from its source ranges', () => {
     assert.equal(sourceRangesLabel([]), 'anywhere');
     assert.equal(sourceRangesLabel(['203.0.113.0/24', '2001:db8::/32']), '203.0.113.0/24, 2001:db8::/32');
+});
+
+test('the CI runs a token trusts, with their branch and environment when limited (decision 234)', () => {
+    assert.equal(
+        trustLabel([
+            { issuer: 'github', repository: 'acme/shop', branch: 'main', environment: 'production' },
+            { issuer: 'gitlab', repository: 'acme/infra', branch: null, environment: null },
+        ]),
+        'github acme/shop (branch main, environment production); gitlab acme/infra',
+    );
 });

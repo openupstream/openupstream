@@ -1,4 +1,4 @@
-import { type Account, type AccountToken, type Grant, type Invitation, type InvitationView, type Member, type MemberRole } from '@openupstream/sdk';
+import { type Account, type AccountToken, type Grant, type Invitation, type InvitationView, type Member, type MemberRole, type TrustRule } from '@openupstream/sdk';
 
 /** Where the browser keeps which Account the Member last looked at. */
 export const CHOSEN_ACCOUNT_KEY = 'openupstream.account';
@@ -49,8 +49,18 @@ export const grantsLabel = (grants: readonly Pick<Grant, 'access' | 'databaseNam
 export const reachLabel = (subject: Pick<Member | AccountToken, 'role' | 'grants'>): string =>
     subject.role === null ? grantsLabel(subject.grants) : `every Project, as ${subject.role}`;
 
-/** Whether an Account token's expiry has passed at `now`. */
-export const isExpired = (token: Pick<AccountToken, 'expiresAt'>, now: Date): boolean => new Date(token.expiresAt).getTime() <= now.getTime();
+/** Whether an Account token's or invitation's expiry has passed at `now`; a token for CI has none (decision 234). */
+export const isExpired = (subject: { readonly expiresAt: string | null }, now: Date): boolean =>
+    subject.expiresAt !== null && new Date(subject.expiresAt).getTime() <= now.getTime();
+
+/** The CI runs a token trusts, as `github acme/shop (branch main, environment production)` (decision 234). */
+export const trustLabel = (rules: readonly Pick<TrustRule, 'issuer' | 'repository' | 'branch' | 'environment'>[]): string =>
+    rules
+        .map((rule) => {
+            const limits = [...(rule.branch === null ? [] : [`branch ${rule.branch}`]), ...(rule.environment === null ? [] : [`environment ${rule.environment}`])];
+            return `${rule.issuer} ${rule.repository}${limits.length === 0 ? '' : ` (${limits.join(', ')})`}`;
+        })
+        .join('; ');
 
 /** Whether the Member is the Account's only owner, whose role cannot change and who cannot be removed (the API answers 409). */
 export const isLastOwner = (member: Pick<Member, 'id' | 'role'>, members: readonly Pick<Member, 'id' | 'role'>[]): boolean =>

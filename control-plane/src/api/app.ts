@@ -9,6 +9,9 @@
 import {
     ACCOUNT_TOKEN_MAX_DAYS,
     ACCOUNT_TOKEN_PREFIX,
+    ACCOUNT_TOKEN_MAX_TRUST_RULES,
+    CI_ISSUERS,
+    type TrustRule,
     ACCOUNT_TOKEN_ROLES,
     ACCOUNT_TOKEN_MAX_SOURCE_RANGES,
     API_KEY_SCOPES,
@@ -131,9 +134,11 @@ import {
     rollAccountToken,
     setTokenGrant,
     tokenBySecret,
+    exchangeForSecret,
     tokenGrantsOf,
     updateAccountToken,
 } from '../accounts/tokens.js';
+import { type CiTokenDeps, describeClaims, normalizedRule, verifyCiToken } from '../accounts/trust.js';
 import { type CallerGrant, changeRole, grantsOf, listMembers, memberOf, removeGrant, removeMember, setGrant } from '../accounts/members.js';
 import { type BucketRecord, createBucket, deleteBucket, getBucket, listBuckets } from '../buckets/store.js';
 import {
@@ -246,6 +251,12 @@ export interface ApiDeps {
      * inviting answers 503.
      */
     readonly sendMail?: (to: string, message: Message) => Promise<Result<void, string>>;
+    /**
+     * The CI issuers' keys and GitHub's owner lookup, for trust rules
+     * (decision 234); undefined: none, and tokens with trust rules and the
+     * exchange answer 503.
+     */
+    readonly ciTokens?: CiTokenDeps;
 }
 
 /** `?tail=&follow=` of the log stream. */
@@ -310,8 +321,32 @@ const tokenExpiry = z.iso
 const tokenName = z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens');
 /** CIDR ranges or single addresses; normalizedRanges checks each one's form. */
 const sourceRanges = z.array(z.string().max(64)).max(ACCOUNT_TOKEN_MAX_SOURCE_RANGES);
-const tokenInput = z.strictObject({ name: tokenName, role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional(), expiresAt: tokenExpiry, sourceRanges: sourceRanges.optional() });
-const tokenPatch = z.strictObject({ name: tokenName.optional(), role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional(), sourceRanges: sourceRanges.optional() });
+/** Trust rules (decision 234) as typed; normalizedRule checks their form. */
+const trustRules = z
+    .array(
+        z.strictObject({
+            issuer: z.enum(CI_ISSUERS),
+            repository: z.string().max(255),
+            branch: z.string().max(255).nullable().optional(),
+            environment: z.string().max(255).nullable().optional(),
+        }),
+    )
+    .min(1, 'at least one trust rule')
+    .max(ACCOUNT_TOKEN_MAX_TRUST_RULES);
+const tokenInput = z
+    .strictObject({
+        name: tokenName,
+        role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional(),
+        expiresAt: tokenExpiry.optional(),
+        trustRules: trustRules.optional(),
+        sourceRanges: sourceRanges.optional(),
+    })
+    .refine((input) => (input.expiresAt === undefined) !== (input.trustRules === undefined), {
+        message: 'expiresAt for a token with a secret, or trustRules for one that CI runs exchange their ID token for (not both)',
+        path: ['expiresAt'],
+    });
+const tokenPatch = z.strictObject({ name: tokenName.optional(), role: z.enum(ACCOUNT_TOKEN_ROLES).nullable().optional(), sourceRanges: sourceRanges.optional(), trustRules: trustRules.optional() });
+const ciTokenExchange = z.strictObject({ accountTokenId: z.uuid(), idToken: z.string().min(1).max(16_384) });
 
 /**
  * The client's address as Traefik saw it (decision 214): the last entry of
@@ -897,6 +932,69 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const found = await viewInvitation(pool, invitationTokenHash(input.data.token));
         return found.ok ? c.json(found.value) : found.error === 'expired' ? c.json(invitationExpired, 410) : c.json(invitationGone, 404);
     });
+
+    // A CI run's ID token for a short-lived secret (decision 234). No
+    // credential: the ID token, signed by its issuer for this API, is it.
+    const ciAudience = `https://${deps.platformDomain}`;
+    app.post('/v1/account-tokens/exchange', async (c) => {
+        if (deps.ciTokens === undefined) {
+            return c.json({ error: 'trust rules for CI are not set up on this installation' }, 503);
+        }
+        const input = ciTokenExchange.safeParse(await c.req.json().catch(() => undefined));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const claims = await verifyCiToken(input.data.idToken, ciAudience, deps.ciTokens);
+        if (!claims.ok) {
+            if (claims.error.kind === 'unavailable') {
+                deps.log?.({ msg: 'cannot verify a CI ID token', error: claims.error.reason });
+                return c.json({ error: 'cannot verify CI ID tokens now' }, 503);
+            }
+            return c.json({ error: claims.error.reason }, 401);
+        }
+        const clientAddress = clientAddressOf(c.req.header('x-forwarded-for'));
+        const exchanged = await exchangeForSecret(pool, input.data.accountTokenId, claims.value, clientAddress);
+        if (!exchanged.ok) {
+            return exchanged.error === 'unknown'
+                ? c.json({ error: 'no Account token with trust rules has this id; oup token list shows them' }, 401)
+                : exchanged.error === 'address'
+                  ? c.json({ error: `this Account token may not be used from ${clientAddress ?? 'an unknown address'}; an owner changes its source ranges with oup token from` }, 403)
+                  : c.json({ error: `no trust rule of this Account token names the run: ${describeClaims(claims.value)}` }, 403);
+        }
+        return c.json(exchanged.value);
+    });
+
+    /** Trust rules as typed, checked, with each GitHub owner's id looked up (decision 234). */
+    const checkedTrustRules = async (
+        inputs: readonly { issuer: (typeof CI_ISSUERS)[number]; repository: string; branch?: string | null | undefined; environment?: string | null | undefined }[],
+    ): Promise<Result<TrustRule[], { status: 400 | 503; error: string }>> => {
+        const ciTokens = deps.ciTokens;
+        if (ciTokens === undefined) {
+            return err({ status: 503, error: 'trust rules for CI are not set up on this installation' });
+        }
+        const rules: TrustRule[] = [];
+        for (const input of inputs) {
+            const rule = normalizedRule(input);
+            if (!rule.ok) {
+                return err({ status: 400, error: rule.error });
+            }
+            if (rule.value.issuer === 'gitlab') {
+                rules.push({ ...rule.value, ownerId: null });
+                continue;
+            }
+            const owner = rule.value.repository.slice(0, rule.value.repository.indexOf('/'));
+            const ownerId = await ciTokens.githubOwnerId(owner);
+            if (!ownerId.ok) {
+                return err(
+                    ownerId.error === 'not-found'
+                        ? { status: 400, error: `GitHub has no user or organization ${owner}` }
+                        : { status: 503, error: `cannot look up ${owner} at GitHub now; try again` },
+                );
+            }
+            rules.push({ ...rule.value, ownerId: ownerId.value });
+        }
+        return ok(rules);
+    };
 
     /** The Account token a secret belongs to (decision 144), looked up on every request so a revoked one stops at once. */
     const accountTokenCaller = async (secret: string, clientAddress: string | undefined): Promise<Result<AccountTokenIdentity, AuthError>> => {
@@ -1554,7 +1652,18 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (!ranges.ok) {
             return c.json({ error: ranges.error }, 400);
         }
-        const created = await createAccountToken(pool, accountId, { name: input.data.name, role: input.data.role ?? null, expiresAt: input.data.expiresAt, sourceRanges: ranges.value });
+        const rules = input.data.trustRules === undefined ? undefined : await checkedTrustRules(input.data.trustRules);
+        if (rules !== undefined && !rules.ok) {
+            return c.json({ error: rules.error.error }, rules.error.status);
+        }
+        const common = { name: input.data.name, role: input.data.role ?? null, sourceRanges: ranges.value };
+        const expiresAt = input.data.expiresAt;
+        // The schema allows exactly one of the two.
+        const kind = rules !== undefined ? { trustRules: rules.value } : expiresAt !== undefined ? { expiresAt } : undefined;
+        if (kind === undefined) {
+            return c.json({ error: 'expiresAt or trustRules' }, 400);
+        }
+        const created = await createAccountToken(pool, accountId, { ...common, ...kind });
         if (!created.ok) {
             return created.error.kind === 'name-taken' ? c.json(tokenNameTaken(created.error.name), 409) : c.json(notFound, 404);
         }
@@ -1576,9 +1685,21 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (ranges !== undefined && !ranges.ok) {
             return c.json({ error: ranges.error }, 400);
         }
-        const changed = await updateAccountToken(pool, accountId, tokenId, { ...input.data, ...(ranges === undefined ? {} : { sourceRanges: ranges.value }) });
+        const rules = input.data.trustRules === undefined ? undefined : await checkedTrustRules(input.data.trustRules);
+        if (rules !== undefined && !rules.ok) {
+            return c.json({ error: rules.error.error }, rules.error.status);
+        }
+        const changed = await updateAccountToken(pool, accountId, tokenId, {
+            ...input.data,
+            ...(ranges === undefined ? {} : { sourceRanges: ranges.value }),
+            trustRules: rules?.value,
+        });
         if (!changed.ok) {
-            return changed.error.kind === 'name-taken' ? c.json(tokenNameTaken(changed.error.name), 409) : c.json(notFound, 404);
+            return changed.error.kind === 'name-taken'
+                ? c.json(tokenNameTaken(changed.error.name), 409)
+                : changed.error.kind === 'has-secret'
+                  ? c.json({ error: 'this Account token has a secret; trust rules belong to a token made with them (oup token create --github …)' }, 409)
+                  : c.json(notFound, 404);
         }
         // Without the role, the Postgres roles its grants do not allow are dropped, as for a Member.
         await forgetDroppedRoles(pool, kube, changed.value.dropped, deps.log ?? (() => undefined));
@@ -1596,7 +1717,11 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             return c.json(invalid(input.error.issues), 400);
         }
         const rolled = await rollAccountToken(pool, accountId, tokenId, input.data.expiresAt);
-        return rolled.ok ? c.json(rolled.value) : c.json(notFound, 404);
+        return rolled.ok
+            ? c.json(rolled.value)
+            : rolled.error.kind === 'no-secret'
+              ? c.json({ error: 'this Account token has trust rules and no secret to roll; CI runs exchange their ID token for one' }, 409)
+              : c.json(notFound, 404);
     });
 
     app.delete('/v1/accounts/:accountId/account-tokens/:tokenId', async (c) => {

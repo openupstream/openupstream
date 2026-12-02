@@ -19,12 +19,25 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
-import { ACCOUNT_TOKEN_PREFIX, ACCOUNT_TOKEN_WARNING_DAYS, type AccountToken, type AccountTokenRole, type AccountTokenWithSecret, type DatabaseAccess, type Grant, type Id } from '@openupstream/sdk';
+import {
+    ACCOUNT_TOKEN_PREFIX,
+    ACCOUNT_TOKEN_WARNING_DAYS,
+    type AccountToken,
+    type AccountTokenRole,
+    type AccountTokenWithSecret,
+    type CreatedAccountToken,
+    type DatabaseAccess,
+    type ExchangedSecret,
+    type Grant,
+    type Id,
+    type TrustRule,
+} from '@openupstream/sdk';
 import type pg from 'pg';
 import { UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
 import { type Result, err, ok } from '../result.js';
 import { type CallerGrant, type DroppedRole, GRANT_JSON, type GrantJson, toGrant } from './members.js';
+import { type CiClaims, EXCHANGED_SECRET_LIFETIME, ruleMatches } from './trust.js';
 
 /** How long a rolled-away secret keeps working, so CI can be switched over (decision 144). */
 export const ROLL_OVERLAP = '24 hours';
@@ -49,7 +62,8 @@ interface TokenRow {
     name: string;
     role: AccountTokenRole | null;
     grants: GrantJson[];
-    expires_at: Date;
+    trust_rules: TrustRule[];
+    expires_at: Date | null;
     last_used_at: Date | null;
     source_ranges: string[];
     created_at: Date;
@@ -61,7 +75,8 @@ const toToken = (row: TokenRow): AccountToken => ({
     name: row.name,
     role: row.role,
     grants: row.grants.map(toGrant),
-    expiresAt: row.expires_at.toISOString(),
+    expiresAt: row.expires_at?.toISOString() ?? null,
+    trustRules: row.trust_rules,
     lastUsedAt: row.last_used_at?.toISOString() ?? null,
     sourceRanges: row.source_ranges,
     createdAt: row.created_at.toISOString(),
@@ -74,9 +89,23 @@ const GRANTS = `coalesce((
     join projects p on p.id = d.project_id and p.deleted_at is null
     where g.account_token_id = t.id
 ), '[]')`;
-const SELECT = `select t.id, t.account_id, t.name, t.role, t.expires_at, t.last_used_at, t.source_ranges::text[] as source_ranges, t.created_at, ${GRANTS} as grants from account_tokens t`;
+/** The trust rules of the token `t` (decision 234), in their order. */
+const TRUST_RULES = `coalesce((
+    select jsonb_agg(jsonb_build_object('issuer', r.issuer, 'repository', r.repository, 'branch', r.branch, 'environment', r.environment, 'ownerId', r.owner_id) order by r.position)
+    from account_token_trust_rules r where r.account_token_id = t.id
+), '[]')`;
+const SELECT = `select t.id, t.account_id, t.name, t.role, t.expires_at, t.last_used_at, t.source_ranges::text[] as source_ranges, t.created_at, ${GRANTS} as grants, ${TRUST_RULES} as trust_rules from account_tokens t`;
 
-export type TokenError = { readonly kind: 'not-found' } | { readonly kind: 'name-taken'; readonly name: string };
+/** A token that is neither expired nor without expiry (one with trust rules): SQL on `t`. */
+const LIVE = '(t.expires_at is null or t.expires_at > now())';
+
+export type TokenError =
+    | { readonly kind: 'not-found' }
+    | { readonly kind: 'name-taken'; readonly name: string }
+    /** A roll of a token with trust rules, which has no secret (decision 234). */
+    | { readonly kind: 'no-secret' }
+    /** Trust rules for a token with a secret, which keeps its kind. */
+    | { readonly kind: 'has-secret' };
 export type TokenGrantError = { readonly kind: 'token-not-found' } | { readonly kind: 'database-not-found' };
 
 /** The Account's tokens that are not revoked, oldest first; expired ones too, so they can be rolled. */
@@ -91,29 +120,59 @@ const tokenById = async (client: pg.Pool | pg.PoolClient, accountId: Id, tokenId
     return row === undefined ? undefined : toToken(row);
 };
 
-/** A new token with only its first secret. The caller checks that `expiresAt` is allowed. */
+/** The rules in `rules`, written as the token's whole list. */
+const writeTrustRules = async (client: pg.PoolClient, tokenId: Id, rules: readonly TrustRule[]): Promise<void> => {
+    await client.query('delete from account_token_trust_rules where account_token_id = $1', [tokenId]);
+    await client.query(
+        `insert into account_token_trust_rules (account_token_id, position, issuer, repository, branch, environment, owner_id)
+         select $1, r.position - 1, r.issuer, r.repository, r.branch, r.environment, r."ownerId"
+         from rows from (jsonb_to_recordset($2::jsonb) as (issuer text, repository text, branch text, environment text, "ownerId" text))
+              with ordinality as r(issuer, repository, branch, environment, "ownerId", position)`,
+        [tokenId, JSON.stringify(rules)],
+    );
+};
+
+/**
+ * A new token: with its first secret until `expiresAt`, or with trust rules
+ * and neither secret nor expiry (decision 234). The caller checks that
+ * `expiresAt` is allowed and the rules are well formed.
+ */
 export async function createAccountToken(
     pool: pg.Pool,
     accountId: Id,
-    input: { readonly name: string; readonly role: AccountTokenRole | null; readonly expiresAt: Date; readonly sourceRanges?: readonly string[] | undefined },
-): Promise<Result<AccountTokenWithSecret, TokenError>> {
-    const secret = generateTokenSecret();
-    const created = await unlessCodes(
-        pool.query<{ id: string }>(
-            `with t as (
-                 insert into account_tokens (account_id, name, role, expires_at, source_ranges) values ($1, $2, $3, $4, $6::cidr[]) returning id, expires_at
-             ),
-             s as (insert into account_token_secrets (hash, account_token_id, valid_until) select $5, id, expires_at from t)
-             select id from t`,
-            [accountId, input.name, input.role, input.expiresAt, hashOf(secret), input.sourceRanges ?? []],
-        ),
-        { [UNIQUE_VIOLATION]: { kind: 'name-taken', name: input.name } as const },
+    input: {
+        readonly name: string;
+        readonly role: AccountTokenRole | null;
+        readonly sourceRanges?: readonly string[] | undefined;
+    } & ({ readonly expiresAt: Date; readonly trustRules?: undefined } | { readonly expiresAt?: undefined; readonly trustRules: readonly TrustRule[] }),
+): Promise<Result<CreatedAccountToken, TokenError>> {
+    const secret = input.expiresAt === undefined ? undefined : generateTokenSecret();
+    return inTransaction(
+        pool,
+        async (client): Promise<Result<CreatedAccountToken, TokenError>> => {
+            const created = await unlessCodes(
+                client.query<{ id: string }>(
+                    `with t as (
+                         insert into account_tokens (account_id, name, role, expires_at, source_ranges) values ($1, $2, $3, $4, $6::cidr[]) returning id, expires_at
+                     ),
+                     s as (insert into account_token_secrets (hash, account_token_id, valid_until) select $5, id, expires_at from t where $5::bytea is not null)
+                     select id from t`,
+                    [accountId, input.name, input.role, input.expiresAt ?? null, secret === undefined ? null : hashOf(secret), input.sourceRanges ?? []],
+                ),
+                { [UNIQUE_VIOLATION]: { kind: 'name-taken', name: input.name } as const },
+            );
+            if (!created.ok) {
+                return created;
+            }
+            const id = created.value.rows[0]?.id ?? '';
+            if (input.trustRules !== undefined) {
+                await writeTrustRules(client, id, input.trustRules);
+            }
+            const token = await tokenById(client, accountId, id);
+            return token === undefined ? err({ kind: 'not-found' }) : ok(secret === undefined ? token : { ...token, secret });
+        },
+        (result) => result.ok,
     );
-    if (!created.ok) {
-        return created;
-    }
-    const token = await tokenById(pool, accountId, created.value.rows[0]?.id ?? '');
-    return token === undefined ? err({ kind: 'not-found' }) : ok({ ...token, secret });
 }
 
 /** Locks the token and tells whether it is one of the Account's, not revoked. */
@@ -131,7 +190,7 @@ const lockToken = async (client: pg.PoolClient, accountId: Id, tokenId: Id): Pro
  */
 async function dropUncovered(client: pg.PoolClient, tokenId: Id): Promise<DroppedRole[]> {
     const { rows } = await client.query<{ dropped: DroppedRole[] }>(
-        `with token as (select id, role from account_tokens where id = $1 and revoked_at is null and expires_at > now()),
+        `with token as (select t.id, t.role from account_tokens t where t.id = $1 and t.revoked_at is null and ${LIVE}),
          dropped as (
              update database_roles r set dropped_at = now()
              from databases d
@@ -155,12 +214,21 @@ export interface TokenChange<T> {
     readonly dropped: readonly DroppedRole[];
 }
 
-/** Renames the token or changes its role or source ranges; without a role, its Postgres roles its grants do not allow are dropped. */
+/**
+ * Renames the token or changes its role, source ranges or trust rules (only
+ * of a token that has them); without a role, its Postgres roles its grants
+ * do not allow are dropped.
+ */
 export async function updateAccountToken(
     pool: pg.Pool,
     accountId: Id,
     tokenId: Id,
-    patch: { readonly name?: string | undefined; readonly role?: AccountTokenRole | null | undefined; readonly sourceRanges?: readonly string[] | undefined },
+    patch: {
+        readonly name?: string | undefined;
+        readonly role?: AccountTokenRole | null | undefined;
+        readonly sourceRanges?: readonly string[] | undefined;
+        readonly trustRules?: readonly TrustRule[] | undefined;
+    },
 ): Promise<Result<TokenChange<AccountToken>, TokenError>> {
     return inTransaction(
         pool,
@@ -179,6 +247,15 @@ export async function updateAccountToken(
             );
             if (!updated.ok) {
                 return updated;
+            }
+            if (patch.trustRules !== undefined) {
+                const { rowCount } = await client.query('select 1 from account_tokens where id = $1 and expires_at is null', [tokenId]);
+                if (rowCount !== 1) {
+                    return err({ kind: 'has-secret' });
+                }
+                await writeTrustRules(client, tokenId, patch.trustRules);
+                // A run the new rules no longer name keeps nothing it exchanged before.
+                await client.query('delete from account_token_secrets where account_token_id = $1', [tokenId]);
             }
             const dropped = await dropUncovered(client, tokenId);
             const token = await tokenById(client, accountId, tokenId);
@@ -200,6 +277,10 @@ export async function rollAccountToken(pool: pg.Pool, accountId: Id, tokenId: Id
         async (client): Promise<Result<AccountTokenWithSecret, TokenError>> => {
             if (!(await lockToken(client, accountId, tokenId))) {
                 return err({ kind: 'not-found' });
+            }
+            const { rowCount } = await client.query('select 1 from account_tokens where id = $1 and expires_at is null', [tokenId]);
+            if (rowCount === 1) {
+                return err({ kind: 'no-secret' });
             }
             const { rows } = await client.query<{ previous: Date | null }>(
                 `with old as (
@@ -311,7 +392,7 @@ export interface TokenCaller {
  */
 export async function tokenBySecret(pool: pg.Pool, secret: string, clientAddress?: string): Promise<Result<TokenCaller, 'unknown' | 'expired' | 'address'>> {
     const { rows } = await pool.query<{ id: string; account_id: string; role: AccountTokenRole | null; live: boolean; valid: boolean; allowed: boolean }>(
-        `select t.id, t.account_id, t.role, t.expires_at > now() as live, s.valid_until > now() as valid,
+        `select t.id, t.account_id, t.role, ${LIVE} as live, s.valid_until > now() as valid,
                 cardinality(t.source_ranges) = 0 or coalesce($2::inet <<= any(t.source_ranges), false) as allowed
          from account_token_secrets s join account_tokens t on t.id = s.account_token_id
          where s.hash = $1 and t.revoked_at is null`,
@@ -337,6 +418,50 @@ export async function tokenBySecret(pool: pg.Pool, secret: string, clientAddress
         [row.id, LAST_USE_PRECISION],
     );
     return ok({ tokenId: row.id, accountId: row.account_id, role: row.role });
+}
+
+/**
+ * A secret of the token, valid EXCHANGED_SECRET_LIFETIME, for a CI run one
+ * of its trust rules names (decision 234). `unknown` for no token, a
+ * revoked one or one with a secret of its own; `no-match` when no rule
+ * names the run; `address` from outside its source ranges. Secrets that
+ * have run out go at the same time, so a token keeps only those of runs
+ * of the last 15 minutes.
+ */
+export async function exchangeForSecret(
+    pool: pg.Pool,
+    tokenId: string,
+    claims: CiClaims,
+    clientAddress?: string,
+): Promise<Result<ExchangedSecret, 'unknown' | 'no-match' | 'address'>> {
+    const { rows } = await pool.query<{ rules: TrustRule[]; allowed: boolean }>(
+        `select ${TRUST_RULES} as rules,
+                cardinality(t.source_ranges) = 0 or coalesce($2::inet <<= any(t.source_ranges), false) as allowed
+         from account_tokens t where t.id = $1 and t.revoked_at is null and t.expires_at is null`,
+        [tokenId, clientAddress ?? null],
+    );
+    const row = rows[0];
+    if (row === undefined) {
+        return err('unknown');
+    }
+    if (!row.rules.some((rule) => ruleMatches(rule, claims))) {
+        return err('no-match');
+    }
+    if (!row.allowed) {
+        return err('address');
+    }
+    const secret = generateTokenSecret();
+    const added = await pool.query<{ valid_until: Date }>(
+        `with gone as (delete from account_token_secrets where account_token_id = $1 and valid_until <= now()),
+         used as (update account_tokens set last_used_at = now() where id = $1)
+         insert into account_token_secrets (hash, account_token_id, valid_until)
+         select $2, id, now() + $3::interval from account_tokens where id = $1 and revoked_at is null
+         returning valid_until`,
+        [tokenId, hashOf(secret), EXCHANGED_SECRET_LIFETIME],
+    );
+    const validUntil = added.rows[0]?.valid_until;
+    // Revoked between the two statements: its secrets are gone, so is this one.
+    return validUntil === undefined ? err('unknown') : ok({ secret, expiresAt: validUntil.toISOString() });
 }
 
 /** The token's grants that count: on live Databases, while it has no role. */

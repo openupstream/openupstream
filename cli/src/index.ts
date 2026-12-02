@@ -10,6 +10,7 @@
  *   oup member invite <email> owner|developer | invitations | reinvite <email> | uninvite <email> [--account <name|id>]
  *   oup member grant <email> read|write|owner --database <name> | revoke <email> --database <name> [--project <name|id>]
  *   oup token list | create <name> --expires <days|date> [--developer] [--from <range>]… | role <name> developer|none | roll <name> --expires … | delete <name>
+ *   oup token create <name> --github <owner/repo> | --gitlab <group/project> [--branch <b>] [--environment <e>] | trust <name> --github …
  *   oup token from <name> <range>… | anywhere
  *   oup token grant <name> read|write|owner --database <name> | revoke <name> --database <name> [--project <name|id>]
  *   oup pg list | show <name> | delete <name>
@@ -93,7 +94,7 @@ import { deploy } from './deploy.js';
 import { discover, emailOf, startDeviceSignIn, waitForApproval } from './oidc.js';
 import { accountFor, findLink, formatProjects, projectFor, resolveProject, writeLink } from './project.js';
 import { LAST_OWNER_HINT, formatInvitations, formatMembers, invitationByEmail, memberByEmail, parseGrantAccess, parseInvitationRole, parseRole } from './members.js';
-import { formatTokens, parseExpiry, parseSourceRanges, parseTokenRole, tokenByName } from './tokens.js';
+import { formatTokens, formatTrustRule, parseExpiry, parseSourceRanges, parseTokenRole, parseTrustRule, tokenByName } from './tokens.js';
 import {
     type DesiredJob,
     JOB_FLAGS,
@@ -140,6 +141,9 @@ const USAGE = `usage:
   oup member invitations | reinvite <email> | uninvite <email> [--account <name|id>]
   oup token list [--account <name|id>]
   oup token create <name> --expires <days|date> [--developer] [--from <range>]… [--account <name|id>]   (prints the secret once)
+  oup token create <name> --github <owner/repo> | --gitlab <group/project> [--branch <name>] [--environment <name>] [--developer] [--from <range>]…
+                   (no secret: that CI's runs exchange their ID token for one; set OUP_ACCOUNT_TOKEN_ID in CI)
+  oup token trust <name> --github <owner/repo> | --gitlab <group/project> [--branch <name>] [--environment <name>]   (replaces its rule)
   oup token from <name> <range>…|anywhere [--account <name|id>]   (where it may be used from: CIDR ranges or addresses)
   oup token role <name> developer|none [--account <name|id>]
   oup token grant <name> read|write|owner --database <name> [--project <name|id>]
@@ -1974,10 +1978,14 @@ async function token(args: string[]): Promise<void> {
             expires: { type: 'string' },
             developer: { type: 'boolean' },
             from: { type: 'string', multiple: true },
+            github: { type: 'string' },
+            gitlab: { type: 'string' },
+            branch: { type: 'string' },
+            environment: { type: 'string' },
         },
     });
     const [name, word, ...extra] = positionals;
-    const arity = { list: 0, create: 1, role: 2, grant: 2, revoke: 1, roll: 1, delete: 1 }[verb ?? ''];
+    const arity = { list: 0, create: 1, role: 2, grant: 2, revoke: 1, roll: 1, delete: 1, trust: 1 }[verb ?? ''];
     // `from` takes its name and one or more ranges.
     if (verb !== 'from' && (arity === undefined || positionals.length !== arity || extra.length > 0)) {
         return fail(USAGE);
@@ -2002,8 +2010,21 @@ async function token(args: string[]): Promise<void> {
     if (values.developer !== undefined && verb !== 'create') {
         return fail(`oup token ${verb} takes no --developer; oup token role <name> developer gives it the role`);
     }
+    const rule = parseTrustRule(values);
+    if (!rule.ok) {
+        return fail(rule.error);
+    }
+    if (rule.value !== undefined && verb !== 'create' && verb !== 'trust') {
+        return fail(`oup token ${verb} takes no --github, --gitlab, --branch or --environment`);
+    }
+    if (verb === 'trust' && rule.value === undefined) {
+        return fail('oup token trust <name> needs --github <owner/repo> or --gitlab <group/project>');
+    }
+    if (verb === 'create' && rule.value !== undefined && values.expires !== undefined) {
+        return fail('a token for CI (--github, --gitlab) has no secret and no expiry: leave out --expires');
+    }
     const now = new Date();
-    const expiry = verb === 'create' || verb === 'roll' ? parseExpiry(values.expires, now) : undefined;
+    const expiry = (verb === 'create' && rule.value === undefined) || verb === 'roll' ? parseExpiry(values.expires, now) : undefined;
     if (expiry !== undefined && !expiry.ok) {
         return fail(expiry.error);
     }
@@ -2027,7 +2048,7 @@ async function token(args: string[]): Promise<void> {
         const input = {
             name: name ?? '',
             role: values.developer === true ? ('developer' as const) : null,
-            expiresAt: expiry?.ok === true ? expiry.value.toISOString() : '',
+            ...(rule.value === undefined ? { expiresAt: expiry?.ok === true ? expiry.value.toISOString() : '' } : { trustRules: [rule.value] }),
             ...(values.from === undefined ? {} : { sourceRanges: values.from }),
         };
         const created = await client.createAccountToken(account.value.id, input);
@@ -2036,9 +2057,15 @@ async function token(args: string[]): Promise<void> {
         }
         const rights = created.value.role === null ? `no rights yet: oup token grant ${created.value.name} read --database <name> gives some` : 'the developer role';
         const where = created.value.sourceRanges.length === 0 ? '' : `, usable from ${created.value.sourceRanges.join(', ')} only`;
-        console.error(`Created the Account token ${created.value.name} in ${account.value.name}, with ${rights}, until ${created.value.expiresAt.slice(0, 10)}${where}.`);
+        const secret = created.value.secret;
+        if (secret === undefined) {
+            console.error(`Created the Account token ${created.value.name} in ${account.value.name}, with ${rights}${where}, for the CI runs of ${created.value.trustRules.map(formatTrustRule).join('; ')}.`);
+            console.error('It has no secret: a run exchanges its ID token for one. Give the run this id (not a secret) as OUP_ACCOUNT_TOKEN_ID:');
+            return console.log(created.value.id);
+        }
+        console.error(`Created the Account token ${created.value.name} in ${account.value.name}, with ${rights}, until ${created.value.expiresAt?.slice(0, 10) ?? ''}${where}.`);
         console.error('Its secret follows, shown only now; use it as OUP_API_KEY:');
-        return console.log(created.value.secret);
+        return console.log(secret);
     }
     const tokens = await client.listAccountTokens(account.value.id);
     if (!tokens.ok) {
@@ -2063,6 +2090,12 @@ async function token(args: string[]): Promise<void> {
                 : `The Account token ${changed.value.name} may now be used from ${changed.value.sourceRanges.join(', ')} only.`,
         );
     }
+    if (verb === 'trust') {
+        const changed = await client.updateAccountToken(account.value.id, target.value.id, { trustRules: rule.value === undefined ? [] : [rule.value] });
+        return changed.ok
+            ? console.log(`The Account token ${changed.value.name} now trusts the CI runs of ${changed.value.trustRules.map(formatTrustRule).join('; ')}.`)
+            : fail(changed.error.message);
+    }
     if (verb === 'delete') {
         const deleted = await client.deleteAccountToken(account.value.id, target.value.id);
         return deleted.ok
@@ -2075,7 +2108,7 @@ async function token(args: string[]): Promise<void> {
             return fail(rolled.error.message);
         }
         const previous = rolled.value.previousSecretValidUntil;
-        console.error(`Rolled the Account token ${rolled.value.name}, now valid until ${rolled.value.expiresAt.slice(0, 10)}.`);
+        console.error(`Rolled the Account token ${rolled.value.name}, now valid until ${rolled.value.expiresAt?.slice(0, 10) ?? ''}.`);
         console.error(previous === undefined ? 'The previous secret had expired.' : `The previous secret works until ${previous}.`);
         console.error('The new secret follows, shown only now:');
         return console.log(rolled.value.secret);

@@ -71,3 +71,14 @@ test('OUP_API_KEY needs no sign-in', async () => {
         value: { apiUrl: 'https://api.dev.test', token: 'madauth_x' },
     });
 });
+
+test('with OUP_ACCOUNT_TOKEN_ID and no OUP_API_KEY, the CI run exchanges its ID token, at OUP_API_URL (decision 234)', async () => {
+    const fetcher: typeof fetch = async (url) => {
+        assert.equal(String(url), 'https://ci.test/api/v1/account-tokens/exchange');
+        return Response.json({ secret: 'oup_tok_short', expiresAt: '2026-12-01T00:15:00Z' });
+    };
+    const access = await apiAccess(await newPath(), { OUP_ACCOUNT_TOKEN_ID: 'tok', OUP_ID_TOKEN: 'id.jwt', OUP_API_URL: 'https://ci.test/api' }, { fetch: fetcher });
+    assert.deepEqual(access, { ok: true, value: { apiUrl: 'https://ci.test/api', token: 'oup_tok_short' } });
+    const key = await apiAccess(await newPath(), { OUP_API_KEY: 'oup_tok_static', OUP_ACCOUNT_TOKEN_ID: 'tok' }, { fetch: fetcher });
+    assert.equal(key.ok && key.value.token, 'oup_tok_static', 'OUP_API_KEY wins');
+});

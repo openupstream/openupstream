@@ -2,26 +2,59 @@
  * `oup token`: an Account's tokens (ARCHITECTURE.md, decision 144). Pure, so
  * it is tested without an API.
  */
-import { ACCOUNT_TOKEN_MAX_DAYS, ACCOUNT_TOKEN_ROLES, type AccountToken, type AccountTokenRole } from '@openupstream/sdk';
+import { ACCOUNT_TOKEN_MAX_DAYS, ACCOUNT_TOKEN_ROLES, type AccountToken, type AccountTokenRole, type TrustRule, type TrustRuleInput } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 const DAY_MS = 86_400_000;
 
+/** A trust rule as `github acme/shop branch main environment production` (decision 234). */
+export const formatTrustRule = (rule: TrustRule): string =>
+    [rule.issuer, rule.repository, ...(rule.branch === null ? [] : ['branch', rule.branch]), ...(rule.environment === null ? [] : ['environment', rule.environment])].join(' ');
+
 /**
- * One line per token: name, role, until when, last use, its grants as
- * `project/database:level`, and where it may be used from, when limited.
+ * One line per token: name, role, until when (or `for CI` for a token with
+ * trust rules), last use, its grants as `project/database:level`, where it
+ * may be used from, when limited, and the CI runs it trusts.
  */
 export const formatTokens = (tokens: readonly AccountToken[], now: Date): string[] =>
     tokens.map((token) => {
-        const until = token.expiresAt.slice(0, 10);
-        const expiry = new Date(token.expiresAt).getTime() <= now.getTime() ? `expired ${until}` : `until ${until}`;
+        const until = token.expiresAt?.slice(0, 10);
+        const expiry =
+            token.expiresAt === null ? 'for CI, no expiry' : new Date(token.expiresAt).getTime() <= now.getTime() ? `expired ${until}` : `until ${until}`;
         const used = token.lastUsedAt === null ? 'never used' : `used ${token.lastUsedAt.slice(0, 10)}`;
         const line = `${token.name.padEnd(24)} ${(token.role ?? '-').padEnd(10)} ${expiry.padEnd(18)} ${used}`;
         const grants = token.grants.map((grant) => `${grant.projectName}/${grant.databaseName}:${grant.access}`);
         const ranges = token.sourceRanges.length === 0 ? [] : [`from ${token.sourceRanges.join(', ')}`];
-        const more = [...(grants.length === 0 ? [] : [grants.join(', ')]), ...ranges];
+        const trusts = token.trustRules.length === 0 ? [] : [`trusts ${token.trustRules.map(formatTrustRule).join('; ')}`];
+        const more = [...(grants.length === 0 ? [] : [grants.join(', ')]), ...ranges, ...trusts];
         return more.length === 0 ? line : `${line}  ${more.join('  ')}`;
     });
+
+/**
+ * `--github <owner/repo>` or `--gitlab <group/project>`, with `--branch`
+ * and `--environment` (decision 234): one trust rule, or undefined without
+ * either issuer flag. Its form is the API's to check.
+ */
+export const parseTrustRule = (flags: {
+    readonly github?: string | undefined;
+    readonly gitlab?: string | undefined;
+    readonly branch?: string | undefined;
+    readonly environment?: string | undefined;
+}): Result<TrustRuleInput | undefined, string> => {
+    if (flags.github !== undefined && flags.gitlab !== undefined) {
+        return err('--github or --gitlab, not both: one CI run per token; oup token trust replaces its rule');
+    }
+    const issuer = flags.github !== undefined ? 'github' : flags.gitlab !== undefined ? 'gitlab' : undefined;
+    if (issuer === undefined) {
+        return flags.branch !== undefined || flags.environment !== undefined ? err('--branch and --environment go with --github or --gitlab') : ok(undefined);
+    }
+    return ok({
+        issuer,
+        repository: flags.github ?? flags.gitlab ?? '',
+        ...(flags.branch === undefined ? {} : { branch: flags.branch }),
+        ...(flags.environment === undefined ? {} : { environment: flags.environment }),
+    });
+};
 
 /** The token with this name. */
 export const tokenByName = (tokens: readonly AccountToken[], name: string): Result<AccountToken, string> => {

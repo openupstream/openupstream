@@ -253,7 +253,10 @@ grants of points 1 and 2 only.
 
 ### 8. Tokens from CI without a stored secret (decision 145)
 
-Designed now, built after the static Account tokens. An Account token may
+Built as decision 234 ([ADR-0024](0024-trust-rules-for-ci.md)), which
+settles the details: a token with trust rules has no secret and no
+expiry, the issuers are GitHub Actions and GitLab.com only, and a GitHub
+rule pins the owner's numeric id. As designed here: An Account token may
 carry trust rules: an OIDC issuer (GitHub Actions, GitLab CI) and the
 claims a run's ID token must have (repository, branch or environment). In
 such a run `oup` exchanges the run's ID token for a credential of the

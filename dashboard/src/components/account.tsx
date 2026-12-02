@@ -2,7 +2,7 @@
 
 import { type Account, type AccountToken, type ApiResult, type Invitation, MEMBER_ROLES, type Member, type MemberRole, type OpenUpstreamClient } from '@openupstream/sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { invitationProblem, invitationReach, isExpired, isLastOwner, reachLabel, roleLabel, sourceRangesLabel } from '../lib/accounts';
+import { invitationProblem, invitationReach, isExpired, isLastOwner, reachLabel, roleLabel, sourceRangesLabel, trustLabel } from '../lib/accounts';
 import { api, refused } from '../lib/session';
 import { useAccounts } from './accounts';
 
@@ -277,7 +277,15 @@ function Tokens(props: { readonly tokens: readonly AccountToken[]; readonly owne
                         </td>
                         <td>{reachLabel(token)}</td>
                         <td>{sourceRangesLabel(token.sourceRanges)}</td>
-                        <td>{isExpired(token, now) ? <strong>expired {new Date(token.expiresAt).toLocaleDateString()}</strong> : new Date(token.expiresAt).toLocaleDateString()}</td>
+                        <td>
+                            {token.expiresAt === null ? (
+                                <>never; for CI runs of {trustLabel(token.trustRules)}</>
+                            ) : isExpired(token, now) ? (
+                                <strong>expired {new Date(token.expiresAt).toLocaleDateString()}</strong>
+                            ) : (
+                                new Date(token.expiresAt).toLocaleDateString()
+                            )}
+                        </td>
                         <td>{token.lastUsedAt === null ? 'never' : new Date(token.lastUsedAt).toLocaleString()}</td>
                         {owner && (
                             <td>

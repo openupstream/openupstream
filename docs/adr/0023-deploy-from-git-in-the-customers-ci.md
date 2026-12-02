@@ -72,6 +72,8 @@ openupstream publishes what does it there:
 - **It authenticates with an Account token** (decision 144) in a secret,
   `OUP_API_KEY`, until the OIDC trust rules of decision 145 are built;
   then the action exchanges the run's ID token and stores no secret.
+  (Built since: decision 234, [ADR-0024](0024-trust-rules-for-ci.md), the
+  action's `token-id`.)
 - **It installs `@openupstream/cli` at a version pinned in the action**,
   from npm with provenance (decision 80); the action's own dependencies
   are pinned by SHA and updated by Dependabot.

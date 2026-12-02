@@ -98,6 +98,10 @@ let api: ReturnType<typeof createApi>;
 let apiDeps: Parameters<typeof createApi>[0];
 let accountA: string;
 let accountB: string;
+/** The CI issuers' signing keys (decision 234), and the GitHub owners the fake lookup knows, by login. */
+const ciKeys: Partial<Record<'github' | 'gitlab', CryptoKey>> = {};
+const githubOwners = new Map([['acme', '1001'], ['evil', '666']]);
+let githubDown = false;
 /** Published TXT records by name, as the fake resolver answers them; `dnsDown` makes it fail. */
 const txt = new Map<string, string[]>();
 let dnsDown = false;
@@ -305,6 +309,19 @@ before(async () => {
         databaseVolumes: 'shared',
         // Read on every request, so a test can change the nodes.
         sites: async () => (nodesDown ? err('connection refused') : ok(sitesOf(nodeLabels))),
+        ciTokens: await (async () => {
+            const github = await generateKeyPair('RS256');
+            const gitlab = await generateKeyPair('RS256');
+            ciKeys.github = github.privateKey;
+            ciKeys.gitlab = gitlab.privateKey;
+            return {
+                keys: {
+                    github: createLocalJWKSet({ keys: [{ ...(await exportJWK(github.publicKey)), alg: 'RS256' }] }),
+                    gitlab: createLocalJWKSet({ keys: [{ ...(await exportJWK(gitlab.publicKey)), alg: 'RS256' }] }),
+                },
+                githubOwnerId: async (owner: string) => (githubDown ? err('unavailable' as const) : githubOwners.has(owner) ? ok(githubOwners.get(owner) ?? '') : err('not-found' as const)),
+            };
+        })(),
     };
     api = createApi(apiDeps);
     const accounts = await db.pool.query<{ id: string }>(`insert into accounts (name) values ('A'), ('B') returning id`);
@@ -1020,6 +1037,158 @@ describe('Invitations (decision 142)', () => {
     });
 });
 
+describe('Trust rules for CI (decision 234)', () => {
+    let accountId: string;
+    const tokensPath = () => `/v1/accounts/${accountId}/account-tokens`;
+    /** An ID token as GitHub Actions or GitLab.com signs it, for this API's audience by default. */
+    const idToken = (issuer: 'github' | 'gitlab', claims: Record<string, unknown>, overrides: { audience?: string; expires?: string; key?: CryptoKey; iss?: string } = {}) =>
+        new SignJWT(claims)
+            .setProtectedHeader({ alg: 'RS256' })
+            .setIssuer(overrides.iss ?? (issuer === 'github' ? 'https://token.actions.githubusercontent.com' : 'https://gitlab.com'))
+            .setAudience(overrides.audience ?? 'https://platform.test')
+            .setIssuedAt()
+            .setExpirationTime(overrides.expires ?? '5m')
+            .sign(overrides.key ?? (ciKeys[issuer] as CryptoKey));
+    const githubRun = (extra: Record<string, unknown> = {}) =>
+        idToken('github', { repository: 'Acme/Shop', repository_owner_id: '1001', ref: 'refs/heads/main', ...extra });
+    const exchange = async (accountTokenId: string, token: string, forwardedFor?: string) =>
+        api.request('/v1/account-tokens/exchange', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...(forwardedFor === undefined ? {} : { 'x-forwarded-for': forwardedFor }) },
+            body: JSON.stringify({ accountTokenId, idToken: token }),
+        });
+    /** The error, with the schema's messages when the body was refused as malformed. */
+    const errorOf = async (response: Response) => {
+        const body = (await response.json()) as { error: string; issues?: { message: string; path: string }[] };
+        return [body.error, ...(body.issues ?? []).map((issue) => `${issue.path}: ${issue.message}`)].join('; ');
+    };
+
+    before(async () => {
+        accountId = ((await (await call('POST', '/v1/accounts', 'tess', { name: 'Tess CI' })).json()) as Account).id;
+        await call('POST', '/v1/projects', 'tess', { accountId, name: 'shop' });
+    });
+
+    test('a token with trust rules has no secret and no expiry; the GitHub owner id is looked up and kept', async () => {
+        const created = await call('POST', tokensPath(), 'tess', {
+            name: 'deploy',
+            role: 'developer',
+            trustRules: [{ issuer: 'github', repository: 'Acme/Shop', branch: 'main' }, { issuer: 'gitlab', repository: 'acme/infra/shop' }],
+        });
+        assert.equal(created.status, 201);
+        const token = (await created.json()) as AccountToken & { secret?: string };
+        assert.equal(token.secret, undefined);
+        assert.equal(token.expiresAt, null);
+        assert.deepEqual(token.trustRules, [
+            { issuer: 'github', repository: 'acme/shop', branch: 'main', environment: null, ownerId: '1001' },
+            { issuer: 'gitlab', repository: 'acme/infra/shop', branch: null, environment: null, ownerId: null },
+        ]);
+        const listed = (await (await call('GET', tokensPath(), 'tess')).json()) as AccountToken[];
+        assert.deepEqual(listed.find((each) => each.id === token.id)?.trustRules, token.trustRules);
+        const roll = await call('POST', `${tokensPath()}/${token.id}/roll`, 'tess', { expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+        assert.equal(roll.status, 409);
+        assert.match(await errorOf(roll), /no secret to roll/);
+    });
+
+    test('creating one refuses both or neither kind, malformed rules and unknown owners, and says when GitHub cannot be asked', async () => {
+        const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
+        const cases: [unknown, number, RegExp][] = [
+            [{ name: 'both', expiresAt, trustRules: [{ issuer: 'github', repository: 'acme/shop' }] }, 400, /not both/],
+            [{ name: 'neither' }, 400, /not both/],
+            [{ name: 'none', trustRules: [] }, 400, /at least one/],
+            [{ name: 'bad', trustRules: [{ issuer: 'github', repository: 'acme' }] }, 400, /not a GitHub repository/],
+            [{ name: 'bad', trustRules: [{ issuer: 'gitlab', repository: 'shop' }] }, 400, /not a GitLab project path/],
+            [{ name: 'bad', trustRules: [{ issuer: 'github', repository: 'acme/shop', branch: 'a..b' }] }, 400, /not a branch name/],
+            [{ name: 'bad', trustRules: [{ issuer: 'bitbucket', repository: 'acme/shop' }] }, 400, /issuer/],
+            [{ name: 'ghost', trustRules: [{ issuer: 'github', repository: 'nobody-here/shop' }] }, 400, /GitHub has no user or organization nobody-here/],
+        ];
+        for (const [body, status, message] of cases) {
+            const response = await call('POST', tokensPath(), 'tess', body);
+            assert.equal(response.status, status, JSON.stringify(body));
+            assert.match(await errorOf(response), message, JSON.stringify(body));
+        }
+        githubDown = true;
+        const down = await call('POST', tokensPath(), 'tess', { name: 'later', trustRules: [{ issuer: 'github', repository: 'acme/shop' }] });
+        githubDown = false;
+        assert.equal(down.status, 503);
+    });
+
+    test('a run its rules name gets a secret valid 15 minutes, which works like the token; others are refused with why', async () => {
+        const token = (await (
+            await call('POST', tokensPath(), 'tess', { name: 'ci', role: 'developer', trustRules: [{ issuer: 'github', repository: 'acme/shop', branch: 'main', environment: 'production' }] })
+        ).json()) as AccountToken;
+        const ok = await exchange(token.id, await githubRun({ environment: 'production' }));
+        assert.equal(ok.status, 200);
+        const secret = (await ok.json()) as { secret: string; expiresAt: string };
+        assert.match(secret.secret, /^oup_tok_/);
+        const minutes = (new Date(secret.expiresAt).getTime() - Date.now()) / 60_000;
+        assert.ok(minutes > 14 && minutes <= 15, String(minutes));
+        const projects = await api.request('/v1/projects', { headers: { authorization: `Bearer ${secret.secret}` } });
+        assert.equal(projects.status, 200);
+        assert.deepEqual(((await projects.json()) as Project[]).map((project) => project.name), ['shop']);
+        const lastUsed = ((await (await call('GET', tokensPath(), 'tess')).json()) as AccountToken[]).find((each) => each.id === token.id)?.lastUsedAt;
+        assert.notEqual(lastUsed, null);
+
+        const refused: [string, Promise<string>, number, RegExp][] = [
+            ['another branch', githubRun({ ref: 'refs/heads/dev', environment: 'production' }), 403, /branch dev/],
+            ['no environment', githubRun(), 403, /no environment/],
+            ['a pull request', githubRun({ ref: 'refs/pull/7/merge', environment: 'production' }), 403, /no branch/],
+            ['another repository', githubRun({ repository: 'acme/other', environment: 'production' }), 403, /acme\/other/],
+            ['the name taken over by another owner', githubRun({ repository_owner_id: '666', environment: 'production' }), 403, /no trust rule/],
+            ['GitLab with the same path', idToken('gitlab', { project_path: 'acme/shop', ref: 'main', ref_type: 'branch', environment: 'production' }), 403, /gitlab repository/],
+            ['another audience', idToken('github', { repository: 'acme/shop', repository_owner_id: '1001', ref: 'refs/heads/main', environment: 'production' }, { audience: 'https://elsewhere.test' }), 401, /audience must be https:\/\/platform\.test/],
+            ['expired', idToken('github', { repository: 'acme/shop', repository_owner_id: '1001', ref: 'refs/heads/main', environment: 'production' }, { expires: '-5m' }), 401, /expired/],
+            ['signed by someone else', idToken('github', { repository: 'acme/shop', repository_owner_id: '1001', ref: 'refs/heads/main', environment: 'production' }, { key: ciKeys.gitlab as CryptoKey }), 401, /not valid/],
+            ['another issuer', idToken('github', { repository: 'acme/shop', repository_owner_id: '1001', environment: 'production' }, { iss: 'https://ci.example.test' }), 401, /not an ID token of/],
+        ];
+        for (const [what, made, status, message] of refused) {
+            const response = await exchange(token.id, await made);
+            assert.equal(response.status, status, what);
+            assert.match(await errorOf(response), message, what);
+        }
+        assert.equal((await exchange(token.id, 'not-a-jwt')).status, 401);
+        assert.equal((await exchange('not-a-uuid', await githubRun())).status, 400);
+    });
+
+    test('a token with a secret, an unknown one and a revoked one exchange nothing; a revoke ends the exchanged secret at once', async () => {
+        const run = await githubRun();
+        const withSecret = (await (await call('POST', tokensPath(), 'tess', { name: 'static', expiresAt: new Date(Date.now() + 86_400_000).toISOString() })).json()) as AccountToken;
+        assert.equal((await exchange(withSecret.id, run)).status, 401);
+        assert.equal((await call('PATCH', `${tokensPath()}/${withSecret.id}`, 'tess', { trustRules: [{ issuer: 'github', repository: 'acme/shop' }] })).status, 409);
+        assert.equal((await exchange('00000000-0000-4000-8000-00000000abcd', run)).status, 401);
+
+        const token = (await (await call('POST', tokensPath(), 'tess', { name: 'gone', role: 'developer', trustRules: [{ issuer: 'github', repository: 'acme/other' }] })).json()) as AccountToken;
+        assert.equal((await exchange(token.id, run)).status, 403);
+        const changed = await call('PATCH', `${tokensPath()}/${token.id}`, 'tess', { trustRules: [{ issuer: 'github', repository: 'acme/shop' }] });
+        assert.equal(changed.status, 200);
+        assert.equal(((await changed.json()) as AccountToken).trustRules[0]?.repository, 'acme/shop');
+        const before = ((await (await exchange(token.id, run)).json()) as { secret: string }).secret;
+        assert.equal((await api.request('/v1/projects', { headers: { authorization: `Bearer ${before}` } })).status, 200);
+        await call('PATCH', `${tokensPath()}/${token.id}`, 'tess', { trustRules: [{ issuer: 'github', repository: 'acme/shop', branch: 'main' }] });
+        assert.equal((await api.request('/v1/projects', { headers: { authorization: `Bearer ${before}` } })).status, 401, 'new rules end what was exchanged before');
+        const secret = ((await (await exchange(token.id, run)).json()) as { secret: string }).secret;
+        assert.equal((await api.request('/v1/projects', { headers: { authorization: `Bearer ${secret}` } })).status, 200);
+        assert.equal((await call('DELETE', `${tokensPath()}/${token.id}`, 'tess')).status, 204);
+        assert.equal((await api.request('/v1/projects', { headers: { authorization: `Bearer ${secret}` } })).status, 401);
+        assert.equal((await exchange(token.id, run)).status, 401);
+    });
+
+    test('source ranges hold for the exchange; secrets that ran out go with the next exchange', async () => {
+        const token = (await (
+            await call('POST', tokensPath(), 'tess', { name: 'ranged', role: 'developer', sourceRanges: ['203.0.113.0/24'], trustRules: [{ issuer: 'github', repository: 'acme/shop' }] })
+        ).json()) as AccountToken;
+        const run = await githubRun();
+        assert.equal((await exchange(token.id, run, '192.0.2.1')).status, 403);
+        assert.equal((await exchange(token.id, run, '203.0.113.9')).status, 200);
+        await db.pool.query(`update account_token_secrets set valid_until = now() - interval '1 second' where account_token_id = $1`, [token.id]);
+        assert.equal((await exchange(token.id, run, '203.0.113.9')).status, 200);
+        const { rows } = await db.pool.query<{ live: number; total: number }>(
+            'select count(*) filter (where valid_until > now())::int as live, count(*)::int as total from account_token_secrets where account_token_id = $1',
+            [token.id],
+        );
+        assert.deepEqual(rows[0], { live: 1, total: 1 });
+    });
+});
+
 describe('Account tokens', () => {
     let accountId: string;
     let shop: string;
@@ -1225,7 +1394,7 @@ describe('Account tokens', () => {
         assert.equal(rolled.status, 200);
         const fresh = (await rolled.json()) as AccountTokenWithSecret;
         assert.notEqual(fresh.secret, token.secret);
-        assert.equal(fresh.expiresAt.slice(0, 10), inDays(60).slice(0, 10));
+        assert.equal(fresh.expiresAt?.slice(0, 10), inDays(60).slice(0, 10));
         const overlap = new Date(fresh.previousSecretValidUntil ?? 0).getTime() - Date.now();
         // The Database's clock sets it, not this machine's: a minute of difference between the two is allowed.
         assert.ok(overlap > 23 * 3_600_000 && overlap <= 24 * 3_600_000 + 60_000, 'the old secret has 24 hours left');

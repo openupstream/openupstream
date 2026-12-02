@@ -1,5 +1,7 @@
 /**
- * The token for the next API call: `OUP_API_KEY` if set (CI), else the
+ * The token for the next API call: `OUP_API_KEY` if set (CI), else a secret
+ * exchanged for the CI run's ID token when `OUP_ACCOUNT_TOKEN_ID` is set
+ * (decision 234, ci-token.ts), else the
  * access token from `oup login`, refreshed when it has less than a minute
  * left. The new refresh token is stored before the access token is used:
  * madAuth ends the whole chain when an old one is used again. For the same
@@ -8,6 +10,7 @@
  */
 import { open, rm, stat } from 'node:fs/promises';
 import { DEFAULT_API_URL } from '@openupstream/sdk';
+import { exchangeCiToken } from './ci-token.js';
 import { type Credentials, readCredentials, writeCredentials } from './credentials.js';
 import { type OidcDeps, discover, refresh } from './oidc.js';
 import { type Result, err, ok } from './result.js';
@@ -50,6 +53,12 @@ export async function apiAccess(path: string, env: Env = process.env, deps: Oidc
     const apiKey = env['OUP_API_KEY'];
     if (apiKey !== undefined && apiKey !== '') {
         return ok({ apiUrl: env['OUP_API_URL'] || DEFAULT_API_URL, token: apiKey });
+    }
+    const accountTokenId = env['OUP_ACCOUNT_TOKEN_ID'];
+    if (accountTokenId !== undefined && accountTokenId !== '') {
+        const apiUrl = env['OUP_API_URL'] || DEFAULT_API_URL;
+        const secret = await exchangeCiToken(env, apiUrl, deps.fetch === undefined ? {} : { fetch: deps.fetch });
+        return secret.ok ? ok({ apiUrl, token: secret.value }) : secret;
     }
     const credentials = await readCredentials(path);
     if (credentials === undefined) {

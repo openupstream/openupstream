@@ -16,6 +16,7 @@
  * pending migrations and seeds the platform's own rows. Settings:
  * src/config.ts.
  */
+import { ciTokenDeps } from './accounts/trust.js';
 import { serve } from '@hono/node-server';
 import { KubeConfig } from '@kubernetes/client-node';
 import { INTERNAL_API_AUDIENCE, KEYS_AUDIENCE } from '@openupstream/sdk';
@@ -242,6 +243,7 @@ async function main(): Promise<void> {
         ...(config.value.websiteUrl === undefined ? {} : { websiteUrl: config.value.websiteUrl }),
         cookieSessions: sessions,
         ...(sendMail === undefined ? {} : { sendMail }),
+        ciTokens: ciTokenDeps(),
         authenticate: madauthAuthenticator(
             sessions,
             apiKeyVerifier(auth.madauthUrl),
