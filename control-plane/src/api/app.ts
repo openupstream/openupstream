@@ -41,6 +41,9 @@ import {
     isPostgresVersion,
     DATABASE_NAME_MAX_LENGTH,
     DNS_LABEL,
+    RESERVED_SERVICE_NAMES,
+    RESERVED_SERVICE_NAME_PREFIXES,
+    isReservedServiceName,
     postgresNameFor,
     HOSTNAME,
     JOB_LIMITS,
@@ -528,7 +531,13 @@ const environmentFields = {
 };
 
 const serviceInput = z.strictObject({
-    name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
+    name: z
+        .string()
+        .regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens')
+        // Its private address is a Kubernetes Service of this name in the Project's namespace (decision 233).
+        .refine((name) => !isReservedServiceName(name), {
+            message: `a name the platform does not use itself: not ${RESERVED_SERVICE_NAMES.join(', ')}, and not starting with ${RESERVED_SERVICE_NAME_PREFIXES.join(' or ')}`,
+        }),
     ...serviceFields,
     port: serviceFields.port.optional(),
     replicas: serviceFields.replicas.optional(),

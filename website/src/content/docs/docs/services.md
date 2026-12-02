@@ -148,7 +148,7 @@ A worker cannot be the target of a Route.
 | CPU | What you configured is guaranteed and billed; a container also uses idle cores of its server up to its CPU burst (1×, 2× or 4× its CPU). |
 | Disk | 2 GiB of scratch space per container, gone with the container. |
 | Network | 300 Mbit/s per container in each direction, less while its server's uplink is nearly full. |
-| Outgoing connections | The internet, the Project's Databases and its Buckets at their public hostnames. No private addresses. |
+| Outgoing connections | The internet, the Project's Databases, its other Services at their [private addresses](#call-another-service-of-the-project) and its Buckets at their public hostnames. Nothing else inside the platform, and no other private addresses. |
 
 ## Make it public
 
@@ -168,6 +168,35 @@ Project each need a whole hostname, such as two frontends.
 - A new hostname is served within 30 seconds.
 - The hostname goes with the Service: deleting the Service deletes it.
 - A Service is private unless you say so.
+
+## Call another Service of the Project
+
+Every Service with a port has a private address inside its Project:
+`http://<name>:<port>`. An `api` on port 8080 is `http://api:8080` for
+the Project's other Services and its Jobs, whether or not it is public.
+
+```sh
+oup service deploy api --image ghcr.io/acme/api:v3 --port 8080
+oup service deploy web --image ghcr.io/acme/web:v3 --port 3000 --public \
+    --env API_URL=http://api:8080
+```
+
+Here only `web` is on the internet; `api` is reached by `web` alone.
+`oup service show` and the dashboard show a Service's private address.
+
+- The name works only inside the Project. Other Projects, also of the
+  same Account, and the internet cannot reach it.
+- It is plain HTTP on the Service's port, straight to its containers and
+  spread over its replicas: no certificate, and not counted as egress.
+- Every Service and Job of the Project can call it, so an API that only
+  some of them may use still checks who is calling.
+- A worker has no port and so no private address.
+- The name is known before the Service exists, and it is the same in
+  every Project, so the same deploy script works for staging and
+  production.
+- A Service cannot be named `function-runner`, `garage-web` or
+  `database-tunnel`, or start with `svc-` or `db-`: the platform uses
+  those names itself.
 
 ## Serve it at a Domain
 

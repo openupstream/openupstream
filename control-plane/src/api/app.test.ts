@@ -3211,17 +3211,28 @@ describe('Services', () => {
         assert.equal(created.status, 201);
         const worker = (await created.json()) as ServiceDetails;
         assert.equal(worker.port, null);
+        assert.equal(worker.privateUrl, null, 'no port, no private address (decision 233)');
         const [domain] = (await (await call('GET', `/v1/projects/${projectId}/domains`, 'alice')).json()) as Domain[];
         assert.ok(domain);
         const routes = `/v1/projects/${projectId}/domains/${domain.id}/routes`;
         assert.equal((await call('POST', routes, 'alice', { pathPrefix: '/jobs', serviceId: worker.id })).status, 409);
-        assert.equal((await call('PATCH', path(`/${worker.id}`), 'alice', { port: 9000 })).status, 200);
+        const withPort = await call('PATCH', path(`/${worker.id}`), 'alice', { port: 9000 });
+        assert.equal(withPort.status, 200);
+        assert.equal(((await withPort.json()) as ServiceDetails).privateUrl, 'http://worker:9000', 'its name and port, inside the Project');
         const route = await call('POST', routes, 'alice', { pathPrefix: '/jobs', serviceId: worker.id });
         assert.equal(route.status, 201);
         assert.equal((await call('DELETE', `${routes}/${((await route.json()) as Route).id}`, 'alice')).status, 204);
         const removed = await call('PATCH', path(`/${worker.id}`), 'alice', { port: null });
         assert.equal(((await removed.json()) as ServiceDetails).port, null);
         assert.equal((await call('DELETE', path(`/${worker.id}`), 'alice')).status, 202);
+    });
+
+    test("a name the platform uses in a Project's namespace is refused: a Service's private name is a Kubernetes Service of its name (decision 233)", async () => {
+        for (const name of ['garage-web', 'function-runner', 'database-tunnel', 'svc-api', 'db-main']) {
+            const refused = await call('POST', path(), 'alice', { ...input, name });
+            assert.equal(refused.status, 400, name);
+            assert.match(JSON.stringify(await refused.json()), /the platform does not use itself/);
+        }
     });
 
     test('a public Service has a hostname of its own with a Route / to it, none of the Project\'s Domains (decision 182)', async () => {
