@@ -3396,7 +3396,14 @@ Decisions table once it is settled.
     route, `oup`'s exchange and `oup token create --github/--gitlab` and
     `oup token trust`, the dashboard's list, and the deploy action's
     `token-id`; tested with ID tokens signed in the tests (API) and a fake
-    `curl` (action).
+    `curl` (action). Run 2026-12-02 with real GitHub ID tokens against a
+    Hetzner dev cluster (`pr-256`), from a temporary workflow on the pull
+    request's branch: creating a rule for `openupstream/openupstream`
+    looked up the owner's id (343660500) at GitHub from the cluster; the
+    action's script with the published `oup` 0.16.0 exchanged a secret
+    before each call and deployed a Service; this branch's `oup` exchanged
+    by itself; a token trusting `main` refused the run (`no trust rule …
+    branch oidc-trust-rules`); no secret appeared in the run's log.
 
 ### After v1: ProjectMatch
 
