@@ -6,8 +6,19 @@ backups and a saved key, in about 20 minutes including one failed attempt.
 A Secret kept its value and two ciphertexts made before the loss, one per
 version of a rotated Key, decrypted afterwards. Not run: a cluster that
 stands with its platform Databases lost (steps 2 and 3), the multi-node
-layout, the encrypted file as the key's copy, and bringing back customers'
-Databases. Steps not proven are marked _(not run)_.
+layout and the encrypted file as the key's copy. Steps not proven are
+marked _(not run)_.
+
+**Customers' servers, run 2026-12-08** on a three-node Hetzner cluster,
+for one production server (PostgreSQL 18, two instances): its Cluster,
+volumes and ObjectStore were deleted and it was created again under a
+second cluster id from the first one's folder, ready after 49 s and
+59 s in two rounds, with every row whose WAL segment had been archived,
+then archived and took a base backup in the new folder. The manifests
+came from `render-database.ts --recover-from-cluster`, the functions the
+operator renders with. Not run: the whole path on a cluster, from
+restored rows through the control plane and the operator to the server,
+and a server in the per-Database layout.
 
 This runbook is for the loss that hurts every customer at once: the control
 plane's Database, or the key-encryption key that makes it readable. The
@@ -17,9 +28,9 @@ customer. A Key cannot: once its material is gone, everything the customer
 encrypted with it is unreadable for good.
 
 It covers the platform Project's two Databases (the control plane's and
-madAuth's). Customers' Databases are restored one by one
-([restore-from-backup.md](restore-from-backup.md)); Buckets in Garage have
-no backup.
+madAuth's). Customers' servers then come back by themselves from their
+own backups ("Customers' servers" below, decision 235); Buckets in Garage
+have no backup.
 
 ## What a recovery needs from outside the cluster
 
@@ -253,13 +264,80 @@ holds the users that the control plane's rows point at.
   Secret `madauth` their sessions end and they sign in again.
 - The operators create every Project's Services, Jobs and Secrets again
   from the rows, within a minute or two.
-- **A customer's Database comes back empty.** The Databases operator
-  creates it under its id from the row, and its Service starts against it.
-  Its data is in the lost cluster's folder in the bucket; getting it back
-  under the same id is not built and not run (Open question 43). Until it
-  is, keep customers' Services stopped or expect them to write into empty
-  Databases.
+- Customers' production servers, each under its id with its data up to
+  the end of its archive ("Customers' servers" below). A development
+  server has no backups and comes back empty.
 - Buckets in Garage have no backup and are gone.
+
+## Customers' servers
+
+Nothing to run (decision 235). Each server's row names the cluster whose
+folder holds its archive; the restored rows name the lost cluster, so the
+Databases operator creates every production server again under its id
+from `s3://<bucket>/<lost cluster id>/project-<id>/db-<id>/`, replayed to
+its end, as soon as the control plane answers in step 6. Writes whose
+WAL segment was not archived yet are lost: up to 5 minutes on a quiet
+server (CloudNativePG's `archive_timeout`), less on a busy one. In the
+drill's first round 500 rows written seconds before the loss were gone;
+in the second, with their segment archived, all came back. A server
+archives into the new cluster's folder from then on, and its first base
+backup there starts right away. Its Services start at once and cannot
+connect until it is ready.
+
+Watch them come back; a recovering Cluster has an ObjectStore
+`db-<id>-origin` next to it:
+
+```bash
+kubectl get clusters.postgresql.cnpg.io -A
+```
+
+```bash
+kubectl -n project-00000000-0000-4000-8000-000000000002 logs deploy/control-plane | grep 'server recovered from a lost cluster'
+```
+
+- **A server that does not become ready** has no usable base backup in
+  the lost folder (created shortly before the loss, or its backups
+  failed): its recovery pod fails again and again
+  (`kubectl -n project-<id> get pods`, the `-full-recovery` pod's log),
+  and after about a minute the Cluster's phase reads "Cluster is
+  unrecoverable and needs manual intervention" (seen in the drill with
+  an empty folder).
+  It is never replaced by an empty server by itself. Tell the customer
+  first; then, to start it empty, clear the cluster on its row and
+  delete the Cluster, which the operator creates again without the
+  recovery:
+
+  ```bash
+  kubectl -n project-00000000-0000-4000-8000-000000000002 exec -it "$(kubectl -n project-00000000-0000-4000-8000-000000000002 get pods -l cnpg.io/cluster=db-00000000-0000-4000-8000-000000000003,cnpg.io/instanceRole=primary -o name)" -c postgres -- psql app -c "update postgres_servers set archive_cluster_id = null where id = '<server id>'"
+  ```
+
+  ```bash
+  kubectl -n project-<project id> delete cluster db-<server id>
+  ```
+
+- **By hand**, for one server, or to stop at a time before data was
+  damaged: `operators/scripts/render-database.ts project.json
+  database.json config.json --recover-from-cluster <lost cluster id>
+  [--target-time <RFC 3339 with a zone>]`, applied as in step 5, before
+  the operator creates the Cluster.
+- **A cluster lost again before a recovered server's first base backup
+  in it** (minutes after the recovery): the row names that cluster, whose
+  folder has no base backup, so the server does not become ready, while
+  the folder of the cluster before it still holds its data up to the
+  first loss. Recover it by hand from that folder, as above.
+- **Rows from before decision 235** name no cluster until the cleanup
+  pass has seen their server ready once. A backup of the rows from
+  before that recovers those servers empty, as it did before.
+- Afterwards: remove the `-origin` ObjectStores once each recovered
+  server has a base backup of its own
+  (`kubectl get objectstores.barmancloud.cnpg.io -A`), and delete the
+  lost cluster's folder from the bucket after the backup retention
+  window: nothing else deletes it.
+- Not possible after the loss: a restore through the API to a time
+  before it, or of a server deleted before it. Those archives are in the
+  lost cluster's folder; `render-database.ts --recover-from-cluster`
+  with `--target-time` reaches them by hand for a server that still has
+  its row.
 
 ## Check
 
@@ -285,7 +363,6 @@ folder for the backup retention window.
 
 ## Not covered yet
 
-- Customers' Databases after a whole cluster is lost (Open question 43).
 - A switch of the install scripts that stops before `platform.sh`, in
   place of the `bash -c` line in step 1.
 - A cluster that stands with its platform Databases lost (steps 2 and 3),

@@ -170,7 +170,8 @@ Traefik already implements is configured, not reimplemented.
   cluster's archive (`src/databases/recovery.ts`,
   docs/runbooks/recover-control-plane.md).
 - `scripts/`: `render-database.ts` prints a Database's manifests as YAML
-  (also for a restore); `reconcile-databases.ts` runs one pass against
+  (also for a restore, and with `--recover-from-cluster` for a server
+  created again from a lost cluster's archive, decision 235); `reconcile-databases.ts` runs one pass against
   `$KUBECONFIG` with rows from a JSON file or the platform's own Database
   (`--platform`, for the bootstrap). Both are for the dev cluster and
   runbooks.

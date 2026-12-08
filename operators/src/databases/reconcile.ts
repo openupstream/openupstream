@@ -21,6 +21,7 @@ import {
     type DatabaseManifests,
     type LiveCluster,
     type RestoreError,
+    archiveNameOf,
     archivesWal,
     databaseManifests,
     isDevelopment,
@@ -74,6 +75,18 @@ const uniqueBy = <T>(items: readonly T[], key: (item: T) => string): T[] => [
 ];
 
 /**
+ * The lost cluster a server is created again from (decision 235): the one
+ * its row names as holding its archive, when that is not this cluster.
+ * The control plane names this cluster once the server has a ready
+ * instance here, which ends the recovery like a restore. A development
+ * server has no archive (decision 201) and starts empty.
+ */
+export const lostClusterOf = (row: DatabaseRow, config: DatabaseConfig): string | undefined => {
+    const archiveCluster = row.server?.archiveClusterId;
+    return archiveCluster === undefined || archiveCluster === config.backup.prefix || isDevelopment(row.server ?? {}) ? undefined : archiveCluster;
+};
+
+/**
  * A restoring Database gets the recovery bootstrap, which names the
  * source's ObjectStore. Once the control plane has recorded the restore as
  * finished, its Cluster is rendered like any other: the Barman Cloud plugin
@@ -86,6 +99,19 @@ const manifestsFor = (row: DatabaseRow, config: DatabaseConfig, live: LiveCluste
     const restore = row.database.restoredFrom;
     const roles = row.roles ?? [];
     const database = { ...row.database, ...(row.server?.archiveVersion === undefined ? {} : { archiveVersion: row.server.archiveVersion }) };
+    const lostCluster = lostClusterOf(row, config);
+    if (lostCluster !== undefined) {
+        return restoredDatabaseManifests(
+            row.project,
+            database,
+            config,
+            { database: { id: database.id, projectId: row.project.id }, clusterId: lostCluster, serverName: archiveNameOf(database) },
+            roles,
+            live,
+            row.appCredentials === true,
+            row.cleanup === true,
+        );
+    }
     return restore === undefined || row.restoring !== true
         ? databaseManifests(row.project, database, config, roles, live, row.appCredentials === true, row.cleanup === true)
         : restoredDatabaseManifests(
@@ -116,6 +142,8 @@ const serverManifestsFor = (members: readonly DatabaseRow[], config: DatabaseCon
     if (server === undefined || server.initdbName === undefined) {
         return err([{ kind: 'invalid-name' as const, field: 'database.postgresName' as const, value: '' }]);
     }
+    // A server whose cluster was lost comes back from its own archive there, whatever it was restored from once.
+    const lostCluster = lostClusterOf(head, config);
     return serverManifests(
         head.project,
         {
@@ -129,9 +157,15 @@ const serverManifestsFor = (members: readonly DatabaseRow[], config: DatabaseCon
         config,
         live,
         head.cleanup === true,
-        restore === undefined || (head.restoring !== true && server.restoringFrom === undefined)
-            ? undefined
-            : { database: { id: restore.databaseId, projectId: head.project.id }, targetTime: restore.targetTime, serverName: restore.serverName },
+        lostCluster !== undefined
+            ? {
+                  database: { id: server.id, projectId: head.project.id },
+                  clusterId: lostCluster,
+                  serverName: archiveNameOf({ id: server.id, postgresVersion: head.database.postgresVersion, ...(server.archiveVersion === undefined ? {} : { archiveVersion: server.archiveVersion }) }),
+              }
+            : restore === undefined || (head.restoring !== true && server.restoringFrom === undefined)
+              ? undefined
+              : { database: { id: restore.databaseId, projectId: head.project.id }, targetTime: restore.targetTime, serverName: restore.serverName },
     );
 };
 
@@ -189,6 +223,7 @@ export function planDatabases(
         databases: [
             ...valid.map(({ manifests }) => [
                 manifests.objectStore,
+                ...(manifests.origin === undefined ? [] : [manifests.origin]),
                 manifests.cluster,
                 manifests.pooler,
                 ...(manifests.readPooler === undefined ? [] : [manifests.readPooler]),
@@ -197,6 +232,7 @@ export function planDatabases(
             // The Cluster first, so a Database resource or Pooler never names a Cluster that is not there yet.
             ...validServers.map(({ manifests }) => [
                 manifests.objectStore,
+                ...(manifests.origin === undefined ? [] : [manifests.origin]),
                 manifests.cluster,
                 ...manifests.databases,
                 ...manifests.poolers,
