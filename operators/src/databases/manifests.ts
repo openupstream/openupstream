@@ -987,7 +987,7 @@ export function restoredDatabaseManifests(
         [UUID.test(source.database.id), { kind: 'invalid-id', field: 'source.databaseId', value: source.database.id }],
         // Its own archive is another's only when it lies in another cluster's folder.
         [source.clusterId !== undefined || source.database.id !== database.id, { kind: 'restore-into-source', databaseId: database.id }],
-        [source.clusterId === undefined || CLUSTER_ID.test(source.clusterId), { kind: 'invalid-cluster-id', value: source.clusterId ?? '' }],
+        [source.clusterId === undefined || CLUSTER_PREFIX.test(source.clusterId), { kind: 'invalid-cluster-id', value: source.clusterId ?? '' }],
         // Barman refuses to archive into a folder that is not empty, and the lost cluster's must stay as it is.
         [source.clusterId !== config.backup.prefix, { kind: 'recover-from-own-archive', clusterId: source.clusterId ?? '' }],
         [

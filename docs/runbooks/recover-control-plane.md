@@ -320,6 +320,11 @@ kubectl -n project-00000000-0000-4000-8000-000000000002 logs deploy/control-plan
   database.json config.json --recover-from-cluster <lost cluster id>
   [--target-time <RFC 3339 with a zone>]`, applied as in step 5, before
   the operator creates the Cluster.
+- **A cluster lost again before a recovered server's first base backup
+  in it** (minutes after the recovery): the row names that cluster, whose
+  folder has no base backup, so the server does not become ready, while
+  the folder of the cluster before it still holds its data up to the
+  first loss. Recover it by hand from that folder, as above.
 - **Rows from before decision 235** name no cluster until the cleanup
   pass has seen their server ready once. A backup of the rows from
   before that recovers those servers empty, as it did before.

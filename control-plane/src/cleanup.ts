@@ -305,7 +305,8 @@ async function purgeExpiredDatabases(deps: CleanupDeps): Promise<void> {
             namespace: projectNamespace(row.project_id),
             name: clusterName(row),
         };
-        const error = await removeAll(deps.kube, [objectStore]);
+        // And the one a recovery from a lost cluster's folder read (decision 235), if there was one.
+        const error = await removeAll(deps.kube, [objectStore, { ...objectStore, name: `${objectStore.name}-origin` }]);
         if (error !== undefined) {
             deps.log({ msg: 'cleanup: cannot remove ObjectStore', database: row.id, error });
             continue;

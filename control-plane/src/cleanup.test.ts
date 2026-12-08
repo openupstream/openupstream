@@ -177,7 +177,7 @@ test('a deleted Database loses its running objects at once, keeps its backups un
     await ageDeletion(databaseId, '8 days');
     await cleanupPass(deps());
     assert.deepEqual(prefixes, [`${namespace}/db-${databaseId}/`]);
-    assert.deepEqual(removed, [`ObjectStore ${namespace}/db-${databaseId}`]);
+    assert.deepEqual(removed, [`ObjectStore ${namespace}/db-${databaseId}`, `ObjectStore ${namespace}/db-${databaseId}-origin`]);
     assert.equal(await row(databaseId), undefined);
 });
 
