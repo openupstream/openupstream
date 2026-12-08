@@ -577,6 +577,8 @@ export interface DatabaseManifests {
     readonly readPooler?: PoolerManifest;
     /** Absent for a development server (decision 201). */
     readonly scheduledBackup?: ScheduledBackupManifest;
+    /** A lost cluster's archive of this server, only read, while it is recovered from it (decision 235). Applied before the Cluster. */
+    readonly origin?: ObjectStoreManifest;
 }
 
 export type DatabaseManifestError =
@@ -905,6 +907,14 @@ export interface RestoreSource {
      * decision 220); absent: the one under the source's Cluster name.
      */
     readonly serverName?: string | undefined;
+    /**
+     * The id of a lost cluster (decision 235): the archive is read from
+     * that cluster's folder in the backup bucket, through an ObjectStore of
+     * its own, instead of from the source's ObjectStore here. The source
+     * may then be the Database itself: a server created again under its
+     * own id after its cluster was lost.
+     */
+    readonly clusterId?: string | undefined;
 }
 
 export type RestoreError =
@@ -912,7 +922,15 @@ export type RestoreError =
     | { readonly kind: 'invalid-id'; readonly field: 'source.databaseId'; readonly value: string }
     | { readonly kind: 'restore-into-source'; readonly databaseId: string }
     | { readonly kind: 'source-in-other-project'; readonly projectId: string; readonly sourceProjectId: string }
-    | { readonly kind: 'invalid-target-time'; readonly value: string };
+    | { readonly kind: 'invalid-target-time'; readonly value: string }
+    | { readonly kind: 'invalid-cluster-id'; readonly value: string }
+    | { readonly kind: 'recover-from-own-archive'; readonly clusterId: string };
+
+/** A cluster id as the install writes it (decision 149), safe as a folder name. */
+export const CLUSTER_ID = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+
+/** The name of the ObjectStore that reads a lost cluster's archive of a server. */
+export const originStoreName = (cluster: string): string => `${cluster}-origin`;
 
 /** Date-time with an explicit offset; Postgres would read a bare time as server-local. */
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
@@ -967,7 +985,11 @@ export function restoredDatabaseManifests(
 ): Result<DatabaseManifests, RestoreError[]> {
     const checks: [boolean, RestoreError][] = [
         [UUID.test(source.database.id), { kind: 'invalid-id', field: 'source.databaseId', value: source.database.id }],
-        [source.database.id !== database.id, { kind: 'restore-into-source', databaseId: database.id }],
+        // Its own archive is another's only when it lies in another cluster's folder.
+        [source.clusterId !== undefined || source.database.id !== database.id, { kind: 'restore-into-source', databaseId: database.id }],
+        [source.clusterId === undefined || CLUSTER_ID.test(source.clusterId), { kind: 'invalid-cluster-id', value: source.clusterId ?? '' }],
+        // Barman refuses to archive into a folder that is not empty, and the lost cluster's must stay as it is.
+        [source.clusterId !== config.backup.prefix, { kind: 'recover-from-own-archive', clusterId: source.clusterId ?? '' }],
         [
             source.database.projectId === project.id,
             { kind: 'source-in-other-project', projectId: project.id, sourceProjectId: source.database.projectId },
@@ -983,10 +1005,27 @@ export function restoredDatabaseManifests(
     if (!result.ok || errors.length > 0) {
         return err(errors);
     }
-    const { cluster } = result.value;
+    const { cluster, objectStore } = result.value;
     const archive = clusterName(source.database);
+    // Only read: without a retention policy, so nothing ever deletes from the lost cluster's folder.
+    const { retentionPolicy: _retention, ...readOnly } = objectStore.spec;
+    const origin: ObjectStoreManifest | undefined =
+        source.clusterId === undefined
+            ? undefined
+            : {
+                  ...objectStore,
+                  metadata: { ...objectStore.metadata, name: originStoreName(cluster.metadata.name) },
+                  spec: {
+                      ...readOnly,
+                      configuration: {
+                          ...objectStore.spec.configuration,
+                          destinationPath: `s3://${config.backup.bucket}/${source.clusterId}/${objectStore.metadata.namespace}`,
+                      },
+                  },
+              };
     return ok({
         ...result.value,
+        ...(origin === undefined ? {} : { origin }),
         cluster: {
             ...cluster,
             spec: {
@@ -1005,7 +1044,7 @@ export function restoredDatabaseManifests(
                         name: RESTORE_SOURCE,
                         plugin: {
                             name: BARMAN_CLOUD_PLUGIN,
-                            parameters: { barmanObjectName: archive, serverName: source.serverName ?? archive },
+                            parameters: { barmanObjectName: origin?.metadata.name ?? archive, serverName: source.serverName ?? archive },
                         },
                     },
                 ],
@@ -1106,6 +1145,8 @@ export interface ServerDatabase {
 
 export interface ServerManifests {
     readonly objectStore: ObjectStoreManifest;
+    /** A lost cluster's archive of this server, only read, while it is recovered from it (decision 235). Applied before the Cluster. */
+    readonly origin?: ObjectStoreManifest;
     readonly cluster: ClusterManifest;
     /** Absent for a development server (decision 201). */
     readonly scheduledBackup?: ScheduledBackupManifest;
@@ -1277,6 +1318,7 @@ export function serverManifests(
     const rwPoolers = poolers.filter((pooler) => pooler.spec.type === 'rw').map((pooler) => pooler.metadata.name);
     return ok({
         objectStore: base.value.objectStore,
+        ...(base.value.origin === undefined ? {} : { origin: base.value.origin }),
         ...(base.value.scheduledBackup === undefined ? {} : { scheduledBackup: base.value.scheduledBackup }),
         cluster: {
             ...base.value.cluster,

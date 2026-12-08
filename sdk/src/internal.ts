@@ -712,6 +712,14 @@ export interface RowServer {
     readonly restoringFrom?: { readonly serverId: Id; readonly targetTime?: string; readonly serverName?: string };
     /** The major whose backups are archived under the Cluster's own name (archiveServerName); absent: its postgresVersion. */
     readonly archiveVersion?: number;
+    /**
+     * The id of the cluster whose folder in the backup bucket holds the
+     * server's archive (decisions 149 and 235): the cluster it last ran in.
+     * When it is another than the operator's own, that cluster is lost and
+     * the server is created again from that folder. Absent: not known, the
+     * server never had a ready instance, or a control plane before.
+     */
+    readonly archiveClusterId?: string;
     /** Decision 201; absent from a control plane before tiers: `production`. */
     readonly tier?: PostgresTier;
 }

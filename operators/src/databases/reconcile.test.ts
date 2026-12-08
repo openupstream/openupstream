@@ -95,6 +95,59 @@ test('a restoring row gets the recovery bootstrap; once finished, the Cluster no
     assert.equal(clusterSpec(chain ?? [])?.externalClusters, undefined);
 });
 
+test("a server whose row names another cluster's archive is created again from that cluster's folder, until its row names this one (decision 235)", () => {
+    const LOST = '20261127-7d3198';
+    const SERVER = 'd0d0d0d0-0000-4000-8000-000000000001';
+    const server = { id: SERVER, name: 'main', layout: 'databases' as const, initdbName: 'main', retiredPostgresNames: [], archiveVersion: 17 };
+    const main = database(SERVER, 'main', { postgresName: 'main', serverId: SERVER, postgresVersion: 18 });
+    const auth = database('d1d1d1d1-0000-4000-8000-000000000001', 'auth', { postgresName: 'auth', serverId: SERVER, postgresVersion: 18 });
+    const rows = (archiveClusterId: string | undefined, extra: Record<string, unknown> = {}) =>
+        [main, auth].map((db) => ({ project, database: db, server: { ...server, ...(archiveClusterId === undefined ? {} : { archiveClusterId }), ...extra } }));
+    const specOf = (plan: ReturnType<typeof planDatabases>) =>
+        (plan.databases.flat().find((object) => object.kind === 'Cluster') as unknown as { spec: { bootstrap: { recovery?: unknown; initdb?: unknown }; externalClusters?: { plugin: { parameters: unknown } }[] } }).spec;
+    const stores = (plan: ReturnType<typeof planDatabases>) =>
+        plan.databases.flat().filter((object) => object.kind === 'ObjectStore') as unknown as { metadata: { name: string }; spec: { configuration: { destinationPath: string }; retentionPolicy?: string } }[];
+
+    const lost = planDatabases(rows(LOST), config, credentials);
+    assert.deepEqual(lost.invalid, []);
+    // To the end of the archive, under the name its current major archived as (decision 220), read through a store of its own.
+    assert.deepEqual(specOf(lost).bootstrap, { recovery: { source: 'origin', database: 'main', owner: 'oup_owner_main' } });
+    assert.deepEqual(specOf(lost).externalClusters?.[0]?.plugin.parameters, { barmanObjectName: `db-${SERVER}-origin`, serverName: `db-${SERVER}-pg18` });
+    const [own, origin] = stores(lost);
+    assert.equal(own?.spec.configuration.destinationPath, `s3://${config.backup.bucket}/${config.backup.prefix}/${namespace}`, 'it archives into this cluster\'s folder');
+    assert.equal(origin?.metadata.name, `db-${SERVER}-origin`);
+    assert.equal(origin?.spec.configuration.destinationPath, `s3://${config.backup.bucket}/${LOST}/${namespace}`);
+    assert.equal(origin?.spec.retentionPolicy, undefined, 'nothing is ever deleted from the lost cluster\'s folder');
+    const kinds = lost.databases.flat().map((object) => object.kind);
+    assert.ok(kinds.lastIndexOf('ObjectStore') < kinds.indexOf('Cluster'), 'both stores before the Cluster');
+
+    // Its own cluster, no cluster known, or a development server, which has no archive: as any other server.
+    for (const plan of [planDatabases(rows(config.backup.prefix), config, credentials), planDatabases(rows(undefined), config, credentials), planDatabases(rows(LOST, { tier: 'development' }), config, credentials)]) {
+        assert.deepEqual(plan.invalid, []);
+        assert.equal(specOf(plan).bootstrap.recovery, undefined);
+        assert.equal(specOf(plan).externalClusters, undefined);
+        assert.equal(stores(plan).length, 1);
+    }
+
+    // The lost cluster wins over what the server was restored from once, and a bad id applies nothing.
+    const restoring = planDatabases(rows(LOST, { restoringFrom: { serverId: '9e9e9e9e-0000-4000-8000-000000000001' } }), config, credentials);
+    assert.deepEqual(specOf(restoring).externalClusters?.[0]?.plugin.parameters, { barmanObjectName: `db-${SERVER}-origin`, serverName: `db-${SERVER}-pg18` });
+    const bad = planDatabases(rows('../other'), config, credentials);
+    assert.deepEqual(bad.invalid, [{ databaseId: SERVER, errors: [{ kind: 'invalid-cluster-id', value: '../other' }] }]);
+    assert.deepEqual(bad.databases, []);
+});
+
+test("a server of the layout before, lost with its cluster, comes back from its own folder there", () => {
+    const row = { project, database: orders, server: { id: orders.id, name: orders.name, layout: 'app' as const, retiredPostgresNames: [], archiveClusterId: 'lost-cluster' } };
+    const plan = planDatabases([row], config, credentials);
+    assert.deepEqual(plan.invalid, []);
+    const chain = plan.databases[0] ?? [];
+    assert.deepEqual(chain.map((object) => `${object.kind} ${object.metadata.name}`).slice(0, 3), [`ObjectStore db-${orders.id}`, `ObjectStore db-${orders.id}-origin`, `Cluster db-${orders.id}`]);
+    const spec = chain.find((object) => object.kind === 'Cluster')?.['spec'] as { bootstrap: unknown; externalClusters: { plugin: { parameters: unknown } }[] };
+    assert.deepEqual(spec.bootstrap, { recovery: { source: 'origin' } });
+    assert.deepEqual(spec.externalClusters[0]?.plugin.parameters, { barmanObjectName: `db-${orders.id}-origin`, serverName: `db-${orders.id}` });
+});
+
 test('an invalid row is reported and applies nothing, the others still apply', () => {
     const broken = database('1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b', 'broken', { memoryMb: 64 });
     const plan = planDatabases(

@@ -314,7 +314,7 @@ async function main(): Promise<void> {
         const site = await sites();
         return site.ok ? site.value.default : undefined;
     };
-    const cleanupDeps = { pool, kube, backups: s3BackupStore(backup), storage, retention: backup.retention, log, sendMail, platformDomain: config.value.platformDomain };
+    const cleanupDeps = { pool, kube, backups: s3BackupStore(backup), clusterId: backup.prefix, storage, retention: backup.retention, log, sendMail, platformDomain: config.value.platformDomain };
     const secretsDeps = { pool, kube, kek: config.value.kek, log };
     const interval = config.value.cleanupIntervalMs;
     const prometheusUrl = config.value.prometheusUrl;

@@ -13,12 +13,14 @@ import type { Database, Project } from '@openupstream/sdk';
 import { type Result, err, ok } from '../result.js';
 import {
     BARMAN_CLOUD_PLUGIN,
+    CLUSTER_ID,
     type DatabaseConfig,
     type DatabaseManifestError,
     type DatabaseManifests,
     type ObjectStoreManifest,
     databaseManifests,
     isRfc3339,
+    originStoreName,
 } from './manifests.js';
 
 export interface PlatformRecovery {
@@ -39,11 +41,9 @@ export interface PlatformRecoveryManifests extends DatabaseManifests {
     readonly origin: ObjectStoreManifest;
 }
 
-const CLUSTER_ID = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const ORIGIN = 'origin';
 
-/** The name of the ObjectStore that reads the lost cluster's archive of a Database. */
-export const originStoreName = (clusterName: string): string => `${clusterName}-origin`;
+export { originStoreName };
 
 export function platformRecoveryManifests(
     project: Project,

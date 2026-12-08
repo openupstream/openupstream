@@ -62,6 +62,8 @@ export interface CleanupDeps {
     readonly pool: pg.Pool;
     readonly kube: ControlPlaneKube;
     readonly backups: BackupStore;
+    /** This cluster's id, its folder in the backup bucket (BACKUP_PREFIX, decision 149). */
+    readonly clusterId: string;
     readonly storage: ObjectStorage;
     /** How long a deleted Database's backups are kept, as a Postgres interval, e.g. `7 days`. */
     readonly retention: string;
@@ -249,6 +251,34 @@ async function recordFinishedRestores(deps: CleanupDeps): Promise<void> {
     }
 }
 
+/**
+ * Records this cluster as the one whose folder holds a server's archive,
+ * once the server has a ready instance here (decision 235): a new server's
+ * first, and a server recovered from a lost cluster's folder, whose
+ * recovery ends with this. Until then a recovering server's row names the
+ * lost cluster, which is what makes the operator recover it.
+ */
+async function recordArchiveClusters(deps: CleanupDeps): Promise<void> {
+    const { rows } = await deps.pool.query<DeletedDatabase & { archive_cluster_id: string | null }>(
+        `select id, project_id, archive_cluster_id from postgres_servers
+         where archive_cluster_id is distinct from $1 and deleted_at is null`,
+        [deps.clusterId],
+    );
+    for (const row of rows) {
+        const cluster = await deps.kube.readCluster(projectNamespace(row.project_id), clusterName(row));
+        if (!cluster.ok) {
+            deps.log({ msg: 'cleanup: cannot read a Cluster', database: row.id, error: cluster.error });
+            continue;
+        }
+        if (cluster.value !== undefined && cluster.value.readyInstances > 0) {
+            await deps.pool.query('update postgres_servers set archive_cluster_id = $2 where id = $1', [row.id, deps.clusterId]);
+            if (row.archive_cluster_id !== null) {
+                deps.log({ msg: 'cleanup: server recovered from a lost cluster', database: row.id, from: row.archive_cluster_id });
+            }
+        }
+    }
+}
+
 async function purgeExpiredDatabases(deps: CleanupDeps): Promise<void> {
     const { rows } = await deps.pool.query<DeletedDatabase & { last_version: number; archive_version: number }>(
         `select id, project_id, greatest(postgres_version, failed_upgrade_version) as last_version, archive_version from postgres_servers d
@@ -372,6 +402,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     await removeDeletedDatabases(deps);
     await removeDeletedNamespaces(deps);
     await recordFinishedRestores(deps);
+    await recordArchiveClusters(deps);
     await upgradesPass(deps);
     await purgeExpiredDatabases(deps);
     await purgeDeletedBuckets(deps);

@@ -72,6 +72,7 @@ const fakes = () => {
             pool: db.pool,
             kube,
             backups,
+            clusterId: 'cluster-b',
             storage,
             retention: '7 days',
             log: (entry) => logs.push(entry),
@@ -217,6 +218,42 @@ test('an unfinished restore keeps its source from being purged; a ready instance
     assert.deepEqual(prefixes, [`project-${projectId}/db-${databaseId}/`], 'and the source can go');
     assert.equal(await row(databaseId), undefined);
     clusters.delete(`db-${restoredId}`);
+});
+
+test('a server names the cluster it has a ready instance in; one restored from a lost cluster names that one until it is recovered (decision 235)', async () => {
+    const { deps } = fakes();
+    const archiveCluster = async (id: string) =>
+        (await db.pool.query<{ archive_cluster_id: string | null }>('select archive_cluster_id from postgres_servers where id = $1', [id])).rows[0]?.archive_cluster_id;
+    const told = async (id: string) => (await listDatabaseRows(db.pool)).find((r) => r.database.id === id)?.server?.archiveClusterId;
+    const logs: Record<string, unknown>[] = [];
+
+    // A new server: nothing until an instance is ready, then this cluster.
+    const fresh = await insertDatabase(db.pool, { projectId, name: 'fresh' });
+    await cleanupPass(deps(logs));
+    assert.equal(await archiveCluster(fresh), null, 'no Cluster yet');
+    assert.equal(await told(fresh), undefined);
+    clusters.set(`db-${fresh}`, { instances: 2, readyInstances: 0, ready: false });
+    await cleanupPass(deps(logs));
+    assert.equal(await archiveCluster(fresh), null);
+    clusters.set(`db-${fresh}`, { instances: 2, readyInstances: 1, ready: false });
+    await cleanupPass(deps(logs));
+    assert.equal(await archiveCluster(fresh), 'cluster-b');
+    assert.equal(await told(fresh), 'cluster-b');
+
+    // Its row restored into another cluster: the operator is told the lost one until the server runs here.
+    await db.pool.query(`update postgres_servers set archive_cluster_id = 'cluster-a' where id = $1`, [fresh]);
+    clusters.delete(`db-${fresh}`);
+    await cleanupPass(deps(logs));
+    assert.equal(await told(fresh), 'cluster-a');
+    clusters.set(`db-${fresh}`, { instances: 2, readyInstances: 0, ready: false });
+    await cleanupPass(deps(logs));
+    assert.equal(await told(fresh), 'cluster-a', 'still recovering');
+    assert.equal(logs.some((entry) => entry['msg'] === 'cleanup: server recovered from a lost cluster'), false);
+    clusters.set(`db-${fresh}`, { instances: 2, readyInstances: 1, ready: false });
+    await cleanupPass(deps(logs));
+    assert.equal(await told(fresh), 'cluster-b');
+    assert.ok(logs.some((entry) => entry['msg'] === 'cleanup: server recovered from a lost cluster' && entry['from'] === 'cluster-a'));
+    clusters.delete(`db-${fresh}`);
 });
 
 test('a restore that never finished stops holding its source back after a day', async () => {
