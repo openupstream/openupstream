@@ -5,9 +5,8 @@ cluster on a Hetzner VM was deleted and a new VM recovered from the
 backups and a saved key, in about 20 minutes including one failed attempt.
 A Secret kept its value and two ciphertexts made before the loss, one per
 version of a rotated Key, decrypted afterwards. Not run: a cluster that
-stands with its platform Databases lost (steps 2 and 3), the multi-node
-layout and the encrypted file as the key's copy. Steps not proven are
-marked _(not run)_.
+stands with its platform Databases lost (steps 2 and 3) and the encrypted
+file as the key's copy. Steps not proven are marked _(not run)_.
 
 **Customers' servers, run 2026-12-08** on a three-node Hetzner cluster,
 for one production server (PostgreSQL 18, two instances): its Cluster,
@@ -18,7 +17,8 @@ then archived and took a base backup in the new folder. The manifests
 came from `render-database.ts --recover-from-cluster`, the functions the
 operator renders with.
 
-**The whole path, run 2026-12-09**: a three-node Hetzner cluster with a
+**The whole path, run 2026-12-09**, in the multi-node layout: a
+three-node Hetzner cluster with a
 customer's Project (one production server with two instances and one
 development server, both PostgreSQL 18 in the per-Database layout,
 their rows written with SQL, not through the API) was deleted with its
@@ -194,7 +194,8 @@ holds the users that the control plane's rows point at.
    folder under `s3://<bucket>/` that holds its backups.
 
    Then "Put the key-encryption key back". If a copy of the Secret
-   `madauth` exists, put it back the same way _(not run)_; without it
+   `madauth` exists, put it back the same way (done on 2026-12-09; that
+   sessions survive it was not checked); without it
    `platform.sh` generates a new one and every user signs in again.
    The reconcile that would copy the backup credentials into the
    Project's namespace has not run yet, so copy them by hand:
