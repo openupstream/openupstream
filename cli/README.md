@@ -327,8 +327,8 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   component's digest and size, limits, origins, Secrets and Variables),
   `oup function delete <name>` (refused while a Route goes to it).
 - `oup function logs <name> [--tail <n>] [-f | --follow] [--timestamps]`:
-  a line per request, with its outcome (`done`, `failed: …`, `timed out`),
-  its wall time and its CPU time, then each line the request wrote on
+  a line per request, with the HTTP status the client got, its outcome
+  (`done`, `failed: …`, `timed out`), its wall time and its CPU time, then each line the request wrote on
   stdout or stderr (the first 64 KiB of each), a request refused without
   running (past its concurrency, or the runner full), and a component that does
   not load; the last 100 by default, with `-f` new ones for up to an hour.

@@ -257,6 +257,11 @@ fn routes_a_site_through_its_bucket() {
     assert!(missing.raw.contains("Projectmatch"), "{missing:?}");
     let ungenerated = runner.get("site", "/projekte/gone-1");
     assert_eq!(ungenerated.status, 404, "the Bucket's 404 for a page never generated");
+
+    // The request's log line has the status the client got (decision 236).
+    runner.wait_for(|log| log.contains(r#""msg":"request","outcome":"done","status":200"#), "an answer's status in the log");
+    runner.wait_for(|log| log.contains(r#""msg":"request","outcome":"done","status":301"#), "a redirect's status in the log");
+    runner.wait_for(|log| log.contains(r#""msg":"request","outcome":"done","status":404"#), "the Bucket's 404 in the log");
 }
 
 #[test]
@@ -285,6 +290,10 @@ fn stops_a_function_that_uses_up_its_cpu_memory_or_time() {
     assert_eq!(runner.get("misbehave", "/spin").status, 502);
     assert!(started.elapsed() < Duration::from_secs(1), "stopped by the CPU budget, before the deadline");
     runner.wait_for(|log| log.contains("used up its CPU budget of 100 ms"), "the CPU budget in the log");
+    runner.wait_for(
+        |log| log.lines().any(|line| line.contains("used up its CPU budget") && line.ends_with(r#""status":502}"#)),
+        "the 502 of a used-up budget in the log",
+    );
 
     assert_eq!(runner.get("misbehave", "/grow").status, 502, "256 MB is above its 32 MB");
 
@@ -292,6 +301,7 @@ fn stops_a_function_that_uses_up_its_cpu_memory_or_time() {
     assert_eq!(runner.get("misbehave", "/sleep").status, 504);
     let waited = started.elapsed();
     assert!(waited >= Duration::from_millis(900) && waited < Duration::from_secs(3), "{waited:?}");
+    runner.wait_for(|log| log.contains(r#""outcome":"timed out","status":504"#), "the 504 of a timeout in the log");
 
     assert!(runner.get("misbehave", "/env").body() == "hi", "the runner keeps serving");
 }
