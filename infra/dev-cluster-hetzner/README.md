@@ -36,7 +36,7 @@ export KUBECONFIG=$PWD/.state/kubeconfig
 ```
 
 ```bash
-../dev-cluster/install-multi-node.sh
+FUNCTION_RUNNER_MEMORY_MB=1536 ../dev-cluster/install-multi-node.sh
 ```
 
 `up.sh` creates the VMs, a firewall (SSH and the Kubernetes API only from

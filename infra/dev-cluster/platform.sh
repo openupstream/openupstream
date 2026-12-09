@@ -87,8 +87,11 @@ BILLING_CALLERS=${BILLING_CALLERS:-}
 # requests reserve from (decision 227), which must hold the largest
 # Function (512 MB), so at least 1024.
 FUNCTION_RUNNER_MEMORY_MB=${FUNCTION_RUNNER_MEMORY_MB:-}
-[[ -z $FUNCTION_RUNNER_MEMORY_MB || ( $FUNCTION_RUNNER_MEMORY_MB =~ ^[1-9][0-9]{3,4}$ && $FUNCTION_RUNNER_MEMORY_MB -ge 1024 ) ]] ||
-  { echo "FUNCTION_RUNNER_MEMORY_MB must be a number of MiB, at least 1024 (default 2048)" >&2; exit 1; }
+check_runner_memory() {
+  [[ $FUNCTION_RUNNER_MEMORY_MB =~ ^[1-9][0-9]{3,4}$ && $FUNCTION_RUNNER_MEMORY_MB -ge 1024 ]] ||
+    { echo "FUNCTION_RUNNER_MEMORY_MB must be a number of MiB, at least 1024 (default 2048), not '$FUNCTION_RUNNER_MEMORY_MB'" >&2; exit 1; }
+}
+[[ -z $FUNCTION_RUNNER_MEMORY_MB ]] || check_runner_memory
 # Who may sign up (decision 86). Open by default, as for anyone running
 # openupstream themselves. The hosted service sets SIGNUP=closed until it
 # can invoice: madAuth then refuses new users except the addresses and
@@ -339,6 +342,8 @@ fi
 # Its memory as set now, else as recorded, else production's.
 FUNCTION_RUNNER_MEMORY_MB=${FUNCTION_RUNNER_MEMORY_MB:-$(kubectl -n function-runner get configmap function-runner-settings --ignore-not-found -o jsonpath='{.data.memoryMb}')}
 FUNCTION_RUNNER_MEMORY_MB=${FUNCTION_RUNNER_MEMORY_MB:-2048}
+# Again, for a recorded size someone edited.
+check_runner_memory
 kubectl -n function-runner create configmap function-runner-settings --dry-run=client -o yaml \
   --from-literal=memoryMb="$FUNCTION_RUNNER_MEMORY_MB" | kubectl apply -f - >/dev/null
 echo "function runner: $FUNCTION_RUNNER_MEMORY_MB MiB a replica"
