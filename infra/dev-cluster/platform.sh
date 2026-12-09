@@ -80,6 +80,18 @@ SES_PROFILE=${SES_PROFILE:-openupstream-ses}
 # ServiceAccount (ARCHITECTURE.md, decision 78).
 NEW_ACCOUNT_HOLDS=${NEW_ACCOUNT_HOLDS:-}
 BILLING_CALLERS=${BILLING_CALLERS:-}
+# The memory of each Functions runner replica, request and limit, in MiB
+# (decision 237): 2048 unless a dev cluster short of memory sets less, as
+# set now, else as the cluster recorded it (below, at the runner), so a
+# later run keeps it. All but 512 MiB of it is the pool the running
+# requests reserve from (decision 227), which must hold the largest
+# Function (512 MB), so at least 1024.
+FUNCTION_RUNNER_MEMORY_MB=${FUNCTION_RUNNER_MEMORY_MB:-}
+check_runner_memory() {
+  [[ $FUNCTION_RUNNER_MEMORY_MB =~ ^[1-9][0-9]{3,4}$ && $FUNCTION_RUNNER_MEMORY_MB -ge 1024 ]] ||
+    { echo "FUNCTION_RUNNER_MEMORY_MB must be a number of MiB, at least 1024 (default 2048), not '$FUNCTION_RUNNER_MEMORY_MB'" >&2; exit 1; }
+}
+[[ -z $FUNCTION_RUNNER_MEMORY_MB ]] || check_runner_memory
 # Who may sign up (decision 86). Open by default, as for anyone running
 # openupstream themselves. The hosted service sets SIGNUP=closed until it
 # can invoice: madAuth then refuses new users except the addresses and
@@ -193,6 +205,20 @@ replicas() {
   manifest=$(sed "s#^  replicas: 2\$#  replicas: $SITE_REPLICAS#")
   grep -q "^  replicas: $SITE_REPLICAS\$" <<<"$manifest" ||
     { echo "no '  replicas: 2' in the manifest to set to $SITE_REPLICAS" >&2; return 1; }
+  printf '%s\n' "$manifest"
+}
+
+# The runner's manifest has production's memory, 2 GiB a replica with a
+# pool of 1536 MB; FUNCTION_RUNNER_MEMORY_MB replaces both (decision 237).
+# Fails if the manifest no longer has those lines, as replicas does.
+runner_memory() {
+  local manifest pool=$((FUNCTION_RUNNER_MEMORY_MB - 512))
+  manifest=$(sed -e "s#^\( *requests: {cpu: 100m, memory: \)2Gi}\$#\1${FUNCTION_RUNNER_MEMORY_MB}Mi}#" \
+    -e "s#^\( *limits: {memory: \)2Gi}\$#\1${FUNCTION_RUNNER_MEMORY_MB}Mi}#" \
+    -e "s#{name: MEMORY_POOL_MB, value: \"1536\"}#{name: MEMORY_POOL_MB, value: \"$pool\"}#")
+  [[ $(grep -c "memory: ${FUNCTION_RUNNER_MEMORY_MB}Mi}\$" <<<"$manifest") -eq 2 ]] &&
+    grep -q "{name: MEMORY_POOL_MB, value: \"$pool\"}" <<<"$manifest" ||
+    { echo "no 2Gi request and limit or MEMORY_POOL_MB 1536 in the runner's manifest to set" >&2; return 1; }
   printf '%s\n' "$manifest"
 }
 
@@ -313,7 +339,15 @@ if ! kubectl -n function-runner get secret function-runner-config >/dev/null 2>&
   kubectl -n function-runner create secret generic function-runner-config \
     --from-literal=functions.json='{"functions": {}}' >/dev/null
 fi
-sed "s#ghcr.io/openupstream/function-runner:main#$FUNCTION_RUNNER_IMAGE#" "$ROOT/infra/function-runner/function-runner.yaml" | replicas |
+# Its memory as set now, else as recorded, else production's.
+FUNCTION_RUNNER_MEMORY_MB=${FUNCTION_RUNNER_MEMORY_MB:-$(kubectl -n function-runner get configmap function-runner-settings --ignore-not-found -o jsonpath='{.data.memoryMb}')}
+FUNCTION_RUNNER_MEMORY_MB=${FUNCTION_RUNNER_MEMORY_MB:-2048}
+# Again, for a recorded size someone edited.
+check_runner_memory
+kubectl -n function-runner create configmap function-runner-settings --dry-run=client -o yaml \
+  --from-literal=memoryMb="$FUNCTION_RUNNER_MEMORY_MB" | kubectl apply -f - >/dev/null
+echo "function runner: $FUNCTION_RUNNER_MEMORY_MB MiB a replica"
+sed "s#ghcr.io/openupstream/function-runner:main#$FUNCTION_RUNNER_IMAGE#" "$ROOT/infra/function-runner/function-runner.yaml" | replicas | runner_memory |
   kubectl apply -f - >/dev/null
 kubectl -n function-runner rollout status deployment/function-runner --timeout=5m
 kubectl -n function-runner delete configmap function-runner-config --ignore-not-found >/dev/null
