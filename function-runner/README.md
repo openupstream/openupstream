@@ -99,7 +99,11 @@ configuration has loaded and 503 before (readiness), `GET /livez` always
 `concurrency` and 503 when the memory pool is full (both with
 `Retry-After: 1`), 502 when the function
 fails (a trap, its CPU budget or memory used up) before answering, 504 when
-it passes its deadline before answering. A request's stdout and stderr go
+it passes its deadline before answering. Each request that ran is a log
+line once its instance is done
+(`{"msg":"request","function":…,"ms":…,"cpuMs":…,"outcome":…,"status":…}`),
+with the status the client got: the function's own, or the 502 or 504
+above (decision 236). A request's stdout and stderr go
 to the log after it, one JSON line each with the Function's id; past 64 KiB
 each the rest is dropped and counted (`droppedBytes`), never an error for
 the function.

@@ -3583,10 +3583,10 @@ describe('Functions (decisions 159 and 216)', () => {
             line('0', { msg: 'configuration loaded', functions: 2 }),
             line('1', { msg: 'request', function: other.id, ms: 9, cpuMs: 4, outcome: 'done' }),
             line('2', { function: other.id, stream: 'stdout', line: 'secret of the other Function' }),
-            line('3', { msg: 'request', function: mine.id, ms: 3, cpuMs: 1, outcome: 'done' }),
+            line('3', { msg: 'request', function: mine.id, ms: 3, cpuMs: 1, outcome: 'done', status: 200 }),
             line('4', { function: mine.id, stream: 'stdout', line: 'hello from logged' }),
             line('5', { function: mine.id, stream: 'stderr', droppedBytes: 12 }),
-            line('6', { msg: 'request', function: mine.id, ms: 30000, cpuMs: 2, outcome: 'timed out' }),
+            line('6', { msg: 'request', function: mine.id, ms: 30000, cpuMs: 2, outcome: 'timed out', status: 504 }),
             `2026-12-01T10:00:07Z not json ${mine.id}`,
         ]);
         const read = async (query: string) => {
@@ -3598,12 +3598,12 @@ describe('Functions (decisions 159 and 216)', () => {
                 .map((text) => (JSON.parse(text) as LogEntry).line);
         };
         assert.deepEqual(await read(''), [
-            'request done (3 ms, 1 ms CPU)',
+            'request 200 done (3 ms, 1 ms CPU)',
             'hello from logged',
             '(12 more bytes of stderr dropped: a request keeps its first 64 KiB)',
-            'request timed out (30000 ms, 2 ms CPU)',
+            'request 504 timed out (30000 ms, 2 ms CPU)',
         ]);
-        assert.deepEqual(await read('?tail=2'), ['(12 more bytes of stderr dropped: a request keeps its first 64 KiB)', 'request timed out (30000 ms, 2 ms CPU)'], 'tail counts its own lines');
+        assert.deepEqual(await read('?tail=2'), ['(12 more bytes of stderr dropped: a request keeps its first 64 KiB)', 'request 504 timed out (30000 ms, 2 ms CPU)'], 'tail counts its own lines');
         assert.equal((await call('GET', fns(`/${mine.id}/logs`), 'bob')).status, 404);
         assert.equal((await call('GET', fns(`/${mine.id}/logs?tail=-1`), 'fran')).status, 400);
         assert.equal((await call('DELETE', fns(`/${mine.id}`), 'fran')).status, 202);

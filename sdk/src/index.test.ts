@@ -87,7 +87,7 @@ test("Functions are managed under their Project's path; a component goes up as i
 });
 
 test("a Function's log is a stream from its own path", async (t) => {
-    const entry = { pod: 'function-runner-a', site: 'hetzner-fsn1', time: '2026-12-01T10:00:00Z', line: 'request done (3 ms, 1 ms CPU)', previous: false };
+    const entry = { pod: 'function-runner-a', site: 'hetzner-fsn1', time: '2026-12-01T10:00:00Z', line: 'request 200 done (3 ms, 1 ms CPU)', previous: false };
     const fetched = mock.method(globalThis, 'fetch', async () => new Response(`${JSON.stringify(entry)}\n`, { headers: { 'content-type': 'application/x-ndjson' } }));
     t.after(() => fetched.mock.restore());
     const client = new OpenUpstreamClient({ baseUrl: 'https://api.test', token: 'x' });

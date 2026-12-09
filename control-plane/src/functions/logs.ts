@@ -4,8 +4,9 @@
  * writes one JSON object per line on stderr; those of a Function carry its id
  * in `"function"`:
  *
- * - `{"msg":"request","function":id,"ms":…,"cpuMs":…,"outcome":"done" | "failed: …" | "timed out"}`
- *   once a request's instance is done;
+ * - `{"msg":"request","function":id,"ms":…,"cpuMs":…,"outcome":"done" | "failed: …" | "timed out","status":…}`
+ *   once a request's instance is done, with the HTTP status the client got
+ *   (decision 236; a runner from before it writes none);
  * - `{"function":id,"stream":"stdout" | "stderr","line":…}`, each line the
  *   request wrote, after its request line;
  * - `{"function":id,"stream":…,"droppedBytes":…}` when it wrote more than
@@ -58,7 +59,7 @@ const refusalLine = (record: Record<string, unknown>): string => {
     if (record['reason'] === 'concurrency') {
         const running = count(record['running']);
         const concurrency = count(record['concurrency']);
-        return `refused: ${running ?? '?'} requests already running (concurrency ${concurrency ?? '?'})`;
+        return `refused: ${running ?? '?'} requests already running, answered 429 (concurrency ${concurrency ?? '?'})`;
     }
     if (record['reason'] === 'runner-full') {
         return 'refused: the runner is full, answered 503 (our capacity, not your limit)';
@@ -80,7 +81,8 @@ export const functionLogLine = (functionId: string, line: string): string | unde
         const ms = count(record['ms']);
         const cpuMs = count(record['cpuMs']);
         const outcome = typeof record['outcome'] === 'string' ? record['outcome'] : 'unknown';
-        return `request ${outcome} (${ms ?? '?'} ms, ${cpuMs ?? '?'} ms CPU)`;
+        const status = count(record['status']);
+        return `request ${status === undefined ? '' : `${status} `}${outcome} (${ms ?? '?'} ms, ${cpuMs ?? '?'} ms CPU)`;
     }
     if (msg === 'refused') {
         return refusalLine(record);

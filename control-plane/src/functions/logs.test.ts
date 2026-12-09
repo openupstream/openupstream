@@ -6,12 +6,24 @@ const id = '7d6c1c55-38a6-4f43-9a51-0d2f1c9d7a10';
 const other = '0b7c3f43-0e43-4f5e-9d65-2c1f9a8b7e21';
 
 describe("a Function's lines of the runner's log (decision 219)", () => {
-    test('a request: its outcome, wall time and CPU time', () => {
-        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 12, cpuMs: 3, outcome: 'done' })), 'request done (12 ms, 3 ms CPU)');
+    test('a request: its HTTP status, outcome, wall time and CPU time (decision 236)', () => {
         assert.equal(
-            functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 51, cpuMs: 51, outcome: 'failed: used up its CPU budget of 50 ms: …' })),
-            'request failed: used up its CPU budget of 50 ms: … (51 ms, 51 ms CPU)',
+            functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 12, cpuMs: 3, outcome: 'done', status: 200 })),
+            'request 200 done (12 ms, 3 ms CPU)',
         );
+        assert.equal(
+            functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 51, cpuMs: 51, outcome: 'failed: used up its CPU budget of 50 ms: …', status: 502 })),
+            'request 502 failed: used up its CPU budget of 50 ms: … (51 ms, 51 ms CPU)',
+        );
+        assert.equal(
+            functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 30000, cpuMs: 2, outcome: 'timed out', status: 504 })),
+            'request 504 timed out (30000 ms, 2 ms CPU)',
+        );
+    });
+
+    test('a request line of a runner from before decision 236: no status', () => {
+        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 12, cpuMs: 3, outcome: 'done' })), 'request done (12 ms, 3 ms CPU)');
+        assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 12, cpuMs: 3, outcome: 'done', status: '200' })), 'request done (12 ms, 3 ms CPU)');
     });
 
     test('what the request wrote, as it wrote it; what was dropped past the cap; a component that does not load', () => {
@@ -24,7 +36,7 @@ describe("a Function's lines of the runner's log (decision 219)", () => {
     test('a request refused without running: past its concurrency, or the runner full (decision 227)', () => {
         assert.equal(
             functionLogLine(id, JSON.stringify({ msg: 'refused', function: id, reason: 'concurrency', running: 10, concurrency: 10 })),
-            'refused: 10 requests already running (concurrency 10)',
+            'refused: 10 requests already running, answered 429 (concurrency 10)',
         );
         assert.equal(
             functionLogLine(id, JSON.stringify({ msg: 'refused', function: id, reason: 'runner-full', memoryMb: 64, reservedMb: 1500, poolMb: 1536 })),
