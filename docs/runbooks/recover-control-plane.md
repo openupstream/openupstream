@@ -16,9 +16,23 @@ second cluster id from the first one's folder, ready after 49 s and
 59 s in two rounds, with every row whose WAL segment had been archived,
 then archived and took a base backup in the new folder. The manifests
 came from `render-database.ts --recover-from-cluster`, the functions the
-operator renders with. Not run: the whole path on a cluster, from
-restored rows through the control plane and the operator to the server,
-and a server in the per-Database layout.
+operator renders with.
+
+**The whole path, run 2026-12-09**: a three-node Hetzner cluster with a
+customer's Project (one production server with two instances and one
+development server, both PostgreSQL 18 in the per-Database layout,
+their rows written with SQL, not through the API) was deleted with its
+volumes, and a new one recovered with "Recover" below. The platform's
+two Databases were Ready after 91 s. The production server's Cluster
+appeared 131 s after `platform.sh` started and was ready 65 s later,
+with all 1500 rows, 500 of them written after its base backup, and its
+owner signed in through the Pooler with the new password. The
+development server started empty. Within a minute all four rows named
+the new cluster, and the server had a base backup in the new folder.
+`platform.sh` stopped at its last steps on that cluster, as the install
+before the loss had: the function runner's second pod did not fit the
+nodes' memory. The control plane and the operators were running by
+then.
 
 This runbook is for the loss that hurts every customer at once: the control
 plane's Database, or the key-encryption key that makes it readable. The
@@ -275,7 +289,9 @@ Nothing to run (decision 235). Each server's row names the cluster whose
 folder holds its archive; the restored rows name the lost cluster, so the
 Databases operator creates every production server again under its id
 from `s3://<bucket>/<lost cluster id>/project-<id>/db-<id>/`, replayed to
-its end, as soon as the control plane answers in step 6. Writes whose
+its end, as soon as the control plane answers in step 6 (about two
+minutes after `platform.sh` started in the drill, and ready a minute
+later). Writes whose
 WAL segment was not archived yet are lost: up to 5 minutes on a quiet
 server (CloudNativePG's `archive_timeout`), less on a busy one. In the
 drill's first round 500 rows written seconds before the loss were gone;
@@ -294,6 +310,9 @@ kubectl get clusters.postgresql.cnpg.io -A
 ```bash
 kubectl -n project-00000000-0000-4000-8000-000000000002 logs deploy/control-plane | grep 'server recovered from a lost cluster'
 ```
+
+A development server is logged as `development server started empty
+after a cluster loss` instead.
 
 - **A server that does not become ready** has no usable base backup in
   the lost folder (created shortly before the loss, or its backups
