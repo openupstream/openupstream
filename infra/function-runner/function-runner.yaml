@@ -12,7 +12,10 @@
 # again within 2 s of a change, which the kubelet brings to the pod within
 # about a minute.
 #
-# The image is pinned by digest when applied (infra/dev-cluster/platform.sh).
+# The image is pinned by digest when applied (infra/dev-cluster/platform.sh),
+# which also sets the memory (request, limit and MEMORY_POOL_MB) where a
+# dev cluster asks for less than the 2 GiB here (FUNCTION_RUNNER_MEMORY_MB,
+# decision 237): keep those three lines in the form its sed expects.
 apiVersion: v1
 kind: Namespace
 metadata:

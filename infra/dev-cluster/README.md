@@ -260,7 +260,12 @@ madAuth sends real e-mails through SES; `MAIL=log ./platform.sh` writes
 them to the sidecar's log instead. It also installs the CPU agent and the
 bandwidth agent on the compute nodes, and the Functions runner in the
 namespace `function-runner` (decision 159), with an empty configuration
-until the Functions operator exists. The bandwidth agent lowers the
+until the Functions operator exists. Each of its replicas requests 2 GiB
+of memory; a dev cluster short of memory sets `FUNCTION_RUNNER_MEMORY_MB`
+(at least 1024; all but 512 MiB of it is the pool running requests
+reserve from), which the script records in the ConfigMap
+`function-runner/function-runner-settings` and keeps on later runs until
+it is set again (decision 237). The bandwidth agent lowers the
 customer pods' limits while a node's uplink is above 80% of its speed,
 which it reads from the node's network interface: set `UPLINK_MBIT` (for
 all nodes, in Mbit/s) where the interface reports none, as on a VM, or

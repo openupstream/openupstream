@@ -83,7 +83,7 @@ NAME=pr-212 ./up.sh
 ```
 
 ```bash
-PLATFORM_DOMAIN=pr-212.dev.openupstream.com CUSTOMER_DOMAIN=pr-212.dev.openupstream.app ../dev-cluster/install-multi-node.sh
+FUNCTION_RUNNER_MEMORY_MB=1536 PLATFORM_DOMAIN=pr-212.dev.openupstream.com CUSTOMER_DOMAIN=pr-212.dev.openupstream.app ../dev-cluster/install-multi-node.sh
 ```
 
 The servers, volumes, firewall and SSH key are then named
@@ -96,12 +96,17 @@ From another checkout, `NAME=pr-212 ./down.sh` does the same without the
 waitlist's record, and leaves that checkout's own `.state/` alone. The checkout takes the branch's commit: the Images
 workflow builds every pushed branch.
 
-On three `cpx32` the install can stop at the function runner's rollout
-(seen on `pr-250` and `pr-263`): its second replica requests 2 GiB, more
-than the default Site's node has left. Everything before it is up; to
-finish, make room (`kubectl -n monitoring scale deploy
-kube-prometheus-stack-grafana --replicas=0`) and run
-`../dev-cluster/platform.sh` again with the same domains.
+The install command `up.sh` prints sets `FUNCTION_RUNNER_MEMORY_MB=1536`
+(decision 237): each Functions runner replica then requests 1.5 GiB with
+a pool of 1024 MB for running requests, where production has 2 GiB and
+1536 MB. With 2 GiB the install stops at the runner's rollout on three
+`cpx32` (seen on `pr-250` and `pr-263`): the second replica needs about
+0.25 GiB more than the default Site's node has left beside the pods that
+run once (Grafana, the operators). So on such a cluster two requests of
+512 MB fill a replica, not three. The cluster records the size
+(ConfigMap `function-runner/function-runner-settings`), and a later
+`../dev-cluster/platform.sh` keeps it. With a larger `SERVER_TYPE`, leave
+the setting out.
 
 Each cluster bills by the hour until it is deleted. To see every dev
 cluster and its age:
