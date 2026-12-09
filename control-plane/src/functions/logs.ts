@@ -82,7 +82,10 @@ export const functionLogLine = (functionId: string, line: string): string | unde
         const cpuMs = count(record['cpuMs']);
         const outcome = typeof record['outcome'] === 'string' ? record['outcome'] : 'unknown';
         const status = count(record['status']);
-        return `request ${status === undefined ? '' : `${status} `}${outcome} (${ms ?? '?'} ms, ${cpuMs ?? '?'} ms CPU)`;
+        // A failure's outcome can go on for lines (a trap's backtrace): the
+        // times stay on the first, with the status and what happened.
+        const [first = '', ...rest] = outcome.split('\n');
+        return [`request ${status === undefined ? '' : `${status} `}${first} (${ms ?? '?'} ms, ${cpuMs ?? '?'} ms CPU)`, ...rest].join('\n');
     }
     if (msg === 'refused') {
         return refusalLine(record);

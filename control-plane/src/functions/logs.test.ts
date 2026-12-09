@@ -21,6 +21,13 @@ describe("a Function's lines of the runner's log (decision 219)", () => {
         );
     });
 
+    test("a failure that goes on for lines (a trap's backtrace): the times on the first", () => {
+        assert.equal(
+            functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 65, cpuMs: 51, outcome: 'failed: used up its CPU budget of 50 ms: error while executing at wasm backtrace:\n    0:   0x4b33 - <unknown>!<wasm function 108>\n    1:   0xbbf2 - <unknown>!<wasm function 189>', status: 502 })),
+            'request 502 failed: used up its CPU budget of 50 ms: error while executing at wasm backtrace: (65 ms, 51 ms CPU)\n    0:   0x4b33 - <unknown>!<wasm function 108>\n    1:   0xbbf2 - <unknown>!<wasm function 189>',
+        );
+    });
+
     test('a request line of a runner from before decision 236: no status', () => {
         assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 12, cpuMs: 3, outcome: 'done' })), 'request done (12 ms, 3 ms CPU)');
         assert.equal(functionLogLine(id, JSON.stringify({ msg: 'request', function: id, ms: 12, cpuMs: 3, outcome: 'done', status: '200' })), 'request done (12 ms, 3 ms CPU)');

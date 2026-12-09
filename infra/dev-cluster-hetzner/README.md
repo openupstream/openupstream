@@ -96,6 +96,13 @@ From another checkout, `NAME=pr-212 ./down.sh` does the same without the
 waitlist's record, and leaves that checkout's own `.state/` alone. The checkout takes the branch's commit: the Images
 workflow builds every pushed branch.
 
+On three `cpx32` the install can stop at the function runner's rollout
+(seen on `pr-250` and `pr-263`): its second replica requests 2 GiB, more
+than the default Site's node has left. Everything before it is up; to
+finish, make room (`kubectl -n monitoring scale deploy
+kube-prometheus-stack-grafana --replicas=0`) and run
+`../dev-cluster/platform.sh` again with the same domains.
+
 Each cluster bills by the hour until it is deleted. To see every dev
 cluster and its age:
 
