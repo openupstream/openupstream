@@ -253,6 +253,11 @@ test('a server names the cluster it has a ready instance in; one restored from a
     await cleanupPass(deps(logs));
     assert.equal(await told(fresh), 'cluster-b');
     assert.ok(logs.some((entry) => entry['msg'] === 'cleanup: server recovered from a lost cluster' && entry['from'] === 'cluster-a'));
+    // A development server has no archive: it is said to have started empty, not to be recovered.
+    await db.pool.query(`update postgres_servers set archive_cluster_id = 'cluster-a', tier = 'development' where id = $1`, [fresh]);
+    await cleanupPass(deps(logs));
+    assert.equal(await told(fresh), 'cluster-b');
+    assert.ok(logs.some((entry) => entry['msg'] === 'cleanup: development server started empty after a cluster loss' && entry['database'] === fresh));
     clusters.delete(`db-${fresh}`);
 });
 

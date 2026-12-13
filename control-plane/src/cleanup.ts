@@ -259,8 +259,8 @@ async function recordFinishedRestores(deps: CleanupDeps): Promise<void> {
  * lost cluster, which is what makes the operator recover it.
  */
 async function recordArchiveClusters(deps: CleanupDeps): Promise<void> {
-    const { rows } = await deps.pool.query<DeletedDatabase & { archive_cluster_id: string | null }>(
-        `select id, project_id, archive_cluster_id from postgres_servers
+    const { rows } = await deps.pool.query<DeletedDatabase & { archive_cluster_id: string | null; tier: string }>(
+        `select id, project_id, archive_cluster_id, tier from postgres_servers
          where archive_cluster_id is distinct from $1 and deleted_at is null`,
         [deps.clusterId],
     );
@@ -273,7 +273,9 @@ async function recordArchiveClusters(deps: CleanupDeps): Promise<void> {
         if (cluster.value !== undefined && cluster.value.readyInstances > 0) {
             await deps.pool.query('update postgres_servers set archive_cluster_id = $2 where id = $1', [row.id, deps.clusterId]);
             if (row.archive_cluster_id !== null) {
-                deps.log({ msg: 'cleanup: server recovered from a lost cluster', database: row.id, from: row.archive_cluster_id });
+                // A development server has no archive (decision 201): it was not recovered, it started empty.
+                const msg = row.tier === 'development' ? 'cleanup: development server started empty after a cluster loss' : 'cleanup: server recovered from a lost cluster';
+                deps.log({ msg, database: row.id, from: row.archive_cluster_id });
             }
         }
     }
