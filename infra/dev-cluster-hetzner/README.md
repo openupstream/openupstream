@@ -106,7 +106,9 @@ run once (Grafana, the operators). So on such a cluster two requests of
 512 MB fill a replica, not three. The cluster records the size
 (ConfigMap `function-runner/function-runner-settings`), and a later
 `../dev-cluster/platform.sh` keeps it. With a larger `SERVER_TYPE`, leave
-the setting out.
+the setting out. The default Site's node is then at 97% of its memory
+requested: a test that runs Services of its own makes room with
+`GRAFANA=off` or `PLATFORM_LOGS=off` (decision 190).
 
 Each cluster bills by the hour until it is deleted. To see every dev
 cluster and its age:
