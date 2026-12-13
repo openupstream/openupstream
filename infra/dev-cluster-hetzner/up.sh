@@ -194,10 +194,12 @@ chmod 600 "$STATE/kubeconfig"
 KUBECONFIG=$STATE/kubeconfig kubectl wait --for=condition=Ready node --all --timeout=5m
 KUBECONFIG=$STATE/kubeconfig kubectl apply -f ../gvisor/runtimeclass.yaml >/dev/null
 echo "export KUBECONFIG=$PWD/$STATE/kubeconfig"
+# With the smaller Functions runner (decision 237): two replicas of
+# production's 2 GiB do not fit the compute nodes of three cpx32.
 if [[ -n $NAME ]]; then
-  echo "then: PLATFORM_DOMAIN=$NAME.dev.openupstream.com CUSTOMER_DOMAIN=$NAME.dev.openupstream.app ../dev-cluster/install-multi-node.sh"
+  echo "then: FUNCTION_RUNNER_MEMORY_MB=1536 PLATFORM_DOMAIN=$NAME.dev.openupstream.com CUSTOMER_DOMAIN=$NAME.dev.openupstream.app ../dev-cluster/install-multi-node.sh"
 else
-  echo "then: ../dev-cluster/install-multi-node.sh"
+  echo "then: FUNCTION_RUNNER_MEMORY_MB=1536 ../dev-cluster/install-multi-node.sh"
 fi
 echo "The API server is on $FIRST (${SITES[0]}); switch the kubeconfig to"
 echo "another node's IP before switching that Site off."

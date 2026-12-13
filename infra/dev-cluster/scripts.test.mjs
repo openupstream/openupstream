@@ -275,6 +275,36 @@ test("platform.sh refuses a malformed WEBSITE_URL with sign-up open too, before 
     }
 });
 
+test('platform.sh refuses a Functions runner too small for its pool, before it changes anything (decision 237)', () => {
+    for (const FUNCTION_RUNNER_MEMORY_MB of ['1023', '512', '1.5', '2Gi', '02048']) {
+        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), FUNCTION_RUNNER_MEMORY_MB });
+        assert.notEqual(status, 0, FUNCTION_RUNNER_MEMORY_MB);
+        assert.match(stderr, /FUNCTION_RUNNER_MEMORY_MB must be a number of MiB, at least 1024/);
+        assert.equal(log, '');
+    }
+});
+
+// platform.sh's filter over the runner's manifest, on its own.
+const runnerMemory = (memoryMb, input = '../function-runner/function-runner.yaml') =>
+    run(`set -euo pipefail; FUNCTION_RUNNER_MEMORY_MB=${memoryMb}; eval "$(sed -n '/^runner_memory() {/,/^}/p' platform.sh)"; runner_memory <${input}`);
+
+test("the Functions runner's memory replaces the manifest's request, limit and pool, all but 512 MiB of it the pool (decision 237)", () => {
+    for (const [memoryMb, pool] of [[2048, 1536], [1536, 1024], [1024, 512]]) {
+        const { status, stdout, stderr } = runnerMemory(memoryMb);
+        assert.equal(status, 0, stderr);
+        assert.match(stdout, new RegExp(`requests: \\{cpu: 100m, memory: ${memoryMb}Mi\\}\\n +limits: \\{memory: ${memoryMb}Mi\\}`));
+        assert.match(stdout, new RegExp(`\\{name: MEMORY_POOL_MB, value: "${pool}"\\}`));
+        assert.doesNotMatch(stdout, memoryMb === 2048 ? /memory: 2Gi/ : /memory: 2Gi|value: "1536"/);
+    }
+});
+
+test("the Functions runner's memory fails on a manifest whose lines it no longer finds, rather than applying production's", () => {
+    const { status, stderr, stdout } = runnerMemory(1536, '../../operators/deploy/functions-operator.yaml');
+    assert.notEqual(status, 0);
+    assert.match(stderr, /in the runner's manifest to set/);
+    assert.equal(stdout, '');
+});
+
 /**
  * A repository root as check_build reads it: `installed` adds node_modules
  * with the SDK and tsx, at `installedAt` seconds after package-lock.json,
