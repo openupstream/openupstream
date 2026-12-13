@@ -40,7 +40,7 @@ oup function logs router --follow
 ```
 
 A [Front Function](/docs/front-functions/#logs) has a line per request,
-with its outcome, its wall time and its CPU time, followed by what the
+with its HTTP status, its outcome, its wall time and its CPU time, followed by what the
 request wrote on stdout and stderr (the first 64 KiB of each). `--tail`,
 `--follow` and `--timestamps` work as for a Service; `--tail` counts the
 Function's own lines.

@@ -497,6 +497,17 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
     });
 
     let (sender, receiver) = tokio::sync::oneshot::channel();
+    // The guest's answer passes through a task of its own on its way to the
+    // client, which tells the request's log line its status: that line is
+    // written when the instance is done, also when the client has gone away
+    // and this future with it.
+    let (status_known, status) = tokio::sync::oneshot::channel();
+    let (answered, answer) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let received = receiver.await;
+        let _ = status_known.send(answered_status(&received));
+        let _ = answered.send(received);
+    });
     let incoming = store.data_mut().http().new_incoming_request(scheme, req);
     let outparam = store.data_mut().http().new_response_outparam(sender);
     let (incoming, outparam) = match (incoming, outparam) {
@@ -525,9 +536,14 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
         drop(admitted);
         // Every outcome is a request, billed with the ticks it ran through.
         metrics.request(&id, project.as_deref(), cpu_ticks.load(Ordering::Relaxed));
+        // The store is gone, so the guest's sender was used or dropped and
+        // this does not wait. No answer of the guest's: the status the
+        // client gets for this outcome.
+        let status = status.await.ok().flatten().unwrap_or_else(|| outcome.status_unanswered());
         log(serde_json::json!({
             "msg": "request",
             "function": id,
+            "status": status.as_u16(),
             "ms": started.elapsed().as_millis() as u64,
             "cpuMs": cpu_ticks.load(Ordering::Relaxed),
             "outcome": outcome.describe(),
@@ -538,14 +554,27 @@ async fn handle(runner: &Arc<Runner>, mut req: Request<Incoming>) -> Response<Hy
         outcome
     });
 
-    match receiver.await {
-        Ok(Ok(response)) => response,
-        Ok(Err(code)) => plain(StatusCode::BAD_GATEWAY, &format!("The function failed: {code:?}\n")),
+    match answer.await {
+        Ok(Ok(Ok(response))) => response,
+        Ok(Ok(Err(code))) => plain(FAILED_STATUS, &format!("The function failed: {code:?}\n")),
         // The guest never answered: its store, and the sender with it, is gone.
-        Err(_) => match task.await {
-            Ok(Outcome::TimedOut) => plain(StatusCode::GATEWAY_TIMEOUT, "The function took too long.\n"),
-            _ => plain(StatusCode::BAD_GATEWAY, "The function sent no response.\n"),
+        _ => match task.await {
+            Ok(outcome @ Outcome::TimedOut) => plain(outcome.status_unanswered(), "The function took too long.\n"),
+            _ => plain(FAILED_STATUS, "The function sent no response.\n"),
         },
+    }
+}
+
+/// What a client gets when the guest fails instead of answering.
+const FAILED_STATUS: StatusCode = StatusCode::BAD_GATEWAY;
+
+/// The status of what the guest handed over: its response's, the failure's
+/// when it handed over an error, none when it never answered.
+fn answered_status<E, R>(received: &Result<Result<Response<HyperOutgoingBody>, E>, R>) -> Option<StatusCode> {
+    match received {
+        Ok(Ok(response)) => Some(response.status()),
+        Ok(Err(_)) => Some(FAILED_STATUS),
+        Err(_) => None,
     }
 }
 
@@ -561,6 +590,14 @@ impl Outcome {
             Outcome::Done => "done".to_string(),
             Outcome::Failed(error) => format!("failed: {error}"),
             Outcome::TimedOut => "timed out".to_string(),
+        }
+    }
+
+    /// The status a client gets when the guest never answered.
+    fn status_unanswered(&self) -> StatusCode {
+        match self {
+            Outcome::TimedOut => StatusCode::GATEWAY_TIMEOUT,
+            Outcome::Done | Outcome::Failed(_) => FAILED_STATUS,
         }
     }
 }

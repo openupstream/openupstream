@@ -175,15 +175,18 @@ oup function logs router --follow
 You get a line per request and what each request wrote:
 
 ```text
-request done (3 ms, 1 ms CPU)
+request 200 done (3 ms, 1 ms CPU)
 GET /index.html
-request failed: used up its CPU budget of 50 ms: … (51 ms, 51 ms CPU)
-request timed out (30000 ms, 2 ms CPU)
-refused: 10 requests already running (concurrency 10)
+request 502 failed: used up its CPU budget of 50 ms: … (51 ms, 51 ms CPU)
+request 504 timed out (30000 ms, 2 ms CPU)
+refused: 10 requests already running, answered 429 (concurrency 10)
 ```
 
-- The request's line comes first, with its outcome, its wall time and its
-  CPU time; the lines it wrote on stdout and stderr follow it.
+- The request's line comes first, with the HTTP status the client got,
+  its outcome, its wall time and its CPU time; the lines it wrote on
+  stdout and stderr follow it.
+- `done` means your code ran to its end, whatever it answered: a `404` it
+  passed on from a Bucket is `request 404 done`.
 - A request keeps the first 64 KiB of each; the rest is dropped, and a line
   says how many bytes.
 - A request refused because the Function already ran its `--concurrency`

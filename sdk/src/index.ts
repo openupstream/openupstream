@@ -586,7 +586,7 @@ export class OpenUpstreamClient {
 
     /**
      * The Function's log, as a stream of entries; `signal` ends it early:
-     * a line per request (outcome, wall and CPU time) and each line it wrote
+     * a line per request (HTTP status, outcome, wall and CPU time) and each line it wrote
      * on stdout or stderr. `tail` counts the Function's own lines.
      */
     functionLogs(projectId: Id, functionId: Id, query: LogQuery = {}, signal?: AbortSignal): Promise<ApiResult<AsyncIterable<LogEntry>>> {
