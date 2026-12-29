@@ -74,6 +74,8 @@ const mergeReleasePull = (pr) => {
   const problem =
     checksProblem(checksOf(repo, pr.head), requiredChecks) ??
     (pr.queueRemovals >= 3 ? { wait: false, reason: 'the merge queue removed it 3 times' } : undefined) ??
+    // UNKNOWN: GitHub is still working it out, e.g. after a push to main.
+    (pr.mergeable === 'UNKNOWN' ? { wait: true, reason: 'GitHub has not checked for conflicts yet' } : undefined) ??
     (pr.mergeable === 'MERGEABLE' ? undefined : { wait: false, reason: 'it does not merge cleanly' });
   console.log(`#${pr.number} ${pr.title}: ${problem ? problem.reason : 'all checks passed'}`);
   if (!problem) mergePull(repo, pr, []);
