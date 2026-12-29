@@ -90,8 +90,12 @@ export const mergePull = (repo, pr, flags) =>
     run('gh', 'pr', 'merge', String(pr.number), '-R', repo, '--match-head-commit', pr.head, ...flags),
   );
 
-/** Labels every security update and merges the ones the rules allow; returns how many. */
-export const mergeSecurityUpdates = ({ repo, requiredChecks, mergeFlags }) => {
+/**
+ * Labels every security update and merges the ones the rules allow, at most
+ * `limit`; returns how many. Without a merge queue the limit is 1: a merge
+ * can put the next one, on the same lockfile, in conflict.
+ */
+export const mergeSecurityUpdates = ({ repo, requiredChecks, mergeFlags, limit = Infinity }) => {
   const alerts = alertPrNumbers(repo);
   const updates = openPulls(repo)
     .filter((pr) => pr.bot === 'dependabot')
@@ -99,18 +103,19 @@ export const mergeSecurityUpdates = ({ repo, requiredChecks, mergeFlags }) => {
     .filter((pr) => isSecurityUpdate(pr, alerts));
   if (updates.length === 0) console.log('No open security updates.');
 
-  const merged = updates.filter((pr) => {
+  const mergeable = updates.filter((pr) => {
     if (!pr.labels.includes(LABEL)) {
-      change(`Label #${pr.number} "${LABEL}"`, () => {
-        run('gh', 'label', 'create', LABEL, '-R', repo, '--force', '--color', 'b60205', '--description', 'Fixes a known vulnerability in a dependency');
-        run('gh', 'pr', 'edit', String(pr.number), '-R', repo, '--add-label', LABEL);
-      });
+      // `gh pr edit` asks for more than the App may read. A label that does not exist yet is created.
+      change(`Label #${pr.number} "${LABEL}"`, () =>
+        run('gh', 'api', `repos/${repo}/issues/${pr.number}/labels`, '-f', `labels[]=${LABEL}`),
+      );
     }
     const { action, reason } = decideMerge({ ...pr, checks: checksOf(repo, pr.head) }, requiredChecks);
     console.log(`#${pr.number} ${pr.title}: ${action}, ${reason}`);
-    if (action === 'merge') mergePull(repo, pr, mergeFlags);
     return action === 'merge';
   });
+  const merged = mergeable.slice(0, limit);
+  merged.forEach((pr) => mergePull(repo, pr, mergeFlags));
   return merged.length;
 };
 

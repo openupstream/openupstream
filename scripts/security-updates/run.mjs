@@ -113,7 +113,7 @@ const release = () => {
     if (next.step === 'tag') return tagHead(dir, next.version);
     if (next.step === 'raise') return raise(entry, next.version, updates);
     // The CLI installs with the SDK from npm, which does not have it yet.
-    const sdkIsNew = sdk.version !== sdk.releasedVersion;
+    const sdkIsNew = newestTag('sdk-v') !== `sdk-v${sdk.version}`;
     return sdkIsNew
       ? tagHead('sdk', sdk.version)
       : console.log(`cli waits for ${npmName('sdk')} ${sdk.version} on npm.`);
