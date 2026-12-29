@@ -465,10 +465,10 @@ Raise `version` in `package.json` and `CLI_VERSION` in `src/version.ts`
 (a test checks they match). When the CLI needs a newer SDK, raise the
 range of `@openupstream/sdk` and release the SDK first (sdk/README.md).
 Merge, then tag that commit `cli-v<version>` and push the tag; only admins
-may. The workflow `.github/workflows/cli-release.yml` waits in the
-Environment `npm-release` until a maintainer approves the run on GitHub,
-then checks that the tag names the version and that the SDK it needs is
+may. The workflow `.github/workflows/cli-release.yml` then, at once and
+without an approval, checks that the tag names the version and that the SDK it needs is
 on npm (waiting up to five minutes for its file, which npm serves a little
 after it lists a new version), builds, tests, installs the packed CLI and runs `oup version`, and
 publishes with npm trusted publishing and provenance (ARCHITECTURE.md,
-decision 80).
+decision 80). A security update of a runtime dependency is released by
+itself (decision 238).
