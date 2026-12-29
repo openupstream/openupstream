@@ -4,10 +4,11 @@ name: Release sdk
 # e.g. `sdk-v0.1.0` for the version in sdk/package.json (ARCHITECTURE.md,
 # decision 80):
 #
-# - only repository and organization admins may create `sdk-v*` tags (the
+# - only repository and organization admins, and the GitHub App of
+#   security-updates.yml (decision 238), may create `sdk-v*` tags (the
 #   ruleset "sdk release tags");
-# - the job runs in the GitHub Environment `npm-release`, which waits for a
-#   maintainer's approval and accepts only `sdk-v*` tags;
+# - the job runs in the GitHub Environment `npm-release`, which accepts only
+#   `sdk-v*` tags;
 # - npm trusted publishing (OIDC) authenticates it, for this workflow in
 #   that environment only, so no npm token is stored anywhere; npm records
 #   the provenance;

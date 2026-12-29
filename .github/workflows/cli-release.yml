@@ -4,10 +4,11 @@ name: Release cli
 # pushed, e.g. `cli-v0.1.0` for the version in cli/package.json
 # (ARCHITECTURE.md, decision 80), as sdk-release.yml does the SDK:
 #
-# - only repository and organization admins may create `cli-v*` tags (the
+# - only repository and organization admins, and the GitHub App of
+#   security-updates.yml (decision 238), may create `cli-v*` tags (the
 #   ruleset "cli release tags");
-# - the job runs in the GitHub Environment `npm-release`, which waits for a
-#   maintainer's approval and accepts only `sdk-v*` and `cli-v*` tags;
+# - the job runs in the GitHub Environment `npm-release`, which accepts only
+#   `sdk-v*` and `cli-v*` tags;
 # - npm trusted publishing (OIDC) authenticates it, for this workflow in
 #   that environment only, so no npm token is stored anywhere; npm records
 #   the provenance;
