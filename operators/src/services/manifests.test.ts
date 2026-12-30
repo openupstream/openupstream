@@ -132,6 +132,18 @@ test('the CPU limit is the configured CPU times its CPU burst (decision 198); a 
     assert.equal(version(deployment(2))?.includes('burst'), false, 'the default leaves the version as it was');
 });
 
+test("a Service's command and args replace the image's and are a new spec version; without them the container has neither (decision 239)", () => {
+    const deployment = (service: Partial<ServiceRow['service']>) => planServices([row(service)], NODE_BLOCKS).find((o) => o.kind === 'Deployment');
+    const container = (d: ReturnType<typeof deployment>) => podOf(d).spec.containers[0] as unknown as { command?: string[]; args?: string[] };
+    const version = (d: ReturnType<typeof deployment>) => d?.metadata.annotations?.['openupstream.io/spec-version'];
+    const plain = deployment({});
+    assert.equal('command' in container(plain) || 'args' in container(plain), false);
+    const set = deployment({ command: ['cloudflared', 'tunnel'], args: ['run'] });
+    assert.deepEqual([container(set).command, container(set).args], [['cloudflared', 'tunnel'], ['run']]);
+    assert.notEqual(version(set), version(plain));
+    assert.notEqual(version(deployment({ command: ['run'] })), version(deployment({ args: ['run'] })));
+});
+
 test('a row without a CPU burst (a control plane from before decision 198) bursts 2×', () => {
     const { cpuBurst: _, ...service } = row().service;
     const deployment = planServices([{ ...row(), service: service as ServiceRow['service'] }], NODE_BLOCKS).find((o) => o.kind === 'Deployment');

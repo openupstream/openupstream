@@ -124,7 +124,7 @@ name.
 | Route | |
 | --- | --- |
 | `GET /v1/projects/{id}/services` | the Services, with their state |
-| `POST /v1/projects/{id}/services` | `{name, image, port?, memoryMb, cpuMillicores, cpuBurst?, rollout?, replicas?, public?, homeSite?, registryAuth?, secrets?, variables?, databases?, preDeployJobId?}` |
+| `POST /v1/projects/{id}/services` | `{name, image, port?, command?, args?, memoryMb, cpuMillicores, cpuBurst?, rollout?, replicas?, public?, homeSite?, registryAuth?, secrets?, variables?, databases?, preDeployJobId?}` |
 | `GET /v1/projects/{id}/services/{id}` | one Service |
 | `PATCH /v1/projects/{id}/services/{id}` | any of the fields above but the name |
 | `POST /v1/projects/{id}/services/{id}/deploy` | resolves the image's tag again and rolls out what it points at now |

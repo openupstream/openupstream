@@ -174,6 +174,9 @@ const deployment = (row: ServiceRow): KubeObject => {
                         {
                             name: SERVICE_CONTAINER,
                             image: row.pinnedImage,
+                            // Instead of the image's entrypoint and command (decision 239).
+                            ...(service.command === undefined ? {} : { command: service.command }),
+                            ...(service.args === undefined ? {} : { args: service.args }),
                             // A worker has no port: nothing probes it (minReadySeconds below stands in).
                             ...(service.port === null ? {} : { ports: [{ name: 'http', containerPort: service.port, protocol: 'TCP' }] }),
                             ...environment,

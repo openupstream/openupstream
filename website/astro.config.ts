@@ -65,6 +65,7 @@ export default defineConfig({
                     label: 'Guides',
                     items: [
                         { label: 'Databases', slug: 'docs/databases' },
+                        { label: 'Cloudflare Workers', slug: 'docs/cloudflare-workers' },
                         { label: 'Buckets', slug: 'docs/buckets' },
                         { label: 'Static sites', slug: 'docs/static-sites' },
                         { label: 'Services', slug: 'docs/services' },

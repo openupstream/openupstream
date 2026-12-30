@@ -984,6 +984,10 @@ export interface Service {
     cpuBurst: CpuBurst;
     /** How its pods are replaced on a rollout (SERVICE_ROLLOUTS). */
     rollout: ServiceRollout;
+    /** Replaces the image's entrypoint, as a Job's (decision 239); null: the image's. */
+    command: string[] | null;
+    /** Replaces the image's command (its CMD); null: the image's. */
+    args: string[] | null;
     /**
      * The HTTP port the container listens on; null: a worker, which no Route
      * can serve, gets no in-cluster address and counts as ready once it runs
@@ -1069,6 +1073,10 @@ export interface ServiceInput {
     cpuBurst?: CpuBurst;
     /** Default DEFAULT_SERVICE_ROLLOUT. */
     rollout?: ServiceRollout;
+    /** Instead of the image's entrypoint; with `args`, within JOB_LIMITS.maxArgs and maxArgsTotalBytes. */
+    command?: string[];
+    /** Instead of the image's command (its CMD). */
+    args?: string[];
     homeSite?: Site;
     registryAuth?: RegistryAuth;
     /** Names of Secrets of the Project; default none. An unknown name is refused. */
@@ -1086,7 +1094,8 @@ export interface ServiceInput {
 /**
  * Changes a Service. A new `image` or `registryAuth` resolves the tag again;
  * `registryAuth: null` removes the credentials, `homeSite: null` the choice,
- * `port: null` the port (refused while a Route serves the Service, or
+ * `command: null` and `args: null` go back to the image's,
+ * `port: null` removes the port (refused while a Route serves the Service, or
  * while it is public). `public: false` takes its hostname away; `true`
  * again gives it a new one.
  */
@@ -1098,6 +1107,8 @@ export interface ServicePatch {
     cpuMillicores?: number;
     cpuBurst?: CpuBurst;
     rollout?: ServiceRollout;
+    command?: string[] | null;
+    args?: string[] | null;
     homeSite?: Site | null;
     registryAuth?: RegistryAuth | null;
     /** Replaces the whole list. */

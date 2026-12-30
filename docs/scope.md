@@ -43,7 +43,9 @@ deletes it all.
    Databases of a Project may share one Postgres server (decision 189),
    which is what is sized and billed, each Database with its own roles
    and Poolers, so one service's tables stay out of another's reach
-   without a second server.
+   without a second server. No Postgres port faces the internet: a Member
+   connects with `oup pg proxy`, a Cloudflare Worker through a tunnel the
+   customer runs as a Service (decision 239).
 2. **Object storage**: S3-compatible Buckets (Garage), every object stored in
    three Sites. Reads and writes keep working when one Site is down. Each
    Bucket has an access key of its own and is reached at its own hostname,
@@ -55,7 +57,8 @@ deletes it all.
    `oup site deploy`, compression. A feature of object storage, not a
    separate product.
 4. **Containers**: the customer's image from any registry, in three modes:
-   Service (HTTP), Cron job, One-off job. gVisor sandbox. Scales 1..N, no
+   Service (HTTP), Cron job, One-off job, each with a command of its own
+   instead of the image's if wanted. gVisor sandbox. Scales 1..N, no
    scale-to-zero. The configured CPU is guaranteed and billed, and idle
    cores are used up to once, twice (the default) or four times it, as the
    customer chooses, at a price per configured core-hour for each choice;

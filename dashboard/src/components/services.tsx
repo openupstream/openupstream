@@ -85,6 +85,12 @@ export function ServiceCard(props: {
                     </>
                 )}
                 {service.registryAuth && ', pulled with registry credentials'}
+                {(service.command !== null || service.args !== null) && (
+                    <>
+                        <br />
+                        runs <code>{[...(service.command ?? ['(the image’s entrypoint)']), ...(service.args ?? [])].join(' ')}</code>
+                    </>
+                )}
                 {service.publicHostname !== null && (
                     <>
                         <br />

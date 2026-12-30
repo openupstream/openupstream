@@ -28,6 +28,8 @@ export interface DesiredService {
     readonly cpuBurst?: CpuBurst;
     /** How its pods are replaced on a rollout (decision 161); left out: as it is, or the API's default on creation. */
     readonly rollout?: ServiceRollout;
+    /** What it runs instead of the image's entrypoint (decision 239); null: the image's again; left out: as it is. */
+    readonly command?: readonly string[] | null;
     readonly homeSite?: Site;
     readonly registryAuth?: RegistryAuth;
     /** The Secrets it names and its Variables (environment.ts); a list left out stays. */
@@ -63,6 +65,7 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
                 cpuMillicores: desired.cpuMillicores ?? DEFAULTS.cpuMillicores,
                 ...(desired.cpuBurst === undefined ? {} : { cpuBurst: desired.cpuBurst }),
                 ...(desired.rollout === undefined ? {} : { rollout: desired.rollout }),
+                ...(desired.command === undefined || desired.command === null ? {} : { command: [...desired.command] }),
                 ...(desired.homeSite === undefined ? {} : { homeSite: desired.homeSite }),
                 ...(desired.registryAuth === undefined ? {} : { registryAuth: desired.registryAuth }),
                 ...desired.environment,
@@ -78,8 +81,11 @@ export function planServiceDeploy(existing: ServiceDetails | undefined, desired:
         cpuMillicores: desired.cpuMillicores,
         cpuBurst: desired.cpuBurst,
         rollout: desired.rollout,
+        command: desired.command,
         homeSite: desired.homeSite,
-    }) as [keyof ServicePatch, number | string | null | undefined][]).filter(([key, value]) => value !== undefined && existing[key as keyof ServiceDetails] !== value);
+    }) as [keyof ServicePatch, number | string | readonly string[] | null | undefined][]).filter(
+        ([key, value]) => value !== undefined && JSON.stringify(existing[key as keyof ServiceDetails]) !== JSON.stringify(value),
+    );
     const environment = environmentChange(existing, desired.environment ?? {});
     const preDeploy = desired.preDeployJobId === undefined || desired.preDeployJobId === existing.preDeployJobId ? {} : { preDeployJobId: desired.preDeployJobId };
     const publicity = desired.public === undefined || desired.public === (existing.publicHostname !== null) ? {} : { public: desired.public };

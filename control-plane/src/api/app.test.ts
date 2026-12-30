@@ -2974,6 +2974,31 @@ describe('Services', () => {
         assert.equal((await call('DELETE', path(`/${bot.id}`), 'alice')).status, 202);
     });
 
+    test("a command and args replace the image's, reach the row, and null goes back to the image's (decision 239)", async () => {
+        assert.deepEqual([service.command, service.args], [null, null]);
+        for (const refused of [{ command: [] }, { command: 'run' }, { command: ['x'.repeat(9_000)], args: ['x'.repeat(9_000)] }]) {
+            assert.equal((await call('POST', path(), 'alice', { ...input, name: 'refused', ...refused })).status, 400);
+        }
+        const created = await call('POST', path(), 'alice', { ...input, name: 'tunnel', command: ['cloudflared', 'tunnel'], args: ['run'] });
+        assert.equal(created.status, 201);
+        const tunnel = (await created.json()) as ServiceDetails;
+        assert.deepEqual([tunnel.command, tunnel.args], [['cloudflared', 'tunnel'], ['run']]);
+        const rowOf = async (id: string) => (await listServiceRows(db.pool, 'hetzner-fsn1', projectId)).find((candidate) => candidate.service.id === id);
+        const before = await rowOf(tunnel.id);
+        assert.deepEqual([before?.service.command, before?.service.args], [['cloudflared', 'tunnel'], ['run']]);
+        // The size counts what the change leaves as it is.
+        assert.equal((await call('PATCH', path(`/${tunnel.id}`), 'alice', { args: ['x'.repeat(16 * 1024)] })).status, 400);
+        const unrelated = (await (await call('PATCH', path(`/${tunnel.id}`), 'alice', { replicas: 2 })).json()) as ServiceDetails;
+        assert.deepEqual(unrelated.command, ['cloudflared', 'tunnel'], 'left out: kept');
+        const patched = await call('PATCH', path(`/${tunnel.id}`), 'alice', { command: null, args: null });
+        assert.equal(patched.status, 200);
+        const after = await rowOf(tunnel.id);
+        assert.ok(before !== undefined && after !== undefined);
+        assert.equal('command' in after.service || 'args' in after.service, false, "the image's own leaves the row and its version as they were");
+        assert.notEqual(serviceSpecVersion(after), serviceSpecVersion(before));
+        assert.equal((await call('DELETE', path(`/${tunnel.id}`), 'alice')).status, 202);
+    });
+
     test('the CPU burst defaults to 2×, takes 1, 2 or 4, reaches the row and changes its spec only when not 2× (decision 198)', async () => {
         assert.equal(service.cpuBurst, 2);
         assert.equal((await call('POST', path(), 'alice', { ...input, name: 'burst3', cpuBurst: 3 })).status, 400);
