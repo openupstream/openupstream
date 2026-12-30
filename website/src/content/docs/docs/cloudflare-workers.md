@@ -22,20 +22,36 @@ has the current state of steps 1, 4 and 5.
 
 ## 1. Create the tunnel
 
-In the Cloudflare dashboard, open Workers VPC, then Tunnels, and create a
-tunnel. Of the install command it shows you need only the token, the long
-text that starts with `eyJ`. Note the tunnel's ID too. Do not run the
-install command.
+Sign in to Cloudflare, then create the tunnel. The command prints its ID;
+ignore its hint to run the tunnel, which step 2 does:
+
+```sh
+npx wrangler login
+npx wrangler tunnel create openupstream
+```
+
+`cloudflared` connects with the tunnel's token, which Wrangler does not
+print. This fetches it from Cloudflare's API and stores it as a Secret of
+your Project without showing it (it needs `curl` and `jq`;
+`npx wrangler whoami` prints your account ID):
+
+```sh
+curl -sS -H "Authorization: Bearer $(npx wrangler auth token --json | jq -r .token)" \
+  "https://api.cloudflare.com/client/v4/accounts/<account ID>/cfd_tunnel/<tunnel ID>/token" \
+  | jq -r '.result // empty' | oup secret set TUNNEL_TOKEN
+```
+
+If `oup` answers `no value for TUNNEL_TOKEN on stdin`, Cloudflare refused
+the request: check both IDs and that you are signed in.
+
+You can also create the tunnel in the Cloudflare dashboard, under Workers
+VPC, Tunnels. Of the install command it shows you need only the token, the
+long text that starts with `eyJ`: run `oup secret set TUNNEL_TOKEN` and
+paste it.
 
 ## 2. Run cloudflared in your Project
 
-Store the token as a Secret (paste it when asked):
-
-```sh
-oup secret set TUNNEL_TOKEN
-```
-
-Then deploy `cloudflared` as a worker that names the Database:
+Deploy `cloudflared` as a worker that names the Database:
 
 ```sh
 oup service deploy cloudflared --image cloudflare/cloudflared:2026.12.2 \
@@ -178,5 +194,11 @@ oup secret delete TUNNEL_TOKEN
 oup token delete cloudflare-worker
 ```
 
-Deleting the token drops the Postgres role. Delete the Hyperdrive
-configuration, the VPC Service and the tunnel at Cloudflare.
+Deleting the token drops the Postgres role. Then, at Cloudflare, in this
+order:
+
+```sh
+npx wrangler hyperdrive delete <Hyperdrive ID>
+npx wrangler vpc service delete <service ID>
+npx wrangler tunnel delete <tunnel ID>
+```
