@@ -97,6 +97,21 @@ test('--rollout goes to a new Service only when given, and to an existing one on
     });
 });
 
+test('a command after -- goes to a new Service, to an existing one only when it differs; null goes back to the image (decision 239)', () => {
+    const command = ['cloudflared', 'tunnel', 'run'];
+    const image = 'ghcr.io/acme/api:v1';
+    const created = planServiceDeploy(undefined, { name: 'tunnel', image: 'cloudflare/cloudflared', port: null, command });
+    assert.ok(created.kind === 'create');
+    assert.deepEqual(created.input.command, command);
+    const plain = planServiceDeploy(undefined, { name: 'tunnel', image: 'cloudflare/cloudflared', port: null, command: null });
+    assert.ok(plain.kind === 'create' && !('command' in plain.input), "the image's own");
+    const running = { ...existing, command, args: null };
+    assert.deepEqual(planServiceDeploy(running, { name: 'api', image }), { kind: 'redeploy', serviceId: existing.id }, 'left out: kept');
+    assert.deepEqual(planServiceDeploy(running, { name: 'api', image, command: [...command] }), { kind: 'redeploy', serviceId: existing.id });
+    assert.deepEqual(planServiceDeploy(running, { name: 'api', image, command: ['sh'] }), { kind: 'update', serviceId: existing.id, patch: { command: ['sh'], image } });
+    assert.deepEqual(planServiceDeploy(running, { name: 'api', image, command: null }), { kind: 'update', serviceId: existing.id, patch: { command: null, image } });
+});
+
 test('the list shows state, replicas, image and the start of the digest', () => {
     assert.deepEqual(formatServices([existing]), [
         `api                      running     2×  ghcr.io/acme/api:v1 (sha256:aaaaaaaaaaaa)`,

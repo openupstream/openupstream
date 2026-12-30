@@ -136,6 +136,8 @@ test('Services from the control plane: only rows with an image pinned by digest,
     // A worker (decision 98) has no port; it must not make the whole list malformed.
     assert.ok(parseServiceRows([row, { ...row, service: { ...row.service, port: null } }]).ok);
     assert.equal(parseServiceRows([{ ...row, service: { ...row.service, port: '80' } }]).ok, false);
+    assert.ok(parseServiceRows([{ ...row, service: { ...row.service, command: ['sh'], args: ['-c'] } }]).ok);
+    assert.equal(parseServiceRows([{ ...row, service: { ...row.service, command: 'sh' } }]).ok, false);
 });
 
 test('Jobs from the control plane: only rows with an image pinned by digest, a compute Site and lists of strings', () => {

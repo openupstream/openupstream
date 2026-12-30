@@ -30,6 +30,8 @@ your repository, see [Deploy from Git](/docs/deploy-from-git/).
 | `--cpu-burst 1\|2\|4` | 2 | How far each replica may use idle cores beyond its CPU: never, up to twice or up to four times it. Your configured CPU is billed per hour at the price of the burst you choose; what a replica uses beyond it is not counted. |
 | `--rollout overlap\|stopFirst` | overlap | How a deploy replaces containers; see [Images and rollouts](#images-and-rollouts). |
 | `--site <site>` | | Where a single replica runs, one of `oup sites`. |
+| `-- <command> <arg>…` | the image's | What the container runs instead of the image's entrypoint; see [Another command](#another-command). |
+| `--no-command` | | Go back to the image's own entrypoint. |
 | `--no-wait` | | Return before the Service is running. |
 
 A new Service needs `--port` or `--no-port`. The dashboard's Project page
@@ -89,6 +91,25 @@ registry drops them.
   Database, or in the Site you name, and restarts in the other Site when
   its own fails.
 - There is no autoscaling and no scale to zero.
+
+## Another command
+
+What follows `--` replaces the image's entrypoint and its arguments:
+
+```sh
+oup service deploy worker --image ghcr.io/acme/api:v3 --no-port -- node dist/worker.js
+```
+
+It comes last, after every flag. No shell runs it: for pipes or `&&`, start
+one (`-- sh -c '…'`). A later deploy without `--` keeps the command, and
+`--no-command` goes back to the image's. The command is shown to everyone
+who may read the Project, so pass credentials as
+[Secrets](/docs/secrets/). The dashboard shows a command and does not
+change it.
+
+So one image can run as several Services, and a ready-made image that needs
+arguments runs as it is, such as
+[`cloudflared`](/docs/cloudflare-workers/).
 
 ## Environment
 

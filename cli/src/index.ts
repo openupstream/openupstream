@@ -174,7 +174,7 @@ const USAGE = `usage:
                      [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]… [--no-secrets] [--no-env]
                      [--add-secret <NAME>]… [--remove-secret <NAME>]… [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
                      [--database <name>[:owner]]… [--no-databases] [--add-database <name>[:owner]]… [--remove-database <name>]…
-                     [--pre-deploy <job> | --no-pre-deploy]
+                     [--pre-deploy <job> | --no-pre-deploy] [--no-command | -- <command> <arg>…]
   oup service logs <name> [--tail <n>] [-f | --follow] [--timestamps]
   oup service delete <name>
   oup job list
@@ -302,6 +302,10 @@ before each rollout of the Service: a migration, for example. Deploy the
 Job first, so it runs the new image. When its run fails, nothing is rolled
 out, the Service runs what it ran before, and oup service deploy exits 1
 and says where the run's output is. --no-pre-deploy takes it off.
+
+What follows -- in oup service deploy replaces the image's entrypoint and
+its arguments, as for a Job; without it the Service keeps the command it
+has, and --no-command goes back to the image's.
 
 member acts on your only Account, or on --account. An owner may do
 everything, the Account's Members included; a developer every Project and
@@ -913,9 +917,10 @@ async function waitReady(client: OpenUpstreamClient, projectId: string, database
 }
 
 async function service(args: string[]): Promise<void> {
-    const [verb, ...rest] = args;
+    const [verb, ...given] = args;
+    const { flags, rest: trailing } = splitAtDashes(given);
     const { values, positionals } = parseArgs({
-        args: rest,
+        args: flags,
         allowPositionals: true,
         options: {
             project: { type: 'string' },
@@ -932,6 +937,7 @@ async function service(args: string[]): Promise<void> {
             cpu: { type: 'string' },
             'cpu-burst': { type: 'string' },
             rollout: { type: 'string' },
+            'no-command': { type: 'boolean' },
             site: { type: 'string' },
             'registry-user': { type: 'string' },
             'registry-password-stdin': { type: 'boolean' },
@@ -949,9 +955,12 @@ async function service(args: string[]): Promise<void> {
     if (verb !== 'logs' && logFlag !== undefined) {
         return fail(`oup service ${verb} does not take --${logFlag}`);
     }
-    const environmentFlag = [...ENVIRONMENT_FLAGS, 'pre-deploy' as const, 'no-pre-deploy' as const, 'public' as const, 'no-public' as const].find((flag) => values[flag] !== undefined);
+    const environmentFlag = [...ENVIRONMENT_FLAGS, 'pre-deploy' as const, 'no-pre-deploy' as const, 'public' as const, 'no-public' as const, 'no-command' as const].find((flag) => values[flag] !== undefined);
     if (verb !== 'deploy' && environmentFlag !== undefined) {
         return fail(`oup service ${verb} does not take --${environmentFlag}`);
+    }
+    if (verb !== 'deploy' && trailing !== undefined) {
+        return fail(`oup service ${verb} takes nothing after --`);
     }
     const { client, project } = await inProject(values.project);
     const services = await client.listServices(project.id);
@@ -973,7 +982,7 @@ async function service(args: string[]): Promise<void> {
             return deleted.ok ? console.log(`Deleted ${name}; its pods stop within a minute.`) : fail(deleted.error.message);
         }
         case 'deploy':
-            return serviceDeploy(client, project, existing, { ...values, name: name as string });
+            return serviceDeploy(client, project, existing, { ...values, name: name as string, command: trailing });
         case 'logs': {
             if (existing === undefined) {
                 return fail(`no Service ${name} in ${project.name}`);
@@ -996,7 +1005,7 @@ async function serviceDeploy(
     client: OpenUpstreamClient,
     project: Project,
     existing: Parameters<typeof planServiceDeploy>[0],
-    flags: EnvironmentFlags & { name: string; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; public?: boolean; 'no-public'?: boolean; replicas?: string; memory?: string; cpu?: string; 'cpu-burst'?: string; rollout?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
+    flags: EnvironmentFlags & { name: string; command: string[] | undefined; 'no-command'?: boolean; 'pre-deploy'?: string; 'no-pre-deploy'?: boolean; image?: string; port?: string; 'no-port'?: boolean; public?: boolean; 'no-public'?: boolean; replicas?: string; memory?: string; cpu?: string; 'cpu-burst'?: string; rollout?: string; site?: string; 'registry-user'?: string; 'registry-password-stdin'?: boolean; 'no-wait'?: boolean },
 ): Promise<void> {
     if (flags.image === undefined) {
         return fail('oup service deploy needs --image');
@@ -1009,6 +1018,12 @@ async function serviceDeploy(
     }
     if (flags.public === true && flags['no-public'] === true) {
         return fail('--public and --no-public exclude each other');
+    }
+    if (flags.command !== undefined && flags['no-command'] === true) {
+        return fail('a command after -- and --no-command exclude each other');
+    }
+    if (flags.command?.length === 0) {
+        return fail('-- needs a command after it; --no-command goes back to the image\'s');
     }
     if (flags['pre-deploy'] !== undefined && flags['no-pre-deploy'] === true) {
         return fail('--pre-deploy and --no-pre-deploy exclude each other');
@@ -1041,6 +1056,7 @@ async function serviceDeploy(
         ...(cpuMillicores === undefined ? {} : { cpuMillicores }),
         ...(cpuBurst === undefined ? {} : { cpuBurst }),
         ...(rollout === undefined ? {} : { rollout }),
+        ...(flags['no-command'] === true ? { command: null } : flags.command === undefined ? {} : { command: flags.command }),
         ...(flags.site === undefined || !isSite(flags.site) ? {} : { homeSite: flags.site }),
         ...(registryAuth === undefined ? {} : { registryAuth }),
         environment,

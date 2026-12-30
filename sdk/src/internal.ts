@@ -415,6 +415,9 @@ export interface ServiceRow {
     readonly service: Pick<Service, 'id' | 'name' | 'image' | 'imageDigest' | 'replicas' | 'memoryMb' | 'cpuMillicores' | 'cpuBurst' | 'port'> & {
         /** Left out by a control plane from before decision 161: overlap. */
         readonly rollout?: ServiceRollout;
+        /** Left out when they are the image's (decision 239). */
+        readonly command?: readonly string[];
+        readonly args?: readonly string[];
     };
     /** What the Deployment runs: `<registry>/<repository>@<digest>`. */
     readonly pinnedImage: string;
@@ -595,6 +598,9 @@ export const serviceSpecVersion = (
         ...(row.service.cpuBurst === DEFAULT_CPU_BURST ? [] : [`burst:${row.service.cpuBurst}`]),
         // Only when not the default, so a Service that overlaps keeps the version it had.
         ...(row.service.rollout === undefined || row.service.rollout === DEFAULT_SERVICE_ROLLOUT ? [] : [`rollout:${row.service.rollout}`]),
+        // Only when set, so a Service that runs its image's own command keeps the version it had.
+        ...(row.service.command === undefined ? [] : [`command:${JSON.stringify(row.service.command)}`]),
+        ...(row.service.args === undefined ? [] : [`args:${JSON.stringify(row.service.args)}`]),
     ].join('|');
 
 /** One Job as the Jobs operator needs it. */

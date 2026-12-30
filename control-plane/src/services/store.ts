@@ -34,6 +34,8 @@ interface Row {
     cpu_millicores: number;
     cpu_burst: CpuBurst;
     rollout: ServiceRollout;
+    command: string[] | null;
+    args: string[] | null;
     port: number | null;
     home_site: Site | null;
     has_registry_auth: boolean;
@@ -70,10 +72,13 @@ export interface StoredDatabase {
 /** The columns toService reads, of the table aliased `t` when given. */
 const columns = (t = '') =>
     `${t}id, ${t}project_id, ${t}name, ${t}image, ${t}image_digest, ${t}deployed_at, ${t}replicas, ${t}memory_mb,
-     ${t}cpu_millicores, ${t}cpu_burst, ${t}rollout, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
+     ${t}cpu_millicores, ${t}cpu_burst, ${t}rollout, ${t}command, ${t}args, ${t}port, ${t}home_site, ${t}registry_auth is not null as has_registry_auth, ${t}secret_names,
      ${t}variables, ${namedDatabasesSql(t === '' ? 'services' : t.slice(0, -1))} as named_databases, ${t}pre_deploy_job_id, ${t}pre_deploy_state, ${t}pre_deploy_run,
      (select d.hostname from domains d where d.service_id = ${t === '' ? 'services.' : t}id) as public_hostname, ${t}created_at`;
 const COLUMNS = columns();
+
+/** node-postgres sends arrays as Postgres arrays; jsonb wants their JSON. */
+const asJson = (value: readonly string[] | null): string | null => (value === null ? null : JSON.stringify(value));
 
 const toService = (row: Row): Service => ({
     id: row.id,
@@ -87,6 +92,8 @@ const toService = (row: Row): Service => ({
     cpuMillicores: row.cpu_millicores,
     cpuBurst: row.cpu_burst,
     rollout: row.rollout,
+    command: row.command,
+    args: row.args,
     port: row.port,
     homeSite: row.home_site,
     registryAuth: row.has_registry_auth,
@@ -133,6 +140,9 @@ export interface ServiceRecord {
     readonly cpuMillicores: number;
     readonly cpuBurst: CpuBurst;
     readonly rollout: ServiceRollout;
+    /** Instead of the image's entrypoint and command (decision 239); the image's when left out. */
+    readonly command?: readonly string[] | undefined;
+    readonly args?: readonly string[] | undefined;
     /** null: a worker, which serves no HTTP. */
     readonly port: number | null;
     readonly homeSite: Site | null;
@@ -199,9 +209,9 @@ async function insertService(
         client.query<Row>(
             `with created as (
                  insert into services (id, project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port, home_site, registry_auth,
-                                       secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases, cpu_burst, rollout)
+                                       secret_names, variables, env_version, pre_deploy_job_id, pre_deploy_state, pre_deploy_seq, databases, cpu_burst, rollout, command, args)
                  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ${envVersionSql('$2::uuid', '$12::text[]')},
-                         $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end, $15, $17, $18)
+                         $14, case when $14::uuid is null then null else 'pending' end, case when $14::uuid is null then 0 else 1 end, $15, $17, $18, $19, $20)
                  returning ${COLUMNS}, pre_deploy_seq
              ), deploy as (${recordDeploySql('created', '$16')})
              select * from created`,
@@ -224,6 +234,8 @@ async function insertService(
                 requestedAt ?? null,
                 record.cpuBurst,
                 record.rollout,
+                asJson(record.command ?? null),
+                asJson(record.args ?? null),
             ],
         ),
         {
@@ -256,6 +268,9 @@ export interface ServiceChanges {
     readonly cpuMillicores?: number | undefined;
     readonly cpuBurst?: CpuBurst | undefined;
     readonly rollout?: ServiceRollout | undefined;
+    /** null: the image's again. */
+    readonly command?: readonly string[] | null | undefined;
+    readonly args?: readonly string[] | null | undefined;
     readonly port?: number | null | undefined;
     readonly homeSite?: Site | null | undefined;
     readonly registryAuth?: Buffer | null | undefined;
@@ -283,6 +298,8 @@ const COLUMN_OF: Record<ColumnChange, string> = {
     cpuMillicores: 'cpu_millicores',
     cpuBurst: 'cpu_burst',
     rollout: 'rollout',
+    command: 'command',
+    args: 'args',
     port: 'port',
     homeSite: 'home_site',
     registryAuth: 'registry_auth',
@@ -296,9 +313,21 @@ const COLUMN_OF: Record<ColumnChange, string> = {
 const preDeployJobSql = (changes: ServiceChanges, entries: readonly ColumnChange[]): string =>
     changes.preDeployJobId === undefined ? 'pre_deploy_job_id' : `$${entries.indexOf('preDeployJobId') + 3}::uuid`;
 
-/** A change's value as its column takes it: the Variables as JSON, the rest as they are. */
-const columnValue = (changes: ServiceChanges, key: ColumnChange): unknown =>
-    key === 'variables' ? JSON.stringify(changes.variables) : key === 'databases' ? JSON.stringify(changes.databases) : key === 'secrets' ? [...(changes.secrets ?? [])] : changes[key];
+/** A change's value as its column takes it: what goes into jsonb as JSON, the rest as it is. */
+const columnValue = (changes: ServiceChanges, key: ColumnChange): unknown => {
+    switch (key) {
+        case 'variables':
+        case 'databases':
+            return JSON.stringify(changes[key]);
+        case 'command':
+        case 'args':
+            return asJson(changes[key] ?? null);
+        case 'secrets':
+            return [...(changes.secrets ?? [])];
+        default:
+            return changes[key];
+    }
+};
 
 export type UpdateServiceError = 'not-found' | 'routed' | 'origin' | 'no-port';
 
@@ -561,6 +590,8 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                     cpuMillicores: service.cpuMillicores,
                     cpuBurst: service.cpuBurst,
                     rollout: service.rollout,
+                    ...(service.command === null ? {} : { command: service.command }),
+                    ...(service.args === null ? {} : { args: service.args }),
                     port: service.port,
                 },
                 pinnedImage: pinnedImage(image.value, service.imageDigest),
