@@ -3071,8 +3071,8 @@ Decisions table once it is settled.
    and the control plane's tests. Step 6 done (2026-12-01): what a
    customer uses. The log stream (decision 219), `oup function deploy`,
    `list`, `show`, `delete`, `logs` and `oup route add --function`, the
-   SDK's methods (in the repository, not yet released to npm: a release
-   needs the maintainer), the dashboard's Functions section and Routes to
+   SDK's methods (on npm since SDK 0.23.0 and `oup` 0.17.0), the
+   dashboard's Functions section and Routes to
    Functions, and the website's product page and guide. Steps 3 to 6 ran
    end to end on a Hetzner dev cluster (2026-12-01): a Route to the
    site-router example in front of a Bucket was served from both Sites, a
@@ -3100,7 +3100,7 @@ Decisions table once it is settled.
    3 × cpx32 its second replica (2 GiB) did not fit beside what the
    default Site's node already requests (76% of its memory), as on
    `pr-250`; Grafana was scaled to 0 for the run (decision 237 makes the
-   runner smaller there since). Next: releasing the SDK and `oup`; then
+   runner smaller there since). Next:
    ProjectMatch's site on the Incus dev cluster behind `site-router`.
    The HTTP status in a request's log line (decision 236): built
    (2026-12-09), tested by `function-runner/test.sh` and the control

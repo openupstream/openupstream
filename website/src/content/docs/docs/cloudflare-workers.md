@@ -14,7 +14,7 @@ that tunnel.
 Worker → Hyperdrive → VPC Service → Cloudflare Tunnel → cloudflared (a Service) → PgBouncer → Postgres
 ```
 
-You need `oup` 0.17.0 or later, and a Cloudflare account in which
+You need `oup` 0.18.0 or later, and a Cloudflare account in which
 you may create tunnels and VPC Services (the role Connectivity Directory
 Admin). VPC Services are in beta at Cloudflare; its
 [own guide](https://developers.cloudflare.com/hyperdrive/configuration/connect-to-private-database-vpc/)
