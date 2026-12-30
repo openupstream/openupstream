@@ -140,6 +140,7 @@ test("a Service's command and args replace the image's and are a new spec versio
     assert.equal('command' in container(plain) || 'args' in container(plain), false);
     const set = deployment({ command: ['cloudflared', 'tunnel'], args: ['run'] });
     assert.deepEqual([container(set).command, container(set).args], [['cloudflared', 'tunnel'], ['run']]);
+    assert.deepEqual(container(deployment({ command: ['sh', '-c', 'echo $(date) $$'] })).command, ['sh', '-c', 'echo $$(date) $$$$'], 'Kubernetes makes it what was typed');
     assert.notEqual(version(set), version(plain));
     assert.notEqual(version(deployment({ command: ['run'] })), version(deployment({ args: ['run'] })));
 });

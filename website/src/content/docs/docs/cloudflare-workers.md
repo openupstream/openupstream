@@ -76,8 +76,7 @@ OUP_API_KEY=<the token> oup pg proxy main --access write
 
 From the printed `postgres://<user>:<password>@127.0.0.1:5432/<database>`
 you need the user, the password and the database. Stop the proxy with
-Ctrl-C; the role stays. The password is not in Cloudflare's reach until you
-enter it in step 5.
+Ctrl-C; the role stays.
 
 The role lives as long as the token: it is dropped when the token expires
 or is revoked, and the Worker can then no longer log in. Before the token

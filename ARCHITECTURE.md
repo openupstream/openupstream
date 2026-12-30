@@ -1132,7 +1132,8 @@ digest (#55).
   the pod is left out. A Variable's value arrives as given: each `$` is
   doubled in the manifest, so Kubernetes replaces no `$(NAME)` in it. A
   Service may have a `command` (the entrypoint) and `args` of its own, as a
-  Job may, instead of its image's (decision 239). A version of the Secrets it names on the pod
+  Job may, instead of its image's (decision 239); their `$` are doubled
+  too. A version of the Secrets it names on the pod
   template rolls the Service when one of them changes. The control plane
   records that version only after it wrote the new values, so pods never
   restart into the old ones.
