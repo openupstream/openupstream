@@ -34,7 +34,7 @@
     "@openupstream/sdk": "^0.24.0",
     "hono": "^4.13.26",
     "jose": "^6.2.12",
-    "node-pg-migrate": "^9.0.0",
+    "node-pg-migrate": "^9.0.1",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   }
