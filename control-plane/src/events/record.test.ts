@@ -9,7 +9,9 @@ import { listEvents, eventSummary } from './store.js';
 const projectId = '8b941c47-018a-4de6-92b6-95d8b6a85022';
 const service = '23c8c43b-9eed-4b43-acc1-5174ee058c46';
 const job = 'e44a2fcd-9fee-4f0c-a1f7-0ba5a75ca0c6';
-const at = (time: string) => new Date(`2026-11-30T${time}Z`);
+// Yesterday: with a fixed date the retention deletes the events once it is 30 days ago.
+const day = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+const at = (time: string) => new Date(`${day}T${time}Z`);
 
 const pod = (name: string, overrides: Partial<ResourcePod> = {}): ResourcePod => ({
     namespace: `project-${projectId}`,
@@ -95,7 +97,7 @@ describe('eventsPass', () => {
         const events = await listEvents(db.pool, project, 100);
         assert.deepEqual(
             events.map((event) => [event.resourceKind, event.resourceId, event.kind, event.happenedAt.toISOString()]),
-            [['service', service, 'out_of_memory', '2026-11-30T14:05:00.000Z']],
+            [['service', service, 'out_of_memory', at('14:05:00').toISOString()]],
         );
         assert.equal(logs.filter((entry) => entry['msg'] === 'events: recorded').length, 1);
         await eventsPass({ ...deps, listResourcePods: async () => ok([]) });
