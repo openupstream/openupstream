@@ -109,6 +109,8 @@ const isEnvironment = (value: Record<string, unknown>): boolean =>
     isObject(value['variables']) &&
     Object.values(value['variables']).every((text) => typeof text === 'string');
 
+const isArgList = (value: unknown): boolean => value === null || (Array.isArray(value) && value.every((arg) => typeof arg === 'string'));
+
 /** Only the shape the Services operator relies on; the control plane checked the values when it stored them. */
 const isServiceRow = (value: unknown): value is ServiceRow =>
     isObject(value) &&
@@ -122,6 +124,8 @@ const isServiceRow = (value: unknown): value is ServiceRow =>
     typeof value['service']['memoryMb'] === 'number' &&
     typeof value['service']['cpuMillicores'] === 'number' &&
     (value['service']['port'] === null || typeof value['service']['port'] === 'number') &&
+    isArgList(value['service']['command'] ?? null) &&
+    isArgList(value['service']['args'] ?? null) &&
     typeof value['pinnedImage'] === 'string' &&
     /@sha256:[0-9a-f]{64}$/.test(value['pinnedImage']) &&
     isSite(value['site']) &&
@@ -134,8 +138,6 @@ export const parseServiceRows = (body: unknown): Result<ServiceRow[], FetchRowsE
         : err({ kind: 'malformed', message: 'expected an array of { project, service, pinnedImage, site, secrets, variables, envVersion }' });
 
 export type FetchServices = () => Promise<Result<ServiceRow[], FetchRowsError>>;
-
-const isArgList = (value: unknown): boolean => value === null || (Array.isArray(value) && value.every((arg) => typeof arg === 'string'));
 
 /** Only the shape the Jobs operator relies on; the control plane checked the values when it stored them. */
 const isJobRow = (value: unknown): value is JobRow =>

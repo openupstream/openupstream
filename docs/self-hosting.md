@@ -576,12 +576,13 @@ using them needs nothing. Steps 2 to 4 are once per package (`sdk`, then
    For the CLI, `npm run build -w sdk -w cli && npm publish -w cli`.
 
 3. **On GitHub**, in the repository's settings:
-   - an **Environment** `npm-release` with the maintainers as required
-     reviewers and, under deployment branches and tags, only the tag
-     patterns `sdk-v*` and `cli-v*`;
+   - an **Environment** `npm-release` with, under deployment branches and
+     tags, only the tag patterns `sdk-v*` and `cli-v*` (no required
+     reviewers since decision 238);
    - **tag rulesets** "sdk release tags" for `refs/tags/sdk-v*` and "cli
      release tags" for `refs/tags/cli-v*` that restrict creation, update
-     and deletion, bypassed only by repository and organization admins;
+     and deletion, bypassed only by repository and organization admins and
+     the GitHub App of the security updates (below);
    - a **branch ruleset** "main merge queue" for the default branch, with
      no bypass: **Require merge queue** (squash, a group merges when all
      its checks pass) and **Require status checks to pass** with the CI
@@ -599,8 +600,37 @@ using them needs nothing. Steps 2 to 4 are once per package (`sdk`, then
    publish**. Then, under
    **Publishing access**, require two-factor authentication and disallow
    tokens, so only the workflow can publish.
-5. Later versions: a `sdk-v<version>` or `cli-v<version>` tag, then an
-   approval on GitHub (sdk/README.md and cli/README.md, "Releasing").
+5. Later versions: a `sdk-v<version>` or `cli-v<version>` tag
+   (sdk/README.md and cli/README.md, "Releasing").
+
+### Security updates
+
+`.github/workflows/security-updates.yml` merges Dependabot's compatible
+security updates and releases the packages they affect (ARCHITECTURE.md,
+decision 238). It does nothing until this is set up, once:
+
+1. In the repository's settings under **Advanced Security**: **Dependabot
+   alerts** and **Dependabot security updates** on.
+2. A **GitHub App** without a webhook, installed on this repository only,
+   with the repository permissions Contents, Issues, Pull requests and
+   Workflows (read and write), Actions, Checks and Dependabot alerts
+   (read).
+3. The repository **variable** `SECURITY_UPDATES_CLIENT_ID` with the App's
+   client ID, and an **Environment** `security-updates` that only the
+   branch `main` may use, with a private key of the App as the **secret**
+   `SECURITY_UPDATES_PRIVATE_KEY`.
+4. The App in the bypass list of both tag rulesets.
+
+Try it with **Actions → Security updates → Run workflow** and "Only say
+what it would do", or from a checkout:
+
+```bash
+DRY_RUN=1 node scripts/security-updates/run.mjs
+```
+
+What it leaves to a person, and why, is in the run's log. A run fails, and
+GitHub mails about it, when a release does not arrive on npm within an hour
+or a release pull request cannot merge.
 
 ## 8. Sign-in: the CLI and the sign-in methods
 

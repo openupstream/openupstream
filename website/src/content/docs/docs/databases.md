@@ -167,8 +167,10 @@ Service's name of more than 59 characters leaves no room for a role name:
 name the Database with `:owner`, or shorten the name.
 
 The URL points at PgBouncer, which follows the primary through a failover.
-From outside the Project, a Database is reachable only from your own
-machine, with `oup pg proxy` (below).
+From outside the Project, a Database is reachable from your own machine,
+with `oup pg proxy` (below), and from a Cloudflare Worker, through a
+tunnel you run as a Service: see
+[Cloudflare Workers](/docs/cloudflare-workers/).
 
 ### Reading from the standby
 

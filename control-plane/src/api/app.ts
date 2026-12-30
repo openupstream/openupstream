@@ -509,6 +509,9 @@ const registryAuthInput = z.strictObject({
     password: z.string().min(1).max(4096),
 });
 
+/** An entrypoint or its arguments: at least one entry; null in a PATCH removes it. */
+const argList = z.array(z.string().max(JOB_LIMITS.maxArgsTotalBytes)).min(1).max(JOB_LIMITS.maxArgs);
+
 const serviceFields = {
     image: z.string().min(1).max(512),
     port: z.int().min(1).max(65535),
@@ -517,6 +520,8 @@ const serviceFields = {
     cpuMillicores: z.int().min(SERVICE_LIMITS.minCpuMillicores).max(SERVICE_LIMITS.maxCpuMillicores),
     cpuBurst: z.literal(CPU_BURSTS),
     rollout: z.enum(SERVICE_ROLLOUTS),
+    command: argList,
+    args: argList,
 };
 
 /** What a definition names for its containers (decision 170); what the lists may hold is checked by environmentProblem. */
@@ -543,6 +548,8 @@ const serviceInput = z.strictObject({
     replicas: serviceFields.replicas.optional(),
     cpuBurst: serviceFields.cpuBurst.optional(),
     rollout: serviceFields.rollout.optional(),
+    command: serviceFields.command.optional(),
+    args: serviceFields.args.optional(),
     homeSite: siteId.optional(),
     registryAuth: registryAuthInput.optional(),
     ...environmentFields,
@@ -558,6 +565,8 @@ const servicePatch = z.strictObject({
     cpuMillicores: serviceFields.cpuMillicores.optional(),
     cpuBurst: serviceFields.cpuBurst.optional(),
     rollout: serviceFields.rollout.optional(),
+    command: serviceFields.command.nullable().optional(),
+    args: serviceFields.args.nullable().optional(),
     homeSite: siteId.nullable().optional(),
     registryAuth: registryAuthInput.nullable().optional(),
     ...environmentFields,
@@ -570,9 +579,6 @@ const DEFINITION_NOUN = { service: 'Service', job: 'Job', function: 'Function' }
 
 /** Why a Service cannot have a hostname of its own (decision 182): it serves no HTTP. */
 const PUBLIC_NEEDS_PORT = { error: 'a public Service needs a port: give it one, or make it private' } as const;
-
-/** An entrypoint or its arguments: at least one entry; null in a PATCH removes it. */
-const argList = z.array(z.string().max(JOB_LIMITS.maxArgsTotalBytes)).min(1).max(JOB_LIMITS.maxArgs);
 
 const jobFields = {
     image: serviceFields.image,
@@ -637,13 +643,15 @@ const runInput = z.strictObject({
 
 const bytesOf = (texts: readonly string[]): number => texts.reduce((sum, text) => sum + Buffer.byteLength(text, 'utf8'), 0);
 
+/** Why a definition's command and args are refused together; undefined when they fit. */
+const commandError = (definition: Pick<Job, 'command' | 'args'>): string | undefined => {
+    const bytes = bytesOf([...(definition.command ?? []), ...(definition.args ?? [])]);
+    return bytes > JOB_LIMITS.maxArgsTotalBytes ? `command and args take ${bytes} bytes, more than ${JOB_LIMITS.maxArgsTotalBytes}` : undefined;
+};
+
 /** Why a Job's command, args and time zone do not fit together; undefined when they do. */
 const jobShapeError = (job: Pick<Job, 'command' | 'args' | 'schedule' | 'timeZone'>): string | undefined => {
-    const bytes = bytesOf([...(job.command ?? []), ...(job.args ?? [])]);
-    if (bytes > JOB_LIMITS.maxArgsTotalBytes) {
-        return `command and args take ${bytes} bytes, more than ${JOB_LIMITS.maxArgsTotalBytes}`;
-    }
-    return job.timeZone !== null && job.schedule === null ? 'timeZone needs a schedule' : undefined;
+    return commandError(job) ?? (job.timeZone !== null && job.schedule === null ? 'timeZone needs a schedule' : undefined);
 };
 
 const pathPrefix = z.string().regex(PATH_PREFIX, '`/` or `/segment[/segment…]`, without a trailing slash');
@@ -3109,6 +3117,10 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (isPublic === true && rest.port === undefined) {
             return c.json(PUBLIC_NEEDS_PORT, 400);
         }
+        const tooLong = commandError({ command: rest.command ?? null, args: rest.args ?? null });
+        if (tooLong !== undefined) {
+            return c.json({ error: tooLong }, 400);
+        }
         const refused = (await environmentRefusal(c, project.id, rest)) ?? (await preDeployRefusal(c, project.id, rest.preDeployJobId));
         if (refused !== undefined) {
             return refused;
@@ -3198,6 +3210,13 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const portAfter = rest.port === undefined ? service.port : rest.port;
         if ((isPublic ?? service.publicHostname !== null) && portAfter === null) {
             return c.json(PUBLIC_NEEDS_PORT, 400);
+        }
+        const tooLong = commandError({
+            command: rest.command === undefined ? service.command : rest.command,
+            args: rest.args === undefined ? service.args : rest.args,
+        });
+        if (tooLong !== undefined) {
+            return c.json({ error: tooLong }, 400);
         }
         const refused = (await environmentRefusal(c, service.projectId, rest, service)) ?? (await preDeployRefusal(c, service.projectId, rest.preDeployJobId));
         if (refused !== undefined) {

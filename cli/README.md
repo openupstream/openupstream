@@ -208,7 +208,8 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   [--site <site>] [--registry-user <user> --registry-password-stdin] [--no-wait]
   [--secret <NAME>]… [--env <NAME>=<value>]… [--env-file <path>]…
   [--no-secrets] [--no-env] [--add-secret <NAME>]… [--remove-secret <NAME>]…
-  [--set-env <NAME>=<value>]… [--unset-env <NAME>]…`: brings
+  [--set-env <NAME>=<value>]… [--unset-env <NAME>]…
+  [--no-command | -- <command> <arg>…]`: brings
   the Service to what the flags say (ARCHITECTURE.md, decision 94). A new
   one needs `--port`, or `--no-port` for a worker that serves no HTTP
   (decision 98), which also removes an existing Service's port; memory, CPU and replicas default to 256 MB, 250
@@ -222,6 +223,9 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   `<name>-<random>` under the customer domain, with every path going to it
   (decision 182), and `oup` prints it; `--no-public` takes it away, and a
   Service made public again gets a new one. A worker cannot be public.
+  What follows `--` replaces the image's entrypoint, as for a Job; without
+  it the Service keeps its command, and `--no-command` goes back to the
+  image's (decision 239).
   When only `--public` or `--no-public` changes, nothing is deployed. An existing one gets what differs, and flags left out
   keep what it has. Either way the tag is resolved again, so every deploy
   runs what the tag points at now, pinned by digest. Then it waits until the
@@ -465,10 +469,10 @@ Raise `version` in `package.json` and `CLI_VERSION` in `src/version.ts`
 (a test checks they match). When the CLI needs a newer SDK, raise the
 range of `@openupstream/sdk` and release the SDK first (sdk/README.md).
 Merge, then tag that commit `cli-v<version>` and push the tag; only admins
-may. The workflow `.github/workflows/cli-release.yml` waits in the
-Environment `npm-release` until a maintainer approves the run on GitHub,
-then checks that the tag names the version and that the SDK it needs is
+may. The workflow `.github/workflows/cli-release.yml` then, at once and
+without an approval, checks that the tag names the version and that the SDK it needs is
 on npm (waiting up to five minutes for its file, which npm serves a little
 after it lists a new version), builds, tests, installs the packed CLI and runs `oup version`, and
 publishes with npm trusted publishing and provenance (ARCHITECTURE.md,
-decision 80).
+decision 80). A security update of a runtime dependency is released by
+itself (decision 238).
