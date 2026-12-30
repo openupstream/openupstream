@@ -103,7 +103,8 @@ npx wrangler vpc service create openupstream-main \
 `disabled` turns off the check of the certificate, not the encryption:
 Hyperdrive still speaks TLS to PgBouncer. The certificate comes from a
 private authority of the Database, which changes by itself and is not
-handed out, so Cloudflare's default check would refuse it. The connection
+handed out, so Cloudflare's default check refuses it: step 5 then fails with
+`Server connection attempt failed: http_request_error`. The connection
 cannot be intercepted from the internet, since it runs inside the tunnel's
 own encryption up to your Project.
 
