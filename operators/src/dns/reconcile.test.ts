@@ -173,6 +173,11 @@ test("a refused record is reported with bunny.net's reason, also one it left out
     assert.equal(reported.length, 1);
 });
 
+test('a refusal that quotes a long value is cut to what the control plane takes', async () => {
+    await pass([row('example.com', [record('t', 'TXT', `long ${'x'.repeat(2000)}`)])]);
+    assert.equal(reported[0]?.[1].records[0]?.reason?.length, 500);
+});
+
 test("zones that are not the installation's are never touched, whatever the rows say", async () => {
     bunny.add('openupstream.com', [{ Type: 0, Name: '', Value: '192.0.2.1' }]);
     bunny.add('other.example', [{ Type: 0, Name: '', Value: '192.0.2.1' }], ['ns1.elsewhere.test', 'ns2.oupdns.test']);
@@ -196,11 +201,21 @@ test('a zone listed for removal is deleted, and one gone already is reported gon
     assert.deepEqual([result.removed, gone, bunny.zones.size], [['old.example'], ['gone old.example', 'gone never.example'], 0]);
 });
 
-test('a creation cut short is taken up again; a zone with other records is not taken for one', async () => {
-    const zone = row('example.com', [record('www', 'A', '203.0.113.7'), record('mail', 'A', '203.0.113.8')]);
-    bunny.add('example.com', [{ Type: 0, Name: 'www', Value: '203.0.113.7' }]);
-    await pass([zone]);
-    assert.deepEqual([served('example.com').length, zoneOf('example.com')?.Nameserver1, bunny.zones.size], [2, NAMES[0], 1]);
+test('a creation cut short is taken up again, also when the records changed meanwhile, and removed when the zone is', async () => {
+    bunny.failing.match = /^POST \/dnszone\/\d+$/;
+    const cut = await pass([row('example.com', [record('www', 'A', '203.0.113.7')]), row('gone.example', [record('www', 'A', '203.0.113.7')])]);
+    assert.deepEqual([cut.failed.length, bunny.zones.size, zoneOf('example.com')?.CustomNameserversEnabled], [2, 2, false]);
+    delete bunny.failing.match;
+    const result = await pass([row('example.com', [record('www', 'A', '203.0.113.9')]), removal('gone.example')]);
+    assert.deepEqual([served('example.com'), zoneOf('example.com')?.Nameserver1], [['www 300 A 203.0.113.9'], NAMES[0]]);
+    assert.deepEqual([result.removed, result.refused, bunny.zones.size], [['gone.example'], [], 1]);
+});
+
+test("an empty zone, or one with another installation's marker, is not taken for one of ours", async () => {
+    bunny.add('empty.example');
+    bunny.add('marked.example', [{ Type: 3, Name: '_openupstream-new', Value: 'ns1.other.test,ns2.other.test' }]);
+    const result = await pass([row('empty.example'), row('marked.example')]);
+    assert.deepEqual([result.refused.length, bunny.writes], [2, []]);
 });
 
 test('a subdomain zone that moved up goes only once the zone above is complete', async () => {

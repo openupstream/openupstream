@@ -30,7 +30,9 @@ export interface FakeBunny {
 }
 
 const problemOf = (record: Partial<BunnyRecord>, others: readonly BunnyRecord[]): string | undefined =>
-    record.Value === 'refused.example' || record.Value === ''
+    record.Value?.startsWith('long ')
+        ? `Not valid: ${record.Value}`
+        : record.Value === 'refused.example' || record.Value === ''
         ? 'The value is not valid.\r'
         : others.some((other) => other.Name === record.Name && (other.Type === 2 || record.Type === 2) && record.Name !== '')
           ? 'A CNAME cannot stand beside other records.'

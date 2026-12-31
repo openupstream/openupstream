@@ -105,6 +105,8 @@ const TIMEOUT_MS = 15_000;
 /** A zone with 1000 records took 14 s. */
 const CREATE_TIMEOUT_MS = 90_000;
 const PER_PAGE = 1000;
+/** The control plane takes a reason of at most 1000 characters; a message may quote a long value. */
+const MAX_REASON_LENGTH = 500;
 
 export function bunnyProvider({ apiKey, baseUrl = 'https://api.bunny.net' }: { readonly apiKey: string; readonly baseUrl?: string }): DnsProvider {
     const unavailable = (reason: string) => err<ProviderError>({ kind: 'unavailable', reason });
@@ -127,7 +129,7 @@ export function bunnyProvider({ apiKey, baseUrl = 'https://api.bunny.net' }: { r
         if (response.status >= 200 && response.status < 300) {
             return ok(parsed);
         }
-        const message = isObject(parsed) && typeof parsed['Message'] === 'string' ? parsed['Message'].trim() : '';
+        const message = isObject(parsed) && typeof parsed['Message'] === 'string' ? parsed['Message'].trim().slice(0, MAX_REASON_LENGTH) : '';
         // Only 400 is about what was sent; a wrong key, a conflict, too many requests or an outage pass.
         return response.status === 400
             ? err({ kind: 'refused', reason: message || 'refused without a reason', status: 400 })

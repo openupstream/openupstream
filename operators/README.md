@@ -117,7 +117,8 @@ Traefik already implements is configured, not reimplemented.
   creates, updates and deletes records (`recordChanges`, pure), deletes
   the zones listed for removal and reports what became of each. A zone is
   the installation's when its nameserver names are `DNS_NAMESERVERS` or
-  below them; it touches no other, and logs one that no row knows under
+  below them, or while it has the marker record of a creation that is not
+  finished; it touches no other, and logs one that no row knows under
   `unknown` and leaves it. `provider.ts` is the interface a provider
   implements, `bunny.ts` bunny.net's (`BUNNY_API_KEY`). A request that
   bunny.net refuses (400) marks the zone or record refused, with its

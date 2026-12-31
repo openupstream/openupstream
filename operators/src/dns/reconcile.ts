@@ -5,7 +5,7 @@
  * The provider's account also holds zones that are none of ours to touch,
  * `openupstream.com` first of all. A zone is the installation's when its
  * nameserver names are: the two configured ones, or a zone's own below
- * them, which nobody else sets. Such a zone is deleted only when the
+ * them, which nobody else sets; a new one has a marker until it gets them. Such a zone is deleted only when the
  * control plane lists it for removal. One it does not know at all is
  * reported and keeps answering: a database restored to an earlier state
  * must not take a customer's domain down.
@@ -19,18 +19,18 @@ export type PublishRow = Extract<DnsZoneRow, { kind: 'publish' }>;
 
 const same = (a: DnsRecordContent, b: DnsRecordContent): boolean => a.name === b.name && a.type === b.type && a.value === b.value && a.ttl === b.ttl;
 
-/** Whether the zone's nameserver names are the installation's or below them. */
-export const isOurs = (zone: ProviderZone, nameservers: readonly string[]): boolean =>
-    zone.nameservers !== undefined && zone.nameservers.every((name) => nameservers.some((ours) => name === ours || name.endsWith(`.${ours}`)));
-
 /**
- * Whether it is a zone whose creation was cut short before it got its
- * nameserver names: still the provider's names, and no record that the row
- * does not have. One of someone else's making has records of its own.
+ * In a new zone until it has its nameserver names, which take a second
+ * request: by this record a zone whose creation was cut short is known as
+ * the installation's, whatever its records were meant to be.
  */
-export const isHalfMade = (zone: ProviderZone, row: PublishRow): boolean =>
-    zone.nameservers === undefined &&
-    zone.records.every(({ content }) => content !== undefined && row.records.some((record) => record.name === content.name && record.type === content.type && record.value === content.value));
+export const creationMarker = (nameservers: readonly string[]): DnsRecordContent => ({ name: '_openupstream-new', type: 'TXT', ttl: 300, value: nameservers.join(',') });
+
+/** Whether the zone's nameserver names are the installation's or below them, or it is about to get them. */
+export const isOurs = (zone: ProviderZone, nameservers: readonly string[]): boolean =>
+    zone.nameservers === undefined
+        ? zone.records.some(({ content }) => content !== undefined && content.name === creationMarker(nameservers).name && content.type === 'TXT' && content.value === creationMarker(nameservers).value)
+        : zone.nameservers.every((name) => nameservers.some((ours) => name === ours || name.endsWith(`.${ours}`)));
 
 export interface RecordChanges {
     readonly unchanged: readonly DnsRecordRow[];
@@ -110,13 +110,13 @@ async function publish(provider: DnsProvider, row: PublishRow, present: Provider
             ? { state: 'refused', reason: error.reason, changes }
             : // What is served already stays so while the provider's API is down.
               { state: row.state, reason: row.reason, changes, problem: error.reason };
-    if (present !== undefined && !isOurs(present, nameservers) && !isHalfMade(present, row)) {
+    if (present !== undefined && !isOurs(present, nameservers)) {
         return { state: 'refused', reason: `the DNS provider has a zone ${row.domain} already that is not this installation's`, changes: 0 };
     }
     let changes = 0;
     let zone = present;
     if (zone === undefined) {
-        const created = await provider.createZone(row.domain, row.records);
+        const created = await provider.createZone(row.domain, [...row.records, creationMarker(nameservers)]);
         changes += 1;
         if (!created.ok) {
             return failed(created.error, changes);
@@ -131,6 +131,7 @@ async function publish(provider: DnsProvider, row: PublishRow, present: Provider
             return failed(set.error, changes);
         }
     }
+    // The creation's marker is no wanted record, so it goes here.
     const { unchanged, update, create, remove } = recordChanges(row.records, zone.records);
     const reports: DnsRecordReport[] = unchanged.map((record) => ({ id: record.id, version: record.version, state: 'applied', reason: null }));
     const problems: string[] = [];

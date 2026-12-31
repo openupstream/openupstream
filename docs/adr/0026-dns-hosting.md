@@ -339,7 +339,10 @@ through a delegation at a registrar.
     without a value is refused.
   - The same record can be there twice, so the operator removes doubles.
   - A zone can be created with its records in one call (1,002 records took
-    14 s), but not with its nameserver names, which take a second one. A
+    14 s), but not with its nameserver names, which take a second one. Until
+    then a TXT record `_openupstream-new` marks the zone as the
+    installation's, so one whose creation was cut short is finished or
+    deleted, not taken for someone else's. A
     record it does not take is left out without an error there, so the
     operator adds it again by itself and gets the reason.
   - Reading a list of zones brings all their records (1,002 in 0.2 s).
