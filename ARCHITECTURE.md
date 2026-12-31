@@ -3040,7 +3040,10 @@ Decisions table once it is settled.
     nameserver names, DNSSEC with them, flattening, probes and rate limits
     (decision 252). Open: what happens when one zone lies below another
     (`shop.example.com` and `example.com`, perhaps of two Accounts), since
-    bunny.net serves only the upper one; a zone reached through a real
+    bunny.net serves only the upper one; what happens when a Domain is
+    added at a name of a hosted zone that already has records, since its
+    platform record is a CNAME and cannot stand beside them (below the
+    apex bunny.net refuses it); a zone reached through a real
     delegation and validated through its DS record, which needs
     `oupdns.net` and `oupdns.eu`; whether a flattened apex follows the
     health checks for AAAA records too. Later:

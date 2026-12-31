@@ -109,7 +109,8 @@ anything.
   platform record is its implementation's: at bunny.net, a CNAME to the
   ingress name, which it flattens at the apex (see "Checks"). Apart from
   the apex, a name with a platform record therefore has no other records,
-  as with any CNAME.
+  as with any CNAME. What happens when a Domain is added at a name that
+  has records already is open (open question 53).
 - **The platform's database holds the desired state.** The control plane
   stores the zones and records the customer asked for. What the
   nameservers answer is the truth about the domain, and the two can
@@ -265,8 +266,8 @@ Alternatives considered:
 - Self-hosters get the same product with a bunny.net account, nameserver
   names and a domain for them of their own; `docs/self-hosting.md`
   describes the setup when it is built.
-- Still open (open question 53): nested zones, what the checks could not
-  cover, and what comes later (a second DNS provider, DNS-01, Mail's
+- Still open (open question 53): nested zones, a Domain added at a name
+  that has records, what the checks could not cover, and what comes later (a second DNS provider, DNS-01, Mail's
   records written by the platform).
 
 ## Checks
