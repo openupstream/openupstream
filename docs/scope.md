@@ -74,6 +74,13 @@ deletes it all.
    ask for one of its own (public, decision 182); custom domains are
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
+   **DNS hosting** (decision 246, not built yet): a Project may hold the
+   DNS zone of a domain, with all its records (A, AAAA, CNAME, MX, TXT,
+   CAA, SRV, NS), zone-file import and DNSSEC, managed in the dashboard,
+   `oup` and the API. The customer delegates the domain to our nameserver
+   names; an apex domain then points at the platform and follows a failed
+   Site like any other hostname. The queries are answered by bunny.net's
+   network. Free; an Account may have 10 zones of up to 1,000 records.
 6. **Secrets**: encrypted key-value store injected as environment variables.
    Each Service, Job and Function names the Secrets it reads and carries
    its plain settings as Variables (decisions 170 and 216); a Secret that
@@ -179,8 +186,8 @@ e-mail 14 days before a token expires.
   product: use your mail provider.
 - **Mail templates.** You send finished content; the platform stores no
   templates and fills none in.
-- **DNS, CDN.** Point your DNS at us; put Cloudflare in front if you want a
-  global edge. Our ingress is in Germany and says so.
+- **CDN.** Put Cloudflare in front if you want a global edge. Our ingress
+  is in Germany and says so. (DNS was listed here until decision 246.)
 - **Logs and alerting as a product.** A live log stream only, nothing stored.
   We run Loki/Grafana for our own components, not for yours. Your Project
   shows a fixed set of alerts on its own Resources (decision 199: a

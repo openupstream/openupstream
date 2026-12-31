@@ -28,7 +28,7 @@ defined in [GLOSSARY.md](GLOSSARY.md).
 - Synchronous multi-site writes (RPO 0). Replication is asynchronous; RPO is
   seconds, RTO is the failover time of CloudNativePG (measured: writes back
   88 s after a whole Site went dark, see Postgres).
-- Queues, receiving mail, DNS, CDN, log analytics. See `docs/scope.md`.
+- Queues, receiving mail, CDN, log analytics. See `docs/scope.md`.
 - Own hardware. Everything runs on rented servers (Hetzner, OVHcloud, netcup).
 - Building images on the platform. Customers bring a built image, or build
   it in their own CI with our GitHub Action (decision 229).
@@ -190,7 +190,10 @@ whose nodes do not match it.
   TTL 60 s. Custom domains CNAME to it. An apex domain cannot be a CNAME, and
   A/AAAA records copied into the customer's zone would never drop a failed
   Site, so apex domains need CNAME flattening (ALIAS/ANAME) at the customer's
-  DNS provider, or a `www` Domain with the apex redirecting to it.
+  DNS provider, or a `www` Domain with the apex redirecting to it. Decided,
+  not built yet (decision 246): a domain whose DNS zone the platform hosts
+  gets its apex answered with the compute Sites' health-checked records
+  (see Routing and domains).
 - bunny.net DNS health-checks both Sites over HTTP every 30 s from three
   regions and drops a failed Site's records. The checks run outside our
   Sites and do not depend on any hosting provider's API. They only ask port
@@ -1610,6 +1613,41 @@ not built (Build order 20). Sending only.
   Hostnames under the customer domain and our own domain cannot be claimed,
   nor one another Project has verified. Deleting a custom domain deletes
   its Routes; the default Domain goes only with its Project.
+- DNS hosting (decision 246,
+  [ADR-0026](docs/adr/0026-dns-hosting.md)), decided and not built yet
+  (Build order 21). A Project may have DNS zones: a domain name with its
+  records (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS; zone files imported and
+  exported), kept in the control plane's Database as the desired state;
+  what the nameservers answer is the truth about the domain. An operator
+  makes a DNS provider behind an interface, bunny.net first, match it: it
+  applies changes, reads back what the provider has, puts right and
+  reports what differs and removes there what the Database does not have.
+  Every zone and record shows whether it is applied, waiting or refused
+  by the provider; delegation and DS records are asked of public DNS. A
+  new zone is pending and takes records. The Account proves to the
+  platform that the domain is its own, in one of two ways. By the same
+  TXT proof as a custom domain, at the domain's present DNS provider: the
+  zone is published at once and active when the domain is delegated to
+  the installation's nameserver names, which are names of our own that
+  resolve to the provider's nameservers. Or, for a domain with nowhere to
+  put a TXT record, by delegation: the zone has nameserver names of its
+  own below those, and is published and active once the parent zone's NS
+  records are these; nothing answers for the domain in between. A platform record points a name,
+  the apex included, at the compute Sites with the ingress name's health
+  checks; a hostname of a zone added as a Domain of the same Project needs
+  no proof and gets its platform record by itself. A zone can be signed
+  (DNSSEC), with the DS record shown for the registrar. A later TXT
+  proof by another Account takes a name over only from a zone the domain
+  is not delegated to; a proof by delegation takes it over from any. A Project with a DNS zone cannot be deleted until its
+  zones are, and deleting an active zone asks for the domain's name.
+  Zones, records and queries have no price, but an Account needs a
+  payment method before its first DNS zone (decision 65). An Account may
+  have 10 zones, pending ones included, and a zone 1,000 records, both
+  settings of the installation; its admins raise an Account's limit. The
+  hosted service's nameserver names are `ns1.oupdns.net` and
+  `ns2.oupdns.eu`, in two domains kept only for this (still to register).
+  Without a configured provider an installation has no DNS zones. Customers whose
+  DNS stays elsewhere use the CNAME as before.
 - A Route sends a path prefix (`/` or `/a/b`, no trailing slash) to a Bucket,
   optionally with SPA fallback, to a Service or to a Function (decision
   159; the Route is stored since decision 216, served once the Functions
@@ -2471,6 +2509,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 243 | Two sending pools. A new Account sends from the probation pool under a daily quota and moves to the main pool after a clean history; an Account over a bounce or complaint threshold is paused. One address per pool to start with: the main pool's in the default Home site, the probation pool's in the other compute Site; while a Site is down both pools send from the other's address | one shared pool; a dedicated address per customer (Open question 51); four addresses, each pool in both Sites | mailbox providers and blocklists judge the IP as well as the domain (Google: any sender on a shared IP affects all of them), so an abuser must not share an address with proven customers; two addresses warm faster on early volume than four. Costs: during an outage of the main pool's Site proven customers send from the weaker address; the thresholds are starting values |
 | 244 | Mail costs €0.25 net per 1,000 recipients the API accepts (bounced ones included, suppressed or refused ones not), and a Message's bytes times its recipients are billed as the Project's Egress. No free allowance of its own: decision 209's month under €1 covers about 4,000 recipients for an Account that uses nothing else | undercutting SES ($0.10); plans with included volume; a free 1,000 or 3,000 a month; a price per GB of attachments | Scaleway TEM, the one EU provider billing per use, asks the same, and plan-based EU providers four times it or more; a free allowance saves a customer under a euro and draws spammers, and a payment method before the first Mail domain is the best filter. Costs: no "free tier" to advertise |
 | 245 | The mail hosts live under a domain of their own, `oupmail.net` (registered 2026-12-31): the addresses' reverse DNS and greeting names, the bounce host, the DKIM keys' names, `abuse@` and `postmaster@`. A self-hosted installation names its own | `openupstream.app`; `openupstream.com` | domain blocklists list a provider's own domain too. `openupstream.app` carries customers' sites, so one phishing page could take the mail hosts with it, and `openupstream.com` carries the console and our own mail, which a customer's mail must not be able to harm. Amazon (`amazonses.com`), Postmark (`mtasv.net`), SendGrid and Mailgun do the same. Costs: one more zone, and a new domain is distrusted for its first weeks |
+| 246 | DNS hosting in version 1, served by bunny.net ([ADR-0026](docs/adr/0026-dns-hosting.md); reverses "DNS" under "Deliberately not offered" in `docs/scope.md`). A Project may have DNS zones whose records are created and shown only in the dashboard, `oup` and the API; the control plane's Database holds the desired state, an operator makes a DNS provider behind an interface match it (bunny.net first, optional for an installation), and every record shows whether it is applied, waiting or refused. A zone is published after the TXT proof of decision 85 and delegated to nameserver names of our own that resolve to bunny.net's nameservers; a domain with nowhere to put a TXT record is proven by delegating it to nameserver names of the zone's own. A platform record answers a name, the apex included, with the compute Sites' health-checked A and AAAA records. Full zones (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, zone-file import and export) with DNSSEC. Customer zones are in our existing bunny.net account, written with a scoped key. The hosted service's nameserver names are `ns1.oupdns.net` and `ns2.oupdns.eu` (still to register). No price, but a payment method before the first zone (decision 65); 10 zones per Account and 1,000 records per zone, raised by the installation's admins. Decided 2026-12-31, not built yet (Build order 21) | leaving apex domains to the customer's DNS provider; fixed addresses for apex A records behind two fronts or anycast; nameservers of our own (PowerDNS); Cloudflare as the DNS provider (own nameserver names only on its Business or Enterprise plan, no health checks on plain records, a US company in control of customers' zones); bunny.net as the only store; bunny.net's nameserver names; a separate bunny.net account; a flattened CNAME to the ingress name; no DNSSEC at first; both nameserver names in one domain; a price per zone as AWS Route 53 has; free without a payment method; 50 or 3 zones per Account | apex domains are common and their record follows a failed Site only in a zone we answer for; bunny.net already health-checks our ingress, hosts 500 zones free and brings the anycast network we would otherwise run. Costs: our failure or bunny.net's then reaches a customer's e-mail too; the nameserver names' two domains become critical; DNS hosting earns nothing by itself; the scoped key reaches our own zones and customer zones count against the account's 500; several points of bunny.net's API are to check before building (ADR-0026) |
 | 247 | (Under review with the choice of KumoMTA itself: Open question 54.) The control plane hands a signed Message to KumoMTA by SMTP inside the cluster, not through KumoMTA's HTTP injection (settles the first part of Open question 52). The Account and its pool travel in a header that KumoMTA takes off. KumoMTA has a listener that only the control plane's pods reach and that relays; the one on port 25 of the mail addresses takes bounces and complaint reports and relays nothing. Found in the spike of 2026-12-31 (KumoMTA 2026.12.14; Build order 20, step 1) | HTTP injection with KumoMTA signing (tested: it verifies) | KumoMTA's HTTP API is a message generator: it expands templates per recipient and then parses and rebuilds each message (a base64 body left as quoted-printable, `To` rewritten, headers reordered), unconditionally in its source, so a signature made before it fails. We send one finished Message as the customer gave it and generate nothing, and signing in KumoMTA would put every Mail domain's private key on the nodes that face the internet on port 25 (against decision 241). SMTP delivered the same message byte for byte. Costs: an SMTP client in the control plane; KumoMTA's batching of recipients over HTTP is not used; with templating on, `{{` in a customer's text would be expanded, which this avoids altogether |
 
 ## Open questions
@@ -2598,7 +2637,11 @@ Decisions table once it is settled.
     DNS-only key, checked 2026-10-18): whoever reads the Secret
     `cert-manager/bunny-api` controls all our DNS. Options: a separate
     bunny.net account that holds only the zones cert-manager writes to, or
-    delegating `_acme-challenge` to such a zone.
+    delegating `_acme-challenge` to such a zone. Read in bunny.net's
+    documentation on 2026-12-31, not tried: API keys can now be scoped to
+    products, permissions, chosen resources and source addresses, which
+    DNS hosting's operator will use (decision 246); whether a key can be
+    limited to single zones is to check, and would settle this.
 18. **Billing rules with Mollie and lexoffice** (in the billing service,
     decision 77).
     - ~~How the billing service reads usage events~~: settled by decision
@@ -2887,7 +2930,6 @@ Decisions table once it is settled.
     for the GitHub Marketplace; a GitLab CI component; the commit a Service runs shown
     on the dashboard, from the image's `org.opencontainers.image.revision`
     label.
-
 50. **SMTP submission for Mail** (decision 242). Apps that only speak
     SMTP (WordPress, many frameworks' default mailers) cannot send
     through the API. An endpoint on 587 with credentials per Project
@@ -2921,6 +2963,27 @@ Decisions table once it is settled.
     from the other Site's address while a Site is down, which needs two
     instances. The probation quota, the promotion rule and the pause
     thresholds are starting values until real traffic sets them.
+53. **DNS hosting: what decision 246 left open**
+    ([ADR-0026](docs/adr/0026-dns-hosting.md)). Settled 2026-12-31 and
+    part of decision 246 now: the nameserver names (`ns1.oupdns.net` and
+    `ns2.oupdns.eu`), no price with a payment method needed, and 10 zones
+    per Account with 1,000 records each. To check on a dev zone
+    before building, since bunny.net's documentation does not say:
+    whether one pair of custom nameserver names in another domain serves
+    many zones; DNSSEC with custom nameserver names, and its API; whether
+    a scoped key can be limited to chosen zones; the API's rate limits;
+    whether bunny.net's nameserver addresses are meant to be stable;
+    whether it probes an address once or once per monitored record, how
+    many monitored records an account may have, and whether a flattened
+    record follows its target's health checks (each platform record is
+    monitored A and AAAA records per compute Site otherwise); what happens
+    when the domain is already a zone in another bunny.net account;
+    whether each zone may have custom nameserver names of its own (the
+    proof by delegation). Later:
+    a second DNS provider behind the same nameserver names (open question
+    2), DNS-01 with wildcard certificates for Domains in a hosted
+    zone, and writing a Mail domain's DKIM and bounce records (decision
+    241) into a hosted zone by itself.
 
 54. **What delivers Mail: KumoMTA or a sender of our own**
     ([ADR-0027](docs/adr/0027-mail-delivery-engine.md), proposed; 53 is
@@ -3648,6 +3711,16 @@ Decisions table once it is settled.
        Microsoft SNDS and JMRP and Yahoo's complaint feedback loop; then
        our own e-mails through it for some weeks (replacing decision
        66) before a customer's, ProjectMatch's first.
+21. DNS hosting (decision 246,
+    [ADR-0026](docs/adr/0026-dns-hosting.md)). Not started. Steps: (1) the
+    checks on a dev zone that open question 53 lists, and registering
+    `oupdns.net` and `oupdns.eu` with registry lock; (2) DNS zones and records in the data model and the
+    API, with both proofs and the zone-file import and export; (3) the
+    provider interface, bunny.net's implementation and the operator, with
+    the delegation check; (4) platform records and Domains in a hosted
+    zone; (5) DNSSEC; (6) the dashboard's pages, `oup dns`, the website's
+    documentation (its "Not offered, on purpose" lists still name DNS
+    until then), the README and `docs/self-hosting.md`.
 
 ### After v1: ProjectMatch
 
