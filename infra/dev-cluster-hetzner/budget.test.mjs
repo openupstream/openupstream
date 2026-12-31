@@ -114,13 +114,15 @@ test('a price that cannot be read reserves nothing', () => {
     assert.deepEqual(rows(), []);
 });
 
-test('up.sh creates nothing and writes no .state name when the budget refuses', () => {
-    const { run, scripts, calls } = setup(`${day()},${now()},oup-dev-pr-1,0.2000,5,deleted,1.0000`);
+test('up.sh creates nothing when the budget refuses, and a down.sh after it leaves the default cluster alone', () => {
+    const { run, calls } = setup(`${day()},${now()},oup-dev-pr-1,0.2000,5,deleted,1.0000`);
     const { status, stderr } = run('./up.sh', { NAME: 'pr-2', LOCATIONS: 'fsn1 nbg1 fsn1' });
     assert.notEqual(status, 0);
     assert.match(stderr, /ask the maintainer for a higher BUDGET_EUR/);
     assert.doesNotMatch(calls(), /create/);
-    assert.ok(!existsSync(join(scripts, '.state', 'prefix')));
+    assert.equal(run('./down.sh').status, 0);
+    assert.match(calls(), /server list --selector openupstream=dev,cluster=oup-dev-pr-2 /);
+    assert.doesNotMatch(calls(), /cluster=oup-dev /);
 });
 
 test('down.sh replaces the reservation with the started hours', () => {

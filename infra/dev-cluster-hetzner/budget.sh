@@ -16,6 +16,8 @@
 # worktree's sessions share it. The amounts are estimates from Hetzner's
 # list prices and started hours; the invoice is what counts.
 set -euo pipefail
+# Amounts with a decimal point in every locale: a comma would split a column.
+export LC_ALL=C
 
 cd "$(dirname "$0")"
 BUDGET_EUR=${BUDGET_EUR:-1}

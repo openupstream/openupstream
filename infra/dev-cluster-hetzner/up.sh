@@ -74,10 +74,11 @@ if [[ -f $STATE/prefix && $(cat "$STATE/prefix") != "$PREFIX" ]]; then
   echo "this checkout's .state belongs to the cluster $(cat "$STATE/prefix"), not $PREFIX: delete that one first (./down.sh)" >&2
   exit 1
 fi
-# Two volumes, one on each compute node.
-./budget.sh reserve "$PREFIX" "$HOURS" "$SERVER_TYPE" "$((2 * VOLUME_GB))" "${LOCATIONS[@]}"
 echo "$PREFIX" >"$STATE/prefix"
 echo "$NAME" >"$STATE/name"
+# After the name is written: when the budget refuses, a down.sh here still
+# means this cluster, not the default one. Two volumes, one per compute node.
+./budget.sh reserve "$PREFIX" "$HOURS" "$SERVER_TYPE" "$((2 * VOLUME_GB))" "${LOCATIONS[@]}"
 SSH=(ssh -i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" -o ConnectTimeout=10)
 
 [[ -f $STATE/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N '' -C "$PREFIX" -f "$STATE/id_ed25519"
