@@ -37,6 +37,7 @@ import { meteringPass } from './usage/meter.js';
 import { accountUsage } from './usage/store.js';
 import { type MailConfig, configFrom } from './config.js';
 import { listDatabaseRows } from './databases/rows.js';
+import { delegationsPass, dnsZoneRemoved, listDnsZoneRows, reportDnsZone } from './dns/serving.js';
 import { delegationDeps, delegationLookup } from './dns/delegation.js';
 import { txtLookup } from './domains/dns.js';
 import { ensureDefaultDomains } from './domains/store.js';
@@ -94,6 +95,8 @@ const MEMORY_SIZING_LOCK = 7_310_011;
 const EVENTS_LOCK = 7_310_012;
 /** How often the stops of Services' and runs' containers are recorded (decision 203); Kubernetes keeps a container's last stop until its next. */
 const EVENTS_INTERVAL_MS = 30_000;
+const DNS_DELEGATIONS_LOCK = 7_310_013;
+const DNS_DELEGATIONS_INTERVAL_MS = 60_000;
 /** How often the roles that nothing has confirmed are asked about: a deploy waits for it, and a pass without one is one query. */
 const ROLE_READINESS_INTERVAL_MS = 1_000;
 /** How often the open deploys are looked at: a deploy's end is the one step timed by the pass itself (decision 177). */
@@ -153,6 +156,7 @@ async function main(): Promise<void> {
         servicesCallers: config.value.servicesCallers,
         jobsCallers: config.value.jobsCallers,
         functionsCallers: config.value.functionsCallers,
+        dnsCallers: config.value.dnsCallers,
         madauthCallers: config.value.madauthCallers,
         listDatabaseRows: () => listDatabaseRows(pool, config.value.customerDomain),
         listDomainRoutings: () => listDomainRoutings(pool),
@@ -165,6 +169,10 @@ async function main(): Promise<void> {
             return site.ok && site.value.default !== undefined ? ok(await listJobRows(pool, site.value.default)) : err('cannot read the default Site');
         },
         listFunctionRows: () => listFunctionRows(pool),
+        // Without DNS hosting nothing is published, and nothing removed either.
+        listDnsZoneRows: async () => (config.value.dnsHosting === undefined ? [] : listDnsZoneRows(pool, config.value.dnsHosting)),
+        reportDnsZone: (zoneId, report) => reportDnsZone(pool, zoneId, report),
+        dnsZoneRemoved: (removalId) => dnsZoneRemoved(pool, removalId),
         getAccount: (id) => getAccountRecord(pool, id),
         accountUsage: (accountId, month) => accountUsage(pool, accountId, month),
         placeHold: (accountId, reason) => placeHold(pool, accountId, reason),
@@ -319,6 +327,7 @@ async function main(): Promise<void> {
     const cleanupDeps = { pool, kube, backups: s3BackupStore(backup), clusterId: backup.prefix, storage, retention: backup.retention, log, sendMail, platformDomain: config.value.platformDomain };
     const secretsDeps = { pool, kube, kek: config.value.kek, log };
     const interval = config.value.cleanupIntervalMs;
+    const hosting = config.value.dnsHosting;
     const prometheusUrl = config.value.prometheusUrl;
     // Each loop's lock on a connection of its own, never one of `pool`'s (decision 191).
     const lockPools: pg.Pool[] = [];
@@ -382,6 +391,19 @@ async function main(): Promise<void> {
                   ),
               ]),
         runExclusively('events', locks('events'), EVENTS_LOCK, () => eventsPass({ pool, listResourcePods: resourcePodsLister(kubeConfig), log }), EVENTS_INTERVAL_MS, stop.signal, log),
+        ...(hosting === undefined
+            ? []
+            : [
+                  runExclusively(
+                      'DNS delegations',
+                      locks('DNS delegations'),
+                      DNS_DELEGATIONS_LOCK,
+                      () => delegationsPass({ pool, hosting, lookupDelegation: delegationLookup(delegationDeps()), log }),
+                      DNS_DELEGATIONS_INTERVAL_MS,
+                      stop.signal,
+                      log,
+                  ),
+              ]),
     ]);
     // What was counted since the last minute's flush, before the pool goes.
     await limited.flush();

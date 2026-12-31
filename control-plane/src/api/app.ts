@@ -176,6 +176,7 @@ import {
     importZone,
     listRecords,
     listZones,
+    releaseZone,
     setZoneLimit,
     updateRecord,
     verifyZone,
@@ -2596,7 +2597,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     // DNS zones (decisions 246 and 254): what the Accounts want; nothing serves them yet.
     const dns = deps.dns;
     if (dns === undefined) {
-        app.all('/v1/projects/:projectId/dns-zones/*', (c) => c.json({ error: 'DNS hosting is not set up on this installation' }, 503));
+        for (const path of ['/v1/projects/:projectId/dns-zones/*', '/v1/admin/dns-zones/*']) {
+            app.all(path, (c) => c.json({ error: 'DNS hosting is not set up on this installation' }, 503));
+        }
     } else {
         const { hosting } = dns;
         const zoneOf = async (c: Context<Env>, projectId: string, id: string) => {
@@ -2616,6 +2619,21 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                     return full(c, error.limit);
             }
         };
+
+        /** Takes a domain's zone from the Project that holds it, e.g. for the domain's owner (ADR-0026). */
+        app.post('/v1/admin/dns-zones/release', async (c) => {
+            const refused = notAdmin(c, 'take a DNS zone from its Project');
+            if (refused !== undefined) {
+                return refused;
+            }
+            const input = dnsZoneInput.safeParse(await body(c));
+            if (!input.success) {
+                return c.json(invalid(input.error.issues), 400);
+            }
+            const released = await releaseZone(pool, input.data.domain);
+            deps.log?.({ msg: 'DNS zone released by an admin', domain: input.data.domain, found: released !== undefined });
+            return released === undefined ? c.json(notFound, 404) : c.json(released);
+        });
 
         app.get('/v1/projects/:projectId/dns-zones', async (c) => {
             const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));

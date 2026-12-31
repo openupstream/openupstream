@@ -284,6 +284,14 @@ test('platform.sh refuses a Functions runner too small for its pool, before it c
     }
 });
 
+test('platform.sh with DNS_NAMESERVERS needs the bunny.net key for DNS zones, before it changes anything (decision 256)', () => {
+    const env = { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), DNS_NAMESERVERS: 'ns1.dns.example,ns2.dns.example' };
+    const { status, stderr, log } = run('./platform.sh', { ...env, DNS_KEY_FILE: join(stubs, 'no-such-key') });
+    assert.notEqual(status, 0);
+    assert.match(stderr, /DNS_NAMESERVERS needs a bunny\.net API key for DNS zones in .*no-such-key/);
+    assert.equal(log, '');
+});
+
 // platform.sh's filter over the runner's manifest, on its own.
 const runnerMemory = (memoryMb, input = '../function-runner/function-runner.yaml') =>
     run(`set -euo pipefail; FUNCTION_RUNNER_MEMORY_MB=${memoryMb}; eval "$(sed -n '/^runner_memory() {/,/^}/p' platform.sh)"; runner_memory <${input}`);

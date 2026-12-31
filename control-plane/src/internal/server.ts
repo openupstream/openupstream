@@ -12,11 +12,14 @@ import {
     type AccountUsage,
     DNS_LABEL,
     type DatabaseRow,
+    type DnsZoneReport,
+    type DnsZoneRow,
     type DomainRouting,
     type FunctionRow,
     type JobRow,
     INTERNAL_ACCOUNTS_PATH,
     INTERNAL_DATABASES_PATH,
+    INTERNAL_DNS_ZONES_PATH,
     INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
     INTERNAL_ROUTES_PATH,
@@ -27,6 +30,7 @@ import {
     type ServiceRow,
     UUID,
 } from '@openupstream/sdk';
+import { z } from 'zod';
 import type { Authenticate } from './auth.js';
 import type { Changes } from '../db/changes.js';
 import { type Result, ok } from '../result.js';
@@ -45,6 +49,8 @@ export interface InternalApi {
     readonly jobsCallers: ReadonlySet<string>;
     /** Usernames allowed to list Functions: the Functions operator. */
     readonly functionsCallers: ReadonlySet<string>;
+    /** Usernames allowed to list DNS zones and report what became of them: the DNS operator. */
+    readonly dnsCallers: ReadonlySet<string>;
     /** Usernames allowed to pass on madAuth's deleted users and revoked API keys: madAuth's sidecar. */
     readonly madauthCallers: ReadonlySet<string>;
     readonly listDatabaseRows: () => Promise<readonly DatabaseRow[]>;
@@ -53,6 +59,10 @@ export interface InternalApi {
     readonly listServiceRows: () => Promise<Result<readonly ServiceRow[], string>>;
     readonly listJobRows: () => Promise<Result<readonly JobRow[], string>>;
     readonly listFunctionRows: () => Promise<readonly FunctionRow[]>;
+    readonly listDnsZoneRows: () => Promise<readonly DnsZoneRow[]>;
+    readonly reportDnsZone: (zoneId: string, report: DnsZoneReport) => Promise<void>;
+    /** The zone of a removed domain is gone at the DNS provider. */
+    readonly dnsZoneRemoved: (removalId: string) => Promise<void>;
     readonly getAccount: (id: string) => Promise<AccountRecord | undefined>;
     /** The Account's usage of a month (`YYYY-MM`); undefined for a malformed month. */
     readonly accountUsage: (accountId: string, month: string) => Promise<AccountUsage | undefined>;
@@ -127,7 +137,9 @@ const rowsWhenChanged = async (api: InternalApi, list: () => Promise<Result<read
 interface Route {
     readonly methods: readonly string[];
     readonly callers: ReadonlySet<string>;
-    readonly handle: (method: string) => Promise<Reply>;
+    /** `body` is the request's parsed JSON, undefined without `takesBody` or when it is none. */
+    readonly handle: (method: string, body: unknown) => Promise<Reply>;
+    readonly takesBody?: true;
 }
 
 const notFound: Reply = { status: 404, body: { error: 'not found' } };
@@ -150,6 +162,34 @@ const holdPath = new RegExp(`^${INTERNAL_ACCOUNTS_PATH}/([^/]+)/holds/([^/]+)$`)
 const usagePath = new RegExp(`^${INTERNAL_ACCOUNTS_PATH}/([^/]+)/usage$`);
 const userPath = new RegExp(`^${INTERNAL_USERS_PATH}/([^/]+)$`);
 const apiKeyPath = new RegExp(`^${INTERNAL_USERS_PATH}/([^/]+)/api-keys/([^/]+)$`);
+const dnsZonePath = new RegExp(`^${INTERNAL_DNS_ZONES_PATH}/([^/]+)/state$`);
+const dnsRemovalPath = new RegExp(`^${INTERNAL_DNS_ZONES_PATH}/removals/([^/]+)$`);
+const reason = z.string().max(1000).nullable();
+const dnsZoneReport = z.object({
+    state: z.enum(['waiting', 'published', 'refused']),
+    reason,
+    records: z.array(z.object({ id: z.string().regex(UUID), version: z.int(), state: z.enum(['waiting', 'applied', 'refused']), reason })),
+});
+/** Above a report on 5000 refused records with a reason each. */
+const MAX_BODY_BYTES = 8_000_000;
+
+/** The request's JSON, undefined when it is none or too long. */
+async function jsonBody(req: IncomingMessage): Promise<unknown> {
+    const chunks: Buffer[] = [];
+    let length = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+        length += chunk.length;
+        if (length > MAX_BODY_BYTES) {
+            return undefined;
+        }
+        chunks.push(chunk);
+    }
+    return Promise.resolve(Buffer.concat(chunks).toString('utf8')).then(JSON.parse).then(
+        (value: unknown) => value,
+        () => undefined,
+    );
+}
+
 const invitedPath = new RegExp(`^${INTERNAL_INVITED_PATH}/([0-9a-f]{64})$`);
 
 /** The route for a path, or undefined; malformed ids and reasons match nothing. */
@@ -187,6 +227,42 @@ function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route
             methods: ['GET'],
             callers: api.functionsCallers,
             handle: () => rowsWhenChanged(api, async () => ok(await api.listFunctionRows()), query.get('wait')),
+        };
+    }
+    if (path === INTERNAL_DNS_ZONES_PATH) {
+        return {
+            methods: ['GET'],
+            callers: api.dnsCallers,
+            handle: () => rowsWhenChanged(api, async () => ok(await api.listDnsZoneRows()), query.get('wait')),
+        };
+    }
+    const dnsZone = dnsZonePath.exec(path);
+    if (dnsZone?.[1] !== undefined && UUID.test(dnsZone[1])) {
+        const id = dnsZone[1];
+        return {
+            methods: ['PUT'],
+            callers: api.dnsCallers,
+            takesBody: true,
+            handle: async (_method, body) => {
+                const report = dnsZoneReport.safeParse(body);
+                if (!report.success) {
+                    return { status: 400, body: { error: 'expected { state, reason, records }' } };
+                }
+                await api.reportDnsZone(id, report.data);
+                return { status: 204 };
+            },
+        };
+    }
+    const dnsRemoval = dnsRemovalPath.exec(path);
+    if (dnsRemoval?.[1] !== undefined && UUID.test(dnsRemoval[1])) {
+        const id = dnsRemoval[1];
+        return {
+            methods: ['DELETE'],
+            callers: api.dnsCallers,
+            handle: async () => {
+                await api.dnsZoneRemoved(id);
+                return { status: 204 };
+            },
         };
     }
     const account = accountPath.exec(path);
@@ -291,7 +367,7 @@ async function handle(api: InternalApi, req: IncomingMessage, res: ServerRespons
         api.log?.({ msg: 'internal api: caller not allowed', username: caller.value.username });
         return send(res, { status: 403, body: { error: 'caller not allowed' } });
     }
-    const reply = await route.handle(method);
+    const reply = await route.handle(method, route.takesBody ? await jsonBody(req) : undefined);
     if (method !== 'GET') {
         api.log?.({ msg: 'internal api: changed', method, path: req.url, caller: caller.value.username, status: reply.status });
     }

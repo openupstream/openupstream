@@ -1,0 +1,65 @@
+# The DNS operator (ARCHITECTURE.md, decisions 246 and 256; ADR-0026): one
+# reconcile pass every 30 s, and whenever a zone or record changes (a
+# long-poll of the control plane), that makes the DNS provider, bunny.net,
+# match the control plane's zones. One replica, and never two at once
+# (Recreate), since both would create the same records; while none runs,
+# the provider keeps answering with what it has.
+#
+# Needs dns-rbac.yaml, the control plane's DNS_CALLERS to name its
+# ServiceAccount (the default does) and the Secret dns-provider with
+# BUNNY_API_KEY. The image is the operators' image, pinned by digest, and
+# DNS_NAMESERVERS, the same names as the control plane's, are filled in when
+# applied (infra/dev-cluster/platform.sh, only with DNS_NAMESERVERS set).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dns-operator
+  namespace: openupstream-system
+  labels: {app.kubernetes.io/name: dns-operator}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: dns-operator}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: dns-operator}
+    spec:
+      serviceAccountName: dns-operator
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: openupstream.io/compute-site, operator: In, values: ["true"]}
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: dns-operator
+          image: ghcr.io/openupstream/operators:main
+          env:
+            - {name: OPERATOR, value: dns}
+            - {name: CONTROL_PLANE_URL, value: "http://control-plane.project-00000000-0000-4000-8000-000000000002.svc:8081"}
+            - {name: TOKEN_PATH, value: /var/run/secrets/openupstream/control-plane/token}
+            - {name: DNS_NAMESERVERS, value: DNS_NAMESERVERS}
+            - name: BUNNY_API_KEY
+              valueFrom: {secretKeyRef: {name: dns-provider, key: BUNNY_API_KEY}}
+          volumeMounts:
+            - {name: control-plane-token, mountPath: /var/run/secrets/openupstream/control-plane, readOnly: true}
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 192Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        # A token only the control plane accepts (audience), rotated by the
+        # kubelet; the operator reads it before every pass.
+        - name: control-plane-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: openupstream-control-plane
+                  expirationSeconds: 3600
+                  path: token

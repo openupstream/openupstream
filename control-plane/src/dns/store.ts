@@ -10,7 +10,7 @@
  * and has `app.example.com`, the records of the latter move into it.
  */
 import { randomBytes } from 'node:crypto';
-import { type DnsRecord, type DnsRecordInput, type DnsRecordType, type DnsZone, type DnsZoneImport, type TxtRecord, type VerifiedDnsZone, txtRecordName } from '@openupstream/sdk';
+import { type DnsDelegation, type DnsPublicationState, type DnsRecord, type DnsRecordInput, type DnsRecordState, type DnsRecordType, type DnsZone, type DnsZoneImport, type ReleasedDnsZone, type TxtRecord, type VerifiedDnsZone, txtRecordName } from '@openupstream/sdk';
 import type pg from 'pg';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
@@ -42,6 +42,10 @@ interface ZoneRow {
     verified_by: 'txt' | 'delegation' | null;
     created_at: Date;
     record_count: number;
+    state: DnsPublicationState;
+    state_reason: string | null;
+    delegated_to: string[] | null;
+    delegation_checked_at: Date | null;
 }
 
 interface RecordRow {
@@ -51,14 +55,29 @@ interface RecordRow {
     ttl: number;
     value: string;
     created_at: Date;
+    state: DnsRecordState;
+    state_reason: string | null;
 }
 
 const ZONE_COLUMNS =
-    'z.id, z.project_id, z.domain, z.token, z.verified_at, z.verified_by, z.created_at, (select count(*)::int from dns_records r where r.zone_id = z.id) as record_count';
-const RECORD_COLUMNS = 'id, name, type, ttl, value, created_at';
+    'z.id, z.project_id, z.domain, z.token, z.verified_at, z.verified_by, z.created_at, z.state, z.state_reason, z.delegated_to, z.delegation_checked_at, (select count(*)::int from dns_records r where r.zone_id = z.id) as record_count';
+const RECORD_COLUMNS = 'id, name, type, ttl, value, created_at, state, state_reason';
 
 /** The zone's own nameserver names, which resolve to the same nameservers. */
 export const ownNameservers = (token: string, hosting: DnsHosting): string[] => hosting.nameservers.map((name) => `${token}.${name}`);
+
+const delegationOf = (row: ZoneRow, hosting: DnsHosting): DnsDelegation | null => {
+    if (row.verified_at === null || row.delegated_to === null || row.delegation_checked_at === null) {
+        return null;
+    }
+    const names = [...hosting.nameservers, ...ownNameservers(row.token, hosting)];
+    const ours = row.delegated_to.filter((name) => names.includes(name)).length;
+    return {
+        state: row.delegated_to.length === 0 ? 'none' : ours === 0 ? 'elsewhere' : ours === row.delegated_to.length ? 'active' : 'partly',
+        nameservers: row.delegated_to,
+        checkedAt: row.delegation_checked_at.toISOString(),
+    };
+};
 
 const toZone = (row: ZoneRow, hosting: DnsHosting): DnsZone => {
     const own = ownNameservers(row.token, hosting);
@@ -71,6 +90,8 @@ const toZone = (row: ZoneRow, hosting: DnsHosting): DnsZone => {
                 ? { state: 'pending', txtRecord: { name: txtRecordName(row.domain), value: row.token }, nameservers: own }
                 : { state: 'verified', verifiedAt: row.verified_at.toISOString(), by: row.verified_by },
         nameservers: row.verified_by === 'delegation' ? own : [...hosting.nameservers],
+        publication: row.verified_at === null ? null : { state: row.state, reason: row.state_reason },
+        delegation: delegationOf(row, hosting),
         recordCount: row.record_count,
         createdAt: row.created_at.toISOString(),
     };
@@ -82,6 +103,8 @@ const toRecord = (row: RecordRow): DnsRecord => ({
     type: row.type,
     ttl: row.ttl,
     value: row.value,
+    state: row.state,
+    reason: row.state_reason,
     createdAt: row.created_at.toISOString(),
 });
 
@@ -258,20 +281,67 @@ export async function verifyZone(
                 await client.query('delete from dns_records where zone_id = $1', [id]);
                 await insertRecords(client, id, merged);
                 await client.query('delete from dns_zones where id = any($1)', [children.map((child) => child.id)]);
+                await recordRemovals(client, children.map((child) => child.domain));
             }
             if (holder !== undefined) {
-                await client.query('update dns_zones set verified_at = null, verified_by = null, token = $2 where id = $1', [holder.id, newToken()]);
+                await unverify(client, holder.id);
             }
-            await client.query('update dns_zones set verified_at = now(), verified_by = $2 where id = $1', [id, by]);
+            await client.query(
+                `update dns_zones set verified_at = now(), verified_by = $2, delegated_to = $3, delegation_checked_at = case when $3::text[] is null then null else now() end where id = $1`,
+                [id, by, delegation.ok ? delegation.value : null],
+            );
+            await client.query('delete from dns_zone_removals where domain = $1', [zone.domain]);
             return ok({ ...toZone((await zoneRow(client, projectId, id)) as ZoneRow, hosting), merged: children.map((child) => child.domain).sort() });
         },
         (result) => result.ok,
     );
 }
 
+/** Has the operator delete the domains' zones at the DNS provider. */
+const recordRemovals = (client: pg.PoolClient, domains: readonly string[]) =>
+    client.query('insert into dns_zone_removals (domain) select unnest($1::text[]) on conflict do nothing', [domains]);
+
+/** Back to pending, with a new token: the old proofs prove nothing any more. */
+async function unverify(client: pg.PoolClient, id: string): Promise<void> {
+    await client.query(
+        `update dns_zones set verified_at = null, verified_by = null, token = $2, state = 'waiting', state_reason = null, delegated_to = null, delegation_checked_at = null where id = $1`,
+        [id, newToken()],
+    );
+    await client.query(`update dns_records set state = 'waiting', state_reason = null where zone_id = $1`, [id]);
+}
+
+/** Takes the domain's verified zone from its Project, for an admin (ADR-0026): pending again, its records kept, no longer served. */
+export const releaseZone = (pool: pg.Pool, domain: string): Promise<ReleasedDnsZone | undefined> =>
+    inTransaction(
+        pool,
+        async (client) => {
+            const found = await client.query<{ id: string; project_id: string; account_id: string }>(
+                `select z.id, z.project_id, p.account_id from dns_zones z join projects p on p.id = z.project_id
+                 where z.domain = $1 and z.verified_at is not null for update of z`,
+                [domain],
+            );
+            const zone = found.rows[0];
+            if (zone === undefined) {
+                return undefined;
+            }
+            await unverify(client, zone.id);
+            await recordRemovals(client, [domain]);
+            return { domain, projectId: zone.project_id, accountId: zone.account_id };
+        },
+        (released) => released !== undefined,
+    );
+
 /** `not-confirmed`: a verified zone, whose domain may stop being answered, needs its domain named. */
 export async function deleteZone(pool: pg.Pool, projectId: string, id: string, confirm: string | undefined): Promise<'deleted' | 'not-found' | 'not-confirmed'> {
-    const deleted = await pool.query('delete from dns_zones where id = $1 and project_id = $2 and (verified_at is null or domain = $3)', [id, projectId, confirm ?? null]);
+    const deleted = await pool.query(
+        `with deleted as (
+             delete from dns_zones where id = $1 and project_id = $2 and (verified_at is null or domain = $3) returning domain, verified_at
+         ), removal as (
+             insert into dns_zone_removals (domain) select domain from deleted where verified_at is not null on conflict do nothing
+         )
+         select 1 from deleted`,
+        [id, projectId, confirm ?? null],
+    );
     return deleted.rowCount === 1 ? 'deleted' : (await zoneRow(pool, projectId, id)) === undefined ? 'not-found' : 'not-confirmed';
 }
 
@@ -293,6 +363,24 @@ const insertRecords = async (client: pg.PoolClient, zoneId: string, records: rea
             [zoneId, records.map((record) => record.name), records.map((record) => record.type), records.map((record) => record.ttl), records.map((record) => record.value)],
         )
     ).rows;
+
+/**
+ * The types whose records at one name have one TTL: a type's own (RFC 2181),
+ * and A with AAAA, which bunny.net keeps on one TTL (ADR-0026, "Checks").
+ */
+const typesWithOneTtl = (type: DnsRecordType): readonly DnsRecordType[] => (type === 'A' || type === 'AAAA' ? ['A', 'AAAA'] : [type]);
+
+/** Gives the records that share the record's TTL the same. */
+const alignTtl = (client: pg.PoolClient, zoneId: string, { name, type, ttl }: CheckedRecord) =>
+    client.query(
+        `update dns_records set ttl = $4, version = version + 1, state = 'waiting', state_reason = null
+          where zone_id = $1 and name = $2 and type = any($3) and ttl <> $4`,
+        [zoneId, name, typesWithOneTtl(type), ttl],
+    );
+
+/** The TTL that the records which share the record's have already. */
+const ttlAmong = (record: CheckedRecord, others: readonly CheckedRecord[]): number | undefined =>
+    others.find((other) => other.name === record.name && typesWithOneTtl(record.type).includes(other.type))?.ttl;
 
 export type RecordError =
     | { readonly kind: 'not-found' }
@@ -328,7 +416,10 @@ export const createRecord = (pool: pg.Pool, hosting: DnsHosting, zoneId: string,
         if (rows.length >= hosting.recordsPerZone) {
             return err({ kind: 'limit', limit: hosting.recordsPerZone });
         }
-        const [created] = await insertRecords(client, zoneId, [record.value]);
+        // Without a TTL of its own it takes the one it shares.
+        const wanted = { ...record.value, ttl: input.ttl ?? ttlAmong(record.value, rows) ?? record.value.ttl };
+        const [created] = await insertRecords(client, zoneId, [wanted]);
+        await alignTtl(client, zoneId, wanted);
         return ok(toRecord(created as RecordRow));
     });
 
@@ -341,12 +432,19 @@ export const updateRecord = (pool: pg.Pool, zoneId: string, id: string, input: D
         if (!record.ok) {
             return err({ kind: 'invalid', reason: record.error });
         }
-        const conflict = conflictWith(record.value, rows.filter((row) => row.id !== id));
+        const others = rows.filter((row) => row.id !== id);
+        const conflict = conflictWith(record.value, others);
         if (conflict !== undefined) {
             return err({ kind: 'conflict', reason: conflict });
         }
-        const { name, type, ttl, value } = record.value;
-        const updated = await client.query<RecordRow>(`update dns_records set name = $2, type = $3, ttl = $4, value = $5 where id = $1 returning ${RECORD_COLUMNS}`, [id, name, type, ttl, value]);
+        const { name, type, value } = record.value;
+        const ttl = input.ttl ?? ttlAmong(record.value, others) ?? record.value.ttl;
+        const updated = await client.query<RecordRow>(
+            `update dns_records set name = $2, type = $3, ttl = $4, value = $5, version = version + 1, state = 'waiting', state_reason = null
+             where id = $1 returning ${RECORD_COLUMNS}`,
+            [id, name, type, ttl, value],
+        );
+        await alignTtl(client, zoneId, { ...record.value, ttl });
         return ok(toRecord(updated.rows[0] as RecordRow));
     });
 
@@ -377,7 +475,7 @@ export const importZone = (pool: pg.Pool, hosting: DnsHosting, zoneId: string, t
             }
             const conflict = conflictWith(record, present);
             if (conflict === undefined) {
-                added.push(record);
+                added.push({ ...record, ttl: ttlAmong(record, present) ?? record.ttl });
             } else {
                 problems.push({ line: record.line, reason: conflict });
             }

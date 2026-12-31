@@ -116,9 +116,13 @@ anything.
   nameservers answer is the truth about the domain, and the two can
   differ: a change is saved before it is served, and the provider may
   refuse it. An operator makes the provider match the database: it
-  applies changes, reads back what the provider has, puts right what
-  differs, removes there what the database does not have, and reports
-  each difference, as the Routes operator does with Traefik. Every zone
+  applies changes, reads back what the provider has and puts right what
+  differs, records the database does not have included, as the Routes
+  operator does with Traefik. A whole zone is different: it is deleted at
+  the provider only when the database records its deletion, and one of
+  ours that the database does not know is logged and keeps answering
+  (decision 256). A database restored to an earlier state must not take
+  a customer's domain down. Every zone
   and record shows whether it is applied, waiting or refused by the
   provider, with the provider's reason. Whether a domain is delegated and
   whether its DS record is at the parent are asked of public DNS, never
@@ -239,6 +243,9 @@ Alternatives considered:
 - DNS hosting earns nothing by itself; it pays through the Domains it
   brings. Nothing but the limit holds back an Account with idle zones,
   and 50 Accounts at their limit reach bunny.net's 500 zones.
+- A zone whose recorded deletion is lost, for example by restoring the
+  database, stays at bunny.net until someone deletes it by hand. The
+  operator logs it on every pass.
 - The scoped key can change every zone in the account, our own included,
   and customer zones count against the account's 500. A raise is asked
   for before 400 zones.
@@ -321,5 +328,20 @@ through a delegation at a registrar.
 - **Records.** TTLs of 1 s and 604,800 s, a TXT value of 600 characters,
   wildcards, SRV, CAA and NS records are accepted; an invalid address is
   refused with a reason.
+- **What the operator relies on**, seen while building it, the last of it
+  with the finished operator going through a zone's whole life:
+  - A name's A and AAAA records have one TTL: setting one record's sets
+    all of them. A new record takes the TTL that its name and type have,
+    whatever is asked for. Records of other types keep a TTL each, which
+    DNS does not allow within one name and type. The API therefore keeps
+    those that share a TTL on one.
+  - `MX 0 .` and `SRV 0 0 0 .` are taken and served as such. A CAA record
+    without a value is refused.
+  - The same record can be there twice, so the operator removes doubles.
+  - A zone can be created with its records in one call (1,002 records took
+    14 s), but not with its nameserver names, which take a second one. A
+    record it does not take is left out without an error there, so the
+    operator adds it again by itself and gets the reason.
+  - Reading a list of zones brings all their records (1,002 in 0.2 s).
 - **Nameserver addresses.** bunny.net's documentation lists them for glue
   records and does not promise that they stay.
