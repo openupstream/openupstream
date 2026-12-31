@@ -30,6 +30,10 @@
 # the same time never touch each other's cluster. Without NAME it is the
 # one cluster `oup-dev` on the default domains.
 #
+# It costs money: HOURS (2 by default) is how long the cluster is planned to
+# run. budget.sh reserves them from the day's budget before anything is
+# created, and refuses when they do not fit (decision 260).
+#
 # Needs: hcloud with an active context, kubectl, ssh, curl, openssl, jq.
 # Writes: .state/ (SSH key, k3s token, kubeconfig, the name), gitignored;
 # it is this checkout's, so delete the cluster from the checkout that made it.
@@ -52,6 +56,7 @@ SERVER_TYPE=${SERVER_TYPE:-cpx32}
 IMAGE=${IMAGE:-ubuntu-24.04}
 K3S_VERSION=${K3S_VERSION:-v1.36.5+k3s1}
 VOLUME_GB=${VOLUME_GB:-40}
+HOURS=${HOURS:-2}
 read -r -a SITES <<<"${SITES:-hetzner-fsn1 ovh-lim netcup-nbg}"
 read -r -a LOCATIONS <<<"${LOCATIONS:-fsn1 hel1 nbg1}"
 [[ ${#SITES[@]} -eq 3 && ${#LOCATIONS[@]} -eq 3 ]] ||
@@ -69,6 +74,8 @@ if [[ -f $STATE/prefix && $(cat "$STATE/prefix") != "$PREFIX" ]]; then
   echo "this checkout's .state belongs to the cluster $(cat "$STATE/prefix"), not $PREFIX: delete that one first (./down.sh)" >&2
   exit 1
 fi
+# Two volumes, one on each compute node.
+./budget.sh reserve "$PREFIX" "$HOURS" "$SERVER_TYPE" "$((2 * VOLUME_GB))" "${LOCATIONS[@]}"
 echo "$PREFIX" >"$STATE/prefix"
 echo "$NAME" >"$STATE/name"
 SSH=(ssh -i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" -o ConnectTimeout=10)
