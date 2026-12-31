@@ -27,6 +27,8 @@ import {
     type MailDomain,
     type MailEvent,
     type MailHostReport,
+    type MailAccount,
+    type MailSending,
     type MailSuppression,
     type MailWebhook,
     type Member,
@@ -2818,6 +2820,34 @@ describe('Mail domains', () => {
         assert.equal((await call('DELETE', webhook, 'bob')).status, 404);
         assert.equal((await call('DELETE', webhook, 'alice')).status, 204);
         assert.equal((await call('GET', webhook, 'alice')).status, 404);
+    });
+
+    test("a Project shows its Account's limit and pause, which only an admin changes", async () => {
+        const sending = `/v1/projects/${projectId}/mail/sending`;
+        const message = { from: 'hi@sending.example', to: 'ada@a.example', subject: 'Hi', text: 'Hello' };
+        const admin = await token('alice', { roles: ['admin'] });
+        const asAdmin = (method: string, path: string, input?: unknown) =>
+            api.request(path, { method, headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }) });
+        const before = (await (await call('GET', sending, 'alice')).json()) as MailSending;
+        assert.deepEqual([before.probation, before.sendLimit, before.paused], [true, 200, null]);
+        assert.ok(before.acceptedLast24h > 0);
+        assert.equal((await call('GET', sending, 'bob')).status, 404);
+
+        const change = `/v1/admin/accounts/${accountA}/mail`;
+        assert.equal((await call('GET', '/v1/admin/mail/accounts', 'alice')).status, 403);
+        assert.equal((await call('PUT', change, 'alice', { paused: false })).status, 403);
+        for (const wrong of [{}, { sendLimit: -1 }, { paused: 'no' }, { pool: 'other' }, { limit: 5 }]) {
+            assert.equal((await asAdmin('PUT', change, wrong)).status, 400, JSON.stringify(wrong));
+        }
+        assert.equal((await asAdmin('PUT', '/v1/admin/accounts/none/mail', { paused: true })).status, 404);
+        assert.equal((await asAdmin('PUT', change, { paused: true })).status, 200);
+        assert.equal((await call('POST', `/v1/projects/${projectId}/mail/messages`, 'alice', message)).status, 403);
+        const [listed] = (await (await asAdmin('GET', '/v1/admin/mail/accounts')).json()) as MailAccount[];
+        assert.deepEqual([listed?.accountId, listed?.paused?.reason], [accountA, 'admin']);
+        assert.equal((await asAdmin('PUT', change, { paused: false, sendLimit: before.acceptedLast24h })).status, 200);
+        assert.equal((await call('POST', `/v1/projects/${projectId}/mail/messages`, 'alice', message)).status, 429);
+        assert.equal((await asAdmin('PUT', change, { sendLimit: null })).status, 200);
+        assert.equal((await call('POST', `/v1/projects/${projectId}/mail/messages`, 'alice', message)).status, 202);
     });
 
     test("the installation's records are the admins'", async () => {

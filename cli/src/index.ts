@@ -44,6 +44,7 @@
  *   oup dns import <domain> <file> | export <domain> | dnssec on|off|show <domain>
  *   oup mail domain list | add <domain> [--bounce <label>] | show <domain> | verify <domain> | delete <domain>
  *   oup mail grant <domain> (--service <name> | --job <name>) | revoke <domain> (--service <name> | --job <name>)
+ *   oup mail status
  *   oup mail log [--limit <n>] [--message <id>] [--recipient <address>] [--type accepted|delivered|deferred|bounced|complained]
  *   oup mail suppression list | remove <address>
  *   oup mail webhook show | set <https url> | rotate | delete
@@ -129,7 +130,7 @@ import { componentProblem, describeChange, formatBytes, formatFunctions, parseLi
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { certificateAdvice, dnsRecords, domainNamed, formatDomains, formatRoutes, hostedAdvice, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
-import { formatMailDomains, formatMailEvents, formatMailGrants, formatMailRecords, formatMailSuppressions, formatMailWebhook, mailDomainNamed, mailDomainState, mailLogQuery, mailMessage } from './mail.js';
+import { formatMailDomains, formatMailEvents, formatMailGrants, formatMailRecords, formatMailSending, formatMailSuppressions, formatMailWebhook, mailDomainNamed, mailDomainState, mailLogQuery, mailMessage } from './mail.js';
 import { deleteWarning, dnssecReport, fullName, formatRecords, formatZones, importReport, parseTtl, recordMeant, recordPlace, recordText, recordType, recordValue, zoneAdvice, zoneNamed } from './dns.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
@@ -259,6 +260,7 @@ const USAGE = `usage:
   oup mail domain delete <domain>
   oup mail grant <domain> (--service <name> | --job <name>)   (its containers may send from the domain)
   oup mail revoke <domain> (--service <name> | --job <name>)
+  oup mail status                              (how much the Account may send, and whether it is paused)
   oup mail log [--limit <n>] [--message <id>] [--recipient <address>] [--type accepted|delivered|deferred|bounced|complained]
                                                (what happened to the Messages sent, newest first, 30 days)
   oup mail suppression list | remove <address>   (addresses no longer sent to, after a bounce or a complaint)
@@ -2051,6 +2053,17 @@ async function mailSend(args: string[]): Promise<void> {
     console.log(`Queued as ${sent.value.id}; oup mail log --message ${sent.value.id} shows what becomes of it.${suppressed.length === 0 ? '' : ` Not sent to ${suppressed.join(', ')}: on the Suppression list.`}`);
 }
 
+/** `oup mail status`: the Account's send limit and pause (decision 266). */
+async function mailStatus(args: string[]): Promise<void> {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: { type: 'string' } } });
+    if (positionals.length > 0) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const sending = await client.getMailSending(project.id);
+    return sending.ok ? console.log(formatMailSending(sending.value, `The Account of ${project.name}`).join('\n')) : fail(sending.error.message);
+}
+
 /** `oup mail log`: the Delivery events (decision 265). */
 async function mailLog(args: string[]): Promise<void> {
     const one = { type: 'string' } as const;
@@ -2155,6 +2168,9 @@ async function mail(args: string[]): Promise<void> {
     const [noun, verb, ...rest] = args;
     if (noun === 'send') {
         return mailSend(args.slice(1));
+    }
+    if (noun === 'status') {
+        return mailStatus(args.slice(1));
     }
     if (noun === 'log') {
         return mailLog(args.slice(1));

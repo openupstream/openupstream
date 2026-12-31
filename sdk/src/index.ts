@@ -60,6 +60,9 @@ import type {
     MailWebhook,
     MailWebhookInput,
     MailHostReport,
+    MailAccount,
+    MailAccountInput,
+    MailSending,
     LogQuery,
     NodesReport,
     KeyEncryptionKeyCopy,
@@ -321,6 +324,16 @@ export class OpenUpstreamClient {
         return this.#call('GET', '/v1/admin/mail');
     }
 
+    /** The Accounts that have sent, the paused first, 500 at most; only for madAuth's `admin` role, signed in (decision 266). */
+    listMailAccounts(): Promise<ApiResult<MailAccount[]>> {
+        return this.#call('GET', '/v1/admin/mail/accounts');
+    }
+
+    /** Pauses an Account's sending or lifts the pause, sets its limit or moves it to a pool; admins only, as above. */
+    changeMailAccount(accountId: Id, input: MailAccountInput): Promise<ApiResult<MailAccount>> {
+        return this.#call('PUT', `/v1/admin/accounts/${encodeURIComponent(accountId)}/mail`, input);
+    }
+
     /** Whether an admin has saved the key-encryption key; only for madAuth's `admin` role, signed in (decision 180). */
     getKeyEncryptionKeyTask(): Promise<ApiResult<KeyEncryptionKeyTask>> {
         return this.#call('GET', '/v1/admin/key-encryption-key');
@@ -500,6 +513,11 @@ export class OpenUpstreamClient {
     /** Takes the grant away; the Service's or Job's next call is refused. */
     deleteMailGrant(projectId: Id, mailDomainId: Id, holderId: Id): Promise<ApiResult<void>> {
         return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains/${encodeURIComponent(mailDomainId)}/grants/${encodeURIComponent(holderId)}`);
+    }
+
+    /** Whether and how much the Project's Account may send now. */
+    getMailSending(projectId: Id): Promise<ApiResult<MailSending>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/mail/sending`);
     }
 
     /** Queues a Message for its recipients. A Service or Job sends with `@openupstream/sdk/mail` instead, without a credential. */

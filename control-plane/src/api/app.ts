@@ -222,6 +222,7 @@ import { deleteMailSuppression, listMailEvents, listMailSuppressions } from '../
 import { deleteMailGrant, putMailGrant } from '../mail/grants.js';
 import { dkimPublicKeys } from '../mail/keys.js';
 import { sendMessage } from '../mail/send.js';
+import { changeMailAccount, listMailAccounts, mailSending } from '../mail/standing.js';
 import { createMailDomain, deleteMailDomain, getMailDomain, listMailDomains, mailDomainForCheck, recordCheck } from '../mail/store.js';
 import { deleteMailWebhook, getMailWebhook, putMailWebhook, rotateMailWebhookSecret } from '../mail/webhooks.js';
 import { listKeyCalls } from '../keys/calls.js';
@@ -551,6 +552,9 @@ const dnsRecordInput = z.strictObject({
 /** Without the fields that were left out. */
 const recordOf = ({ ttl, value, ...record }: z.output<typeof dnsRecordInput>): DnsRecordInput => ({ ...record, ...(ttl === undefined ? {} : { ttl }), ...(value === undefined ? {} : { value }) });
 const dnsZoneFileInput = z.strictObject({ zoneFile: z.string().max(MAX_ZONE_FILE_LENGTH) });
+const mailAccountInput = z
+    .strictObject({ sendLimit: z.int().min(0).max(10_000_000).nullable().optional(), paused: z.boolean().optional(), pool: z.enum(['main', 'probation']).optional() })
+    .refine((input) => Object.keys(input).length > 0, 'expected sendLimit, paused or pool');
 const dnsZoneLimitInput = z.strictObject({ limit: z.int().min(0).max(10_000).nullable() });
 /** Why a domain must stay signed, and what to do. */
 const dsInUse = (domain: string, until: Date | null): string =>
@@ -1290,6 +1294,38 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return deps.mail === undefined
             ? c.json({ error: 'this installation has no Mail' }, 503)
             : c.json(await mailHostReport(deps.mail.dns, deps.mail.hostDomain, await dkimPublicKeys(pool)));
+    });
+
+    /** The Accounts that send, with their pool, limit, rates and pause (decision 266). */
+    app.get('/v1/admin/mail/accounts', async (c) => {
+        const refused = notAdmin(c, 'see what Accounts send');
+        if (refused !== undefined) {
+            return refused;
+        }
+        return deps.mail === undefined ? c.json({ error: 'this installation has no Mail' }, 503) : c.json(await listMailAccounts(pool));
+    });
+
+    app.put('/v1/admin/accounts/:accountId/mail', async (c) => {
+        const refused = notAdmin(c, "change an Account's sending");
+        if (refused !== undefined) {
+            return refused;
+        }
+        if (deps.mail === undefined) {
+            return c.json({ error: 'this installation has no Mail' }, 503);
+        }
+        const input = mailAccountInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const id = c.req.param('accountId');
+        const { sendLimit, paused, pool: to } = input.data;
+        const change = { ...(sendLimit === undefined ? {} : { sendLimit }), ...(paused === undefined ? {} : { paused }), ...(to === undefined ? {} : { pool: to }) };
+        const changed = UUID.test(id) ? await changeMailAccount(pool, id, change) : undefined;
+        if (changed === undefined) {
+            return c.json(notFound, 404);
+        }
+        deps.log?.({ msg: "mail: an admin changed an Account's sending", accountId: id, ...change });
+        return c.json(changed);
     });
 
     app.get('/v1/admin/key-encryption-key', async (c) => {
@@ -2787,6 +2823,15 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     };
 
     // Delivery events, the Suppression list and the webhook (decisions 250 and 265). They are read and removed also where Mail is off.
+    /** Its Account's send limit and pause (decision 266). */
+    app.get('/v1/projects/:projectId/mail/sending', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        return deps.mail === undefined ? c.json(mailOff, 503) : c.json(await mailSending(pool, project.accountId));
+    });
+
     app.get('/v1/projects/:projectId/mail/events', async (c) => {
         const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
         if (project === undefined) {

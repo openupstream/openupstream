@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MailDomain, MailEvent } from '@openupstream/sdk';
-import { formatMailDomains, formatMailEvents, formatMailGrants, formatMailRecords, formatMailSuppressions, formatMailWebhook, mailDomainNamed, mailDomainState, mailLogQuery, mailMessage } from './mail.js';
+import { formatMailDomains, formatMailEvents, formatMailGrants, formatMailRecords, formatMailSending, formatMailSuppressions, formatMailWebhook, mailDomainNamed, mailDomainState, mailLogQuery, mailMessage } from './mail.js';
 
 const mail = (over: Partial<MailDomain> = {}): MailDomain => ({
     id: '7b0c1c0e-5d0a-4a43-9f3e-000000000001',
@@ -88,4 +88,13 @@ test('a Message has only what was given', () => {
     assert.deepEqual(mailMessage({ ...message, cc: undefined, html: undefined, attachments: [] }), message);
     const attachments = [{ filename: 'a', content: '' }];
     assert.deepEqual(mailMessage({ ...message, bcc: ['e@f.example'], attachments }), { ...message, bcc: ['e@f.example'], attachments });
+});
+
+test('the status says what is left, probation and a pause', () => {
+    const lines = formatMailSending({ probation: true, sendLimit: 200, acceptedLast24h: 12, paused: null }, 'Acme');
+    assert.deepEqual([lines[0], lines.length], ['Acme may send.', 3]);
+    assert.match(lines[1] ?? '', /12 of 200 recipients/);
+    const paused = formatMailSending({ probation: false, sendLimit: 10_000, acceptedLast24h: 12, paused: { at: '2026-12-31T09:30:00.000Z', reason: 'complaints' } }, 'Acme');
+    assert.equal(paused.length, 2);
+    assert.match(paused[0] ?? '', /paused since 2026-12-31 09:30 UTC: too many recipients reported/);
 });

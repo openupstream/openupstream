@@ -6,6 +6,7 @@
 import { MAIL_LIMITS, type MailBounceKind, type MailEvent, type MailEventType, type MailSuppression } from '@openupstream/sdk';
 import type pg from 'pg';
 import type { Db } from '../secrets/store.js';
+import { countOutcome } from './standing.js';
 
 /** What a server's answer may take in the Database. */
 const MAX_RESPONSE_LENGTH = 1000;
@@ -25,7 +26,7 @@ export interface NewMailEvent {
     readonly encrypted?: boolean | null;
 }
 
-/** Records an event, for the webhook too; a bounce for a missing address and a complaint put it on the Suppression list. */
+/** Records an event, for the webhook too; a bounce for a missing address and a complaint put it on the Suppression list. Counted for the Account's standing. */
 export async function addMailEvent(client: pg.PoolClient, event: NewMailEvent): Promise<void> {
     await client.query(
         `with event as (
@@ -53,6 +54,11 @@ export async function addMailEvent(client: pg.PoolClient, event: NewMailEvent): 
              on conflict (project_id, address) do nothing`,
             [event.messageId, event.recipient, event.type === 'complained' ? 'complained' : 'bounced'],
         );
+    }
+    if (event.type === 'bounced') {
+        await countOutcome(client, event.messageId, event.bounce === 'address' ? 'no_address' : 'bounced');
+    } else if (event.type === 'delivered' || event.type === 'complained') {
+        await countOutcome(client, event.messageId, event.type);
     }
 }
 

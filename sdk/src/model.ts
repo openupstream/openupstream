@@ -1765,6 +1765,18 @@ export const MAIL_LIMITS = {
     maxIdempotencyKeyLength: 255,
     /** How long a repeated idempotency key answers the first Message. */
     idempotencyHours: 24,
+    /** Recipients an Account sends to in any 24 hours (decision 251), unless it has a limit of its own. */
+    sendLimit: 10_000,
+    /** An Account's first time (decision 243): its lower limit, and what it takes to leave it. */
+    probation: { sendLimit: 200, days: 14, delivered: 1000 },
+    /**
+     * What pauses an Account (decision 266), of the last `days` days: at
+     * least so many, and at least that share, of bounces for a missing
+     * address among all that ended, or of complaints among the delivered.
+     */
+    pause: { days: 7, bounces: 10, bounceRate: 0.05, complaints: 3, complaintRate: 0.001 },
+    /** A delivery not made by then is a bounce. */
+    giveUpHours: 72,
     /** How long Delivery events are kept. */
     eventDays: 30,
     /** Delivery events or suppressed addresses one list answers. */
@@ -1954,6 +1966,46 @@ export interface MailDomainInput {
     domain: string;
     /** The label of the optional bounce subdomain; DEFAULT_BOUNCE_LABEL when not given. */
     bounceLabel?: string;
+}
+
+/** Why an Account's sending is paused: over a threshold (MAIL_LIMITS.pause), or by an admin. */
+export type MailPauseReason = 'bounces' | 'complaints' | 'admin';
+
+/** Whether and how much a Project's Account may send (`GET …/mail/sending`, decisions 243, 251 and 266). */
+export interface MailSending {
+    /** On probation: a new Account's lower limit, until its history is clean for long enough (MAIL_LIMITS.probation). */
+    probation: boolean;
+    /** Recipients in any 24 hours, all of the Account's Projects together. */
+    sendLimit: number;
+    /** Counted by the hour, so up to an hour longer. */
+    acceptedLast24h: number;
+    /** While paused, Messages are refused and those accepted wait. */
+    paused: { at: Timestamp; reason: MailPauseReason } | null;
+}
+
+/** An Account that has sent, as the installation's admins see it (`GET /v1/admin/mail/accounts`). */
+export interface MailAccount {
+    accountId: Id;
+    accountName: string;
+    pool: 'main' | 'probation';
+    sendLimit: number;
+    /** A limit set for this Account; null: its pool's. */
+    ownLimit: number | null;
+    acceptedLast24h: number;
+    paused: MailSending['paused'];
+    /** Its first Message, or when its last pause was lifted, and what was delivered since. */
+    cleanSince: Timestamp;
+    deliveredSince: number;
+    /** What its Messages came to in the last MAIL_LIMITS.pause.days days, or since a pause was lifted; `bounced` without `noAddress`. */
+    week: { delivered: number; noAddress: number; bounced: number; complained: number };
+}
+
+/** An admin's change to an Account's sending (`PUT /v1/admin/accounts/{id}/mail`); what is absent stays. */
+export interface MailAccountInput {
+    /** Null: its pool's again. */
+    sendLimit?: number | null;
+    paused?: boolean;
+    pool?: 'main' | 'probation';
 }
 
 /**

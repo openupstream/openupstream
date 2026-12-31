@@ -11,7 +11,9 @@ import { inTransaction } from '../db/transaction.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { bounceKind } from './bounce.js';
 import { addMailEvent, storedResponse } from './events.js';
-import { deliveryOfAddress, dropContent, lockQueue, messageOfTag } from './queue.js';
+import { lockQueue } from './lock.js';
+import { deliveryOfAddress, dropContent, messageOfTag } from './queue.js';
+import { countOutcome } from './standing.js';
 
 /** Records it; false when it names no delivery of ours, or one that has it already. */
 export async function recordReturn(pool: pg.Pool, kek: KeyEncryptionKey, returned: MailReturn): Promise<boolean> {
@@ -71,6 +73,10 @@ async function recordComplaint(
         `select id, message_id, recipient, complained_at is not null as complained from mail_deliveries where ${deliveryId === undefined ? 'message_id' : 'id'} = $1`,
         [deliveryId ?? messageId],
     );
+    if (rows.length === 0 && messageId !== undefined) {
+        // Its Project was deleted meanwhile; the Account still answers for it.
+        return countOutcome(client, messageId, 'complained');
+    }
     const named = new Set(report.recipients.map((recipient) => recipient.toLowerCase()));
     const theirs = rows.length === 1 ? rows : rows.filter((row) => named.has(row.recipient.toLowerCase()));
     const fresh = theirs.filter((row) => !row.complained);

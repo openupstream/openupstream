@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lostFrom, mailDomainLabel, mailDomainProblem, mailEventLabel, purposeLabel, webhookLabel, webhookProblem } from './mail';
+import { lostFrom, mailDomainLabel, mailDomainProblem, mailEventLabel, mailRates, purposeLabel, typedLimit, webhookLabel, webhookProblem } from './mail';
 import { shownSections } from './sections';
 
 const at = '2026-12-31T09:00:00.000Z';
@@ -37,4 +37,10 @@ test('an event says why it bounced, and a webhook whether it works', () => {
     assert.deepEqual([{ failingSince: null, lastSuccessAt: null }, { failingSince: null, lastSuccessAt: at }, { failingSince: at, lastSuccessAt: at }].map(webhookLabel), ['not called yet', 'working', 'failing']);
     assert.equal(webhookProblem('https://shop.example/hooks'), undefined);
     assert.ok(webhookProblem('http://shop.example/') !== undefined && webhookProblem('shop') !== undefined);
+});
+
+test("an Account's rates are of what they are judged by, and a typed limit is a number or none", () => {
+    assert.equal(mailRates({ week: { delivered: 1980, noAddress: 15, bounced: 5, complained: 2 } }), '15 missing addresses (0.75 %), 2 complaints (0.1 %)');
+    assert.equal(mailRates({ week: { delivered: 0, noAddress: 0, bounced: 0, complained: 0 } }), '0 missing addresses (0 %), 0 complaints (0 %)');
+    assert.deepEqual([' 500 ', '', '1.5', '-1', '99999999'].map(typedLimit), [500, null, undefined, undefined, undefined]);
 });

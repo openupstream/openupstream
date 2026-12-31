@@ -62,8 +62,10 @@ import { mailBudget } from './mail/budget.js';
 import { mailDns, mailDomainsPass } from './mail/check.js';
 import { ensureDkimKeys } from './mail/keys.js';
 import { leaseDeliveries, leasedContent, recordOutcomes } from './mail/queue.js';
+import { mailMetrics, readMailMetrics } from './mail/metrics.js';
 import { recordReturn } from './mail/returns.js';
 import { sendMessage } from './mail/send.js';
+import { mailAccountsPass } from './mail/standing.js';
 import { webhookCalls } from './mail/webhook-call.js';
 import { type Message, sesClient, sesSend } from './mail.js';
 import { registryDeps } from './registry.js';
@@ -108,6 +110,9 @@ const MAIL_DOMAINS_INTERVAL_MS = 30_000;
 const MAIL_WEBHOOKS_LOCK = 7_310_015;
 /** How often the webhook calls that are due are started (decision 265). */
 const MAIL_WEBHOOKS_INTERVAL_MS = 1_000;
+const MAIL_ACCOUNTS_LOCK = 7_310_016;
+/** How often Accounts leave probation and owners are told of a pause (decision 266). */
+const MAIL_ACCOUNTS_INTERVAL_MS = 60_000;
 /** How often the stops of Services' and runs' containers are recorded (decision 203); Kubernetes keeps a container's last stop until its next. */
 const EVENTS_INTERVAL_MS = 30_000;
 const DNS_DELEGATIONS_LOCK = 7_310_013;
@@ -324,7 +329,13 @@ async function main(): Promise<void> {
                   log({ msg: 'metrics: cannot read the servers\' growth settings', error: String(error) });
                   return '';
               })
-            : '');
+            : '') +
+        (mailHost === undefined
+            ? ''
+            : await readMailMetrics(pool).then(mailMetrics, (error: unknown) => {
+                  log({ msg: "metrics: cannot read Mail's", error: String(error) });
+                  return '';
+              }));
     const metrics = serve({ fetch: createMetricsApp(sites, moreMetrics).fetch, port: config.value.metricsPort });
     // Functions' components for the runner (decision 216); only its namespace reaches this port.
     const components = serve({
@@ -459,6 +470,19 @@ async function main(): Promise<void> {
             ? []
             : [runExclusively('mail domains', locks('mail domains'), MAIL_DOMAINS_LOCK, () => mailDomainsPass({ pool, ...mailHost, log }), MAIL_DOMAINS_INTERVAL_MS, stop.signal, log)]),
         ...(mailHost === undefined ? [] : [runExclusively('mail webhooks', locks('mail webhooks'), MAIL_WEBHOOKS_LOCK, webhooks.pass, MAIL_WEBHOOKS_INTERVAL_MS, stop.signal, log)]),
+        ...(mailHost === undefined
+            ? []
+            : [
+                  runExclusively(
+                      'mail accounts',
+                      locks('mail accounts'),
+                      MAIL_ACCOUNTS_LOCK,
+                      () => mailAccountsPass({ pool, log, sendMail, platformDomain: config.value.platformDomain }),
+                      MAIL_ACCOUNTS_INTERVAL_MS,
+                      stop.signal,
+                      log,
+                  ),
+              ]),
         runExclusively('events', locks('events'), EVENTS_LOCK, () => eventsPass({ pool, listResourcePods: resourcePodsLister(kubeConfig), log }), EVENTS_INTERVAL_MS, stop.signal, log),
         ...(hosting === undefined
             ? []
