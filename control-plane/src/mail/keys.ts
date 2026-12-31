@@ -27,7 +27,8 @@ export async function dkimPublicKeys(db: Db): Promise<DkimPublicKey[]> {
 
 /**
  * Makes the keys that do not exist yet; oup1 signs first. Run at startup by
- * both replicas: the first to insert a key wins. Returns the selectors made.
+ * both replicas: the first to insert a key wins, whichever of the unique
+ * indexes the other meets first. Returns the selectors made.
  */
 export async function ensureDkimKeys(db: Db, kek: KeyEncryptionKey): Promise<DkimSelector[]> {
     const have = new Set((await dkimPublicKeys(db)).map((key) => key.selector));
@@ -40,7 +41,7 @@ export async function ensureDkimKeys(db: Db, kek: KeyEncryptionKey): Promise<Dki
         });
         const sealed = sealPlatformValue(kek, sealedAs(selector), pair.privateKey);
         const inserted = await db.query(
-            `insert into mail_dkim_keys (selector, kek_id, private_key, public_key, signing) values ($1, $2, $3, $4, $5) on conflict (selector) do nothing`,
+            `insert into mail_dkim_keys (selector, kek_id, private_key, public_key, signing) values ($1, $2, $3, $4, $5) on conflict do nothing`,
             [selector, sealed.kekId, sealed.wrapped, pair.publicKey.toString('base64'), selector === 'oup1'],
         );
         if (inserted.rowCount === 1) {

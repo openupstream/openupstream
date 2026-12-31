@@ -30,7 +30,8 @@ files are stored in three sites like every object.
 - **SPA fallback is a setting of the Bucket**, so every Route to one Bucket
   has the same.
 - **A custom domain needs a CNAME**, so the apex of a domain (`example.com`
-  without `www`) only works where your DNS provider can flatten a CNAME.
+  without `www`) only works with the domain's
+  [DNS here](/docs/dns/), or where your DNS provider can flatten a CNAME.
 
 ## A Function in front of a site
 

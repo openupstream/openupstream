@@ -144,9 +144,20 @@ terms consistently in code, docs and issues.
 
 Cloud consoles, DNS, accounts, credentials, CLI calls against live
 services: anything that changes the world outside this repository. A
-throwaway dev cluster is the exception: once the maintainer has agreed to a
-test session, create it, run the tests on it and destroy it without asking
-per command.
+throwaway Hetzner dev cluster is the exception: the maintainer has approved
+up to €1 a day for them (decision 261), so create one, run the tests on it
+and destroy it without asking.
+
+- **The test budget** covers only clusters made by
+  `infra/dev-cluster-hetzner/up.sh`, all sessions together. The script
+  reserves the planned hours (`HOURS`, 2 by default, about €0.20 each) and
+  refuses what does not fit; never create Hetzner servers past it with
+  `hcloud`, edit its ledger, or raise `BUDGET_EUR` without the maintainer's
+  go-ahead for that run. A test that needs longer takes
+  `./budget.sh extend <hours>` before its hours end: 15 minutes after them a
+  job on the maintainer's Mac deletes the cluster (decision 263). When it refuses, wait for the next day or
+  ask. Name the cost `down.sh` prints in your summary. Everything else that
+  costs money still needs a go-ahead.
 
 - **A branch gets a cluster of its own** (decision 208), so sessions that
   work at the same time never share one: a Hetzner dev cluster named after

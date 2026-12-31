@@ -73,6 +73,15 @@ export function MailDomainCard(props: { readonly mail: MailDomain; readonly onVe
                     ))}
                 </tbody>
             </table>
+            <p>
+                {(mail.grants ?? []).length === 0 ? (
+                    <>
+                        No Service or Job may send from it yet: <code>oup mail grant {mail.domain} --service &lt;name&gt;</code>
+                    </>
+                ) : (
+                    <>May send from it: {(mail.grants ?? []).map((grant) => `${grant.holder === 'service' ? 'Service' : 'Job'} ${grant.name}`).join(', ')}</>
+                )}
+            </p>
             {mail.checkedAt !== null && <small>Checked {new Date(mail.checkedAt).toLocaleString()}. A DMARC policy you have already is fine.</small>}
         </li>
     );

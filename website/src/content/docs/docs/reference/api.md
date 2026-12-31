@@ -119,6 +119,28 @@ name.
 | `POST /v1/projects/{id}/domains/{id}/routes` | `{pathPrefix, bucketId, spaFallback?}`, `{pathPrefix, serviceId}` or `{pathPrefix, functionId}` |
 | `DELETE /v1/projects/{id}/domains/{id}/routes/{id}` | deletes the Route |
 
+### DNS
+
+A domain whose records are kept here is a DNS zone in the API. See
+[DNS](/docs/dns/) for what the steps mean.
+
+| Route | |
+| --- | --- |
+| `GET /v1/projects/{id}/dns-zones` | the zones, each with its proof, its delegation, its number of records and its DNSSEC |
+| `POST /v1/projects/{id}/dns-zones` | `{domain}`: pending until it is verified; it takes records meanwhile |
+| `GET /v1/projects/{id}/dns-zones/{id}` | one zone |
+| `POST /v1/projects/{id}/dns-zones/{id}/verify` | looks the proof up now: the TXT record, or the nameservers |
+| `DELETE /v1/projects/{id}/dns-zones/{id}` | `?confirm=<domain>`, needed for a verified zone: deletes it with its records |
+| `GET /v1/projects/{id}/dns-zones/{id}/records` | the records, each `applied`, `waiting` or `refused` at the nameservers |
+| `POST /v1/projects/{id}/dns-zones/{id}/records` | `{name, type, value, ttl?}`: `name` is relative to the domain, `@` for the domain itself; the type `PLATFORM` takes neither `value` nor `ttl` |
+| `PUT /v1/projects/{id}/dns-zones/{id}/records/{id}` | the same fields, in place of the record's |
+| `DELETE /v1/projects/{id}/dns-zones/{id}/records/{id}` | deletes the record |
+| `POST /v1/projects/{id}/dns-zones/{id}/import` | `{zoneFile}`: adds the records of a zone file, all or none |
+| `GET /v1/projects/{id}/dns-zones/{id}/zone-file` | `{zoneFile}`: the records as a zone file |
+| `POST /v1/projects/{id}/dns-zones/{id}/dnssec` | signs the zone, once it is delegated to our nameservers |
+| `DELETE /v1/projects/{id}/dns-zones/{id}/dnssec` | stops signing it, once its DS record is gone |
+| `POST /v1/projects/{id}/domains/{id}/point` | points a Domain's name here, in place of the A, AAAA and CNAME records its zone has for it |
+
 ### Mail domains
 
 Sending e-mail is not available yet; you can set up your domains.

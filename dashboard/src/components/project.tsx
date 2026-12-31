@@ -567,7 +567,6 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                 form: (done) => <MailDomainForm existing={mailDomains} onCreate={(input) => done(change((client) => client.createMailDomain(project.id, input)))} />,
                             }}
                         >
-                            <p className="notice">Sending is not available yet: you can set up your domains now.</p>
                             <ul className="resources">
                                 {mailDomains.map((mail) => (
                                     <MailDomainCard

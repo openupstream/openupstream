@@ -19,7 +19,7 @@ will charge once it does.
 | Function requests, in millions | Every request a Function answers, whatever its outcome: an answer, a failure, a used-up CPU budget or a timeout. |
 | Function CPU time, in millions of ms | The milliseconds a Function's code runs, counted in 1 ms ticks; waiting on the network costs at most one tick per wait. Its memory and wall time are included. |
 
-A GB is 2^30 bytes.
+A GB is 2^30 bytes. [DNS](/docs/dns/) costs nothing.
 
 ## Prices
 

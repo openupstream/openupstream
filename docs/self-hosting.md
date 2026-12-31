@@ -175,7 +175,11 @@ working session (#33, #52); see
 
 Three `cpx32` VMs cost about €0.20 an hour together, the two 40 GB volumes
 of the compute VMs about €0.005; `infra/dev-cluster-hetzner/down.sh` deletes
-everything `up.sh` created. A volume left behind by an interrupted run
+everything `up.sh` created. `up.sh` stops at €1 a day unless `BUDGET_EUR`
+says otherwise, and the costs are recorded on your machine
+([README](../infra/dev-cluster-hetzner/README.md#the-daily-budget)). On a Mac,
+`./reaper.sh install` there also deletes clusters left running past their
+planned hours. A volume left behind by an interrupted run
 shows in `hcloud volume list --selector openupstream=dev`.
 
 ### Incus: three Sites on one machine at home
@@ -459,13 +463,18 @@ by domaindiscount24. Do steps 2 to 4 once per subdomain.
 
    Then paste the key into that file with an editor.
 
-**DNS hosting for customers** (decision 246, optional, still being built)
-needs more, and stays off without it:
+**DNS hosting for customers** (decision 246, optional) needs
+more, and stays off without it: the dashboard then has no DNS section, and
+`oup dns` says that DNS hosting is not set up.
 
 1. Two nameserver names in domains kept only for this, better under two
    top-level domains, ours `ns1.oupdns.net` and `ns2.oupdns.eu`. Each name,
    and a wildcard below it (`*.ns1.oupdns.net`), needs the address records
-   of one of bunny.net's two nameservers.
+   of one of bunny.net's two nameservers: `dig +short A kiki.bunny.net` and
+   `dig +short A coco.bunny.net`, and the same with `AAAA`. Look now and
+   then whether they are still these. No customer's domain resolves while
+   the names do not, so switch on the registry lock where the registrar has
+   one, and automatic renewal.
 2. A second bunny.net API key, limited to DNS zones (list, create, change
    and delete, for all zones: creating one cannot be limited to chosen
    zones), in a file only you can read:
@@ -480,6 +489,19 @@ needs more, and stays off without it:
    control plane and installs the DNS operator with the key. A run without
    it switches DNS hosting off and leaves the zones at bunny.net as they
    are.
+4. Check the names from outside; each command should print an address of
+   bunny.net's, the second through the wildcard:
+
+   ```bash
+   dig +short A ns1.oupdns.net
+   ```
+
+   ```bash
+   dig +short A anything.ns1.oupdns.net
+   ```
+
+   Then bring a domain of your own that nothing depends on, with
+   `oup dns add <domain>`, before a customer does.
 
 The operator changes only zones whose nameserver names are these. Its log
 lists under `unknown` zones with these names that the control plane does
@@ -492,8 +514,9 @@ production servers exist; that part is written then.
 
 ### Mail's DKIM records
 
-Only for an installation that is to offer Mail (off by default; the API to
-send is not built yet, Build order 20). Take a domain used for nothing else, ours
+Only for an installation that is to offer Mail (off by default; without a
+send limit, events or a Suppression list yet, Build order 20, so for
+Accounts you trust). Take a domain used for nothing else, ours
 is `oupmail.net`, with its zone at bunny.net, and install with it:
 
 ```bash

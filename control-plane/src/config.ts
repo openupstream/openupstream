@@ -2,7 +2,7 @@
  * The control plane's settings, from its environment (control-plane/deploy).
  * Every problem is reported at once, before anything starts.
  */
-import { COMPONENTS_PORT, DNS_LABEL, KEYS_PORT, PLATFORM, projectNamespace } from '@openupstream/sdk';
+import { COMPONENTS_PORT, DNS_LABEL, KEYS_PORT, MAIL_PORT, PLATFORM, projectNamespace } from '@openupstream/sdk';
 import { BACKUP_ENDPOINT, CLUSTER_PREFIX } from './backups.js';
 import { retentionInterval } from './cleanup.js';
 import type { DnsHosting } from './dns/store.js';
@@ -20,6 +20,8 @@ export interface Config {
     readonly keysPort: number;
     /** Serves Functions' components to the runner (decision 216), reachable from its namespace only. */
     readonly componentsPort: number;
+    /** The mail API's (decision 262), reachable from Project namespaces only. */
+    readonly mailPort: number;
     readonly allowedCallers: ReadonlySet<string>;
     /** ServiceAccounts that may read Accounts and place or lift Holds: the billing service. None by default. */
     readonly billingCallers: ReadonlySet<string>;
@@ -242,8 +244,9 @@ export function configFrom(env: Env): Result<Config, string[]> {
         problems.push('PORT, INTERNAL_PORT, METRICS_PORT and KEYS_PORT must be port numbers');
     }
     const componentsPort = port(env['COMPONENTS_PORT'], COMPONENTS_PORT);
-    if (componentsPort === undefined) {
-        problems.push('COMPONENTS_PORT must be a port number');
+    const mailPort = port(env['MAIL_PORT'], MAIL_PORT);
+    if (componentsPort === undefined || mailPort === undefined) {
+        problems.push('COMPONENTS_PORT and MAIL_PORT must be port numbers');
     }
     const newAccountHolds = list(env['NEW_ACCOUNT_HOLDS']);
     if (!newAccountHolds.every((reason) => DNS_LABEL.test(reason))) {
@@ -272,6 +275,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         metricsPort === undefined ||
         keysPort === undefined ||
         componentsPort === undefined ||
+        mailPort === undefined ||
         kek === undefined ||
         !kek.ok
     ) {
@@ -284,6 +288,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         metricsPort,
         keysPort,
         componentsPort,
+        mailPort,
         allowedCallers: new Set(list(env['ALLOWED_CALLERS'] ?? DEFAULT_ALLOWED_CALLERS.join(','))),
         billingCallers: new Set(list(env['BILLING_CALLERS'])),
         routesCallers: new Set(list(env['ROUTES_CALLERS'] ?? DEFAULT_ROUTES_CALLERS.join(','))),

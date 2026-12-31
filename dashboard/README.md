@@ -37,6 +37,11 @@ What it does now:
   the counts and without create, and a Project's page with only the
   Databases their grants name, each with its level and the `oup pg proxy`
   command to reach it
+- a Project's DNS (decision 264), only where the installation has DNS
+  hosting: bring a domain, prove that it is yours, see what is left to do at
+  its registrar, delete it (a verified one asks for its name). Its records,
+  read when they are opened: add, edit, delete, import a zone file, export
+  one. DNSSEC on and off, with the DS record to enter and from when
 - a Project's Mail domains (decision 255), only where the installation has
   Mail: add one, see its DNS records with what the last check found, check
   now, delete; the installation's own DKIM records are on the admins'

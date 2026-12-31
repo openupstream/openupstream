@@ -74,8 +74,8 @@ deletes it all.
    ask for one of its own (public, decision 182); custom domains are
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
-   **DNS hosting** (decision 246; built so far: the
-   API, the serving and Domains in a hosted zone, DNSSEC in the API, not yet the dashboard's pages and `oup dns`): a Project may hold the
+   **DNS hosting** (decision 246; off in an installation without
+   nameserver names of its own): a Project may hold the
    DNS zone of a domain, with all its records (A, AAAA, CNAME, MX, TXT,
    CAA, SRV, NS), zone-file import and DNSSEC, managed in the dashboard,
    `oup` and the API. The customer delegates the domain to our nameserver
@@ -125,9 +125,10 @@ deletes it all.
    security module. Built (decisions 167 to 169): `oup key`, the SDK's
    `@openupstream/sdk/keys` for containers, and the dashboard's read-only
    list with the newest calls.
-10. **Mail** (decision 240, designed; of it only Mail domains with their
-    verification and the sender are built, decisions 255 and 258; nothing
-    can be sent yet): sending e-mail from
+10. **Mail** (decision 240, designed; Mail domains, sending and the sender
+    are built, decisions 255, 258 and 262; Delivery events, the Suppression
+    list, the send limit and billing are not, and it is not live yet):
+    sending e-mail from
     your own domain through the API, as Amazon SES does. You add a Mail
     domain to a Project and set the DNS records it names (DKIM, and
     optionally a bounce subdomain for SPF); once they resolve, the

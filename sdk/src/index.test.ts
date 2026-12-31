@@ -2,7 +2,7 @@ import { after, before, describe, mock, test } from 'node:test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import assert from 'node:assert/strict';
-import { OpenUpstreamClient, PLATFORM, SITE_ID, componentPath, errorMessage, functionEnvSecret, ingressRouteName, isFunctionRows, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, servicePrivateName, servicePrivateUrl, isReservedServiceName, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
+import { type DnsZone, OpenUpstreamClient, PLATFORM, SITE_ID, componentPath, dnsZoneState, errorMessage, functionEnvSecret, ingressRouteName, isFunctionRows, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, servicePrivateName, servicePrivateUrl, isReservedServiceName, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
 
 test('client defaults to the production API', () => {
     const client = new OpenUpstreamClient({ token: 'x' });
@@ -328,4 +328,17 @@ test("a Service's private address is its name and port; a worker and a name the 
     for (const name of ['svc', 'db', 'database', 'services', 'garage', 'web']) {
         assert.ok(!isReservedServiceName(name), name);
     }
+});
+
+test('a DNS zone is in use only once it is verified, at the nameservers and delegated to them alone', () => {
+    const verification = { state: 'verified', verifiedAt: '2026-12-31T00:00:00.000Z', by: 'txt' } as const;
+    const state = (zone: object) => dnsZoneState({ verification, publication: { state: 'published', reason: null }, delegation: null, ...zone } as DnsZone);
+    const delegation = (name: string) => ({ delegation: { state: name, nameservers: [], checkedAt: '2026-12-31T00:00:00.000Z' } });
+    assert.equal(state({ ...delegation('active'), verification: { state: 'pending' }, publication: null }), 'pending');
+    assert.equal(state({ ...delegation('active'), publication: { state: 'waiting', reason: null } }), 'publishing');
+    assert.equal(state({ ...delegation('active'), publication: { state: 'refused', reason: 'x' } }), 'refused');
+    assert.equal(state({}), 'nameservers');
+    assert.equal(state(delegation('elsewhere')), 'nameservers');
+    assert.equal(state(delegation('partly')), 'partly');
+    assert.equal(state(delegation('active')), 'active');
 });
