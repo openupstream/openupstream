@@ -148,6 +148,19 @@ Traefik already implements is configured, not reimplemented.
   is above 80% of its speed. `shares.ts` is the pure arithmetic. The
   limits themselves (`POD_BANDWIDTH_MBIT`, `POD_DISK_LIMIT`) are in
   `src/kubernetes.ts`, which the Services and Jobs manifests use.
+- `src/mail-sender/`: Mail's sender (ARCHITECTURE.md, "Mail"; decisions
+  248, 249 and 258), another entry point
+  (`node operators/dist/mail-sender/main.js`, one Deployment per sending
+  pool from `deploy/mail-sender-deployment.yaml`): leases deliveries from
+  the control plane, makes them and reports what became of each.
+  `sender.ts` has the limits per destination, `mx.ts` which servers take a
+  domain's mail, `smtp.ts` one connection, `answer.ts` what a refusal
+  means. Its tests run it against SMTP servers on loopback.
+- `src/mail-address-agent/`: the mail address agent (decision 257),
+  another entry point, a DaemonSet in `deploy/mail-sender.yaml` on the
+  node's network as root with NET_ADMIN: makes the sender's connections to
+  port 25 leave from the node's mail address and tells the sender so. What
+  it decides is in `address.ts`.
 - `src/main.ts`: the image's entry point; `OPERATOR` (`databases`, the
   default, `routes`, `services`, `jobs`, `functions` or `dns`) picks which operator the process runs,
   each in its own Deployment with its own ServiceAccount.

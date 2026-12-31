@@ -492,8 +492,8 @@ production servers exist; that part is written then.
 
 ### Mail's DKIM records
 
-Only for an installation that is to offer Mail (off by default; sending is
-not built yet, Build order 20). Take a domain used for nothing else, ours
+Only for an installation that is to offer Mail (off by default; the API to
+send is not built yet, Build order 20). Take a domain used for nothing else, ours
 is `oupmail.net`, with its zone at bunny.net, and install with it:
 
 ```bash
@@ -505,6 +505,29 @@ madAuth's admins on the dashboard's Platform page, under "Mail": two TXT
 records, `*.oup1.dkim` and `*.oup2.dkim`. Add both to the zone, and check
 that the page says "found". Later installs need `MAIL_HOST_DOMAIN` again:
 without it Mail is off, and what is there stays.
+
+### Mail's nodes
+
+Mail leaves from an IPv4 address used for nothing else, on a node of a
+compute Site. Its provider must allow outgoing port 25 (Hetzner Cloud
+blocks it until you ask), and its reverse DNS name must resolve back to
+the address. One node is enough; with two, new Accounts' mail leaves from
+an address of its own (decision 243). Add the address to the node's
+network configuration, then label the node with its pool, the address and
+the reverse DNS name:
+
+```bash
+kubectl label node <node> openupstream.io/mail-pool=main openupstream.io/mail-address=203.0.113.5 openupstream.io/mail-hostname=out1.site1.oupmail.net
+```
+
+A second node gets `openupstream.io/mail-pool=probation`. Run
+`platform.sh` again: it installs a sender for each labelled pool and, on
+those nodes, the agent that makes its mail leave from that address
+(decision 257). Check that the sender names the address:
+
+```bash
+kubectl -n openupstream-system logs deployment/mail-sender-main --tail=5
+```
 
 ## 6. Amazon SES: madAuth's e-mails
 

@@ -28,11 +28,11 @@ cargo new router
 ```
 
 In `Cargo.toml`, build a binary and add [`wstd`](https://docs.rs/wstd),
-which turns an `async fn` into a component:
+which turns an `async fn` into a component and needs Rust 1.100 or later:
 
 ```toml
 [dependencies]
-wstd = "0.6"
+wstd = "0.7"
 
 [profile.release]
 opt-level = "s"

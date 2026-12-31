@@ -394,3 +394,25 @@ else
   kubectl -n openupstream-system delete deployment dns-operator --ignore-not-found >/dev/null
   kubectl -n openupstream-system delete secret dns-provider --ignore-not-found >/dev/null
 fi
+
+# Mail's senders, one per pool that has a mail node: a node with the labels
+# openupstream.io/mail-pool, mail-address and mail-hostname, set by hand
+# (docs/self-hosting.md, "Mail"). A pool without one is sent by the other.
+if [[ -n $MAIL_HOST_DOMAIN ]]; then
+  sed "s#ghcr.io/openupstream/operators:main#$OPERATORS_IMAGE#" "$ROOT/operators/deploy/mail-sender.yaml" |
+    kubectl apply -f - >/dev/null
+  kubectl -n openupstream-system rollout status daemonset/mail-address-agent --timeout=5m
+  senders=0
+  for pool in main probation; do
+    if [[ -n $(kubectl get nodes -l "openupstream.io/mail-pool=$pool" -o name) ]]; then
+      sed -e "s#ghcr.io/openupstream/operators:main#$OPERATORS_IMAGE#" -e "s#POOL_NAME#$pool#g" \
+        "$ROOT/operators/deploy/mail-sender-deployment.yaml" | kubectl apply -f - >/dev/null
+      kubectl -n openupstream-system rollout status "deployment/mail-sender-$pool" --timeout=5m
+      senders=$((senders + 1))
+    else
+      kubectl -n openupstream-system delete deployment "mail-sender-$pool" --ignore-not-found >/dev/null
+    fi
+  done
+  [[ $senders -gt 0 ]] ||
+    echo "no node has the label openupstream.io/mail-pool: Mail queues messages and sends none (docs/self-hosting.md, Mail)" >&2
+fi
