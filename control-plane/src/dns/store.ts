@@ -17,7 +17,7 @@ import { inTransaction } from '../db/transaction.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { type Result, err, ok } from '../result.js';
 import type { DelegationLookup } from './delegation.js';
-import { type CheckedRecord, checkRecord, conflictWith, fullName, mergedRecords, sameRecord } from './records.js';
+import { type CheckedRecord, checkRecord, conflictWith, fullName, mergedRecords, nameIn, platformRecord, pointingOf, sameRecord } from './records.js';
 import { type LineProblem, parseZoneFile, writeZoneFile } from './zone-file.js';
 
 /** The installation's DNS hosting (config.ts); an installation without it has no DNS zones. */
@@ -26,6 +26,8 @@ export interface DnsHosting {
     readonly nameservers: readonly string[];
     readonly zonesPerAccount: number;
     readonly recordsPerZone: number;
+    /** The platform's ingress name, `ingress.<customer domain>`: what platform records point at. */
+    readonly ingress: string;
 }
 
 export interface DnsProofs {
@@ -185,12 +187,14 @@ export type VerifyZoneError =
     | { readonly kind: 'too-many-records'; readonly records: number; readonly limit: number; readonly merged: readonly string[] }
     /** An NS record of the zone hands a name above the subdomain's to other nameservers, which would hide its moved records. */
     | { readonly kind: 'delegated-away'; readonly name: string; readonly child: string }
+    /** The subdomain zone has a platform record beside others at its own name, which only a zone's own domain can have. */
+    | { readonly kind: 'platform-beside'; readonly child: string; readonly types: readonly DnsRecordType[] }
     | { readonly kind: 'unavailable'; readonly reason: string };
 
 /** Serializes verifications: that no two verified zones overlap is checked, not constrained. */
 const VERIFY_LOCK = 'dns-zones-verify';
 
-const delegatedOnlyTo = (delegation: readonly string[], names: readonly string[]): boolean =>
+export const delegatedOnlyTo = (delegation: readonly string[], names: readonly string[]): boolean =>
     delegation.length > 0 && delegation.every((name) => names.includes(name));
 
 /**
@@ -271,6 +275,14 @@ export async function verifyZone(
                         return err({ kind: 'delegated-away', name: fullName(hiding.name, zone.domain), child: child.domain });
                     }
                 }
+                // At the child's own name a platform record may have others beside it, below the new domain it may not.
+                for (const child of children) {
+                    const atTop = recordsOf(child.id).filter((record) => record.name === '@');
+                    const beside = atTop.filter((record) => record.type !== 'PLATFORM').map((record) => record.type);
+                    if (beside.length > 0 && beside.length < atTop.length) {
+                        return err({ kind: 'platform-beside', child: child.domain, types: [...new Set(beside)] });
+                    }
+                }
                 const merged = children.reduce<CheckedRecord[]>(
                     (records, child) => mergedRecords(zone.domain, records, { domain: child.domain, records: recordsOf(child.id) }),
                     recordsOf(id),
@@ -291,6 +303,12 @@ export async function verifyZone(
                 [id, by, delegation.ok ? delegation.value : null],
             );
             await client.query('delete from dns_zone_removals where domain = $1', [zone.domain]);
+            // Domains the Project had before the zone: without their records they would be gone once it is delegated.
+            const hosted = await client.query<{ hostname: string }>(
+                `select hostname from domains where project_id = $1 and kind = 'custom' and (hostname = $2 or right(hostname, length($2) + 1) = '.' || $2) order by created_at, id`,
+                [projectId, zone.domain],
+            );
+            await pointFreeNames(client, hosting, zone, hosted.rows.map((row) => row.hostname));
             return ok({ ...toZone((await zoneRow(client, projectId, id)) as ZoneRow, hosting), merged: children.map((child) => child.domain).sort() });
         },
         (result) => result.ok,
@@ -346,7 +364,7 @@ export async function deleteZone(pool: pg.Pool, projectId: string, id: string, c
 }
 
 /** By name, the domain itself first, then type and value: the order a zone file has. */
-const recordRows = async (client: pg.Pool | pg.PoolClient, zoneId: string): Promise<RecordRow[]> =>
+export const recordRows = async (client: pg.Pool | pg.PoolClient, zoneId: string): Promise<RecordRow[]> =>
     (
         await client.query<RecordRow>(`select ${RECORD_COLUMNS} from dns_records where zone_id = $1 order by name <> '@', name collate "C", type, value collate "C"`, [zoneId])
     ).rows;
@@ -355,7 +373,7 @@ export const listRecords = async (pool: pg.Pool, zoneId: string): Promise<DnsRec
 
 export const exportZone = async (pool: pg.Pool, zone: DnsZone): Promise<string> => writeZoneFile(zone.domain, await recordRows(pool, zone.id));
 
-const insertRecords = async (client: pg.PoolClient, zoneId: string, records: readonly CheckedRecord[]): Promise<RecordRow[]> =>
+export const insertRecords = async (client: pg.PoolClient, zoneId: string, records: readonly CheckedRecord[]): Promise<RecordRow[]> =>
     (
         await client.query<RecordRow>(
             `insert into dns_records (zone_id, name, type, ttl, value)
@@ -382,6 +400,32 @@ const alignTtl = (client: pg.PoolClient, zoneId: string, { name, type, ttl }: Ch
 const ttlAmong = (record: CheckedRecord, others: readonly CheckedRecord[]): number | undefined =>
     others.find((other) => other.name === record.name && typesWithOneTtl(record.type).includes(other.type))?.ttl;
 
+/** The TTL asked for; without one, that which the record shares. A platform record's is fixed. */
+const ttlFor = (record: CheckedRecord, asked: number | undefined, others: readonly CheckedRecord[]): number =>
+    record.type === 'PLATFORM' ? record.ttl : (asked ?? ttlAmong(record, others) ?? record.ttl);
+
+/**
+ * Gives the Project's custom domains among `hostnames` their platform
+ * records where nothing stands in the way or answers for the name, a
+ * wildcard included, and the zone has room; the others
+ * keep the records they have (decision 259). Call it with the zone's row
+ * locked.
+ */
+export async function pointFreeNames(client: pg.PoolClient, hosting: DnsHosting, zone: { readonly id: string; readonly domain: string }, hostnames: readonly string[]): Promise<void> {
+    const rows = await recordRows(client, zone.id);
+    const free = hostnames
+        .map((hostname) => nameIn(hostname, zone.domain))
+        .filter((name) => {
+            const { pointsHere, replaced, wildcard, blockedBy } = pointingOf(name, rows);
+            return !pointsHere && [...replaced, ...wildcard, ...blockedBy].length === 0;
+        });
+    await insertRecords(
+        client,
+        zone.id,
+        free.slice(0, Math.max(0, hosting.recordsPerZone - rows.length)).map((name) => platformRecord(name, hosting.ingress)),
+    );
+}
+
 export type RecordError =
     | { readonly kind: 'not-found' }
     | { readonly kind: 'invalid'; readonly reason: string }
@@ -389,7 +433,7 @@ export type RecordError =
     | { readonly kind: 'limit'; readonly limit: number };
 
 /** Runs `work` with the zone's row locked, so its records are checked against each other one change at a time. */
-const withZone = <T, E extends { readonly kind: string }>(
+export const withZone = <T, E extends { readonly kind: string }>(
     pool: pg.Pool,
     zoneId: string,
     work: (client: pg.PoolClient, domain: string, rows: readonly RecordRow[]) => Promise<Result<T, E>>,
@@ -405,7 +449,7 @@ const withZone = <T, E extends { readonly kind: string }>(
 
 export const createRecord = (pool: pg.Pool, hosting: DnsHosting, zoneId: string, input: DnsRecordInput): Promise<Result<DnsRecord, RecordError>> =>
     withZone<DnsRecord, RecordError>(pool, zoneId, async (client, domain, rows) => {
-        const record = checkRecord(input, domain);
+        const record = checkRecord(input, domain, hosting.ingress);
         if (!record.ok) {
             return err({ kind: 'invalid', reason: record.error });
         }
@@ -416,19 +460,18 @@ export const createRecord = (pool: pg.Pool, hosting: DnsHosting, zoneId: string,
         if (rows.length >= hosting.recordsPerZone) {
             return err({ kind: 'limit', limit: hosting.recordsPerZone });
         }
-        // Without a TTL of its own it takes the one it shares.
-        const wanted = { ...record.value, ttl: input.ttl ?? ttlAmong(record.value, rows) ?? record.value.ttl };
+        const wanted = { ...record.value, ttl: ttlFor(record.value, input.ttl, rows) };
         const [created] = await insertRecords(client, zoneId, [wanted]);
         await alignTtl(client, zoneId, wanted);
         return ok(toRecord(created as RecordRow));
     });
 
-export const updateRecord = (pool: pg.Pool, zoneId: string, id: string, input: DnsRecordInput): Promise<Result<DnsRecord, RecordError>> =>
+export const updateRecord = (pool: pg.Pool, hosting: DnsHosting, zoneId: string, id: string, input: DnsRecordInput): Promise<Result<DnsRecord, RecordError>> =>
     withZone<DnsRecord, RecordError>(pool, zoneId, async (client, domain, rows) => {
         if (!rows.some((row) => row.id === id)) {
             return err({ kind: 'not-found' });
         }
-        const record = checkRecord(input, domain);
+        const record = checkRecord(input, domain, hosting.ingress);
         if (!record.ok) {
             return err({ kind: 'invalid', reason: record.error });
         }
@@ -438,7 +481,7 @@ export const updateRecord = (pool: pg.Pool, zoneId: string, id: string, input: D
             return err({ kind: 'conflict', reason: conflict });
         }
         const { name, type, value } = record.value;
-        const ttl = input.ttl ?? ttlAmong(record.value, others) ?? record.value.ttl;
+        const ttl = ttlFor(record.value, input.ttl, others);
         const updated = await client.query<RecordRow>(
             `update dns_records set name = $2, type = $3, ttl = $4, value = $5, version = version + 1, state = 'waiting', state_reason = null
              where id = $1 returning ${RECORD_COLUMNS}`,
@@ -457,7 +500,7 @@ export type ImportError = { readonly kind: 'not-found' } | { readonly kind: 'ref
 /** Adds a zone file's records, all or none; those the zone has already stay as they are. */
 export const importZone = (pool: pg.Pool, hosting: DnsHosting, zoneId: string, text: string): Promise<Result<DnsZoneImport, ImportError>> =>
     withZone<DnsZoneImport, ImportError>(pool, zoneId, async (client, domain, rows) => {
-        const parsed = parseZoneFile(text, domain);
+        const parsed = parseZoneFile(text, domain, hosting.ingress);
         if (!parsed.ok) {
             return err({ kind: 'refused', problems: parsed.error });
         }

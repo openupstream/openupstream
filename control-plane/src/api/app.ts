@@ -49,6 +49,7 @@ import {
     HOSTNAME,
     MAIL_LIMITS,
     DNS_RECORD_TYPES,
+    type DnsRecordInput,
     MAX_ZONE_FILE_LENGTH,
     JOB_LIMITS,
     CPU_BURSTS,
@@ -184,7 +185,7 @@ import {
     verifyZone,
 } from '../dns/store.js';
 import type { TxtLookup } from '../domains/dns.js';
-import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
+import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, pointDomain, verifyDomain } from '../domains/store.js';
 import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
 import { type JobChanges, createJob, deleteJob, getJob, jobRegistryAuthName, listJobRows, listJobs, sealedJobRegistryAuth, updateJob, wantedJobVersion } from '../jobs/store.js';
 import { byNewest, isRunOf, runManifest, runOf } from '../jobs/runs.js';
@@ -537,8 +538,10 @@ const dnsRecordInput = z.strictObject({
     name: z.string().max(254),
     type: z.enum(DNS_RECORD_TYPES),
     ttl: z.int().optional(),
-    value: z.string().max(4096),
+    value: z.string().max(4096).optional(),
 });
+/** Without the fields that were left out. */
+const recordOf = ({ ttl, value, ...record }: z.output<typeof dnsRecordInput>): DnsRecordInput => ({ ...record, ...(ttl === undefined ? {} : { ttl }), ...(value === undefined ? {} : { value }) });
 const dnsZoneFileInput = z.strictObject({ zoneFile: z.string().max(MAX_ZONE_FILE_LENGTH) });
 const dnsZoneLimitInput = z.strictObject({ limit: z.int().min(0).max(10_000).nullable() });
 /** How many of a zone file's problems an answer lists. */
@@ -2555,7 +2558,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     app.get('/v1/projects/:projectId/domains', async (c) => {
         const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
-        return project === undefined ? c.json(notFound, 404) : c.json(await listDomains(pool, project.id));
+        return project === undefined ? c.json(notFound, 404) : c.json(await listDomains(pool, deps.dns?.hosting, project.id));
     });
 
     app.post('/v1/projects/:projectId/domains', async (c) => {
@@ -2571,7 +2574,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (isReserved(hostname, [deps.customerDomain, deps.platformDomain])) {
             return c.json({ error: `hostnames under ${deps.customerDomain} and ${deps.platformDomain} are the platform's` }, 400);
         }
-        const created = await createCustomDomain(pool, project.id, hostname);
+        const created = await createCustomDomain(pool, deps.dns?.hosting, project.id, hostname);
         if (!created.ok) {
             return created.error.kind === 'claimed'
                 ? c.json({ error: `this Project has claimed ${hostname} already` }, 409)
@@ -2583,7 +2586,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     const domainOf = async (accountIds: string[], projectId: string, id: string) => {
         const project = await projectOf(accountIds, projectId);
-        return project === undefined || !UUID.test(id) ? undefined : getDomain(pool, project.id, id);
+        return project === undefined || !UUID.test(id) ? undefined : getDomain(pool, deps.dns?.hosting, project.id, id);
     };
 
     app.post('/v1/projects/:projectId/domains/:domainId/verify', async (c) => {
@@ -2591,14 +2594,21 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         if (domain === undefined) {
             return c.json(notFound, 404);
         }
-        const verified = await verifyDomain(pool, deps.lookupTxt, domain.projectId, domain.id);
+        const verified = await verifyDomain(pool, deps.dns?.hosting, deps.lookupTxt, domain.projectId, domain.id);
         if (!verified.ok) {
             switch (verified.error.kind) {
                 case 'not-found':
                     return c.json(notFound, 404);
                 case 'not-published': {
                     const { txtRecord, found } = verified.error;
-                    return c.json({ error: `no TXT record ${txtRecord.name} with the value ${txtRecord.value} yet`, txtRecord, found }, 409);
+                    // In a zone of ours that is in use nobody is asked for the TXT record.
+                    const waiting = {
+                        elsewhere: `${domain.hostname} has other records in this Project's DNS zone: point it here first`,
+                        starting: `the nameservers do not have the platform record of ${domain.hostname} yet; the Domain is verified by itself once they do`,
+                    };
+                    const dns = domain.kind === 'custom' ? domain.dns : undefined;
+                    const error = dns?.delegated ? waiting[dns.pointsHere ? 'starting' : 'elsewhere'] : `no TXT record ${txtRecord.name} with the value ${txtRecord.value} yet`;
+                    return c.json({ error, txtRecord, found }, 409);
                 }
                 case 'in-use':
                     return c.json({ error: 'this hostname is verified for another Project' }, 409);
@@ -2608,6 +2618,31 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             }
         }
         return c.json(verified.value);
+    });
+
+    app.post('/v1/projects/:projectId/domains/:domainId/point', async (c) => {
+        const domain = await domainOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('domainId'));
+        if (domain === undefined) {
+            return c.json(notFound, 404);
+        }
+        const pointed = await pointDomain(pool, deps.dns?.hosting, domain.projectId, domain.id);
+        if (pointed.ok) {
+            return c.json(pointed.value);
+        }
+        switch (pointed.error.kind) {
+            case 'not-found':
+                return c.json(notFound, 404);
+            case 'default':
+                return c.json({ error: 'the default Domain points here always' }, 409);
+            case 'no-zone':
+                return c.json({ error: `this Project has no verified DNS zone with ${domain.hostname}; set its records at its DNS provider` }, 409);
+            case 'limit':
+                return c.json({ error: `a DNS zone holds at most ${pointed.error.limit} records` }, 409);
+            case 'blocked': {
+                const names = pointed.error.records.map(({ name, type }) => `${type} at ${name}`);
+                return c.json({ error: `delete these records of the DNS zone ${pointed.error.zone} first, a platform record cannot stand beside them: ${[...new Set(names)].join(', ')}` }, 409);
+            }
+        }
     });
 
     app.delete('/v1/projects/:projectId/domains/:domainId', async (c) => {
@@ -2839,6 +2874,13 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                             { error: `the NS records of ${error.name} hand it to other nameservers, and the records of this Project's DNS zone ${error.child} below it would no longer be answered; delete those NS records or that zone first` },
                             409,
                         );
+                    case 'platform-beside':
+                        return c.json(
+                            {
+                                error: `${error.child} would move into ${zone.domain}, where its platform record cannot stand beside its ${error.types.join(', ')} records; delete those or the platform record first`,
+                            },
+                            409,
+                        );
                     case 'unavailable':
                         deps.log?.({ msg: 'DNS zone proof lookup failed', zone: zone.id, error: error.reason });
                         return c.json({ error: 'cannot look up the proofs now' }, 503);
@@ -2871,8 +2913,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             if (!input.success) {
                 return c.json(invalid(input.error.issues), 400);
             }
-            const { ttl, ...record } = input.data;
-            const created = await createRecord(pool, hosting, zone.id, { ...record, ...(ttl === undefined ? {} : { ttl }) });
+            const created = await createRecord(pool, hosting, zone.id, recordOf(input.data));
             return created.ok ? c.json(created.value, 201) : recordRefused(c, created.error);
         });
 
@@ -2886,8 +2927,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             if (!input.success) {
                 return c.json(invalid(input.error.issues), 400);
             }
-            const { ttl, ...record } = input.data;
-            const updated = await updateRecord(pool, zone.id, recordId, { ...record, ...(ttl === undefined ? {} : { ttl }) });
+            const updated = await updateRecord(pool, hosting, zone.id, recordId, recordOf(input.data));
             return updated.ok ? c.json(updated.value) : recordRefused(c, updated.error);
         });
 

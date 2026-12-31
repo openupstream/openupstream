@@ -110,7 +110,7 @@ Traefik already implements is configured, not reimplemented.
   Services' pods on their ports), pruning those labelled
   `openupstream.io/component=functions` that are no longer wanted. Nothing
   is applied without the Functions, the Nodes and every Secret read.
-- `src/dns/`: the DNS operator (ARCHITECTURE.md, decisions 246 and 256;
+- `src/dns/`: the DNS operator (ARCHITECTURE.md, decisions 246, 256 and 259;
   [ADR-0026](../docs/adr/0026-dns-hosting.md)), which touches nothing in
   Kubernetes. `reconcileDns` compares the rows of `GET
   /internal/v1/dns-zones` with every zone of the DNS provider's account,
@@ -120,7 +120,8 @@ Traefik already implements is configured, not reimplemented.
   below them, or while it has the marker record of a creation that is not
   finished; it touches no other, and logs one that no row knows under
   `unknown` and leaves it. `provider.ts` is the interface a provider
-  implements, `bunny.ts` bunny.net's (`BUNNY_API_KEY`). A request that
+  implements, `bunny.ts` bunny.net's (`BUNNY_API_KEY`); how a platform
+  record is answered is the provider's to say (`platformRecord`). A request that
   bunny.net refuses (400) marks the zone or record refused, with its
   reason; anything else is tried again on the next pass. The tests run
   against `src/testing/bunny.ts`, a server that behaves as bunny.net was

@@ -447,6 +447,11 @@ export class OpenUpstreamClient {
         return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(domainId)}/verify`);
     }
 
+    /** Gives the hostname its platform record in the Project's DNS zone, in place of its A, AAAA and CNAME records (`dns.replaced`). */
+    pointDomain(projectId: Id, domainId: Id): Promise<ApiResult<Domain>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(domainId)}/point`);
+    }
+
     /** The Project's Mail domains; 503 on an installation without Mail. */
     listMailDomains(projectId: Id): Promise<ApiResult<MailDomain[]>> {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains`);

@@ -1,7 +1,7 @@
 'use client';
 
-import type { Bucket, BucketInput, CustomDomainInput, Domain, ResourceUsage, Route, RouteInput } from '@openupstream/sdk';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type Bucket, type BucketInput, type CustomDomainInput, type Domain, type DomainDns, type ResourceUsage, type Route, type RouteInput, hostedDomainState } from '@openupstream/sdk';
+import { type FormEvent, Fragment, type ReactNode, useState } from 'react';
 import { NEW_ROUTE, type Targets, bucketEndpoint, bucketNameProblem, hostnameOf, hostnameProblem, ingressOf, routeInput, targetLabel, targetOptions } from '../lib/routing';
 import { Usage } from './usage';
 
@@ -136,6 +136,21 @@ export function BucketForm(props: { readonly existing: readonly Bucket[]; readon
     );
 }
 
+function DnsRecords(props: { readonly records: DomainDns['replaced'] }) {
+    return (
+        <dl>
+            {props.records.map((record) => (
+                <Fragment key={record.id}>
+                    <dt>{record.type}</dt>
+                    <dd>
+                        <code>{record.name}</code> <code>{record.value}</code>
+                    </dd>
+                </Fragment>
+            ))}
+        </dl>
+    );
+}
+
 /** A Domain: its hostname, for a custom one its proof of ownership, and its Routes. */
 export function DomainCard(props: {
     readonly domain: Domain;
@@ -146,6 +161,8 @@ export function DomainCard(props: {
     /** Where a custom domain's CNAME points; undefined when the page does not know. */
     readonly ingress: string | undefined;
     readonly onVerify: () => Change;
+    /** Puts the platform record in place of the hostname's other records in the Project's DNS zone. */
+    readonly onPoint: () => Change;
     readonly onDelete: () => Change;
     readonly onCreateRoute: (input: RouteInput) => Change;
     readonly onDeleteRoute: (route: Route) => Change;
@@ -154,9 +171,11 @@ export function DomainCard(props: {
     const [adding, setAdding] = useState(false);
     const [busy, setBusy] = useState(false);
     const pending = domain.kind === 'custom' && domain.verification.state === 'pending' ? domain.verification.txtRecord : undefined;
+    const dns = domain.kind === 'custom' ? domain.dns : undefined;
+    const hosted = hostedDomainState(domain);
     // A refusal is about the Domain as it was then: gone once its Routes or its verification differ.
     const [problem, setProblem] = useState<Problem>(undefined);
-    const about = JSON.stringify([routes.map((route) => route.id), pending === undefined]);
+    const about = JSON.stringify([routes.map((route) => route.id), pending === undefined, dns]);
     const act = async (run: () => Change) => {
         setBusy(true);
         const refusal = await run();
@@ -177,6 +196,8 @@ export function DomainCard(props: {
                         )}
                     </strong>{' '}
                     <span className={`state ${pending === undefined ? 'ready' : 'pending'}`}>{domain.kind === 'default' ? 'default' : pending === undefined ? 'verified' : 'not verified'}</span>
+                    {hosted === 'elsewhere' && <span className="state pending">does not point here</span>}
+                    {dns !== undefined && dns.certificateBlockedBy.length > 0 && <span className="state pending">certificate blocked</span>}
                 </span>
                 <span className="actions">
                     <button type="button" className="link" onClick={() => setAdding(!adding)}>
@@ -198,9 +219,44 @@ export function DomainCard(props: {
                     )}
                 </span>
             </div>
-            {pending !== undefined && (
+            {dns !== undefined && hosted === 'elsewhere' && (
                 <div className="notice">
-                    To prove that the domain is yours, publish this DNS record, then verify. Until then nothing is served at it.
+                    {dns.blockedBy.length > 0
+                        ? `This name does not point here: records of ${dns.zone} stand in the way. Delete them first, then point it here.`
+                        : dns.replaced.length > 0
+                          ? `This name does not point here yet: these records of ${dns.zone} answer for it, and keep doing so until you point it here.`
+                          : dns.wildcard.length > 0
+                            ? `This name does not point here yet: these wildcard records of ${dns.zone} answer for it. Pointing it here leaves them for the other names.`
+                            : `This name does not point here: it has no record in ${dns.zone}.`}
+                    <DnsRecords records={dns.blockedBy.length > 0 ? dns.blockedBy : dns.replaced.length > 0 ? dns.replaced : dns.wildcard} />
+                    {dns.blockedBy.length === 0 && (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                                if (dns.replaced.length === 0 || window.confirm(`Point ${domain.hostname} here? This deletes its records ${dns.replaced.map(({ type, value }) => `${type} ${value}`).join(', ')}.`)) {
+                                    void act(props.onPoint);
+                                }
+                            }}
+                        >
+                            {busy ? 'Pointing it here…' : 'Point it here'}
+                        </button>
+                    )}
+                </div>
+            )}
+            {hosted === 'starting' && <div className="notice">This name points here. It is verified by itself within a minute or two.</div>}
+            {dns !== undefined && dns.certificateBlockedBy.length > 0 && (
+                <div className="notice">
+                    {dns.delegated ? 'The platform cannot' : `Once ${dns.zone} uses the platform's nameservers, the platform cannot`} get a certificate for this name, which HTTPS needs: these CAA records of {dns.zone} keep Let&apos;s Encrypt from issuing it. Delete them, or, where their tag is <code>issue</code>, add the CAA record{' '}
+                    <code>0 issue &quot;letsencrypt.org&quot;</code> beside them.
+                    <DnsRecords records={dns.certificateBlockedBy} />
+                </div>
+            )}
+            {pending !== undefined && dns?.delegated !== true && (
+                <div className="notice">
+                    {dns === undefined
+                        ? 'To prove that the domain is yours, publish this DNS record, then verify. Until then nothing is served at it.'
+                        : `This Domain is verified by itself once ${dns.zone} uses the platform's nameservers. To serve it sooner, publish this DNS record at the present DNS provider, then verify.`}
                     <dl>
                         <dt>TXT</dt>
                         <dd>

@@ -204,7 +204,7 @@ test('DNS hosting is off without nameserver names, and takes two', () => {
     assert.equal(off.ok && off.value.dnsHosting, undefined);
     const on = configFrom({ ...env, DNS_NAMESERVERS: 'ns1.oupdns.net,ns2.oupdns.eu', DNS_ZONES_PER_ACCOUNT: '20', DNS_RECORDS_PER_ZONE: '' });
     assert.ok(on.ok);
-    assert.deepEqual(on.value.dnsHosting, { nameservers: ['ns1.oupdns.net', 'ns2.oupdns.eu'], zonesPerAccount: 20, recordsPerZone: 1000 });
+    assert.deepEqual(on.value.dnsHosting, { nameservers: ['ns1.oupdns.net', 'ns2.oupdns.eu'], zonesPerAccount: 20, recordsPerZone: 1000, ingress: `ingress.${env.CUSTOMER_DOMAIN}` });
     const bad = configFrom({ ...env, DNS_NAMESERVERS: 'ns1.oupdns.net', DNS_RECORDS_PER_ZONE: '0.5' });
     assert.deepEqual(bad.ok ? [] : bad.error, [
         'DNS_NAMESERVERS must be two different hostnames, e.g. ns1.oupdns.net,ns2.oupdns.eu',
