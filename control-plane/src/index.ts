@@ -113,7 +113,7 @@ const ROLE_READINESS_INTERVAL_MS = 1_000;
 const DEPLOY_TIMES_INTERVAL_MS = 3_000;
 /** How long a request or pass waits for one of the pool's connections before it fails. */
 const POOL_WAIT_MS = 10_000;
-/** How long the requests under way at SIGTERM may take, below the 30 s until Kubernetes kills the pod. */
+/** How long the requests under way at SIGTERM may take, which with the preStop pause stays below the pod's `terminationGracePeriodSeconds` (deploy/control-plane.yaml). */
 const DRAIN_LIMIT_MS = 20_000;
 
 /** A request for usage waits this long for Prometheus, then answers unmeasured; the passes wait longer. */

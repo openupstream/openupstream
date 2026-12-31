@@ -51,6 +51,11 @@ spec:
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
+          # Traefik and the other callers keep connecting to a pod for a moment
+          # after it is told to stop; it stops accepting only after this.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 64Mi}
