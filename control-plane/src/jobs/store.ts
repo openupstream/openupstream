@@ -261,6 +261,7 @@ interface OperatorRow extends Row {
     site: Site;
     databases: NamedRow[];
     key_access: boolean;
+    mail_access: boolean;
 }
 
 /**
@@ -274,7 +275,8 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
                 p.name as project_name, p.account_id, p.created_at as project_created_at,
                 ${siteOf('j', '$2')} as site,
                 ${databasesOf('j', 'job_id')} as databases,
-                exists (select 1 from key_grants kg where kg.job_id = j.id) as key_access
+                exists (select 1 from key_grants kg where kg.job_id = j.id) as key_access,
+                exists (select 1 from mail_grants mg where mg.job_id = j.id) as mail_access
          from jobs j join projects p on p.id = j.project_id
          where p.deleted_at is null and ($1::uuid is null or j.project_id = $1)
          order by j.project_id, j.created_at, j.id`,
@@ -312,6 +314,8 @@ export async function listJobRows(pool: pg.Pool, defaultSite: Site, projectId?: 
                 secrets: row.secret_names,
                 variables: row.variables,
                 keyAccess: row.key_access,
+                // Only when set, so a row without a grant is the one it was.
+                ...(row.mail_access ? { mailAccess: true } : {}),
                 // Only when set, so a Job that waits for nothing has the row it had.
                 ...(awaitsRole(row.databases) ? { held: true } : {}),
             },

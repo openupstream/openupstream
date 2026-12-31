@@ -211,13 +211,14 @@ test("a Job with a grant on a Key gets a ServiceAccount, and its runs the token 
     // The grant is part of the spec version: until the CronJob carries it, no run starts without its token.
     const version = (rows: JobRow[]) => cronJobOf(rows)?.metadata.annotations;
     assert.notDeepEqual(version([{ ...row(), keyAccess: true }]), version([row()]));
+    assert.notDeepEqual(version([{ ...row(), mailAccess: true }]), version([row()]));
     assert.deepEqual(version([{ ...row(), keyAccess: false }]), version([row()]));
 });
 
-test("Job runs reach the control plane's pods on the key API's port", () => {
+test("Job runs reach the control plane's pods on the key API's and the mail API's port", () => {
     const policy = planJobs([row()], NODE_BLOCKS).find((o) => o.metadata.name === 'job-egress');
     const rules = (policy?.['spec'] as { egress: { to: unknown[]; ports?: { port: number }[] }[] }).egress;
-    assert.deepEqual(rules.filter((rule) => JSON.stringify(rule.to).includes('control-plane')).map((rule) => rule.ports), [[{ port: 8084, protocol: 'TCP' }]]);
+    assert.deepEqual(rules.filter((rule) => JSON.stringify(rule.to).includes('control-plane')).map((rule) => rule.ports), [[{ port: 8084, protocol: 'TCP' }, { port: 8086, protocol: 'TCP' }]]);
 });
 
 test("a run gets the Job's Variables and the Kubernetes Secret of the Secrets it names (decision 170)", () => {

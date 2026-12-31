@@ -125,9 +125,10 @@ deletes it all.
    security module. Built (decisions 167 to 169): `oup key`, the SDK's
    `@openupstream/sdk/keys` for containers, and the dashboard's read-only
    list with the newest calls.
-10. **Mail** (decision 240, designed; of it only Mail domains with their
-    verification and the sender are built, decisions 255 and 258; nothing
-    can be sent yet): sending e-mail from
+10. **Mail** (decision 240, designed; Mail domains, sending and the sender
+    are built, decisions 255, 258 and 262; Delivery events, the Suppression
+    list, the send limit and billing are not, and it is not live yet):
+    sending e-mail from
     your own domain through the API, as Amazon SES does. You add a Mail
     domain to a Project and set the DNS records it names (DKIM, and
     optionally a bounce subdomain for SPF); once they resolve, the

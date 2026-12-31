@@ -2734,6 +2734,38 @@ describe('Mail domains', () => {
         assert.equal((await plain.request(path(), { method: 'POST', headers, body: '{"domain":"c.example"}' })).status, 503);
     });
 
+    test('a Message is sent from a verified Mail domain by who may write, within its size', async () => {
+        await ensureDkimKeys(db.pool, domainDeps.kek);
+        const messages = `/v1/projects/${projectId}/mail/messages`;
+        const message = { from: 'hi@sending.example', to: ['ada@a.example'], subject: 'Hi', text: 'Hello' };
+        const mail = await mailDomain(await call('POST', path(), 'alice', { domain: 'sending.example' }));
+        assert.equal((await call('POST', messages, 'alice', message)).status, 403, 'not verified');
+        for (const record of mail.records.filter((candidate) => candidate.required)) {
+            cnames.set(record.name, [record.value]);
+        }
+        await call('POST', path(`/${mail.id}/verify`), 'alice');
+        const sent = await call('POST', messages, 'alice', message);
+        assert.equal(sent.status, 202);
+        assert.match(((await sent.json()) as { id: string }).id, /^[0-9a-f-]{36}$/);
+        assert.equal((await call('POST', messages, 'bob', message)).status, 404);
+        assert.equal((await call('POST', messages, 'alice', { ...message, to: [] })).status, 400);
+        assert.equal((await call('POST', messages, 'alice', { ...message, text: 'x'.repeat(13 * 1024 * 1024) })).status, 413);
+        assert.equal((await call('POST', messages, 'alice', message)).status, 202, 'room for the next one');
+
+        const holder = '99999999-9999-4999-8999-999999999999';
+        assert.equal((await call('PUT', path(`/${mail.id}/grants/${holder}`), 'alice')).status, 404);
+        const service = await db.pool.query<{ id: string }>(
+            `insert into services (project_id, name, image, image_digest, replicas, memory_mb, cpu_millicores, port) values ($1, 'mailer', 'nginx:1', $2, 1, 256, 250, 8080) returning id`,
+            [projectId, `sha256:${'a'.repeat(64)}`],
+        );
+        const grant = path(`/${mail.id}/grants/${service.rows[0]?.id}`);
+        assert.equal((await call('PUT', grant, 'bob')).status, 404);
+        assert.deepEqual((await mailDomain(await call('PUT', grant, 'alice'))).grants?.map((one) => one.name), ['mailer']);
+        assert.equal((await call('DELETE', grant, 'bob')).status, 404);
+        assert.equal((await call('DELETE', grant, 'alice')).status, 204);
+        assert.equal((await call('DELETE', grant, 'alice')).status, 404);
+    });
+
     test("the installation's records are the admins'", async () => {
         await ensureDkimKeys(db.pool, domainDeps.kek);
         assert.equal((await call('GET', '/v1/admin/mail', 'alice')).status, 403);

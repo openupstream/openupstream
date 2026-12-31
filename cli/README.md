@@ -400,12 +400,25 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
 - `oup mail domain list`, `oup mail domain add <domain> [--bounce <label>]`,
   `oup mail domain show <domain>`, `oup mail domain verify <domain>`,
   `oup mail domain delete <domain>`. The domains the Project sends e-mail
-  from (sending itself is not available yet). `add` prints the DNS records
+  from. `add` prints the DNS records
   to publish: two DKIM CNAMEs, which are required and prove the domain is
   yours, and two recommended ones. The platform looks for them by itself;
   `verify` looks now and ends with an error while the domain is not
   verified. A verified domain whose DKIM records disappear stays verified
   for 72 hours.
+- `oup mail send --from <address> --to <address> --subject <text> --text
+  <text>` (or `--text-file <path>`; `--html-file <path>` instead of or
+  beside it; `--cc`, `--bcc`, `--reply-to` and `--attach <path>`, which may
+  be repeated like `--to`). Sends one Message from any address at a verified
+  Mail domain of the Project, to at most 50 recipients and with at most
+  10 MB, where an attachment is a third larger than its file. An address is
+  `ada@example.com` or `"Ada Lovelace <ada@example.com>"`. It prints the
+  Message's id once it is queued.
+- `oup mail grant <domain> --service <service>` (or `--job <job>`), `oup
+  mail revoke <domain> --service <service>`. Lets the containers of a
+  Service or Job send from the Mail domain with `@openupstream/sdk/mail`,
+  without a secret; without a grant they cannot. The first grant on any
+  Mail domain restarts the Service once.
 - `oup route list`, `oup route add <address> --bucket <name> [--spa]`,
   `oup route add <address> --service <name>`, `oup route add <address>
   --function <name>`, `oup route delete <address>`.
