@@ -19,17 +19,34 @@ import {
     INTERNAL_DATABASES_PATH,
     INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
+    INTERNAL_MAIL_LEASES_PATH,
+    INTERNAL_MAIL_MESSAGES_PATH,
+    INTERNAL_MAIL_OUTCOMES_PATH,
     INTERNAL_ROUTES_PATH,
     INTERNAL_SERVICES_PATH,
     INTERNAL_USERS_PATH,
     INTERNAL_INVITED_PATH,
     MADAUTH_ID,
+    MAIL_BATCH,
+    MAIL_POOLS,
+    type MailLease,
+    type MailLeaseRequest,
+    type MailOutcome,
     type ServiceRow,
     UUID,
 } from '@openupstream/sdk';
+import { z } from 'zod';
 import type { Authenticate } from './auth.js';
 import type { Changes } from '../db/changes.js';
-import { type Result, ok } from '../result.js';
+import { type Result, err, ok } from '../result.js';
+
+/** Mail's queue (../mail/queue.ts), as the sender reaches it. */
+export interface InternalMail {
+    readonly lease: (asking: MailLeaseRequest) => Promise<readonly MailLease[]>;
+    /** The signed bytes of a leased Message; undefined when none is leased, an error when they cannot be opened. */
+    readonly content: (messageId: string) => Promise<Result<Buffer | undefined, unknown>>;
+    readonly record: (outcomes: readonly MailOutcome[]) => Promise<void>;
+}
 
 export interface InternalApi {
     readonly authenticate: Authenticate;
@@ -45,6 +62,10 @@ export interface InternalApi {
     readonly jobsCallers: ReadonlySet<string>;
     /** Usernames allowed to list Functions: the Functions operator. */
     readonly functionsCallers: ReadonlySet<string>;
+    /** Usernames allowed to lease Mail's deliveries and report on them: the sender. */
+    readonly mailCallers: ReadonlySet<string>;
+    /** Undefined on an installation without Mail: its routes answer 503. */
+    readonly mail?: InternalMail;
     /** Usernames allowed to pass on madAuth's deleted users and revoked API keys: madAuth's sidecar. */
     readonly madauthCallers: ReadonlySet<string>;
     readonly listDatabaseRows: () => Promise<readonly DatabaseRow[]>;
@@ -92,6 +113,7 @@ const rowsReply = (rows: Result<readonly unknown[], string>, log: InternalApi['l
 
 interface Reply {
     readonly status: number;
+    /** Sent as JSON, a Buffer as it is. */
     readonly body?: unknown;
     readonly headers?: Readonly<Record<string, string>>;
 }
@@ -127,8 +149,53 @@ const rowsWhenChanged = async (api: InternalApi, list: () => Promise<Result<read
 interface Route {
     readonly methods: readonly string[];
     readonly callers: ReadonlySet<string>;
-    readonly handle: (method: string) => Promise<Reply>;
+    /** `body` reads the request's as JSON. */
+    readonly handle: (method: string, body: () => Promise<Result<unknown, string>>) => Promise<Reply>;
+    /** Asked again and again: its requests are not logged. */
+    readonly quiet?: boolean;
 }
+
+/** Room for MAIL_BATCH outcomes, each with what a server answered. */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+/** The request's body as JSON; an error when it is too large or none. */
+const jsonBody = (req: IncomingMessage) => async (): Promise<Result<unknown, string>> => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+        bytes += chunk.length;
+        if (bytes > MAX_BODY_BYTES) {
+            return err('the body is too large');
+        }
+        chunks.push(chunk);
+    }
+    return Promise.resolve(Buffer.concat(chunks).toString('utf8'))
+        .then((text) => ok(JSON.parse(text) as unknown))
+        .catch(() => err('the body is no JSON'));
+};
+
+const mailLeaseRequest = z.object({ pool: z.enum(MAIL_POOLS), limit: z.int().min(1).max(MAIL_BATCH) });
+const mailDelivery = { deliveryId: z.string().regex(UUID), leaseId: z.string().regex(UUID) };
+const mailOutcomes = z.object({
+    outcomes: z
+        .array(
+            z.union([
+                z.object({
+                    ...mailDelivery,
+                    result: z.enum(['delivered', 'bounced', 'deferred']),
+                    response: z.string(),
+                    code: z.int().min(0).max(999).optional(),
+                    status: z.string().max(20).optional(),
+                    host: z.string().max(255).optional(),
+                    encrypted: z.boolean().optional(),
+                }),
+                z.object({ ...mailDelivery, result: z.literal('postponed'), seconds: z.number().min(0).max(3600), refused: z.boolean() }),
+            ]),
+        )
+        .max(MAIL_BATCH),
+});
+const noMail: Reply = { status: 503, body: { error: 'this installation has no Mail' } };
+const badRequest = (error: string): Reply => ({ status: 400, body: { error } });
 
 const notFound: Reply = { status: 404, body: { error: 'not found' } };
 
@@ -136,6 +203,11 @@ const send = (res: ServerResponse, reply: Reply): void => {
     if (reply.body === undefined) {
         res.writeHead(reply.status, { ...reply.headers });
         res.end();
+        return;
+    }
+    if (Buffer.isBuffer(reply.body)) {
+        res.writeHead(reply.status, { ...reply.headers, 'content-type': 'message/rfc822', 'content-length': reply.body.length });
+        res.end(reply.body);
         return;
     }
     res.writeHead(reply.status, { ...reply.headers, 'content-type': 'application/json' });
@@ -151,6 +223,63 @@ const usagePath = new RegExp(`^${INTERNAL_ACCOUNTS_PATH}/([^/]+)/usage$`);
 const userPath = new RegExp(`^${INTERNAL_USERS_PATH}/([^/]+)$`);
 const apiKeyPath = new RegExp(`^${INTERNAL_USERS_PATH}/([^/]+)/api-keys/([^/]+)$`);
 const invitedPath = new RegExp(`^${INTERNAL_INVITED_PATH}/([0-9a-f]{64})$`);
+
+const mailContentPath = new RegExp(`^${INTERNAL_MAIL_MESSAGES_PATH}/([^/]+)/content$`);
+
+/** The sender's routes (decision 258). */
+function mailRouteFor(api: InternalApi, path: string): Route | undefined {
+    const { mail, mailCallers: callers } = api;
+    if (path === INTERNAL_MAIL_LEASES_PATH) {
+        return {
+            methods: ['POST'],
+            callers,
+            quiet: true,
+            handle: async (_, body) => {
+                const sent = await body();
+                const asking = mailLeaseRequest.safeParse(sent.ok ? sent.value : undefined);
+                return mail === undefined ? noMail : asking.success ? { status: 200, body: await mail.lease(asking.data) } : badRequest('expected { pool, limit }');
+            },
+        };
+    }
+    if (path === INTERNAL_MAIL_OUTCOMES_PATH) {
+        return {
+            methods: ['POST'],
+            callers,
+            quiet: true,
+            handle: async (_, body) => {
+                const sent = await body();
+                const report = mailOutcomes.safeParse(sent.ok ? sent.value : undefined);
+                if (mail === undefined) {
+                    return noMail;
+                }
+                if (!report.success) {
+                    return badRequest(z.prettifyError(report.error));
+                }
+                await mail.record(report.data.outcomes as readonly MailOutcome[]);
+                return { status: 204 };
+            },
+        };
+    }
+    const messageId = mailContentPath.exec(path)?.[1];
+    if (messageId !== undefined && UUID.test(messageId)) {
+        return {
+            methods: ['GET'],
+            callers,
+            handle: async () => {
+                if (mail === undefined) {
+                    return noMail;
+                }
+                const content = await mail.content(messageId);
+                if (!content.ok) {
+                    api.log?.({ level: 'error', msg: 'cannot open a queued Message', messageId, error: content.error });
+                    return { status: 500, body: { error: 'cannot open the Message' } };
+                }
+                return content.value === undefined ? notFound : { status: 200, body: content.value };
+            },
+        };
+    }
+    return undefined;
+}
 
 /** The route for a path, or undefined; malformed ids and reasons match nothing. */
 function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route | undefined {
@@ -262,7 +391,7 @@ function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route
             handle: async () => ({ status: 200, body: { invited: await api.isInvited(hash) } }),
         };
     }
-    return undefined;
+    return mailRouteFor(api, path);
 }
 
 async function handle(api: InternalApi, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -291,8 +420,8 @@ async function handle(api: InternalApi, req: IncomingMessage, res: ServerRespons
         api.log?.({ msg: 'internal api: caller not allowed', username: caller.value.username });
         return send(res, { status: 403, body: { error: 'caller not allowed' } });
     }
-    const reply = await route.handle(method);
-    if (method !== 'GET') {
+    const reply = await route.handle(method, jsonBody(req));
+    if (method !== 'GET' && route.quiet !== true) {
         api.log?.({ msg: 'internal api: changed', method, path: req.url, caller: caller.value.username, status: reply.status });
     }
     return send(res, reply);

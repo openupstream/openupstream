@@ -15,7 +15,9 @@ import {
     type DataKey,
     type EnvelopeError,
     type KeyEncryptionKey,
+    decryptProjectBytes,
     decryptSecretValue,
+    encryptProjectBytes,
     encryptSecretValue,
     generateDataKey,
     unwrapDataKey,
@@ -279,6 +281,18 @@ export async function openProjectValue(
     name: string,
     sealed: Buffer,
 ): Promise<Result<string, SecretStoreError>> {
+    const opened = await openProjectBytes(db, kek, projectId, name, sealed);
+    return opened.ok ? ok(opened.value.toString('utf8')) : opened;
+}
+
+/** As sealProjectValue, for bytes that are no text. */
+export async function sealProjectBytes(db: Db, kek: KeyEncryptionKey, projectId: string, name: string, value: Buffer): Promise<Result<Buffer, SecretStoreError>> {
+    const dataKey = await dataKeyFor(db, kek, projectId);
+    return dataKey.ok ? ok(encryptProjectBytes(dataKey.value, { projectId, name }, value)) : dataKey;
+}
+
+/** Opens what sealProjectBytes sealed under the same Project and name. */
+export async function openProjectBytes(db: Db, kek: KeyEncryptionKey, projectId: string, name: string, sealed: Buffer): Promise<Result<Buffer, SecretStoreError>> {
     const dataKey = await readDataKey(db, kek, projectId);
     if (!dataKey.ok) {
         return dataKey;
@@ -286,6 +300,6 @@ export async function openProjectValue(
     if (!dataKey.value) {
         return err({ kind: 'project-not-found', projectId });
     }
-    const value = decryptSecretValue(dataKey.value, { projectId, name }, sealed);
+    const value = decryptProjectBytes(dataKey.value, { projectId, name }, sealed);
     return value.ok ? value : err({ kind: 'envelope', projectId, error: value.error });
 }

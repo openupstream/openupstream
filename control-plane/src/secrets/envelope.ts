@@ -113,6 +113,12 @@ export function decryptSecretValue(
     return opened.ok ? ok(opened.value.toString('utf8')) : opened;
 }
 
+/** As encryptSecretValue, for bytes that are no text. */
+export const encryptProjectBytes = (dataKey: DataKey, location: SecretLocation, value: Buffer): Buffer => seal(dataKey.key, value, secretAad(location));
+
+export const decryptProjectBytes = (dataKey: DataKey, location: SecretLocation, sealed: Buffer): Result<Buffer, EnvelopeError> =>
+    open(dataKey.key, sealed, secretAad(location));
+
 /** Seals a value of the platform's own, such as a DKIM key, with the key-encryption key itself; `name` binds it to what it is. */
 export const sealPlatformValue = (kek: KeyEncryptionKey, name: string, value: string): WrappedDataKey => ({
     kekId: kek.id,

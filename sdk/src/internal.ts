@@ -256,6 +256,61 @@ export const INTERNAL_INVITED_PATH = '/internal/v1/invited';
 export const internalInvitedPath = (emailSha256Hex: string): string => `${INTERNAL_INVITED_PATH}/${emailSha256Hex}`;
 
 
+/**
+ * Mail's queue, for the sender (decisions 248 and 258): POST a
+ * MailLeaseRequest for the deliveries to make now, GET a leased Message's
+ * signed bytes, POST what became of them as `{ outcomes: MailOutcome[] }`.
+ */
+export const INTERNAL_MAIL_LEASES_PATH = '/internal/v1/mail/leases';
+export const INTERNAL_MAIL_OUTCOMES_PATH = '/internal/v1/mail/outcomes';
+export const INTERNAL_MAIL_MESSAGES_PATH = '/internal/v1/mail/messages';
+export const internalMailContentPath = (messageId: Id): string => `${INTERNAL_MAIL_MESSAGES_PATH}/${messageId}/content`;
+
+/** The sending pools (decision 243), each with an address of its own. */
+export const MAIL_POOLS = ['main', 'probation'] as const;
+export type MailPool = (typeof MAIL_POOLS)[number];
+
+/** How many deliveries one lease request, and how many outcomes one report, may have. */
+export const MAIL_BATCH = 100;
+
+export interface MailLeaseRequest {
+    /** The pool of the sender that asks; the other's come too while that one's sender is silent. */
+    pool: MailPool;
+    /** 1 to MAIL_BATCH. */
+    limit: number;
+}
+
+/** A delivery to make within five minutes; after that it is leased again. */
+export interface MailLease {
+    deliveryId: Id;
+    leaseId: Id;
+    messageId: Id;
+    recipient: string;
+    envelopeFrom: string;
+    sizeBytes: number;
+    /** 1 for the first. */
+    attempt: number;
+}
+
+export type MailOutcome = { deliveryId: Id; leaseId: Id } & (
+    | {
+          /** `deferred`: tried, and to be tried again. */
+          result: 'delivered' | 'bounced' | 'deferred';
+          /** What the recipient's server answered, or what went wrong. */
+          response: string;
+          /** Its SMTP code, e.g. 550. */
+          code?: number;
+          /** Its enhanced status code (RFC 3463), e.g. `5.1.1`. */
+          status?: string;
+          /** The mail server that answered. */
+          host?: string;
+          /** Whether the connection was encrypted. */
+          encrypted?: boolean;
+      }
+    /** Given back untried, for `seconds`: its destination is busy or, with `refused`, takes no connection from us now. */
+    | { result: 'postponed'; seconds: number; refused: boolean }
+);
+
 /** An Account's usage of one month: `${INTERNAL_ACCOUNTS_PATH}/{id}/usage?month=YYYY-MM`, for the billing service. */
 export const internalUsagePath = (accountId: Id, month: string): string => `${INTERNAL_ACCOUNTS_PATH}/${accountId}/usage?month=${month}`;
 
