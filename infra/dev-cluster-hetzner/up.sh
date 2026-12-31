@@ -79,6 +79,8 @@ echo "$NAME" >"$STATE/name"
 # After the name is written: when the budget refuses, a down.sh here still
 # means this cluster, not the default one. Two volumes, one per compute node.
 ./budget.sh reserve "$PREFIX" "$HOURS" "$SERVER_TYPE" "$((2 * VOLUME_GB))" "${LOCATIONS[@]}"
+# Only a note: without the job a forgotten cluster bills on (decision 263).
+[[ $(uname) != Darwin ]] || ./reaper.sh check >/dev/null || true
 SSH=(ssh -i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" -o ConnectTimeout=10)
 
 [[ -f $STATE/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N '' -C "$PREFIX" -f "$STATE/id_ed25519"

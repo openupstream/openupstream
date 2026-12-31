@@ -7,6 +7,7 @@
 #   ./budget.sh extend HOURS       more hours for this checkout's cluster (or NAME's)
 #   ./budget.sh reserve CLUSTER HOURS SERVER_TYPE VOLUMES_GB LOCATION...   (up.sh)
 #   ./budget.sh settle CLUSTER                                             (down.sh)
+#   ./budget.sh overdue MINUTES    clusters that long past their hours     (reaper.sh)
 #
 # BUDGET_EUR is the limit per day, 1 by default; an agent sets a higher one
 # only with the maintainer's go-ahead. A cluster counts in full on the local
@@ -81,7 +82,7 @@ case ${1:-show} in
     while read -r row; do
       [[ -n $row ]] && is_overdue "$row" || continue
       other=$(cut -d, -f3 <<<"$row")
-      fail "$other is past its reserved hours and may still be billing. If it is yours, delete it (PREFIX or NAME as for up.sh, ./down.sh), which also closes its entry when the servers are already gone; if not, ask the maintainer"
+      fail "$other is past its reserved hours and may still be billing. reaper.sh deletes it 15 to 25 minutes after them where its job runs (./reaper.sh check). Otherwise, if it is yours, delete it (PREFIX or NAME as for up.sh, ./down.sh), which also closes its entry when the servers are already gone; if not, ask the maintainer"
     done < <(awk -F, '$6 == "open"' "$LEDGER")
     prices=$(hcloud server-type describe "$type" -o json) || fail "cannot read the price of $type: nothing created"
     # Fails for a location without a price instead of counting it as free.
@@ -120,6 +121,10 @@ case ${1:-show} in
       $6 = "deleted"; $7 = sprintf("%.4f", $4 * h) } { print }'
     day=${row%%,*}
     echo "$2 cost about €$(awk -F, -v c="$2" '$3 == c { eur = $7 } END { print eur }' "$LEDGER"); $day: €$(day_total "$day") of €$BUDGET_EUR"
+    ;;
+  overdue)
+    [[ ${2:-} =~ ^[0-9]+$ ]] || fail "usage: budget.sh overdue MINUTES"
+    awk -F, -v now="$NOW" -v grace="$2" '$6 == "open" && now > $2 + $5 * 3600 + grace * 60 { print $3 }' "$LEDGER"
     ;;
   *) fail "usage: budget.sh [show | extend HOURS]" ;;
 esac
