@@ -82,10 +82,18 @@ anything.
   proof and gets its platform record by itself. How a provider answers a
   platform record is its implementation's: at bunny.net, monitored A and
   AAAA records in each zone.
-- **The platform's database is the source of truth.** The control plane
-  stores zones and records. An operator applies them to the DNS provider
-  and removes there what the database does not have, as the Routes
-  operator does with Traefik. The dashboard and the API keep working while
+- **The platform's database holds the desired state.** The control plane
+  stores the zones and records the customer asked for. What the
+  nameservers answer is the truth about the domain, and the two can
+  differ: a change is saved before it is served, and the provider may
+  refuse it. An operator makes the provider match the database: it
+  applies changes, reads back what the provider has, puts right what
+  differs, removes there what the database does not have, and reports
+  each difference, as the Routes operator does with Traefik. Every zone
+  and record shows whether it is applied, waiting or refused by the
+  provider, with the provider's reason. Whether a domain is delegated and
+  whether its DS record is at the parent are asked of public DNS, never
+  read from the database. The dashboard and the API keep working while
   the provider's API is down; changes reach the nameservers when it is
   back.
 - **A provider interface.** The operator talks to a DNS provider through
@@ -129,8 +137,13 @@ Alternatives considered:
   attacks and DNSSEC operation for a service whose outage takes down
   every hosted domain. The provider interface and our own nameserver
   names keep this open.
-- **bunny.net as the only store of records**: no sync, but the dashboard
-  would stop with bunny.net's API and another provider would mean a
+- **bunny.net as the only store of records**, with the platform keeping
+  only a zone's Project, proof and platform records: a saved record would
+  be served at once and nothing could differ, but a pending zone would
+  have to exist at bunny.net before its proof, a platform record would
+  have to be recognised again among bunny.net's address records, the
+  dashboard would stop with bunny.net's API, nothing would notice a
+  record changed or lost there, and another provider would mean a
   migration of data, not of configuration.
 - **bunny.net's nameserver names**: nothing to register or maintain, but
   leaving bunny.net would need every customer at their registrar.
@@ -162,6 +175,11 @@ Alternatives considered:
   for before 400 zones.
 - When all Sites fail their health check, bunny.net returns all records,
   for platform records as for the ingress name.
+- A saved change is not yet a served one. The API answers before the
+  provider has the change, so a client that needs it served (a
+  certificate request, a script that switches nameservers next) must
+  wait for the record's state, and what the platform accepts must be
+  what the provider accepts, or the refusal shows up only afterwards.
 - A Site's address change rewrites the platform records of every zone;
   the operator does it from the node list.
 - Monitored records in every zone multiply bunny.net's health probes: each
