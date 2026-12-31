@@ -76,12 +76,13 @@ export async function pointNewDomain(client: pg.PoolClient, hosting: DnsHosting,
     }
 }
 
-/** A Domain's platform record goes with it, so that nothing leads here for a name nobody serves. */
+/** A deleted Domain's platform record goes with it, so that nothing leads here for a name nobody serves; it stays while another Project serves the name. */
 export const unpointDomain = (client: pg.PoolClient, projectId: string, hostname: string) =>
     client.query(
         `delete from dns_records r using dns_zones z
           where r.zone_id = z.id and z.project_id = $1 and r.type = 'PLATFORM'
-            and $2 = case when r.name = '@' then z.domain else r.name || '.' || z.domain end`,
+            and $2 = case when r.name = '@' then z.domain else r.name || '.' || z.domain end
+            and not exists (select 1 from domains d where d.hostname = $2 and d.verified_at is not null)`,
         [projectId, hostname],
     );
 

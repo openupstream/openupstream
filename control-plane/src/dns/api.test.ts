@@ -686,6 +686,17 @@ test("a deleted Domain takes its platform record with it, and no other", async (
     assert.deepEqual(await recordsOf(zone), [`@ ${PLATFORM}`, 'a.www A 203.0.113.7']);
 });
 
+test("a deleted claim leaves the platform record of a name that another Project serves", async () => {
+    const zone = await verified(shop, 'example.com');
+    const claim = await addDomain(shop, 'www.example.com');
+    const served = await addDomain(blog, 'www.example.com');
+    assert.ok(served.verification.state === 'pending');
+    txt.set(served.verification.txtRecord.name, [served.verification.txtRecord.value]);
+    assert.equal((await call('POST', `${domains(blog)}/${served.id}/verify`)).status, 200);
+    assert.equal((await call('DELETE', `${domains(shop)}/${claim.id}`)).status, 204);
+    assert.deepEqual(await recordsOf(zone), [`www ${PLATFORM}`]);
+});
+
 test('a subdomain zone moves up with its platform record, unless others stand beside it', async () => {
     const child = await verified(shop, 'app.example.com');
     await addDomain(shop, 'app.example.com');
