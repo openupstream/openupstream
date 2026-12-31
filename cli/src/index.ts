@@ -39,16 +39,15 @@
  *   oup key log <name> [--limit <n>] [--json]   who encrypted and decrypted, kept 30 days
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | point <hostname> | delete <hostname>
+ *   oup dns list | add <domain> | show <domain> | verify <domain> | delete <domain>   DNS records kept here (decision 264)
+ *   oup dns record list <domain> | add <name> <type> <value> [--ttl <s>] | set <name> <type> <value> | delete <name> <type> [<value>]
+ *   oup dns import <domain> <file> | export <domain> | dnssec on|off|show <domain>
  *   oup mail domain list | add <domain> [--bounce <label>] | show <domain> | verify <domain> | delete <domain>
  *   oup mail grant <domain> (--service <name> | --job <name>) | revoke <domain> (--service <name> | --job <name>)
  *   oup mail log [--limit <n>] [--message <id>] [--recipient <address>] [--type accepted|delivered|deferred|bounced|complained]
  *   oup mail suppression list | remove <address>
  *   oup mail webhook show | set <https url> | rotate | delete
- *   oup mail log [--limit <n>] [--message <id>] [--recipient <address>] [--type accepted|delivered|deferred|bounced|complained]
-                                               (what happened to the Messages sent, newest first, 30 days)
-  oup mail suppression list | remove <address>   (addresses no longer sent to, after a bounce or a complaint)
-  oup mail webhook show | set <https url> | rotate | delete   (where those events are sent, signed; rotate replaces the secret)
-  oup mail send --from <address> --to <address> --subject <text> (--text <text> | --text-file <path>) [--html-file <path>] [--attach <path>]
+ *   oup mail send --from <address> --to <address> --subject <text> (--text <text> | --text-file <path>) [--html-file <path>] [--attach <path>]
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | add <address> --function <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
  *   oup alerts [--json]   what only you can fix on the Project's Resources, firing now
@@ -56,7 +55,7 @@
  *   oup site deploy <dir> --bucket <name> [--keep] [--force]
  *   oup version
  *
- * Database, service, job, function, secret, key, bucket, domain, mail, route, usage, alerts and events commands act on the linked Project; `--project`
+ * Database, service, job, function, secret, key, bucket, domain, dns, mail, route, usage, alerts and events commands act on the linked Project; `--project`
  * or `OUP_PROJECT` names another.
  *
  * `OUP_API_KEY` (a madAuth API key or an Account token) replaces `oup login`, e.g. in CI, with
@@ -86,6 +85,9 @@ import {
     type FunctionResource,
     type BucketDetails,
     type Key,
+    DNS_RECORD_TYPES,
+    type DnsRecord,
+    type DnsZone,
     type Domain,
     type JobDetails,
     type LogEntry,
@@ -98,7 +100,9 @@ import {
     type Site,
     cliLogin,
     MAIL_LIMITS,
+    dnsZoneState,
 } from '@openupstream/sdk';
+import { type Result, err, ok } from './result.js';
 import { bucketEnv, bucketIn, mergeEnv, s3Endpoint } from './buckets.js';
 import { credentialsPath, readCredentials, removeCredentials, writeCredentials } from './credentials.js';
 import { deploy } from './deploy.js';
@@ -126,6 +130,7 @@ import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, p
 import { certificateAdvice, dnsRecords, domainNamed, formatDomains, formatRoutes, hostedAdvice, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
 import { formatMailDomains, formatMailEvents, formatMailGrants, formatMailRecords, formatMailSuppressions, formatMailWebhook, mailDomainNamed, mailDomainState, mailLogQuery, mailMessage } from './mail.js';
+import { deleteWarning, dnssecReport, fullName, formatRecords, formatZones, importReport, parseTtl, recordMeant, recordPlace, recordText, recordType, recordValue, zoneAdvice, zoneNamed } from './dns.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
 import { type DesiredEnvironment, ENVIRONMENT_FLAGS, ENVIRONMENT_OPTIONS, type Environment, type EnvironmentFlags, desiredEnvironment, removedNames } from './environment.js';
@@ -233,6 +238,20 @@ const USAGE = `usage:
   oup domain verify <hostname>
   oup domain point <hostname>                  (in the Project's own DNS zone, in place of the records it has there)
   oup domain delete <hostname>                 (and its Routes)
+  oup dns list                                 (the domains whose DNS records are kept here)
+  oup dns add <domain>                         (one you own; prints how to prove it)
+  oup dns show <domain>                        (its state, what is left to do, DNSSEC)
+  oup dns verify <domain>
+  oup dns delete <domain> [--confirm <domain>] (with its records)
+  oup dns record list <domain>
+  oup dns record add <name> <type> <value> [--ttl <seconds>]
+  oup dns record set <name> <type> <value> [--ttl <seconds>]   (in place of the one there)
+  oup dns record delete <name> <type> [<value>]
+               <name> is in full, as for dig: www.example.com, or example.com itself; --domain <domain> picks
+               the domain where two hold the name
+  oup dns import <domain> <file>               (a zone file from another DNS provider)
+  oup dns export <domain>
+  oup dns dnssec on|off|show <domain>          (on prints the DS record for the registrar)
   oup mail domain list
   oup mail domain add <domain> [--bounce <label>]   (a domain to send e-mail from; prints the DNS records to publish)
   oup mail domain show <domain>                (its records and which of them were found)
@@ -240,6 +259,10 @@ const USAGE = `usage:
   oup mail domain delete <domain>
   oup mail grant <domain> (--service <name> | --job <name>)   (its containers may send from the domain)
   oup mail revoke <domain> (--service <name> | --job <name>)
+  oup mail log [--limit <n>] [--message <id>] [--recipient <address>] [--type accepted|delivered|deferred|bounced|complained]
+                                               (what happened to the Messages sent, newest first, 30 days)
+  oup mail suppression list | remove <address>   (addresses no longer sent to, after a bounce or a complaint)
+  oup mail webhook show | set <https url> | rotate | delete   (where those events are sent, signed; rotate replaces the secret)
   oup mail send --from <address> --to <address> --subject <text> (--text <text> | --text-file <path>) [--html-file <path>]
       [--cc <address>] [--bcc <address>] [--reply-to <address>] [--attach <path>]   (--to, --cc, --bcc, --reply-to and --attach may be repeated)
   oup route list
@@ -255,7 +278,7 @@ const USAGE = `usage:
   oup site deploy <dir> --bucket <name> [--keep] [--force]
   oup version
 
-Database, service, job, function, secret, key, bucket, domain, route, usage, alerts and events commands take --project <name|id>; without
+Database, service, job, function, secret, key, bucket, domain, dns, mail, route, usage, alerts and events commands take --project <name|id>; without
 it, the Project linked to this directory (oup link) or OUP_PROJECT.
 
 pg create gives a Database 256 MB and 1 GB unless told otherwise. pg restore
@@ -283,6 +306,13 @@ log in with a Postgres role of your own: --access read (the default) reads
 every table, write also changes rows, owner acts as app, the role the
 Project's Services use, so migrations work; owner connections go to the
 primary, so migration tools' locks work, at most 5 at once.
+
+dns record takes a record as a zone file has it: oup dns record add
+www.example.com A 203.0.113.7, or example.com MX 10 mail.example.com. Put
+quotes around a value with characters your shell reads, such as
+"v=spf1 include:mail.example.net ~all", and around a name with a *. The types are
+${DNS_RECORD_TYPES.join(', ')}; PLATFORM has no
+value and points its name at the platform, the domain itself included.
 
 A Service or Job gets the Secrets its deploy names and no others: --secret
 NAME (the Secret must exist: oup secret set), and plain settings as
@@ -1851,6 +1881,142 @@ async function domain(args: string[]): Promise<void> {
     return deleted.ok ? console.log(`Deleted ${hostname} and its Routes from ${project.name}.`) : fail(deleted.error.message);
 }
 
+const orFail = <T>(result: Result<T, string>): T => (result.ok ? result.value : fail(result.error));
+
+/** `oup dns`: the domains whose DNS records the linked Project keeps here (decision 264). */
+async function dns(args: string[]): Promise<void> {
+    const [verb, ...rest] = args;
+    const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: { project: { type: 'string' }, confirm: { type: 'string' }, ttl: { type: 'string' }, domain: { type: 'string' } },
+    });
+    // What each command takes: how many words at least and at most, and which flags.
+    const forms: Record<string, readonly [number, number, readonly string[]]> = {
+        list: [0, 0, []],
+        add: [1, 1, []],
+        show: [1, 1, []],
+        verify: [1, 1, []],
+        delete: [1, 1, ['confirm']],
+        import: [2, 2, []],
+        export: [1, 1, []],
+        dnssec: [2, 2, []],
+        record: [2, Infinity, ['ttl', 'domain']],
+    };
+    const [least, most, flags] = forms[verb ?? ''] ?? fail(USAGE);
+    const given = (['confirm', 'ttl', 'domain'] as const).filter((flag) => values[flag] !== undefined);
+    if (positionals.length < least || positionals.length > most || given.some((flag) => !flags.includes(flag))) {
+        return fail(USAGE);
+    }
+    if (verb === 'record') {
+        return dnsRecord(positionals, values);
+    }
+    const [first = '', second = ''] = positionals;
+    if (verb === 'dnssec' && !['on', 'off', 'show'].includes(first)) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const show = (zone: DnsZone): void => console.log([formatZones([zone])[0], ...zoneAdvice(zone), ...(zone.verification.state === 'pending' ? [] : dnssecReport(zone, new Date()))].join('\n\n'));
+    if (verb === 'add') {
+        const domain = hostnameOf(first);
+        const problem = hostnameProblem(domain);
+        if (problem !== undefined) {
+            return fail(problem);
+        }
+        const created = await client.createDnsZone(project.id, { domain });
+        return created.ok ? console.log([`Added ${domain} to ${project.name}. Nothing changes for it until you change its nameservers.`, ...zoneAdvice(created.value)].join('\n\n')) : fail(created.error.message);
+    }
+    const listed = await client.listDnsZones(project.id);
+    const zones = listed.ok ? listed.value : fail(listed.error.message);
+    if (verb === 'list') {
+        console.log(zones.length === 0 ? `${project.name} has no domain with DNS here; add one with oup dns add <domain>` : formatZones(zones).join('\n'));
+        return;
+    }
+    const zone = orFail(zoneNamed(zones, hostnameOf(verb === 'dnssec' ? second : first), project.name));
+    switch (verb) {
+        case 'show':
+            return show(zone);
+        case 'verify': {
+            if (zone.verification.state === 'verified') {
+                return show(zone);
+            }
+            const verified = await client.verifyDnsZone(project.id, zone.id);
+            if (!verified.ok) {
+                return fail(verified.error.message);
+            }
+            const { merged } = verified.value;
+            console.log(`${zone.domain} is verified.${merged.length === 0 ? '' : ` The records of ${merged.join(', ')} moved into it.`}`);
+            return console.log(['', ...zoneAdvice(verified.value)].join('\n'));
+        }
+        case 'delete': {
+            if (zone.verification.state === 'verified' && values.confirm !== zone.domain) {
+                return fail(deleteWarning(zone));
+            }
+            const deleted = await client.deleteDnsZone(project.id, zone.id, values.confirm);
+            return deleted.ok ? console.log(`Deleted ${zone.domain} and its DNS records from ${project.name}.`) : fail(deleted.error.message);
+        }
+        case 'import': {
+            const read = await readFile(second, 'utf8').then(ok, (error: unknown) => err(`cannot read ${second}: ${error instanceof Error ? error.message : String(error)}`));
+            const imported = await client.importDnsZone(project.id, zone.id, { zoneFile: orFail(read) });
+            return imported.ok ? console.log(importReport(imported.value, zone.domain)) : fail(imported.error.message);
+        }
+        case 'export': {
+            const exported = await client.exportDnsZone(project.id, zone.id);
+            return exported.ok ? void process.stdout.write(exported.value.zoneFile) : fail(exported.error.message);
+        }
+        default: {
+            const changed = first === 'show' ? undefined : first === 'on' ? await client.startDnssec(project.id, zone.id) : await client.stopDnssec(project.id, zone.id);
+            const now = changed === undefined ? zone : changed.ok ? changed.value : fail(changed.error.message);
+            return console.log(dnssecReport(now, new Date()).join('\n\n'));
+        }
+    }
+}
+
+/** `oup dns record`: a record is named in full, as `dig` takes it; its domain is the closest one of the Project's. */
+async function dnsRecord(words: readonly string[], values: { readonly project?: string | undefined; readonly ttl?: string | undefined; readonly domain?: string | undefined }): Promise<void> {
+    const [verb = '', typed = '', typedType, ...valueWords] = words;
+    const listing = verb === 'list';
+    if (!['list', 'add', 'set', 'delete'].includes(verb) || (listing && (words.length !== 2 || values.domain !== undefined)) || ((listing || verb === 'delete') && values.ttl !== undefined)) {
+        return fail(USAGE);
+    }
+    const type = listing ? undefined : orFail(recordType(typedType));
+    const value = type === undefined || (verb === 'delete' && valueWords.length === 0) ? undefined : orFail(recordValue(type, valueWords));
+    const ttl = orFail(parseTtl(values.ttl));
+    const { client, project } = await inProject(values.project);
+    const listed = await client.listDnsZones(project.id);
+    const zones = listed.ok ? listed.value : fail(listed.error.message);
+    const { zone, name } = type === undefined ? { zone: orFail(zoneNamed(zones, hostnameOf(typed), project.name)), name: '@' } : orFail(recordPlace(zones, typed, values.domain, project.name));
+    const records = async (): Promise<DnsRecord[]> => {
+        const read = await client.listDnsRecords(project.id, zone.id);
+        return read.ok ? read.value : fail(read.error.message);
+    };
+    if (type === undefined) {
+        const all = await records();
+        console.log(all.length === 0 ? `${zone.domain} has no records yet` : formatRecords(all, zone).join('\n'));
+        return;
+    }
+    if (verb === 'delete') {
+        const record = orFail(recordMeant(await records(), { name, type, value }, zone.domain));
+        const deleted = await client.deleteDnsRecord(project.id, zone.id, record.id);
+        return deleted.ok ? console.log(`Deleted ${recordText(record, zone.domain)}.`) : fail(deleted.error.message);
+    }
+    const all = verb === 'set' ? await records() : [];
+    const [old, ...more] = all.filter((record) => record.name === name && record.type === type);
+    if (more.length > 0) {
+        return fail(`${fullName(name, zone.domain)} ${type} has ${more.length + 1} records, and set changes a single one: use oup dns record delete and add`);
+    }
+    const kept = ttl ?? old?.ttl;
+    const input = { name, type, ...(value === undefined ? {} : { value }), ...(kept === undefined ? {} : { ttl: kept }) };
+    const saved = old === undefined ? await client.createDnsRecord(project.id, zone.id, input) : await client.updateDnsRecord(project.id, zone.id, old.id, input);
+    if (!saved.ok) {
+        return fail(saved.error.message);
+    }
+    const state = dnsZoneState(zone);
+    console.log(
+        `${old === undefined ? 'Added' : 'Changed to'} ${recordText(saved.value, zone.domain)}, TTL ${saved.value.ttl}.${state === 'active' || state === 'partly' ? ' The nameservers have it within a minute.' : ` It is answered once ${zone.domain} uses our nameservers: oup dns show ${zone.domain}`}`,
+    );
+}
+
 /** `oup mail send`: one Message from a verified Mail domain (decision 242). */
 async function mailSend(args: string[]): Promise<void> {
     const many = { type: 'string', multiple: true } as const;
@@ -2596,6 +2762,8 @@ const run = async (): Promise<void> => {
             return bucket(rest);
         case 'domain':
             return domain(rest);
+        case 'dns':
+            return dns(rest);
         case 'mail':
             return mail(rest);
         case 'route':

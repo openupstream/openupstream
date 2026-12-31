@@ -2335,6 +2335,39 @@ export interface DnsZone {
     createdAt: Timestamp;
 }
 
+/**
+ * How far a DNS zone is on its way into use: `pending`, the domain is not
+ * proven; `publishing`, the nameservers get it within a minute; `refused`
+ * by the DNS provider; `nameservers`, it is ready and the domain still
+ * delegated elsewhere; `partly`, others answer beside ours; `active`.
+ */
+export type DnsZoneState = 'pending' | 'publishing' | 'refused' | 'nameservers' | 'partly' | 'active';
+
+export function dnsZoneState(zone: Pick<DnsZone, 'verification' | 'publication' | 'delegation'>): DnsZoneState {
+    return zone.verification.state === 'pending'
+        ? 'pending'
+        : zone.publication?.state === 'refused'
+          ? 'refused'
+          : zone.publication?.state !== 'published'
+            ? 'publishing'
+            : zone.delegation?.state === 'active' || zone.delegation?.state === 'partly'
+              ? zone.delegation.state
+              : 'nameservers';
+}
+
+/**
+ * The text of a TXT record as typed or pasted. `dig` and most DNS providers
+ * show it in quotes, a long one as several quoted strings that belong
+ * together without a space; anything not wholly in quotes is the text itself.
+ */
+export function txtText(typed: string): string {
+    return /^\s*"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*\s*$/.test(typed)
+        ? [...typed.matchAll(/"((?:[^"\\]|\\.)*)"/g)]
+              .map(([, text = '']) => text.replace(/\\(\d{3}|.)/g, (_, escaped: string) => (escaped.length === 3 ? String.fromCharCode(Number(escaped)) : escaped)))
+              .join('')
+        : typed;
+}
+
 export interface DnsZoneInput {
     domain: string;
 }

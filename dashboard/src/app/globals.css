@@ -709,3 +709,43 @@ label.check {
     align-items: center;
     gap: 0.5rem;
 }
+
+/* Long values, e.g. a TXT record or a DNSSEC key, break anywhere instead of widening the page. */
+.records code,
+dl.long code {
+    overflow-wrap: anywhere;
+}
+
+/* Room for a usual domain before its name breaks. */
+.records td:first-child {
+    min-width: 9rem;
+}
+
+.records td:nth-child(3) {
+    min-width: 11rem;
+}
+
+/* On a phone the table scrolls, not the page. */
+.wide {
+    overflow-x: auto;
+}
+
+/* Between a domain's notice and its records. */
+.record-actions {
+    margin-top: 0.75rem;
+}
+
+.records small {
+    display: block;
+}
+
+textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: 0.8125rem ui-monospace, monospace;
+}

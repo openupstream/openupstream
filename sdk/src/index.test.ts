@@ -2,7 +2,7 @@ import { after, before, describe, mock, test } from 'node:test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import assert from 'node:assert/strict';
-import { OpenUpstreamClient, PLATFORM, SITE_ID, componentPath, errorMessage, functionEnvSecret, ingressRouteName, isFunctionRows, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, servicePrivateName, servicePrivateUrl, isReservedServiceName, ndjsonLines, serviceSpecVersion, txtRecordName } from './index.js';
+import { type DnsZone, OpenUpstreamClient, PLATFORM, SITE_ID, componentPath, dnsZoneState, errorMessage, functionEnvSecret, ingressRouteName, isFunctionRows, jobEnvSecret, jobSpecVersion, keysUrl, serviceEnvSecret, servicePrivateName, servicePrivateUrl, isReservedServiceName, ndjsonLines, serviceSpecVersion, txtRecordName, txtText } from './index.js';
 
 test('client defaults to the production API', () => {
     const client = new OpenUpstreamClient({ token: 'x' });
@@ -341,4 +341,26 @@ test('what became of Messages is asked for with only what was given, and an addr
         fetched.mock.calls.map((call) => String(call.arguments[0])),
         ['https://api.test/v1/projects/p/mail/events', 'https://api.test/v1/projects/p/mail/events?limit=5&message=m&recipient=a%2Bb%40c.example&type=bounced', 'https://api.test/v1/projects/p/mail/suppressions/a%2Fb%40c.example'],
     );
+});
+
+test('a DNS zone is in use only once it is verified, at the nameservers and delegated to them alone', () => {
+    const verification = { state: 'verified', verifiedAt: '2026-12-31T00:00:00.000Z', by: 'txt' } as const;
+    const state = (zone: object) => dnsZoneState({ verification, publication: { state: 'published', reason: null }, delegation: null, ...zone } as DnsZone);
+    const delegation = (name: string) => ({ delegation: { state: name, nameservers: [], checkedAt: '2026-12-31T00:00:00.000Z' } });
+    assert.equal(state({ ...delegation('active'), verification: { state: 'pending' }, publication: null }), 'pending');
+    assert.equal(state({ ...delegation('active'), publication: { state: 'waiting', reason: null } }), 'publishing');
+    assert.equal(state({ ...delegation('active'), publication: { state: 'refused', reason: 'x' } }), 'refused');
+    assert.equal(state({}), 'nameservers');
+    assert.equal(state(delegation('elsewhere')), 'nameservers');
+    assert.equal(state(delegation('partly')), 'partly');
+    assert.equal(state(delegation('active')), 'active');
+});
+
+test('the text of a TXT record is taken out of the quotes dig and DNS providers show it in', () => {
+    assert.equal(txtText('v=spf1 -all'), 'v=spf1 -all');
+    assert.equal(txtText(' "v=spf1 -all" '), 'v=spf1 -all');
+    assert.equal(txtText('"v=DKIM1; p=AAA" "BBB"'), 'v=DKIM1; p=AAABBB');
+    assert.equal(txtText(String.raw`"a \"b\" \\ \059"`), String.raw`a "b" \ ;`);
+    assert.equal(txtText('say "hi"'), 'say "hi"');
+    assert.equal(txtText('"a" b "c"'), '"a" b "c"');
 });

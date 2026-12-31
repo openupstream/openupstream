@@ -47,8 +47,8 @@ something is planned and not built.
 - **Mail.** Sending from your own domain is planned and not there yet;
   until then use SES, Resend, Scaleway TEM or similar. Receiving mail
   will not be offered.
-- **DNS and a CDN.** Point your DNS at openupstream; put a CDN in front if
-  you want a global edge. Ingress is in Germany.
+- **A CDN.** Put one in front if you want a global edge. Ingress is in
+  Germany.
 - **Stored logs and alerts of your own.** There is a
   [live log stream](/docs/logs/), and nothing is kept. A fixed set of
   [alerts](/docs/alerts/) shows what only you can fix; nothing is mailed.

@@ -397,6 +397,37 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   the name, `point` replaces its A, AAAA and CNAME records with one that
   points here. All but `delete` also say when CAA records of that zone keep
   Let's Encrypt from issuing the Domain's certificate.
+- `oup dns list`, `oup dns add <domain>`, `oup dns show <domain>`,
+  `oup dns verify <domain>`, `oup dns delete <domain> [--confirm <domain>]`.
+  The domains whose DNS records, all of them, the Project keeps here. `add`
+  changes nothing for the domain and prints how to prove that it is yours:
+  a TXT record at its present DNS provider or, for a domain nothing uses
+  yet, nameservers to set. `show` says how far the domain is and what is
+  left to do at the registrar. Deleting a verified domain asks for its name
+  again with `--confirm`, since every answer for it stops while its
+  nameservers are ours.
+- `oup dns record list <domain>`, `oup dns record add <name> <type> <value>
+  [--ttl <seconds>]`, `oup dns record set <name> <type> <value>`,
+  `oup dns record delete <name> <type> [<value>]`. A record is written as
+  `dig` prints it, with its name in full:
+  `oup dns record add www.example.com A 203.0.113.7`,
+  `oup dns record add example.com MX 10 mail.example.com`. It goes to the
+  Project's closest domain; `--domain <domain>` names another. Only what
+  your shell would take apart or change needs quotes: a TXT value with
+  spaces, a name with `*`. A long text that `dig` prints as several quoted
+  strings goes in single quotes as it is. `set` replaces the one record of that name and
+  type, and keeps its TTL without `--ttl`; `delete` needs the value where
+  there are several. The type `PLATFORM`, without a value, points the name
+  at the platform, `example.com` itself included. A TTL is 60 to 604800
+  seconds, 300 without `--ttl`.
+- `oup dns import <domain> <file>` adds the records of a zone file (BIND
+  format, as most DNS providers export it) and says which lines it left
+  out; a file with a mistake adds nothing. `oup dns export <domain>` prints
+  one.
+- `oup dns dnssec on|off|show <domain>` signs the domain once it uses our
+  nameservers, and prints the DS record for the registrar with the time
+  from which to enter it. `off` is refused while the registrar has that
+  record, and until resolvers have forgotten it.
 - `oup mail domain list`, `oup mail domain add <domain> [--bounce <label>]`,
   `oup mail domain show <domain>`, `oup mail domain verify <domain>`,
   `oup mail domain delete <domain>`. The domains the Project sends e-mail
