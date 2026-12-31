@@ -1055,7 +1055,8 @@ stand-ins for the servers.
    the backups go (ARCHITECTURE.md, Open question 55).
 
 If the firewall shuts SSH out, wait two minutes: rules that no new
-connection confirmed are taken out again. After that, the provider's console
+connection confirmed are taken out again, back to the last confirmed ones.
+After that, the provider's console
 is the way in: `nft delete table inet openupstream`.
 
 ## Coming with build step 2

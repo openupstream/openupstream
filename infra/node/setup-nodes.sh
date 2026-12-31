@@ -136,7 +136,7 @@ for i in 0 1 2; do
   [[ -n $SEED || ${K3S[$i]} != running ]] || SEED=$i
 done
 if [[ -z $SEED && " ${K3S[*]} " == *" stopped "* ]]; then
-  fail "k3s is installed but runs on no server: start it there first (systemctl start k3s), or a second cluster would be made"
+  fail "k3s is installed but runs on no server: start it there first (systemctl start k3s), or a second cluster would be made. Only if its installation never finished and there is no cluster yet: remove it there (k3s-uninstall.sh, or rm /usr/local/bin/k3s when that is missing) and run this again"
 fi
 
 # 2. The volume group first: it refuses a device that is not empty, before
@@ -191,7 +191,8 @@ done
 # 5. The compute nodes: gVisor (decision 90), before k3s renders
 # containerd's config at its first start, and swap (decision 193).
 for i in 0 1; do
-  if on "$i" <<<'[ ! -x /usr/local/bin/runsc ]'; then
+  # The template is what install.sh writes last.
+  if on "$i" <<<'[ ! -f /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl ]'; then
     echo "installing gVisor on ${SITE_LIST[$i]}"
     on "$i" <../gvisor/install.sh
   fi

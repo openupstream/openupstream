@@ -8,7 +8,8 @@
 #
 # `apply` takes every node's public IPv4 address and, second, who may reach
 # the Kubernetes API from outside (may be empty). It loads the rules and
-# starts a timer that takes them out again after two minutes; `confirm`,
+# starts a timer that takes them out again after two minutes, back to the
+# rules confirmed before, if any; `confirm`,
 # sent over a new SSH connection, stops the timer and keeps the rules
 # across reboots. So rules that shut SSH out undo themselves.
 #
@@ -84,13 +85,15 @@ table inet openupstream {
 RULES
     nft --check --file "$RULES.new"
     stop_rollback
-    systemd-run --quiet --collect --on-active=120 --unit="$ROLLBACK" "$(command -v nft)" delete table inet openupstream
+    undo=(delete table inet openupstream)
+    [[ ! -f $RULES ]] || undo=(--file "$RULES")
+    systemd-run --quiet --collect --on-active=120 --unit="$ROLLBACK" "$(command -v nft)" "${undo[@]}"
     nft --file "$RULES.new"
     ;;
   confirm)
     [[ -f $RULES.new ]] || { echo "nothing to confirm: run apply first" >&2; exit 1; }
-    # Also refuses a confirm that came after the timer took the rules out.
-    nft list table inet openupstream >/dev/null 2>&1 ||
+    # Refuses a confirm that came after the timer took the rules out.
+    systemctl is-active --quiet "$ROLLBACK.timer" ||
       { echo "the rules were taken out again before they were confirmed; run it again" >&2; exit 1; }
     stop_rollback
     mv "$RULES.new" "$RULES"

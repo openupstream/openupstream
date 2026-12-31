@@ -38,11 +38,11 @@ case $script in
 esac
 `,
 );
-stub('nft', 'echo "nft $*" >>"$STUB_LOG"\n[[ $1 != list || ${RULES_GONE:-} != 1 ]]\n');
+stub('nft', 'echo "nft $*" >>"$STUB_LOG"\n');
 // As the real one, it goes on writing after the settings the scripts look
 // for, and fails when nobody reads on.
 stub('sshd', 'set -e\n[[ $1 != -T ]] || { printf "%b" "$SSHD_T"; for i in {1..3000}; do echo "setting$i value"; done; }\n');
-stub('systemctl', 'echo "systemctl $*" >>"$STUB_LOG"\n');
+stub('systemctl', 'echo "systemctl $*" >>"$STUB_LOG"\n[[ $1 != is-active || ${RULES_GONE:-} != 1 ]]\n');
 stub('systemd-run', 'echo "systemd-run $*" >>"$STUB_LOG"\n');
 
 const facts = {
@@ -167,6 +167,10 @@ for (const [what, env, message] of [
     });
 }
 
+test('gVisor is installed again unless its last step was done', () => {
+    assert.ok(setup().scripts.some((s) => s.includes('[ ! -f /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl ]')));
+});
+
 test('stops when no connection comes through the new firewall', () => {
     const { status, stderr, k3s } = setup({ CONFIRM_FAILS: '1' });
     assert.notEqual(status, 0);
@@ -223,6 +227,10 @@ test('confirming keeps the rules across reboots, unless they are gone already', 
     assert.match(log, /enable --quiet openupstream-firewall\.service/);
     assert.ok(existsSync(join(dir, 'firewall.nft')));
     assert.match(readFileSync(join(dir, 'openupstream-firewall.service'), 'utf8'), /Before=network-pre\.target/);
+    // Applied again, the way back is the confirmed rules, not no firewall.
+    const again = node('firewall.sh', ['apply', '203.0.113.1', ''], { dir });
+    assert.match(again.log, /systemd-run .*--file .*firewall\.nft$/m);
+    assert.doesNotMatch(again.log, /systemd-run .*delete table/);
 });
 
 test('sshd takes keys only, and it fails where passwords stay allowed', () => {
