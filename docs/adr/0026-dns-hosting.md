@@ -251,7 +251,8 @@ Alternatives considered:
 - A Site's address change touches only the ingress name's records, no
   customer zone.
 - A platform record at the apex follows a failed Site later than the
-  ingress name does, by up to the ingress records' TTL.
+  ingress name does: 18 s later in the check, where the target's TTL was
+  15 s. With the ingress name's 60 s it is not measured and may be more.
 - bunny.net answers a name below a zone it hosts from that zone alone, so
   of two published zones where one lies below the other only the upper one
   is served. What the platform does then is open (open question 53).
@@ -275,7 +276,7 @@ zones and one server as the health checks' target, all deleted afterwards.
 The zones were asked at bunny.net's nameservers directly; none was reached
 through a delegation at a registrar.
 
-- **Nameserver names.** One pair of names in another domain served three
+- **Nameserver names.** One pair of names in another domain served two
   zones, in their NS and SOA records. A zone with names of its own
   (`<token>.<name>`, resolved by a wildcard address record) worked the
   same way, so both proofs stand as decided.
@@ -288,7 +289,8 @@ through a delegation at a registrar.
   target was a name with two monitored A records, TTL 15 s. When the
   server answered 500, the target dropped its address after 13 s and the
   flattened apex after 31 s; it came back after 11 s and 31 s. One run
-  each. The API refuses the record type "Flatten" (6), and a CNAME beside
+  each, with A records only: AAAA is to check when platform records are
+  built. The API refuses the record type "Flatten" (6), and a CNAME beside
   another record below the apex.
 - **Probes are per address, not per record.** One monitored record got one
   request every 30 s; 12 records with the same address in three zones, and
