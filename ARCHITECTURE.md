@@ -3855,7 +3855,10 @@ Decisions table once it is settled.
     4. Sending: `POST …/mail/messages`, grants, `@openupstream/sdk/mail`,
        `oup mail send`. Built (decision 261), with `oup mail grant` and the
        grants on the dashboard. The signature is checked in the tests by a
-       verifier of their own. Not run in a cluster yet.
+       verifier of their own. Tried on a Hetzner dev cluster: a Service
+       and a Job sent with their grants, a Service without one or with one
+       just revoked could not, small Messages went through while large
+       ones were refused, and a control plane replica peaked at 248 MB.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
        bounce notices and complaint reports, the Suppression list, the
        webhook, `oup mail log`.
