@@ -20,12 +20,12 @@
     "@types/node": "^24.0.0",
     "@types/ws": "^8.18.2",
     "json-schema-to-typescript": "^16.0.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.18",
     "typescript": "^5.7.0",
     "yaml": "^2.9.1"
   },
   "dependencies": {
-    "@kubernetes/client-node": "^2.0.0",
+    "@kubernetes/client-node": "^2.0.3",
     "@openupstream/sdk": "^0.24.0",
     "ws": "^8.23.4"
   }

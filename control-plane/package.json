@@ -19,21 +19,21 @@
     "migrate:create": "node-pg-migrate create --migrations-dir migrations --migration-file-language sql"
   },
   "devDependencies": {
-    "@testcontainers/postgresql": "^12.2.1",
+    "@testcontainers/postgresql": "^12.2.4",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.18",
     "typescript": "^5.7.0"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1152.0",
-    "@aws-sdk/client-sesv2": "^3.1152.0",
-    "@hono/node-server": "^2.1.6",
-    "@kubernetes/client-node": "^2.0.0",
-    "@madauth/server": "0.7.0-beta.2",
+    "@aws-sdk/client-s3": "^3.1200.0",
+    "@aws-sdk/client-sesv2": "^3.1200.0",
+    "@hono/node-server": "^2.2.0",
+    "@kubernetes/client-node": "^2.0.3",
+    "@madauth/server": "0.7.16",
     "@openupstream/sdk": "^0.24.0",
     "hono": "^4.13.26",
-    "jose": "^6.2.12",
+    "jose": "^6.3.1",
     "node-pg-migrate": "^9.0.1",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
