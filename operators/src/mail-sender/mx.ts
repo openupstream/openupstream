@@ -14,7 +14,7 @@ export interface MailHost {
 }
 
 export interface MailRoute {
-    /** Who runs the servers: the registrable domain of the first one's name. */
+    /** Who runs the servers: the registrable domain of the name of the first one with an address. */
     readonly destination: string;
     /** In the order to try them. */
     readonly hosts: readonly MailHost[];
@@ -79,10 +79,11 @@ export async function mailRoute(dns: MailLookups, domain: string, accepts: (addr
     const answers = await Promise.all(names.map(async (name) => ({ name, found: await asked(dns.resolve4(name)) })));
     const all = answers.flatMap(({ name, found }) => (found.ok ? found.value.map((address) => ({ name, address })) : []));
     const hosts = all.filter((host) => accepts(host.address));
-    const [first = domain] = names;
-    if (hosts.length > 0) {
+    const [first] = hosts;
+    if (first !== undefined) {
+        // By a server that is there: a name without an address could be anyone's, and its owner would bear this domain's failures.
         // The private suffixes too: two customers of one cloud's host names are two destinations.
-        return ok({ destination: getDomain(first, { allowPrivateDomains: true }) ?? first, hosts });
+        return ok({ destination: getDomain(first.name, { allowPrivateDomains: true }) ?? first.name, hosts });
     }
     if (answers.some(({ found }) => !found.ok && found.error === 'outage')) {
         return temporary(`cannot look up the addresses of the mail servers of ${domain}`);

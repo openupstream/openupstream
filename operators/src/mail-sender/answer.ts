@@ -40,6 +40,10 @@ export function failureOf(error: SmtpError): Failure {
         // Not asked: the server announced a smaller limit.
         return { result: 'bounced', scope: 'message', response: error.message, code: 552, status: '5.3.4' };
     }
+    if (error.code === 'EENVELOPE' && response === undefined) {
+        // Not asked either: an address that cannot be written into the conversation.
+        return { result: 'bounced', scope: 'message', response: error.message, code: 553, status: '5.1.3' };
+    }
     if (response === undefined || code === undefined) {
         return { result: 'deferred', scope: 'destination', response: error.message };
     }

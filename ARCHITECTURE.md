@@ -1546,8 +1546,8 @@ codes, notifications, receipts.
   Account: the oldest ready one of every Account before the second of
   any, so one Account's backlog holds up nobody else's. A destination is
   whoever runs the recipient domain's mail servers, read from the
-  registrable domain of its first MX host, so every domain hosted at one
-  provider counts as that provider. Per destination a sender holds at
+  registrable domain of its first MX host that has an address, so every
+  domain hosted at one provider counts as that provider. Per destination a sender holds at
   most 2 connections and sends at most 5 messages a second, up to 20 on
   one connection. No tuning per provider: at Mail's volume these limits
   are seldom reached, and when they are, mail is late, not lost.

@@ -66,7 +66,7 @@ async function sink(options: SMTPServerOptions = {}): Promise<{ readonly port: n
 async function deliver(
     recipients: readonly string[],
     port: number,
-    { limits = FAST, until, queue: changed = {} }: { limits?: SenderLimits; until?: (outcomes: readonly MailOutcome[]) => boolean; queue?: Partial<MailQueue> } = {},
+    { limits = FAST, until, queue: changed = {}, ready = async () => true }: { limits?: SenderLimits; ready?: () => Promise<boolean>; until?: (outcomes: readonly MailOutcome[]) => boolean; queue?: Partial<MailQueue> } = {},
 ): Promise<MailOutcome[]> {
     const waiting = recipients.map(
         (recipient, n): MailLease => ({
@@ -96,7 +96,7 @@ async function deliver(
         route: async (domain) =>
             domain === 'nowhere.test' ? err({ permanent: true, reason: 'no mail' }) : ok({ destination: 'dest.test', hosts: [{ name: 'mx.dest.test', address: '127.0.0.1' }] }),
         connect: smtpConnect({ name: () => 'out1.test.example', port }),
-        ready: async () => true,
+        ready,
         log: () => undefined,
         limits,
     }).run(stop.signal);
@@ -246,5 +246,28 @@ test('a lease too old to finish in time is not begun', async () => {
     const server = await sink();
     const outcomes = await deliver(['a@a.test'], server.port, { limits: { ...FAST, startWithinMs: -1 } });
     assert.deepEqual(outcomes, [{ deliveryId: 'd0', leaseId: 'l0', result: 'postponed', seconds: 0, refused: false }]);
+    assert.equal(server.received.length, 0);
+});
+
+test('a message the queue cannot hand out uses up an attempt; one it could not be asked for does not', async () => {
+    const server = await sink();
+    const unreadable = await deliver(['a@a.test'], server.port, { queue: { content: async () => err({ kind: 'status', status: 500, body: '' }) } });
+    assert.equal(unreadable[0]?.result, 'deferred');
+    const away = await deliver(['a@a.test'], server.port, { queue: { content: async () => err({ kind: 'unreachable', message: 'down' }) } });
+    assert.equal(away[0]?.result, 'postponed');
+    assert.equal(server.received.length, 0);
+});
+
+test('an address that cannot be sent to is a bounce of its own and holds up nobody else', async () => {
+    const server = await sink();
+    const outcomes = await deliver(['a<b@a.test', 'ada@a.test'], server.port, { limits: { ...FAST, connectionsPerDestination: 1 } });
+    assert.deepEqual(results(outcomes), { d0: 'bounced', d1: 'delivered' });
+});
+
+test('what is leased already is not sent once the mail address is gone', async () => {
+    const server = await sink();
+    let asked = 0;
+    const outcomes = await deliver(['ada@a.test'], server.port, { ready: async () => (asked += 1) === 1 });
+    assert.deepEqual(results(outcomes), { d0: 'postponed' });
     assert.equal(server.received.length, 0);
 });

@@ -54,7 +54,7 @@ export interface SenderParts {
     readonly queue: MailQueue;
     readonly route: (domain: string) => Promise<Result<MailRoute, NoRoute>>;
     readonly connect: Connect;
-    /** Whether mail would leave from the mail address now; nothing is leased while it would not. */
+    /** Whether mail would leave from the mail address now; nothing is leased or connected while it would not. */
     readonly ready: () => Promise<boolean>;
     readonly log: (entry: Record<string, unknown>) => void;
     readonly limits?: SenderLimits;
@@ -150,7 +150,11 @@ export function mailSender({ pool, queue, route, connect, ready, log, limits = S
         contentBytes += lease.sizeBytes;
         try {
             const content = late() ? undefined : await queue.content(lease.messageId);
-            // Gone with its Project, or the control plane is away: the lease settles it either way.
+            if (content !== undefined && !content.ok && content.error.kind === 'status') {
+                // Its bytes cannot be had: an attempt, so that it is given up in the end.
+                report(lease, { result: 'deferred', response: 'the message could not be read from the queue' });
+                return 'given back';
+            }
             if (content === undefined || !content.ok || late()) {
                 giveBack(lease, BUSY_SECONDS);
                 return 'given back';
@@ -187,6 +191,11 @@ export function mailSender({ pool, queue, route, connect, ready, log, limits = S
             }
             await turn(destination);
             if (connection === undefined) {
+                // Asked again: the address may have gone since the lease.
+                if (!(await ready())) {
+                    giveBack(job.lease, BUSY_SECONDS);
+                    continue;
+                }
                 const opened = await connect(hosts);
                 if (!opened.ok) {
                     failed(job.lease, opened.error, opened.error.host);

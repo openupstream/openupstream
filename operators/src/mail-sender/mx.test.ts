@@ -86,3 +86,11 @@ test('an answer is remembered, one that another try may change is not', async ()
     await look('ok');
     assert.equal(asked, 6, 'the oldest goes when it is full');
 });
+
+test("a domain cannot pass its servers off as another provider's", async () => {
+    const found = await mailRoute(
+        dns({ 'evil.example': [mx('nope.google.com', 1), mx('mx.evil.example', 2)] }, { 'nope.google.com': 'ENOTFOUND', 'mx.evil.example': ['9.9.9.9'] }),
+        'evil.example',
+    );
+    assert.ok(found.ok && found.value.destination === 'evil.example');
+});
