@@ -34,7 +34,7 @@
     "@madauth/server": "0.7.16",
     "@openupstream/sdk": "^0.24.0",
     "dns-packet": "^5.6.1",
-    "hono": "^4.13.26",
+    "hono": "^5.0.7",
     "jose": "^6.3.1",
     "node-pg-migrate": "^9.0.1",
     "pg": "^8.23.1",
