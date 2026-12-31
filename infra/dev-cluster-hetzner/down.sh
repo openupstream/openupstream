@@ -66,7 +66,7 @@ for selector in "${SELECTORS[@]}"; do
   done
 done
 # Servers and volumes are gone, so nothing bills any more: the reservation
-# becomes the cost (decision 260). A failure there must not stop the rest.
+# becomes the cost (decision 261). A failure there must not stop the rest.
 ./budget.sh settle "$PREFIX" || echo "the cost of $PREFIX is not recorded: run ./budget.sh settle $PREFIX" >&2
 # up.sh applies the firewall to this cluster's label selector, which
 # Hetzner counts as a use even once the servers are gone: deleting it

@@ -145,7 +145,7 @@ terms consistently in code, docs and issues.
 Cloud consoles, DNS, accounts, credentials, CLI calls against live
 services: anything that changes the world outside this repository. A
 throwaway Hetzner dev cluster is the exception: the maintainer has approved
-up to €1 a day for them (decision 260), so create one, run the tests on it
+up to €1 a day for them (decision 261), so create one, run the tests on it
 and destroy it without asking.
 
 - **The test budget** covers only clusters made by

@@ -1,5 +1,5 @@
 // Tests for budget.sh, the daily budget of the Hetzner dev clusters
-// (ARCHITECTURE.md, decision 260), and for its place in up.sh and down.sh.
+// (ARCHITECTURE.md, decision 261), and for its place in up.sh and down.sh.
 // hcloud is a stub on PATH; the ledger is a temporary file. Run by
 // `npm test` at the repository root; needs bash and jq.
 import { test } from 'node:test';

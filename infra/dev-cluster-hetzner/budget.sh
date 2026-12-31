@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The daily budget for Hetzner dev clusters (ARCHITECTURE.md, decision 260).
+# The daily budget for Hetzner dev clusters (ARCHITECTURE.md, decision 261).
 # up.sh reserves a cluster's planned hours here before it creates anything,
 # and down.sh replaces the reservation with what the cluster cost.
 #

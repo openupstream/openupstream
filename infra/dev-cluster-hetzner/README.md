@@ -75,7 +75,7 @@ so running it again picks up where it stopped.
 
 ### The daily budget
 
-`up.sh` spends at most €1 a day (decision 260), which is 4 hours of the
+`up.sh` spends at most €1 a day (decision 261), which is 4 hours of the
 default cluster. Before it creates anything it reserves the planned hours,
 2 unless `HOURS` says otherwise, at Hetzner's current price, and refuses
 when they do not fit into what is left of the day. `down.sh` replaces the

@@ -32,7 +32,7 @@
 #
 # It costs money: HOURS (2 by default) is how long the cluster is planned to
 # run. budget.sh reserves them from the day's budget before anything is
-# created, and refuses when they do not fit (decision 260).
+# created, and refuses when they do not fit (decision 261).
 #
 # Needs: hcloud with an active context, kubectl, ssh, curl, openssl, jq.
 # Writes: .state/ (SSH key, k3s token, kubeconfig, the name), gitignored;
