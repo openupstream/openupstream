@@ -217,7 +217,7 @@ what the control plane sees.
 | `DELETE /v1/projects/{id}/mail/domains/{id}` | 204 |
 | `PUT /v1/projects/{id}/mail/domains/{id}/grants/{service or job id}` | lets the Service or Job send from it through the mail API → 200 with the Mail domain, whose `grants` name them; 404 for neither in the Project |
 | `DELETE /v1/projects/{id}/mail/domains/{id}/grants/{service or job id}` | 204; its next call is refused |
-| `POST /v1/projects/{id}/mail/messages` | `{from, to, cc?, bcc?, replyTo?, subject, text?, html?, attachments?, headers?, idempotencyKey?}` → 202 with `{id}` once it is queued (decisions 242 and 261). 400 with `issues` for what is not valid; 403 when `from` is at no verified Mail domain of the Project; 409 for an idempotency key used for another Message in the last 24 hours; 413 above 12 MiB of JSON or 10 MiB as sent; 408 for a body that takes over 30 seconds; 503 with `Retry-After` while there is no room for another large one, and on an installation without Mail |
+| `POST /v1/projects/{id}/mail/messages` | `{from, to, cc?, bcc?, replyTo?, subject, text?, html?, attachments?, headers?, idempotencyKey?}` → 202 with `{id}` once it is queued (decisions 242 and 262). 400 with `issues` for what is not valid; 403 when `from` is at no verified Mail domain of the Project; 409 for an idempotency key used for another Message in the last 24 hours; 413 above 12 MiB of JSON or 10 MiB as sent; 408 for a body that takes over 30 seconds; 503 with `Retry-After` while there is no room for another large one, and on an installation without Mail |
 | `GET /v1/projects/{id}/keys` | the Project's Keys (decision 167), those pending deletion included: `{id, name, version, state, deletesAt, createdAt, rotatedAt}`, never any key material |
 | `POST /v1/projects/{id}/keys` | `{name}` (a DNS label) → 201 with the Key at version 1; 409 for a name in use (a Key pending deletion keeps its name) and for more than 20 Keys in the Project; 402 for an Account with a Hold |
 | `GET /v1/projects/{id}/keys/{id}` | the Key |
@@ -509,7 +509,7 @@ name and value with its length in front.
 
 ## Mail API
 
-What the pods of a Project's Services and Jobs send from (decision 261,
+What the pods of a Project's Services and Jobs send from (decision 262,
 `src/mail/api.ts`), on a port of its own that only Project namespaces reach
 (`mail-api-from-projects`). `POST /v1/messages` takes and answers what `POST
 /v1/projects/{id}/mail/messages` does, with 403 without a grant on the Mail

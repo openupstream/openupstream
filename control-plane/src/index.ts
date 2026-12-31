@@ -243,7 +243,7 @@ async function main(): Promise<void> {
     });
     keys.listen(config.value.keysPort);
 
-    // The mail API (decision 261), as the key API with a token of its own; without Mail it says so.
+    // The mail API (decision 262), as the key API with a token of its own; without Mail it says so.
     const mailApi = createMailApiServer({
         authenticate: rememberingAuthenticator(tokenReviewAuthenticator(kubeConfig, MAIL_AUDIENCE)),
         ...(mailHost === undefined

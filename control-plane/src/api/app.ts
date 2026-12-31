@@ -2763,7 +2763,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return project === undefined || deps.mail === undefined || !UUID.test(id) ? undefined : getMailDomain(pool, deps.mail.hostDomain, project.id, id);
     };
 
-    // Grants on a Mail domain (decisions 242 and 261): which Services and Jobs of the Project send from it.
+    // Grants on a Mail domain (decisions 242 and 262): which Services and Jobs of the Project send from it.
     app.put('/v1/projects/:projectId/mail/domains/:mailDomainId/grants/:holderId', async (c) => {
         const mail = await mailDomainOf(c, c.req.param('projectId'), c.req.param('mailDomainId'));
         const holderId = c.req.param('holderId');

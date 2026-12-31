@@ -509,7 +509,7 @@ export interface ServiceRow {
      * Absent from a control plane older than Keys.
      */
     readonly keyAccess?: boolean;
-    /** Whether it has a grant on a Mail domain (decision 261), as for a Key: a token for the mail API. */
+    /** Whether it has a grant on a Mail domain (decision 262), as for a Key: a token for the mail API. */
     readonly mailAccess?: boolean;
     /**
      * What its pod template requests of memory, below `service.memoryMb`,
@@ -534,7 +534,7 @@ export const KEYS_TOKEN_FILE_ENV = 'OUP_KEYS_TOKEN_FILE';
 /** The name of the control plane's pods' label and of their Kubernetes Service (control-plane/deploy). */
 export const CONTROL_PLANE_NAME = 'control-plane';
 
-/** As for the key API, for the mail API (decision 261): an audience, a port, a token file and variables of its own. */
+/** As for the key API, for the mail API (decision 262): an audience, a port, a token file and variables of its own. */
 export const MAIL_AUDIENCE = 'openupstream-mail';
 export const MAIL_PORT = 8086;
 export const MAIL_TOKEN_FILE = 'mail-token';

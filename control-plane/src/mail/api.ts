@@ -1,5 +1,5 @@
 /**
- * The mail API (ARCHITECTURE.md, "Mail"; decision 261): where a Service's or
+ * The mail API (ARCHITECTURE.md, "Mail"; decision 262): where a Service's or
  * Job's pods send from. Like the key API (../keys/api.ts) it has a port of
  * its own that only Project namespaces reach, and a caller is who its
  * ServiceAccount token says, here one for the mail API's audience. What it

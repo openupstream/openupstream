@@ -1,6 +1,6 @@
 -- Up Migration
 
--- Grants on Mail domains (ARCHITECTURE.md, "Mail", decisions 242 and 261): a
+-- Grants on Mail domains (ARCHITECTURE.md, "Mail", decisions 242 and 262): a
 -- Service or a Job of the Mail domain's Project may send from it. A grant
 -- goes with its Mail domain and with its Service or Job. Having any grant
 -- gives a Service's or Job's pods their identity towards the mail API.

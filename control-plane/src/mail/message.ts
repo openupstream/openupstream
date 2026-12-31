@@ -1,7 +1,7 @@
 /**
  * A Message as a caller gives it, checked, and as it is sent: MIME, signed
  * with the platform's DKIM key (ARCHITECTURE.md, "Mail"; decisions 242, 253
- * and 261). No I/O.
+ * and 262). No I/O.
  */
 import { domainToASCII } from 'node:url';
 import { buffer } from 'node:stream/consumers';

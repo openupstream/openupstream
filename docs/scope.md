@@ -126,7 +126,7 @@ deletes it all.
    `@openupstream/sdk/keys` for containers, and the dashboard's read-only
    list with the newest calls.
 10. **Mail** (decision 240, designed; Mail domains, sending and the sender
-    are built, decisions 255, 258 and 261; Delivery events, the Suppression
+    are built, decisions 255, 258 and 262; Delivery events, the Suppression
     list, the send limit and billing are not, and it is not live yet):
     sending e-mail from
     your own domain through the API, as Amazon SES does. You add a Mail

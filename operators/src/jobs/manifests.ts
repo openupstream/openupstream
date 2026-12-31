@@ -68,7 +68,7 @@ const labels = (projectId: string) => ({
 
 const cronJob = (row: JobRow): KubeObject => {
     const { project, job } = row;
-    // With a grant on a Key or a Mail domain its runs can tell those APIs which Job they are (decisions 168 and 261).
+    // With a grant on a Key or a Mail domain its runs can tell those APIs which Job they are (decisions 168 and 262).
     const identity = podIdentity(jobObjectName(job), row);
     const environment = containerEnvironment(row, jobEnvSecret(job), [
         ...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)),

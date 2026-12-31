@@ -20,7 +20,7 @@ export interface Config {
     readonly keysPort: number;
     /** Serves Functions' components to the runner (decision 216), reachable from its namespace only. */
     readonly componentsPort: number;
-    /** The mail API's (decision 261), reachable from Project namespaces only. */
+    /** The mail API's (decision 262), reachable from Project namespaces only. */
     readonly mailPort: number;
     readonly allowedCallers: ReadonlySet<string>;
     /** ServiceAccounts that may read Accounts and place or lift Holds: the billing service. None by default. */

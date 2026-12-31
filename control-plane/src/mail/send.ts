@@ -1,5 +1,5 @@
 /**
- * Sending (ARCHITECTURE.md, "Mail"; decisions 242 and 261): what the public
+ * Sending (ARCHITECTURE.md, "Mail"; decisions 242 and 262): what the public
  * API's `POST …/mail/messages` and the mail API for Services and Jobs do
  * with a Message. Both answer what `sendMessage` returns.
  */
