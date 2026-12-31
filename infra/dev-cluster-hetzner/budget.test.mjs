@@ -158,10 +158,10 @@ const openRow = (cluster, minutesPast) => {
 };
 
 test('reaper.sh deletes only clusters past their hours and the grace period', () => {
-    const { run, rows, calls } = setup(openRow('oup-dev-pr-1', 16), openRow('oup-dev-pr-2', 10), openRow('oup-dev-pr-3', -30), openRow('oup-dev', 20));
+    const { run, rows, calls } = setup(openRow('oup-dev-pr-1', 16), openRow('oup-dev-pr-2', 10), openRow('oup-dev-pr-3', -30), openRow('oup-dev', 20), openRow('custom', 20));
     const { status, stderr } = run('./reaper.sh run', { NAME: 'pr-2' });
     assert.equal(status, 0, stderr);
-    assert.deepEqual(rows().map((row) => row.split(',')[5]), ['deleted', 'open', 'open', 'deleted']);
+    assert.deepEqual(rows().map((row) => row.split(',')[5]), ['deleted', 'open', 'open', 'deleted', 'deleted']);
     assert.match(calls(), /server list --selector openupstream=dev,cluster=oup-dev-pr-1 /);
     assert.match(calls(), /server list --selector openupstream=dev,cluster=oup-dev /);
     assert.doesNotMatch(calls(), /oup-dev-pr-[23]/);

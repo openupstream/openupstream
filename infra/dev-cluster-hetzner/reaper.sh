@@ -51,7 +51,13 @@ case ${1:-} in
       # Its hours may have been extended while the one before was deleted.
       ./budget.sh overdue "$GRACE_MINUTES" | grep -qxF "$cluster" || continue
       echo "$(date '+%F %T') $cluster is past its reserved hours: deleting it"
-      NAME='' PREFIX=$cluster ./down.sh </dev/null ||
+      # down.sh knows the domains of a cluster named oup-dev… only and
+      # refuses others without them. A domain in no zone lets it delete the
+      # servers; that cluster's DNS records stay.
+      domains=()
+      [[ $cluster == oup-dev || $cluster == oup-dev-* ]] ||
+        domains=(PLATFORM_DOMAIN=unknown.invalid CUSTOMER_DOMAIN=unknown.invalid)
+      env NAME= PREFIX="$cluster" ${domains[@]+"${domains[@]}"} ./down.sh </dev/null ||
         { echo "$(date '+%F %T') $cluster is not deleted; the next run tries again" >&2; failed=1; }
     done
     exit "$failed"

@@ -133,6 +133,10 @@ context that was active at the install, and logs to
 
 - It deletes only clusters in the ledger; one made without `up.sh` or on
   another machine it does not know.
+- The 15 minutes start another billed hour, about €0.20 more than was
+  reserved, so a day can end slightly above the budget.
+- It does not remove the DNS records of a cluster made with a `PREFIX` of
+  its own, whose domains it does not know.
 - While the Mac sleeps or is off, nothing is deleted; the job runs again
   when it wakes.
 - The checkout that made the cluster keeps its `.state/`; `./down.sh`
