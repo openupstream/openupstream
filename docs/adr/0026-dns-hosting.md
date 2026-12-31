@@ -148,9 +148,11 @@ anything.
   domains of ours kept only for this, never to `kiki.bunny.net` and
   `coco.bunny.net`: for the hosted service `ns1.oupdns.net` and
   `ns2.oupdns.eu`, under two top-level domains so that one registry's
-  outage or one lost registration leaves a name that answers (both still
-  to register). The names are the installation's configuration; their
-  address records and glue point at bunny.net's nameservers, and a zone
+  outage or one lost registration leaves a name that answers. The names
+  are the installation's configuration; their address records point at
+  bunny.net's nameservers. The two domains are zones at bunny.net
+  themselves, delegated to `kiki.bunny.net` and `coco.bunny.net`, so they
+  need no glue (decision 267). A customer's zone
   is published with them as its NS records, or with its own names below
   them when it was proven by delegation; wildcard address records answer
   for those. Another provider can be
@@ -248,7 +250,7 @@ Alternatives considered:
 - The domains of the nameserver names become critical: if one expires
   or its registrar account is taken over, half of every hosted zone's
   delegation is the attacker's or gone. Both need registry lock and
-  automatic renewal, two sets of address records and glue are kept in
+  automatic renewal, two sets of address records are kept in
   step, and if bunny.net changes its nameserver addresses both must
   follow. `.eu` needs a holder in the EU, so a self-hoster elsewhere
   picks other domains.
