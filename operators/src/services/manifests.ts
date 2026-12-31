@@ -51,8 +51,8 @@ import {
     customerResources,
     containerEnvironment,
     databaseEnv,
-    keyIdentity,
-    keyServiceAccount,
+    podIdentity,
+    podServiceAccount,
     literalEnvValue,
     projectNamespace,
     projectObjectsFor,
@@ -134,8 +134,8 @@ const placement = (row: ServiceRow, podLabels: Record<string, string>) =>
 
 const deployment = (row: ServiceRow): KubeObject => {
     const { project, service } = row;
-    // With a grant on a Key the pods can tell the key API which Service they are (decision 168).
-    const identity = row.keyAccess === true ? keyIdentity(serviceObjectName(service)) : undefined;
+    // With a grant on a Key or a Mail domain the pods can tell those APIs which Service they are (decisions 168 and 260).
+    const identity = podIdentity(serviceObjectName(service), row);
     const environment = containerEnvironment(row, serviceEnvSecret(service), [
         ...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)),
         ...(identity?.env ?? []),
@@ -271,7 +271,7 @@ export function planServices(rows: readonly ServiceRow[], nodes: NodeBlocks): Ku
             customerEgressPolicy(project.id, 'service-egress', SERVICES_COMPONENT, labels(project.id), nodes),
         ]),
         ...rows.flatMap((row) => [
-            ...(row.keyAccess === true ? [keyServiceAccount(row.project.id, serviceObjectName(row.service), { ...labels(row.project.id), [SERVICE_ID_LABEL]: row.service.id })] : []),
+            ...(row.keyAccess === true || row.mailAccess === true ? [podServiceAccount(row.project.id, serviceObjectName(row.service), { ...labels(row.project.id), [SERVICE_ID_LABEL]: row.service.id })] : []),
             deployment(row),
             ...(row.service.replicas < 2 ? [] : [disruptionBudget(row)]),
             ...kubernetesServices(row),

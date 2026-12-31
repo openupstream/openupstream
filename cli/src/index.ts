@@ -40,6 +40,8 @@
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
  *   oup mail domain list | add <domain> [--bounce <label>] | show <domain> | verify <domain> | delete <domain>
+ *   oup mail grant <domain> (--service <name> | --job <name>) | revoke <domain> (--service <name> | --job <name>)
+ *   oup mail send --from <address> --to <address> --subject <text> (--text <text> | --text-file <path>) [--html-file <path>] [--attach <path>]
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | add <address> --function <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
  *   oup alerts [--json]   what only you can fix on the Project's Resources, firing now
@@ -57,7 +59,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { S3Client } from '@aws-sdk/client-s3';
 import {
@@ -115,7 +117,7 @@ import { componentProblem, describeChange, formatBytes, formatFunctions, parseLi
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
-import { formatMailDomains, formatMailRecords, mailDomainNamed, mailDomainState } from './mail.js';
+import { formatMailDomains, formatMailGrants, formatMailRecords, mailDomainNamed, mailDomainState, mailMessage } from './mail.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
 import { type DesiredEnvironment, ENVIRONMENT_FLAGS, ENVIRONMENT_OPTIONS, type Environment, type EnvironmentFlags, desiredEnvironment, removedNames } from './environment.js';
@@ -227,6 +229,10 @@ const USAGE = `usage:
   oup mail domain show <domain>                (its records and which of them were found)
   oup mail domain verify <domain>              (looks the records up now)
   oup mail domain delete <domain>
+  oup mail grant <domain> (--service <name> | --job <name>)   (its containers may send from the domain)
+  oup mail revoke <domain> (--service <name> | --job <name>)
+  oup mail send --from <address> --to <address> --subject <text> (--text <text> | --text-file <path>) [--html-file <path>]
+      [--cc <address>] [--bcc <address>] [--reply-to <address>] [--attach <path>]   (--to, --cc, --bcc, --reply-to and --attach may be repeated)
   oup route list
   oup route add <address> --bucket <name> [--spa]
   oup route add <address> --service <name>
@@ -1537,6 +1543,21 @@ async function jobRun(
     return finished.value.state === 'succeeded' ? console.log(outcome) : fail(`${started.value.id} ${outcome}`);
 }
 
+/** The Service or Job a grant on a Key or a Mail domain is for, by its name in the Project. */
+async function holderNamed(client: OpenUpstreamClient, project: Pick<Project, 'id' | 'name'>, flags: { readonly service?: string | undefined; readonly job?: string | undefined }): Promise<{ readonly id: string; readonly what: string }> {
+    const wanted = grantHolder(flags.service, flags.job);
+    if (!wanted.ok) {
+        return fail(wanted.error);
+    }
+    const listed = wanted.value.holder === 'service' ? await client.listServices(project.id) : await client.listJobs(project.id);
+    if (!listed.ok) {
+        return fail(listed.error.message);
+    }
+    const what = `the ${wanted.value.holder === 'service' ? 'Service' : 'Job'} ${wanted.value.name}`;
+    const found = listed.value.find((candidate) => candidate.name === wanted.value.name);
+    return found === undefined ? fail(`no ${what.slice(4)} in ${project.name}`) : { id: found.id, what };
+}
+
 /** `oup key`: a Project's Keys (decision 167). No verb shows or takes key material: it never leaves the platform. */
 async function key(args: string[]): Promise<void> {
     const [verb, ...rest] = args;
@@ -1550,20 +1571,6 @@ async function key(args: string[]): Promise<void> {
         return fail(USAGE);
     }
     const { client, project } = await inProject(values.project);
-    /** The Service or Job a grant is for, by its name in the Project. */
-    const holder = async (): Promise<{ readonly id: string; readonly what: string }> => {
-        const wanted = grantHolder(values.service, values.job);
-        if (!wanted.ok) {
-            return fail(wanted.error);
-        }
-        const listed = wanted.value.holder === 'service' ? await client.listServices(project.id) : await client.listJobs(project.id);
-        if (!listed.ok) {
-            return fail(listed.error.message);
-        }
-        const what = `the ${wanted.value.holder === 'service' ? 'Service' : 'Job'} ${wanted.value.name}`;
-        const found = listed.value.find((candidate) => candidate.name === wanted.value.name);
-        return found === undefined ? fail(`no ${what.slice(4)} in ${project.name}`) : { id: found.id, what };
-    };
     const list = async (): Promise<Key[]> => {
         const keys = await client.listKeys(project.id);
         return keys.ok ? keys.value : fail(keys.error.message);
@@ -1600,7 +1607,7 @@ async function key(args: string[]): Promise<void> {
             if (!access.ok) {
                 return fail(access.error);
             }
-            const { id, what } = await holder();
+            const { id, what } = await holderNamed(client, project, values);
             const granted = await client.putKeyGrant(project.id, (await named()).id, id, { access: access.value });
             return granted.ok
                 ? console.log(
@@ -1624,7 +1631,7 @@ async function key(args: string[]): Promise<void> {
             return console.log(calls.value.length === 0 ? `No calls of ${name} in the last 30 days.` : formatKeyCalls(calls.value).join('\n'));
         }
         case 'revoke': {
-            const { id, what } = await holder();
+            const { id, what } = await holderNamed(client, project, values);
             const revoked = await client.deleteKeyGrant(project.id, (await named()).id, id);
             return revoked.ok ? console.log(`Took the grant on ${name} from ${what}; its next call is refused.`) : fail(revoked.error.message);
         }
@@ -1808,9 +1815,74 @@ async function domain(args: string[]): Promise<void> {
     return deleted.ok ? console.log(`Deleted ${hostname} and its Routes from ${project.name}.`) : fail(deleted.error.message);
 }
 
-/** `oup mail domain`: the domains the linked Project sends e-mail from (decision 241). */
+/** `oup mail send`: one Message from a verified Mail domain (decision 242). */
+async function mailSend(args: string[]): Promise<void> {
+    const many = { type: 'string', multiple: true } as const;
+    const one = { type: 'string' } as const;
+    const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: { project: one, from: one, to: many, cc: many, bcc: many, 'reply-to': many, subject: one, text: one, 'text-file': one, 'html-file': one, attach: many },
+    });
+    if (positionals.length > 0 || values.from === undefined || values.to === undefined || values.subject === undefined || (values.text !== undefined && values['text-file'] !== undefined)) {
+        return fail(USAGE);
+    }
+    const read = async (path: string): Promise<Buffer> => {
+        const found = await readFile(path).then(
+            (bytes) => ({ bytes }),
+            (error: unknown) => ({ problem: error instanceof Error ? error.message : String(error) }),
+        );
+        return 'bytes' in found ? found.bytes : fail(`cannot read ${path}: ${found.problem}`);
+    };
+    const text = values['text-file'] === undefined ? values.text : (await read(values['text-file'])).toString('utf8');
+    const html = values['html-file'] === undefined ? undefined : (await read(values['html-file'])).toString('utf8');
+    if (text === undefined && html === undefined) {
+        return fail('give the text with --text or --text-file, HTML with --html-file, or both');
+    }
+    const attachments = await Promise.all((values.attach ?? []).map(async (path) => ({ filename: basename(path), content: (await read(path)).toString('base64') })));
+    const { client, project } = await inProject(values.project);
+    const sent = await client.sendMail(project.id, mailMessage({ ...values, from: values.from, to: values.to, subject: values.subject, replyTo: values['reply-to'], text, html, attachments }));
+    return sent.ok ? console.log(`Queued as ${sent.value.id}.`) : fail(sent.error.message);
+}
+
+/** `oup mail grant` and `revoke`: which Services and Jobs send from a Mail domain (decision 242). */
+async function mailGrant(verb: 'grant' | 'revoke', args: string[]): Promise<void> {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: { type: 'string' }, service: { type: 'string' }, job: { type: 'string' } } });
+    const [typed, ...extra] = positionals;
+    if (typed === undefined || extra.length > 0) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const { id, what } = await holderNamed(client, project, values);
+    const listed = await client.listMailDomains(project.id);
+    const found = mailDomainNamed(listed.ok ? listed.value : fail(listed.error.message), hostnameOf(typed), project.name);
+    if (!found.ok) {
+        return fail(found.error);
+    }
+    if (verb === 'revoke') {
+        const revoked = await client.deleteMailGrant(project.id, found.value.id, id);
+        return revoked.ok
+            ? console.log(`Took the grant on ${found.value.domain} from ${what}; its next call is refused.`)
+            : fail(revoked.error.status === 404 ? `${what} has no grant on ${found.value.domain}` : revoked.error.message);
+    }
+    const granted = await client.putMailGrant(project.id, found.value.id, id);
+    return granted.ok
+        ? console.log(
+              `${what[0]?.toUpperCase()}${what.slice(1)} may send from ${found.value.domain}.` +
+                  (values.service === undefined ? '' : ' Its first grant on any Mail domain restarts the Service once, to give its pods their token.'),
+          )
+        : fail(granted.error.message);
+}
+
+/** `oup mail`: the domains the linked Project sends e-mail from (decision 241), and sending from them. */
 async function mail(args: string[]): Promise<void> {
     const [noun, verb, ...rest] = args;
+    if (noun === 'send') {
+        return mailSend(args.slice(1));
+    }
+    if (noun === 'grant' || noun === 'revoke') {
+        return mailGrant(noun, args.slice(1));
+    }
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { project: { type: 'string' }, bounce: { type: 'string' } } });
     const [typed] = positionals;
     if (
@@ -1853,7 +1925,7 @@ async function mail(args: string[]): Promise<void> {
     }
     const looked = verb === 'show' ? undefined : await client.verifyMailDomain(project.id, found.value.id);
     const current = looked === undefined ? found.value : looked.ok ? looked.value : fail(looked.error.message);
-    const report = `${name}: ${mailDomainState(current)}\n${formatMailRecords(current.records).join('\n')}`;
+    const report = `${name}: ${mailDomainState(current)}\n${[...formatMailRecords(current.records), ...formatMailGrants(current)].join('\n')}`;
     // `verify` in a script: its exit code says whether the domain is verified.
     return verb === 'verify' && current.verification.state === 'pending' ? fail(report) : console.log(report);
 }

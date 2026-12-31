@@ -213,7 +213,10 @@ import { type EnvironmentInput, environmentProblem } from '../environment/rules.
 import { whileNaming } from '../environment/lock.js';
 import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
 import { type MailDns, lookUpRecords, mailHostReport } from '../mail/check.js';
+import { type MailBudget, declaredBytes, mailBudget } from '../mail/budget.js';
+import { deleteMailGrant, putMailGrant } from '../mail/grants.js';
 import { dkimPublicKeys } from '../mail/keys.js';
+import { sendMessage } from '../mail/send.js';
 import { createMailDomain, deleteMailDomain, getMailDomain, listMailDomains, mailDomainForCheck, recordCheck } from '../mail/store.js';
 import { listKeyCalls } from '../keys/calls.js';
 import { createKey, deleteKeyGrant, getKey, listKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
@@ -255,7 +258,7 @@ export interface ApiDeps {
     /** Where custom domains' TXT ownership proofs are looked up. */
     readonly lookupTxt: TxtLookup;
     /** Mail (decision 240): the domain its hosts live under and how records are looked up; undefined: the installation has none, and its routes answer 503. */
-    readonly mail?: { readonly hostDomain: string; readonly dns: MailDns };
+    readonly mail?: { readonly hostDomain: string; readonly dns: MailDns; /** Shared with the mail API; one of its own when absent. */ readonly budget?: MailBudget };
     /** DNS hosting (decision 246): its settings and where delegations are looked up; without it the API refuses DNS zones. */
     readonly dns?: { readonly hosting: DnsHosting; readonly lookupDelegation: DelegationLookup };
     /** Where `oup login` signs in (decision 87); without it, `GET /v1/login` answers 404. */
@@ -2711,6 +2714,65 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const deleted = project !== undefined && UUID.test(id) && (await deleteMailDomain(pool, project.id, id));
         return deleted ? c.body(null, 204) : c.json(notFound, 404);
     });
+
+    /** The caller's Mail domain a grant is on; undefined for anything else. */
+    const mailDomainOf = async (c: Context<Env>, projectId: string, id: string) => {
+        const project = await projectOf(c.get('accountIds'), projectId);
+        return project === undefined || deps.mail === undefined || !UUID.test(id) ? undefined : getMailDomain(pool, deps.mail.hostDomain, project.id, id);
+    };
+
+    // Grants on a Mail domain (decisions 242 and 260): which Services and Jobs of the Project send from it.
+    app.put('/v1/projects/:projectId/mail/domains/:mailDomainId/grants/:holderId', async (c) => {
+        const mail = await mailDomainOf(c, c.req.param('projectId'), c.req.param('mailDomainId'));
+        const holderId = c.req.param('holderId');
+        if (mail === undefined) {
+            return c.json(notFound, 404);
+        }
+        const granted = UUID.test(holderId) && (await putMailGrant(pool, mail.projectId, mail.id, holderId));
+        const after = granted ? await mailDomainOf(c, mail.projectId, mail.id) : undefined;
+        return after === undefined ? c.json({ error: 'no Service or Job with that id in the Project' }, 404) : c.json(after);
+    });
+
+    app.delete('/v1/projects/:projectId/mail/domains/:mailDomainId/grants/:holderId', async (c) => {
+        const mail = await mailDomainOf(c, c.req.param('projectId'), c.req.param('mailDomainId'));
+        const holderId = c.req.param('holderId');
+        const deleted = mail !== undefined && UUID.test(holderId) && (await deleteMailGrant(pool, mail.projectId, mail.id, holderId));
+        return deleted ? c.body(null, 204) : c.json(notFound, 404);
+    });
+
+    // Sending (decision 242). A body is read only once the caller's Project is known and there is room for it.
+    const messageBudget = deps.mail?.budget ?? mailBudget();
+    const messageTooLarge = { error: `a request has at most ${MAIL_LIMITS.maxRequestBytes} bytes (12 MiB)` };
+    app.post(
+        '/v1/projects/:projectId/mail/messages',
+        async (c, next) => {
+            const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+            if (project === undefined) {
+                return c.json(notFound, 404);
+            }
+            if (deps.mail === undefined) {
+                return c.json(mailOff, 503);
+            }
+            const bytes = declaredBytes(c.req.header('content-length'));
+            if (bytes > MAIL_LIMITS.maxRequestBytes) {
+                return c.json(messageTooLarge, 413);
+            }
+            const release = messageBudget.reserve(project.id, bytes);
+            if (release === undefined) {
+                c.header('retry-after', '1');
+                return c.json({ error: 'too many large Messages at once; try again in a moment' }, 503);
+            }
+            return next().finally(release);
+        },
+        bodyLimit({ maxSize: MAIL_LIMITS.maxRequestBytes, onError: (c) => c.json(messageTooLarge, 413) }),
+        async (c) => {
+            if (deps.mail === undefined) {
+                return c.json(mailOff, 503);
+            }
+            const sent = await sendMessage({ pool, kek: deps.kek, hostDomain: deps.mail.hostDomain }, c.req.param('projectId'), undefined, await body(c));
+            return c.json(sent.body, sent.status);
+        },
+    );
 
     // DNS zones (decisions 246 and 254): what the Accounts want; nothing serves them yet.
     const dns = deps.dns;

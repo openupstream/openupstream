@@ -1704,6 +1704,20 @@ export const MAIL_LIMITS = {
     maxDomainLength: 237,
     /** How long a verified Mail domain whose DKIM records are gone stays verified. */
     graceHours: 72,
+    /** Addresses in `to`, `cc` and `bcc` together. */
+    maxRecipients: 50,
+    /** The finished Message, in which an attachment is a third larger than its file. */
+    maxMessageBytes: 10 * 1024 * 1024,
+    /** The JSON body of a call that sends one. */
+    maxRequestBytes: 12 * 1024 * 1024,
+    maxAttachments: 50,
+    maxSubjectLength: 900,
+    /** Headers of the customer's own. */
+    maxHeaders: 50,
+    maxHeaderValueLength: 900,
+    maxIdempotencyKeyLength: 255,
+    /** How long a repeated idempotency key answers the first Message. */
+    idempotencyHours: 24,
 } as const;
 
 /** The label of a Mail domain's bounce subdomain unless another is given. */
@@ -1744,6 +1758,55 @@ export interface MailDomain {
     /** When the records were last looked up; null before the first check. */
     checkedAt: Timestamp | null;
     createdAt: Timestamp;
+    /** The Services and Jobs of the Project that may send from it, by name; absent from a control plane before grants. */
+    grants?: MailGrant[];
+}
+
+/** A Service's or a Job's grant on a Mail domain (decision 242): its pods may send from any address at it. */
+export interface MailGrant {
+    holder: 'service' | 'job';
+    /** The Service's or Job's id. */
+    id: Id;
+    name: string;
+    createdAt: Timestamp;
+}
+
+export interface MailAttachment {
+    filename: string;
+    /** Standard base64. */
+    content: string;
+    /** Told from the file name when not given. */
+    contentType?: string;
+    /** For an image the HTML shows: `<img src="cid:logo">` for the id `logo`. */
+    contentId?: string;
+}
+
+/**
+ * A Message to send (`POST …/mail/messages`). An address is
+ * `ada@example.com` or `Ada Lovelace <ada@example.com>`.
+ */
+export interface MailMessageInput {
+    /** At a verified Mail domain of the Project. */
+    from: string;
+    to: string | string[];
+    cc?: string | string[];
+    /** Get the Message and are not named in it. */
+    bcc?: string | string[];
+    replyTo?: string | string[];
+    subject: string;
+    /** `text`, `html` or both. */
+    text?: string;
+    html?: string;
+    attachments?: MailAttachment[];
+    /** Headers of your own, such as `List-Unsubscribe` or `In-Reply-To`; not those Mail sets itself. */
+    headers?: Record<string, string>;
+    /** The same key again within 24 hours sends nothing and answers the first Message, so a call may be repeated. */
+    idempotencyKey?: string;
+}
+
+/** A Message that is queued for its recipients. */
+export interface MailMessage {
+    id: Id;
 }
 
 export interface MailDomainInput {

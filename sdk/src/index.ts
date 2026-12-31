@@ -52,6 +52,8 @@ import type {
     LogEntry,
     MailDomain,
     MailDomainInput,
+    MailMessage,
+    MailMessageInput,
     MailHostReport,
     LogQuery,
     NodesReport,
@@ -468,6 +470,25 @@ export class OpenUpstreamClient {
 
     deleteMailDomain(projectId: Id, mailDomainId: Id): Promise<ApiResult<void>> {
         return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains/${encodeURIComponent(mailDomainId)}`);
+    }
+
+    /**
+     * Lets a Service or a Job of the Project (its id) send from the Mail
+     * domain; its pods then get their identity towards the mail API, which
+     * restarts a Service once.
+     */
+    putMailGrant(projectId: Id, mailDomainId: Id, holderId: Id): Promise<ApiResult<MailDomain>> {
+        return this.#call('PUT', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains/${encodeURIComponent(mailDomainId)}/grants/${encodeURIComponent(holderId)}`);
+    }
+
+    /** Takes the grant away; the Service's or Job's next call is refused. */
+    deleteMailGrant(projectId: Id, mailDomainId: Id, holderId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains/${encodeURIComponent(mailDomainId)}/grants/${encodeURIComponent(holderId)}`);
+    }
+
+    /** Queues a Message for its recipients. A Service or Job sends with `@openupstream/sdk/mail` instead, without a credential. */
+    sendMail(projectId: Id, input: MailMessageInput): Promise<ApiResult<MailMessage>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/mail/messages`, input);
     }
 
     /** The Project's DNS zones (decision 246); 503 on an installation without DNS hosting. */

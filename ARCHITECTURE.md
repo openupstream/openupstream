@@ -1304,10 +1304,10 @@ digest (#55).
   and CPU limited to the request times the Job's CPU burst, no ServiceAccount token, `envFrom` its
   own `job-<id>-env` when it names Secrets, its Variables, the Databases'
   URLs, the egress policy), in the Job's
-  Site by preference. A Service or Job with a grant on a Key is the one
-  exception to "no ServiceAccount token": it runs as a ServiceAccount of
-  its own, bound to no role, with a token that only the key API accepts
-  (decision 168, "Keys").
+  Site by preference. A Service or Job with a grant on a Key or a Mail
+  domain is the one exception to "no ServiceAccount token": it runs as a
+  ServiceAccount of its own, bound to no role, with a token that only the
+  key API or only the mail API accepts (decisions 168 and 260).
   It carries the spec version of the row (`jobSpecVersion` in the sdk);
   until it carries the current one the Job is `deploying` and a run is
   refused with 409, so no run starts from an old template. A run is never
@@ -1468,10 +1468,10 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, 248 to 251, 253, 255, 257 and 258,
+Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 260,
 [ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-Built so far: Mail domains, the queue and the sender (Build order 20,
-steps 2 and 3); nothing puts a Message in the queue yet. Sending only, and for transactional mail:
+Built so far: Mail domains, the queue, the sender and sending (Build
+order 20, steps 2 to 4). Sending only, and for transactional mail:
 codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
@@ -1510,7 +1510,14 @@ codes, notifications, receipts.
   with the Message's id. At most 50 recipients and 10 MB a Message. A
   Member or an Account token with the developer role may send; a Service
   or Job sends without a secret through `@openupstream/sdk/mail`, by a
-  grant on the Mail domain and its pod's projected token, as with Keys.
+  grant on the Mail domain and its pod's projected token, as with Keys:
+  the mail API, a port of the control plane of its own (8086), takes the
+  same Message from customer pods (decision 260), with a token for its own
+  audience. The 10 MB count the Message as it is sent, where an attachment
+  is a third larger than its file. The same idempotency key within 24 hours
+  answers the first Message. A `bcc` recipient is named in no header. Each
+  replica admits 24 MiB of request bodies at a time, 12 MiB of one
+  Project, and answers 503 above that.
   No SMTP submission (Open question 50), no templates: the customer
   sends finished content.
 - The control plane refuses a Message whose `from` is at no verified Mail
@@ -1830,10 +1837,11 @@ codes, notifications, receipts.
   on, Traefik's hostPort rewrites such a connection to Traefik's pod
   address before the policy sees it, so the policy also allows Traefik's
   pods by selector, on their ports 8000 and 8443 only (decision 104). The
-  same egress applies to a Job's runs (`job-egress`). One part of the
-  control plane is allowed too: its pods on the key API's port, 8084
-  (decision 168), which the platform Project's namespace admits from
-  Project namespaces (`key-api-from-projects`). Its components port,
+  same egress applies to a Job's runs (`job-egress`). Two ports of the
+  control plane's pods are allowed too: the key API's, 8084 (decision
+  168), and the mail API's, 8086 (decision 260), which the platform
+  Project's namespace admits from Project namespaces
+  (`key-api-from-projects`, `mail-api-from-projects`). Its components port,
   8085 (decision 216), admits the namespace `function-runner` alone
   (`components-from-function-runner`), never a Project's. The nodes' own
   addresses, where the Kubernetes API, kubelet and etcd listen, are left
@@ -2619,6 +2627,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 256 | How the DNS zones reach the provider ([ADR-0026](docs/adr/0026-dns-hosting.md); narrows decision 246, which had the operator remove whatever the Database does not have). The DNS operator (`OPERATOR=dns`, `operators/src/dns`) lists the verified zones from the internal API, compares them with all zones of the bunny.net account and makes records match, extra ones removed. A zone in the account is the installation's when its two nameserver names are the installation's or below them, or while a TXT record of ours marks it as just being created; no other is touched, and a domain that is there already as someone else's zone is refused. A zone is deleted only when the control plane lists it for removal: a verified zone that was deleted, moved into its parent's or released by an admin, until the domain is verified again. A zone of ours that no row knows is logged and keeps answering. One that moved into its parent's goes only once that one is complete. The operator keeps no state: it reports a zone's and its records' states when they differ from what the row says, each record with its version, so that a late report says nothing about a newer change. Records that share a TTL are kept on one by the API: those of one name and type (RFC 2181), and a name's A and AAAA records, which bunny.net keeps on one. 2026-12-31 | deleting every zone with our nameserver names that the Database does not have; marking our zones by a list in the Database or a record in the zone; the control plane calling bunny.net itself; a table of provider ids; refusing a TTL that differs instead of applying it to all | a Database restored to an earlier state, or a listing that is wrong once, would otherwise take customers' domains down, e-mail included. The nameserver names mark a zone with nothing to keep in step and work for a second installation in the same account that has other names. Costs: a zone whose removal was lost has to be deleted by hand, and counts against the account's 500 until then; every pass reads all zones with their records; a name cannot have different TTLs for IPv4 and IPv6 |
 | 257 | The mail sender is an ordinary pod, and a rule on its node makes its connections to port 25 leave from the mail address (changes decision 248, which put it on the node's network). The mail address agent, a DaemonSet on the nodes labelled `openupstream.io/mail-pool`, reads the node's labels `mail-address` and `mail-hostname` and the sender pods on it, keeps one nftables table of its own with a source translation that runs before the CNI's, and then writes a file per sender pod with the address and greeting name. A sender without its file leases nothing, so no mail leaves from another address | host networking, as designed; an egress gateway or a CNI that has one (Cilium); a second interface in the pod (Multus) | NetworkPolicies do not apply to pods on the node's network, and the sender is what strangers' mail servers answer and, from step 5 on, what they connect to: it should reach the internal API and port 25, not every port of the node and the cluster. The agent gets the right to change the node's network instead, and talks to nobody but the Kubernetes API. Costs: one more privileged agent (NET_ADMIN on the mail nodes, as the bandwidth agent has on the compute nodes), and a rule that depends on running before the CNI's |
 | 258 | How the queue is built. `mail_messages` holds a Message's sealed bytes once, `mail_deliveries` a row per recipient, `mail_senders` when each pool's sender last asked. The sender has three routes of the internal API, for its ServiceAccount only (`MAIL_CALLERS`): lease deliveries, read a leased Message's bytes, report outcomes. A lease counts as an attempt when it is given and sets the next attempt itself, no earlier than its own end. `delivered` and `bounced` are recorded whoever holds the lease by then, a deferral only from the lease that holds it. What the sender gives back untried (its destination busy or refusing us) costs no attempt. The control plane decides when to try again and when to give up; the sender only says what happened. Leasing and reporting take turns through one advisory lock | counting an attempt when its outcome is reported; `SELECT … FOR UPDATE SKIP LOCKED` without the lock; retry times decided by the sender | a Message that kills the sender uses up its attempts instead of being leased first forever; a late "delivered" is still true and must not be sent again; turns per Account need one look at the whole queue. Costs: leasing is serial, which is far above Mail's volume; a crash of the sender delays what it held by five minutes or more |
+| 260 | How a Message is sent (carries out decision 242). A Service's or Job's pods send to the mail API, a port of the control plane of its own (8086), with a projected token for an audience of its own, `openupstream-mail`, beside the key API's; what they may send from is their grants on Mail domains, read on every call. The limit of 10 MB counts the Message as it is sent, and `from` must be at the Mail domain itself, not below it. An idempotency key answers the first Message for 24 hours and refuses another one under it. The signature also covers headers that are not there, so none can be added on the way. Each control plane replica admits 24 MiB of request bodies at a time, 12 MiB of one Project, and answers 503 above that; its memory limit goes from 256 to 512 MiB. Until promotion exists every Account sends from the probation pool | the key API's port and token for both; pods calling the public API; no admission, with a larger memory limit | the audience is all that keeps a leaked token of one product from being used for the other, as our pods present it directly, where AWS and Google exchange it for credentials first; a 10 MB Message takes about ten times its size on the way (two at once and those waiting took a replica to about 340 MB), and customers' containers send as many as they like. Costs: one more port, egress rule and token; under many large Messages at once callers have to try again, which the SDK does |
 
 ## Open questions
 
@@ -3773,9 +3782,9 @@ Decisions table once it is settled.
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
 
-20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257 and 258, [ADR-0025](docs/adr/0025-mail.md),
+20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 260, [ADR-0025](docs/adr/0025-mail.md),
     [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-    Steps, a pull request each; 1 to 3 are done:
+    Steps, a pull request each; 1 to 4 are done:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
        written for it, nothing kept in the repository (decision 247).
@@ -3809,7 +3818,9 @@ Decisions table once it is settled.
        restart of the sender. The sink was in a network namespace on
        the mail node, since Hetzner blocks outgoing port 25.
     4. Sending: `POST …/mail/messages`, grants, `@openupstream/sdk/mail`,
-       `oup mail send`.
+       `oup mail send`. Built (decision 260), with `oup mail grant` and the
+       grants on the dashboard. The signature is checked in the tests by a
+       verifier of their own. Not run in a cluster yet.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
        bounce notices and complaint reports, the Suppression list, the
        webhook, `oup mail log`.

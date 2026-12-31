@@ -10,7 +10,7 @@
  * Its HTTP servers: the public API on PORT (src/api) and the internal API
  * for the operators on INTERNAL_PORT (src/internal), the Site checks for
  * Prometheus on METRICS_PORT (src/metrics), the key API on KEYS_PORT
- * (src/keys), Functions' components for the runner on COMPONENTS_PORT
+ * (src/keys), the mail API on MAIL_PORT (src/mail/api.ts), Functions' components for the runner on COMPONENTS_PORT
  * (src/functions/components.ts); while SIGNUP=closed also the waitlist on
  * WAITLIST_PORT (src/waitlist). At startup it applies
  * pending migrations and seeds the platform's own rows. Settings:
@@ -19,7 +19,7 @@
 import { ciTokenDeps } from './accounts/trust.js';
 import { serve } from '@hono/node-server';
 import { KubeConfig } from '@kubernetes/client-node';
-import { INTERNAL_API_AUDIENCE, KEYS_AUDIENCE } from '@openupstream/sdk';
+import { INTERNAL_API_AUDIENCE, KEYS_AUDIENCE, MAIL_AUDIENCE } from '@openupstream/sdk';
 import pg from 'pg';
 import { createApi } from './api/app.js';
 import { lockPool, runExclusively } from './exclusive.js';
@@ -56,9 +56,12 @@ import { SIZING_INTERVAL_MS, sizingPass } from './services/sizing.js';
 import { siteReader } from './sites.js';
 import { createMetricsApp } from './metrics.js';
 import { platformRowsMissing, seedPlatform } from './platform.js';
+import { createMailApiServer } from './mail/api.js';
+import { mailBudget } from './mail/budget.js';
 import { mailDns, mailDomainsPass } from './mail/check.js';
 import { ensureDkimKeys } from './mail/keys.js';
 import { leaseDeliveries, leasedContent, recordOutcomes } from './mail/queue.js';
+import { sendMessage } from './mail/send.js';
 import { type Message, sesClient, sesSend } from './mail.js';
 import { registryDeps } from './registry.js';
 import { err, ok } from './result.js';
@@ -151,7 +154,7 @@ async function main(): Promise<void> {
     }
     const storage = garageStorage(config.value.garage);
     const { mailHostDomain } = config.value;
-    const mailHost = mailHostDomain === undefined ? undefined : { hostDomain: mailHostDomain, dns: mailDns() };
+    const mailHost = mailHostDomain === undefined ? undefined : { hostDomain: mailHostDomain, dns: mailDns(), budget: mailBudget() };
     if (mailHost !== undefined) {
         const selectors = await ensureDkimKeys(pool, config.value.kek);
         if (selectors.length > 0) {
@@ -240,6 +243,18 @@ async function main(): Promise<void> {
     });
     keys.listen(config.value.keysPort);
 
+    // The mail API (decision 260), as the key API with a token of its own; without Mail it says so.
+    const mailApi = createMailApiServer({
+        authenticate: rememberingAuthenticator(tokenReviewAuthenticator(kubeConfig, MAIL_AUDIENCE)),
+        ...(mailHost === undefined
+            ? {}
+            : { send: (caller, body) => sendMessage({ pool, kek: config.value.kek, hostDomain: mailHost.hostDomain }, caller.projectId, caller, body) }),
+        budget: mailHost?.budget ?? mailBudget(),
+        limits: { callers: rateLimiter(CALL_LIMIT), refusals: rateLimiter(REFUSAL_LIMIT) },
+        log,
+    });
+    mailApi.listen(config.value.mailPort);
+
     // The control plane's own e-mails, the invitations (decision 142).
     const mailSender = (mail: MailConfig) =>
         mail.kind === 'ses'
@@ -326,6 +341,7 @@ async function main(): Promise<void> {
         metricsPort: config.value.metricsPort,
         keysPort: config.value.keysPort,
         componentsPort: config.value.componentsPort,
+        mailPort: config.value.mailPort,
         allowedCallers: [...config.value.allowedCallers],
         billingCallers: [...config.value.billingCallers],
         newAccountHolds: config.value.newAccountHolds,
@@ -341,6 +357,7 @@ async function main(): Promise<void> {
         server.close();
         internal.close();
         keys.close();
+        mailApi.close();
         clearInterval(limitedFlush);
         metrics.close();
         components.close();

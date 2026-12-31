@@ -1,8 +1,8 @@
 /**
- * `oup mail domain`: the domains a Project sends e-mail from
+ * `oup mail`: the domains a Project sends e-mail from, and sending
  * (ARCHITECTURE.md, "Mail"). Pure, so it is tested without an API.
  */
-import type { MailDomain, MailDomainRecord } from '@openupstream/sdk';
+import type { MailAttachment, MailDomain, MailDomainRecord, MailMessageInput } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 const when = (timestamp: string): string => `${timestamp.slice(0, 16).replace('T', ' ')} UTC`;
@@ -39,3 +39,32 @@ export const mailDomainNamed = (domains: readonly MailDomain[], domain: string, 
     const found = domains.find((mail) => mail.domain === domain);
     return found === undefined ? err(`no Mail domain ${domain} in ${project}; oup mail domain list shows them`) : ok(found);
 };
+
+/** Which Services and Jobs may send from it. */
+export const formatMailGrants = (mail: Pick<MailDomain, 'grants'>): string[] =>
+    (mail.grants ?? []).length === 0
+        ? ['GRANTS: none; Members and Account tokens can send, Services and Jobs need one (oup mail grant)']
+        : [`GRANTS: ${(mail.grants ?? []).map((grant) => `${grant.holder} ${grant.name}`).join(', ')}`];
+
+/** The Message `oup mail send` was asked for; what was not given is left out. */
+export const mailMessage = (given: {
+    readonly from: string;
+    readonly to: string[];
+    readonly cc?: string[] | undefined;
+    readonly bcc?: string[] | undefined;
+    readonly replyTo?: string[] | undefined;
+    readonly subject: string;
+    readonly text?: string | undefined;
+    readonly html?: string | undefined;
+    readonly attachments: MailAttachment[];
+}): MailMessageInput => ({
+    from: given.from,
+    to: given.to,
+    ...(given.cc === undefined ? {} : { cc: given.cc }),
+    ...(given.bcc === undefined ? {} : { bcc: given.bcc }),
+    ...(given.replyTo === undefined ? {} : { replyTo: given.replyTo }),
+    subject: given.subject,
+    ...(given.text === undefined ? {} : { text: given.text }),
+    ...(given.html === undefined ? {} : { html: given.html }),
+    ...(given.attachments.length === 0 ? {} : { attachments: given.attachments }),
+});

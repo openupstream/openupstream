@@ -208,12 +208,13 @@ spec:
             - {name: metrics, containerPort: 8083}
             - {name: keys, containerPort: 8084}
             - {name: components, containerPort: 8085}
+            - {name: mail, containerPort: 8086}
           readinessProbe:
             httpGet: {path: /v1/health, port: http}
             periodSeconds: 5
           resources:
             requests: {cpu: 50m, memory: 128Mi}
-            limits: {memory: 256Mi}
+            limits: {memory: 512Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -245,6 +246,7 @@ spec:
     - {name: waitlist, port: 8082, targetPort: waitlist}
     - {name: keys, port: 8084, targetPort: keys}
     - {name: components, port: 8085, targetPort: components}
+    - {name: mail, port: 8086, targetPort: mail}
 ---
 # The platform Project's namespace is isolated like every Project's (the
 # operators' NetworkPolicy project-isolation); this one also admits the
@@ -284,6 +286,24 @@ spec:
               - {key: openupstream.io/project-id, operator: Exists}
       ports:
         - {port: 8084, protocol: TCP}
+---
+# The mail API (decision 260): as the key API, on a port of its own.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mail-api-from-projects
+  namespace: project-00000000-0000-4000-8000-000000000002
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: control-plane}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - {key: openupstream.io/project-id, operator: Exists}
+      ports:
+        - {port: 8086, protocol: TCP}
 ---
 # Functions' components (decision 216): the shared runner fetches the
 # component of each Function it runs, by Project and digest, on this port

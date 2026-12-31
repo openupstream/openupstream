@@ -8,87 +8,25 @@
  * gets `OUP_KEYS_URL` and `OUP_KEYS_TOKEN_FILE`. The platform replaces the
  * token in that file about once an hour, so it is read on every call.
  */
-import { readFile } from 'node:fs/promises';
 import { KEYS_TOKEN_FILE_ENV, KEYS_URL_ENV } from './internal.js';
-import { errorMessage } from './index.js';
 import { KEY_CALL_LIMITS } from './model.js';
+import { type PodCallError, type PodCallOptions, type PodCallResult, podCaller } from './pod.js';
 
 /** Strings given with a value when it is encrypted, which must be given again, equal, to decrypt it. Not secret, and recorded. */
 export type KeyContext = Readonly<Record<string, string>>;
 
-export type KeysError =
-    /** This container has no grant on any Key: the two environment variables are missing. */
-    | { readonly kind: 'no-identity'; readonly message: string }
-    /** The key API could not be reached, also after trying again. */
-    | { readonly kind: 'unreachable'; readonly message: string }
-    /** The key API's answer: 403 without a grant for the operation, 404 for no such Key, 400 for what cannot be decrypted, 429 above the rate limit, … */
-    | { readonly kind: 'status'; readonly status: number; readonly message: string };
-
-export type KeysResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: KeysError };
-
-export interface KeysOptions {
-    /** The process's environment by default. */
-    readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly fetch?: typeof fetch;
-    readonly readToken?: (path: string) => Promise<string>;
-    /**
-     * How often a call that could not connect is tried again, a second
-     * apart (5 by default). A container's connections in its first second
-     * are refused, until the platform's network knows its address.
-     */
-    readonly retries?: number;
-    readonly retryDelayMs?: number;
-    /** How long one attempt may take before it counts as not connected (10 s by default). */
-    readonly timeoutMs?: number;
-}
-
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** `status`: 403 without a grant for the operation, 404 for no such Key, 400 for what cannot be decrypted, 429 above the rate limit, … */
+export type KeysError = PodCallError;
+export type KeysResult<T> = PodCallResult<T>;
+export type KeysOptions = PodCallOptions;
 
 /** The client for the key API of the container it runs in. */
 export function keys(options: KeysOptions = {}) {
-    const env = options.env ?? process.env;
-    const request = options.fetch ?? fetch;
-    const readToken = options.readToken ?? ((path: string) => readFile(path, 'utf8'));
-    const retries = options.retries ?? 5;
-    const retryDelayMs = options.retryDelayMs ?? 1000;
-    const timeoutMs = options.timeoutMs ?? 10_000;
-
-    const call = async <T>(key: string, operation: 'encrypt' | 'decrypt', body: unknown): Promise<KeysResult<T>> => {
-        const url = env[KEYS_URL_ENV];
-        const tokenFile = env[KEYS_TOKEN_FILE_ENV];
-        if (url === undefined || url === '' || tokenFile === undefined || tokenFile === '') {
-            return {
-                ok: false,
-                error: { kind: 'no-identity', message: `${KEYS_URL_ENV} and ${KEYS_TOKEN_FILE_ENV} are not set: this Service or Job has no grant on a Key (oup key grant)` },
-            };
-        }
-        const attempt = async (left: number): Promise<KeysResult<T>> => {
-            const sent = await readToken(tokenFile)
-                .then((token) =>
-                    request(`${url}/v1/keys/${encodeURIComponent(key)}/${operation}`, {
-                        method: 'POST',
-                        headers: { authorization: `Bearer ${token.trim()}`, 'content-type': 'application/json' },
-                        body: JSON.stringify(body),
-                        // A connection that is accepted but never answered must not hold the caller for good.
-                        signal: AbortSignal.timeout(timeoutMs),
-                    }),
-                )
-                .then(
-                    (response) => ({ response }),
-                    (error: unknown) => ({ failure: error instanceof Error ? error.message : String(error) }),
-                );
-            if ('failure' in sent) {
-                if (left > 0) {
-                    await wait(retryDelayMs);
-                    return attempt(left - 1);
-                }
-                return { ok: false, error: { kind: 'unreachable', message: sent.failure } };
-            }
-            const answer: unknown = await sent.response.json().catch(() => undefined);
-            return sent.response.ok ? { ok: true, value: answer as T } : { ok: false, error: { kind: 'status', status: sent.response.status, message: errorMessage(answer, sent.response.statusText || `HTTP ${sent.response.status}`) } };
-        };
-        return attempt(retries);
-    };
+    const post = podCaller(
+        { urlEnv: KEYS_URL_ENV, tokenFileEnv: KEYS_TOKEN_FILE_ENV, missing: 'this Service or Job has no grant on a Key (oup key grant)', timeoutMs: 10_000 },
+        options,
+    );
+    const call = <T>(key: string, operation: 'encrypt' | 'decrypt', body: unknown): Promise<KeysResult<T>> => post<T>(`/v1/keys/${encodeURIComponent(key)}/${operation}`, body);
 
     return {
         /**

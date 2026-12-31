@@ -21,6 +21,10 @@
     "./keys": {
       "types": "./dist/keys.d.ts",
       "import": "./dist/keys.js"
+    },
+    "./mail": {
+      "types": "./dist/mail.d.ts",
+      "import": "./dist/mail.js"
     }
   },
   "files": [

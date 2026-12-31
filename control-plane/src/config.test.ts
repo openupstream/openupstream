@@ -28,6 +28,7 @@ test('a complete environment, with defaults for the rest', () => {
     assert.equal(config.value.metricsPort, 8083);
     assert.equal(config.value.keysPort, 8084);
     assert.equal(config.value.componentsPort, 8085);
+    assert.equal(config.value.mailPort, 8086);
     assert.deepEqual(config.value.mailCallers, new Set(['system:serviceaccount:openupstream-system:mail-sender']));
     assert.deepEqual(config.value.dnsCallers, new Set(['system:serviceaccount:openupstream-system:dns-operator']));
     assert.deepEqual(config.value.functionsCallers, new Set(['system:serviceaccount:openupstream-system:functions-operator']));
