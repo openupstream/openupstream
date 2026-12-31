@@ -343,7 +343,8 @@ _Avoid_: incident, log entry, Kubernetes event
 
 **Usage event**:
 A record that a Resource consumed a measured amount of one billable unit
-over a time interval.
+over a time interval. For Mail the unit is the recipient a Message was
+accepted for.
 
 **Egress**:
 Bytes the platform sends to the internet in HTTP responses for a Project's

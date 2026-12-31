@@ -1477,12 +1477,12 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262, 265
-and 266,
+Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262, 265,
+266 and 270,
 [ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
 Built so far: Mail domains, the queue, the sender, sending, Delivery
-events, the Suppression list, the webhook, the send limit, the pause and
-the platform alerts (Build order 20, steps 2 to 6). Sending only, and for
+events, the Suppression list, the webhook, the send limit, the pause,
+the platform alerts and metering (Build order 20, steps 2 to 7). Sending only, and for
 transactional mail: codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
@@ -1699,8 +1699,9 @@ transactional mail: codes, notifications, receipts.
 - Metering and price (decision 244): each recipient the API accepts is
   one unit, €0.25 net per 1,000, a bounced one included and one refused
   for the Suppression list or the send limit not; a Message's bytes times its
-  recipients count as the Project's Egress. Hourly Usage events, as for
-  Functions. No free allowance beyond decision 209's month under €1.
+  recipients count as the Project's Egress. Hourly Usage events of the
+  Mail domain (`mail_recipients` and `egress_gb`, decision 270; "Metering
+  and billing"). No free allowance beyond decision 209's month under €1.
 - Platform alerts (decision 266, `rules.yaml`, group `mail`), from what
   the control plane serves on its metrics port (`src/mail/metrics.ts`,
   read from the rows): a due delivery that waited 10 minutes
@@ -2111,7 +2112,7 @@ transactional mail: codes, notifications, receipts.
   per Resource, unit and interval start, so an emitter can retry without
   billing twice.
 - Units (GB is 2^30 bytes, as the sizes are); Resources are Databases,
-  Buckets, Services, Jobs and Functions; since decision 189 the Postgres server is
+  Buckets, Services, Jobs, Functions and Mail domains; since decision 189 the Postgres server is
   the Resource in place of the Database (kind `postgres_server`; events
   from before stay `database`, under the same id):
   - `cpu_hours_1x`, `cpu_hours_2x`, `cpu_hours_4x` (decisions 195 and
@@ -2167,6 +2168,13 @@ transactional mail: codes, notifications, receipts.
     a runner's restart is no loss of the counts before it. The Project is
     the Function's row's, or the counters' `project` label for a Function
     deleted since (its row is gone), so its last hour is billed.
+  - `mail_recipients` (decisions 244 and 270): the recipients a Mail
+    domain's Messages were accepted for in the hour, whatever became of
+    them. Each Message's bytes times its recipients are the Mail domain's
+    `egress_gb`. Both are written when the Message is accepted, in its
+    transaction, beside whose it was (`mail_message_accounts`, kept 30
+    days, more than the 14 an hour can wait), so neither deleting the
+    Project nor the Mail domain loses them, and no Prometheus is needed.
 - The billing service reads an Account's month through the internal API,
   `GET /internal/v1/accounts/{id}/usage?month=YYYY-MM`: quantities summed
   per Project, Resource and unit, with the hours metered so far.
@@ -2722,6 +2730,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 265 | Delivery events, what comes back and the webhook (carries out decision 250). Port 25 of the mail address is led to the sender's pod by a destination translation of the mail address agent's, beside its source translation. A webhook gets every event as Standard Webhooks 1.0.0, called by the control plane itself, which connects only to an address it has checked. A webhook that fails is paused as a whole and tested by one call at a time, at most hourly; events wait up to 72 hours, and one that fails while others are taken is given up after 8 tries. A complaint is matched by the envelope sender it names before our header. A fourth kind of bounce, `expired`, is a delivery nobody took in 72 hours. A Message goes once its events have | `hostPort`, or a listener on the node's network; headers and an envelope of our own; no signature (Postmark); a worker of its own for the calls; retrying every event by itself (Resend: 8 times over 28 hours) and then disabling the webhook | `hostPort` opens port 25 on every address of the node, and NetworkPolicies do not apply on its network. Standard Webhooks has libraries in most languages, and a format cannot change once customers verify it. The control plane already calls registries customers name. A dead receiver would get 8 useless calls for each waiting event, and a disabled one is not noticed. Costs: the guard on webhook addresses is our code alone, in the process that holds the Database connection; a receiver that comes back may wait an hour for the next test; one event it cannot digest can delay the others as long when it was the only one waiting; reports arrive unencrypted (no STARTTLS on port 25); a recipient of a Message can complain in the name of another recipient of it |
 | 266 | The pause and the platform alerts of Mail (carries out decisions 243 and 251). An Account is paused at 5% bounces for missing addresses and at least 10 of them, or 0.1% complaints and at least 3, of its last 7 days; a Message counts one complaint. Its queued deliveries wait until an admin lifts the pause or 72 hours have passed. Its owners get an e-mail, an exception to decision 199. Limits and rates are counted per Account and hour, apart from the Projects. A blocklist listing is noticed from recipients' refusals. | The rates alone; only an alert, and pausing by hand; delivering what is queued, or ending it at once; telling the customer only in the API and the dashboard; looking our addresses up on blocklists every hour | By rate alone one complaint among a new Account's 200 recipients (0.5%) would pause it; an alert alone leaves an abuser sending at night. Up to 10,000 queued Messages of a spammer would still leave from our address, and ending them could not be undone for an Account paused by mistake. Mail that stops, such as sign-in codes, is urgent, and Amazon SES and Resend [send an e-mail too](https://resend.com/docs/knowledge-base/account-quotas-and-limits). Spamhaus's free lookups are for non-commercial use. Costs: up to 9 such bounces or 2 complaints pass unnoticed in a week; an innocent Account's queued Messages arrive late or not at all; every pause waits for an admin; we learn of a listing only after Mail was refused; an Account that somebody signs up fake addresses with can be paused for it |
 | 268 | Every npm workspace is compiled and checked with TypeScript 7, the native compiler, except `website/`, which stays on 5.9: `astro check` uses the compiler's JavaScript API, which 7 no longer has in that form, and accepts versions below 7 only. `tsconfig.base.json` names `node` in `types`, since 7 loads no `@types` package by itself | staying on 5.9 everywhere until Astro supports 7; TypeScript 7 for the website too, without `astro check` (its pages would go unchecked) | the emitted JavaScript is the same, and checking the control plane takes 0.2 s instead of 1.7 s. Costs: two compiler versions in the lockfile, and a further `@types` package with globals has to be named in `types`. The website follows once `@astrojs/check` accepts 7 |
+| 270 | How Mail is metered (carries out decision 244). The billed Resource is the Mail domain (kind `mail_domain`): its units are `mail_recipients` and, for the bytes, the `egress_gb` other Resources have. Both are written with the Message when it is accepted and read by the metering pass from there | the Project as the billed Resource, or the Service or Job that sent; a unit of its own for Mail's bytes; counters in Prometheus, as for Functions; counting deliveries once they have ended | an invoice names what the customer set up, and a Member's Message has no Service or Job. The bytes have the price of Egress. Prometheus' `increase` estimates and loses what a restart cuts off, while the rows are exact. A delivery may end 72 hours later, in the next month. Costs: the customer sees per Mail domain, not per Service, what sent; a Mail domain deleted and added again is two on the invoice; a delivery that a pause lets expire is billed all the same |
 
 ## Open questions
 
@@ -3896,7 +3905,7 @@ Decisions table once it is settled.
 
 20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262 and 265, [ADR-0025](docs/adr/0025-mail.md),
     [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-    Steps, a pull request each; 1 to 5 are done:
+    Steps, a pull request each; 1 to 7 are done:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
        written for it, nothing kept in the repository (decision 247).
@@ -3947,7 +3956,10 @@ Decisions table once it is settled.
     6. The send limit, probation, pausing, the platform alerts and the
        admins' page. Built (decision 266), with `oup mail status` and the
        e-mail to the owners.
-    7. Metering and the price on the website's billing page.
+    7. Metering and the price on the website's billing page. Built
+       (decision 270). The billing service needs the price of
+       `mail_recipients` before step 8; the page says that Mail is not
+       available yet, until then.
     8. Going live: the two addresses and their reverse DNS, port 25
        opened by the providers, the zone `oupmail.net`, `abuse@` and
        `postmaster@`, registration with Google Postmaster Tools,

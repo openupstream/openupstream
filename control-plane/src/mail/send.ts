@@ -31,14 +31,15 @@ export type SendReply =
 const refuse = (status: 400 | 403 | 404 | 409 | 413 | 422 | 429, error: string): SendReply => ({ status, body: { error } });
 
 interface SendingDomain {
+    readonly id: string;
     readonly accountId: string;
     readonly bounceHost: string;
 }
 
 /** Whether the Project, or a Service or Job of it, may send from the domain. */
 async function sendingDomain(sending: MailSending, projectId: string, caller: KeyCaller | undefined, domain: string): Promise<Result<SendingDomain, string>> {
-    const { rows } = await sending.pool.query<{ account_id: string; verified: boolean; bounce_label: string; bounce_state: string | null; granted: boolean }>(
-        `select p.account_id, m.verified_at is not null as verified, m.bounce_label, m.bounce_state,
+    const { rows } = await sending.pool.query<{ id: string; account_id: string; verified: boolean; bounce_label: string; bounce_state: string | null; granted: boolean }>(
+        `select m.id, p.account_id, m.verified_at is not null as verified, m.bounce_label, m.bounce_state,
                 exists (select 1 from mail_grants mg where mg.mail_domain_id = m.id and $3::uuid in (mg.service_id, mg.job_id)) as granted
          from mail_domains m join projects p on p.id = m.project_id where m.project_id = $1 and m.domain = $2`,
         [projectId, domain, caller?.id ?? null],
@@ -51,7 +52,7 @@ async function sendingDomain(sending: MailSending, projectId: string, caller: Ke
         return err(`${domain} is no Mail domain of this Project; add it first (oup mail domain add ${domain})`);
     }
     return row.verified
-        ? ok({ accountId: row.account_id, bounceHost: row.bounce_state === 'found' ? `${row.bounce_label}.${domain}` : bounceHost(sending.hostDomain) })
+        ? ok({ id: row.id, accountId: row.account_id, bounceHost: row.bounce_state === 'found' ? `${row.bounce_label}.${domain}` : bounceHost(sending.hostDomain) })
         : err(`the Mail domain ${domain} is not verified: its DKIM records are not found`);
 }
 
@@ -148,6 +149,7 @@ export async function sendMessage(sending: MailSending, projectId: string, calle
                 accountId,
                 projectId,
                 pool: taken.pool,
+                mailDomainId: domain.value.id,
                 bounceHost: domain.value.bounceHost,
                 from: message.from.address,
                 subject: message.subject,

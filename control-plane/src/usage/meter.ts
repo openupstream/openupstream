@@ -35,6 +35,10 @@
  *   `oup_function_cpu_ms_total`, one series per Function and replica),
  *   under the Project of the Function's row, or of the counters' `project`
  *   label for a Function deleted since.
+ * - `mail_recipients` (decisions 244 and 270): the recipients a Mail
+ *   domain's Messages were accepted for in the hour, whatever became of
+ *   them, and their bytes times the recipients as its `egress_gb`. From the
+ *   rows kept beside the Messages, which a deleted Project's outlive.
  *
  * GB is 2^30 bytes throughout, as the sizes are. Each hour is metered once
  * all its figures could be read; until then it is tried again, and an
@@ -85,6 +89,16 @@ export interface MeteredBucket {
     readonly deletedAt: Date | undefined;
 }
 
+/** What a Mail domain's Messages of the hour came to. */
+export interface MeteredMail {
+    readonly mailDomainId: string;
+    readonly projectId: string;
+    readonly accountId: string;
+    readonly recipients: number;
+    /** Each Message's bytes times its recipients. */
+    readonly bytes: number;
+}
+
 /** One run of a Job (a pod), from kube-state-metrics: when it started and ended, its memory limit and its CPU request. */
 export interface JobRun {
     readonly namespace: string;
@@ -118,6 +132,7 @@ export interface HourFigures {
     readonly projectOfFunction?: ReadonlyMap<string, string>;
     readonly databases: readonly MeteredDatabase[];
     readonly buckets: readonly MeteredBucket[];
+    readonly mail?: readonly MeteredMail[];
     /** Each Project's Account, deleted Projects included. */
     readonly accountOf: ReadonlyMap<string, string>;
 }
@@ -230,8 +245,14 @@ export function eventsForHour(start: Date, figures: HourFigures): { readonly eve
     for (const bucket of figures.buckets) {
         add(bucket.projectId, 'bucket', bucket.id, 'storage_gb_hours', (bucket.bytes / GiB) * shareOfHour(start, bucket.createdAt, bucket.deletedAt));
     }
+    for (const mail of figures.mail ?? []) {
+        add(mail.projectId, 'mail_domain', mail.mailDomainId, 'mail_recipients', mail.recipients);
+        add(mail.projectId, 'mail_domain', mail.mailDomainId, 'egress_gb', mail.bytes / GiB);
+    }
+    // A Project's row may be gone by now; its Mail still names the Account.
+    const accountOf = new Map([...(figures.mail ?? []).map((mail) => [mail.projectId, mail.accountId] as const), ...figures.accountOf]);
     const events = [...sums.values()].flatMap((sum): UsageEventInput[] => {
-        const accountId = figures.accountOf.get(sum.projectId);
+        const accountId = accountOf.get(sum.projectId);
         if (accountId === undefined) {
             unattributed += 1;
             return [];
@@ -417,7 +438,7 @@ async function meterHour(
         if (now.getTime() - end.getTime() < NO_DATA_WAIT_MS) {
             return err('Prometheus has no samples at the end of the hour yet');
         }
-        deps.log({ msg: 'metering: no Prometheus data for the hour; only Databases and Buckets metered', hour: start.toISOString() });
+        deps.log({ msg: 'metering: no Prometheus data for the hour; only Databases, Buckets and Mail metered', hour: start.toISOString() });
     }
     const databases = await deps.pool.query<{ id: string; project_id: string; memory_mb: number; storage_gb: number; tier: PostgresTier; created_at: Date; deleted_at: Date | null }>(
         // What is sized and runs is the Postgres server (decision 189), metered under its id, which is its first Database's.
@@ -437,6 +458,12 @@ async function meterHour(
         createdAt: row.created_at,
         deletedAt: row.deleted_at ?? undefined,
     }));
+    const mail = await deps.pool.query<{ mail_domain_id: string; project_id: string; account_id: string; recipients: string; bytes: string }>(
+        `select mail_domain_id, project_id, account_id, sum(recipients) as recipients, sum(size_bytes::bigint * recipients) as bytes from mail_message_accounts
+         where created_at >= $1 and created_at < $2 and mail_domain_id is not null and project_id is not null
+         group by mail_domain_id, project_id, account_id`,
+        [start, end],
+    );
     const projects = await deps.pool.query<{ id: string; account_id: string }>('select id, account_id from projects');
     const functions = await deps.pool.query<{ id: string; project_id: string }>('select id, project_id from functions');
     const { events, unattributed } = eventsForHour(start, {
@@ -465,6 +492,13 @@ async function meterHour(
             deletedAt: row.deleted_at ?? undefined,
         })),
         buckets,
+        mail: mail.rows.map((row) => ({
+            mailDomainId: row.mail_domain_id,
+            projectId: row.project_id,
+            accountId: row.account_id,
+            recipients: Number(row.recipients),
+            bytes: Number(row.bytes),
+        })),
         accountOf: new Map(projects.rows.map((row) => [row.id, row.account_id])),
     });
     // One statement, so the events and the hour land together or not at all.

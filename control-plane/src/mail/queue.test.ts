@@ -1,6 +1,6 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { MailLease, MailPool } from '@openupstream/sdk';
 import { inTransaction } from '../db/transaction.js';
 import { deleteProject } from '../projects/store.js';
@@ -36,7 +36,7 @@ async function owner(): Promise<Owner> {
 const enqueue = async (from: Owner, recipients: readonly string[], pool: MailPool = 'main'): Promise<string> => {
     const queued = await inTransaction(
         db.pool,
-        (client) => enqueueMessage(client, kek, { ...from, pool, bounceHost: 'bounce.mail.test', from: 'shop@shop.example', subject: 'Hi', recipients, content: CONTENT }),
+        (client) => enqueueMessage(client, kek, { ...from, pool, mailDomainId: randomUUID(), bounceHost: 'bounce.mail.test', from: 'shop@shop.example', subject: 'Hi', recipients, content: CONTENT }),
         (result) => result.ok,
     );
     assert.ok(queued.ok);

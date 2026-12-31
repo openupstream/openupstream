@@ -44,8 +44,8 @@ something is planned and not built.
   pg-boss and Graphile Worker package the pattern. You get transactional
   enqueue and one service less to depend on. A Service without a port is
   the worker.
-- **Mail.** Sending from your own domain is planned and not there yet;
-  until then use SES, Resend, Scaleway TEM or similar. Receiving mail
+- **Mail.** Sending from your own domain is planned and not there yet
+  ([what it will cost](/docs/billing/#prices)); until then use SES, Resend, Scaleway TEM or similar. Receiving mail
   will not be offered.
 - **A CDN.** Put one in front if you want a global edge. Ingress is in
   Germany.
