@@ -15,6 +15,11 @@ import {
     INTERNAL_DNS_ZONES_PATH,
     INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
+    INTERNAL_MAIL_LEASES_PATH,
+    INTERNAL_MAIL_OUTCOMES_PATH,
+    type MailLease,
+    type MailOutcome,
+    internalMailContentPath,
     INTERNAL_ROUTES_PATH,
     INTERNAL_SERVICES_PATH,
     PLATFORM,
@@ -115,6 +120,17 @@ const functionRows: FunctionRow[] = [
     },
 ];
 const madauthSidecar = 'system:serviceaccount:project-00000000-0000-4000-8000-000000000002:madauth';
+const mailSender = 'system:serviceaccount:openupstream-system:mail-sender';
+const mailLease: MailLease = {
+    deliveryId: '0b7c3f1e-2d4a-4c8b-9e6f-666666666661',
+    leaseId: '0b7c3f1e-2d4a-4c8b-9e6f-666666666662',
+    messageId: '0b7c3f1e-2d4a-4c8b-9e6f-666666666663',
+    recipient: 'ada@example.test',
+    envelopeFrom: 'b-x@bounce.mail.test',
+    sizeBytes: 4,
+    attempt: 1,
+};
+const mailReported: MailOutcome[] = [];
 /** What the madAuth calls did, in order. */
 const madauthCalls: string[] = [];
 const accountId = '0b7c3f1e-2d4a-4c8b-9e6f-1a2b3c4d5e6f';
@@ -160,6 +176,12 @@ before(async () => {
         reportDnsZone: async (id, report) => void dnsReports.push([id, report]),
         dnsZoneRemoved: async (id) => void dnsReports.push([id]),
         madauthCallers: new Set([madauthSidecar]),
+        mailCallers: new Set([mailSender]),
+        mail: {
+            lease: async (asking) => [{ ...mailLease, attempt: asking.limit }],
+            content: async (id) => (id === mailLease.messageId ? ok(Buffer.from([0x46, 0xff, 0x0d, 0x0a])) : id === unknownId ? ok(undefined) : err('sealed with another key')),
+            record: async (outcomes) => void mailReported.push(...outcomes),
+        },
         removeUser: async (subject) => void madauthCalls.push(`user ${subject}`),
         revokeApiKey: async (subject, keyId) => void madauthCalls.push(`key ${subject} ${keyId}`),
         isInvited: async (hash) => hash === 'a'.repeat(64),
@@ -416,6 +438,36 @@ test("the Databases operator's long-poll answers once a Service's role is in its
     assert.ok(Date.now() - begun < 250);
     assert.deepEqual(await answered.json(), withRole);
     databaseRowsNow = rows;
+});
+
+test('the sender leases deliveries, reads a leased Message and reports outcomes; nobody else does', async () => {
+    const call = (path: string, body?: unknown, as = mailSender) =>
+        fetch(`${base}${path}`, {
+            headers: { authorization: `Bearer ${as}` },
+            ...(body === undefined ? {} : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }),
+        });
+    const leased = await call(INTERNAL_MAIL_LEASES_PATH, { pool: 'main', limit: 7 });
+    assert.deepEqual(await leased.json(), [{ ...mailLease, attempt: 7 }]);
+    for (const body of ['{', { pool: 'other', limit: 1 }, { pool: 'main', limit: 0 }, { pool: 'main', limit: 101 }]) {
+        assert.equal((await call(INTERNAL_MAIL_LEASES_PATH, body)).status, 400);
+    }
+    const content = await call(internalMailContentPath(mailLease.messageId));
+    assert.equal(content.headers.get('content-type'), 'message/rfc822');
+    assert.deepEqual(Buffer.from(await content.arrayBuffer()), Buffer.from([0x46, 0xff, 0x0d, 0x0a]));
+    assert.equal((await call(internalMailContentPath(unknownId))).status, 404);
+    assert.equal((await call(internalMailContentPath(accountId))).status, 500);
+
+    const { deliveryId, leaseId } = mailLease;
+    const outcomes: MailOutcome[] = [
+        { deliveryId, leaseId, result: 'bounced', response: '550 5.1.1 no such user', code: 550, status: '5.1.1', host: 'mx.example.test', encrypted: true },
+        { deliveryId, leaseId, result: 'postponed', seconds: 60, refused: true },
+    ];
+    assert.equal((await call(INTERNAL_MAIL_OUTCOMES_PATH, { outcomes })).status, 204);
+    assert.deepEqual(mailReported, outcomes);
+    assert.equal((await call(INTERNAL_MAIL_OUTCOMES_PATH, { outcomes: [{ deliveryId, leaseId, result: 'lost' }] })).status, 400);
+
+    assert.equal((await call(INTERNAL_MAIL_LEASES_PATH, { pool: 'main', limit: 1 }, operator)).status, 403);
+    assert.equal((await call(internalMailContentPath(mailLease.messageId), undefined, operator)).status, 403);
 });
 
 test('the DNS operator lists zones and reports on them; others get 403', async () => {

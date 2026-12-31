@@ -58,7 +58,8 @@ DNS zone routes answer 503 and the DNS operator has nothing to do;
 `DNS_CALLERS`, default the DNS operator's (`dns-operator`); `ROUTES_CALLERS`, default the Routes operator's;
 `SERVICES_CALLERS`, default the Services operator's; `JOBS_CALLERS`,
 default the Jobs operator's; `FUNCTIONS_CALLERS`, default the Functions
-operator's (`functions-operator`); `MADAUTH_CALLERS`, default madAuth's
+operator's (`functions-operator`); `MAIL_CALLERS`, default Mail's sender
+(`mail-sender`); `MADAUTH_CALLERS`, default madAuth's
 ServiceAccount, whose sidecar passes on deleted users and revoked API
 keys and asks whether an address is invited; `MAIL` for the invitations'
 e-mails (decision 142): `ses` with `MAIL_FROM`, `SES_REGION` and the
@@ -310,7 +311,13 @@ control plane makes the platform's two DKIM keys at its first start
 (`mail_dkim_keys`, the private halves sealed with the key-encryption key;
 `keys.ts`), and a pass every 30 s looks up the Mail domains whose check is
 due (`check.ts`), through the cluster's resolver. What a check changes is
-in `recordCheck` (`store.ts`, decision 255). Nothing sends yet.
+in `recordCheck` (`store.ts`, decision 255).
+
+`queue.ts` is the queue (decision 258): a Message's signed bytes, sealed
+with its Project's data key until its last delivery ends, and a delivery
+per recipient, which the sender (`operators/src/mail-sender`) leases and
+reports on through the internal API. Nothing puts a Message in it yet
+(Build order 20, step 4).
 
 ## Cleanup
 
@@ -405,6 +412,15 @@ valid token, 403 for anyone else, 503 when the token cannot be checked.
   the Postgres channel `operator_rows` (sent by a trigger on every table
   the rows are read from), or as 304 after 25 s. Each replica listens on a
   connection of its own, connected again after a failover.
+- `POST /internal/v1/mail/leases`: `{pool, limit}` (`main` or `probation`,
+  1 to 100) → up to `limit` deliveries to make within five minutes
+  (`MailLease`), in turns per Account; the other pool's too while its
+  sender has not asked for two minutes. `GET
+  /internal/v1/mail/messages/{id}/content`: a leased Message's signed
+  bytes, `message/rfc822`; 404 when none of its deliveries is leased.
+  `POST /internal/v1/mail/outcomes`: `{outcomes}`, at most 100
+  (`MailOutcome`: `delivered`, `bounced`, `deferred` or `postponed`) →
+  204. For `MAIL_CALLERS` only; 503 without Mail (decision 258)
 - `GET /internal/v1/databases`: every Database with its Project
   (`DatabaseRow` in `sdk/src/internal.ts`). For `ALLOWED_CALLERS`
   (default: the Databases operator).

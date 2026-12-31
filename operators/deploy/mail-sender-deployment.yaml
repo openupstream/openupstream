@@ -1,0 +1,60 @@
+# The sender of one pool (mail-sender.yaml): applied once per pool that has
+# a mail node, with POOL_NAME replaced (infra/dev-cluster/platform.sh). A
+# pool without one is sent by the other's sender (decision 243). One
+# replica, the old one ended before the new one starts: the limits per
+# destination are one process's.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mail-sender-POOL_NAME
+  namespace: openupstream-system
+  labels: {app.kubernetes.io/name: mail-sender, openupstream.io/mail-pool: POOL_NAME}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: mail-sender, openupstream.io/mail-pool: POOL_NAME}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: mail-sender, openupstream.io/mail-pool: POOL_NAME}
+    spec:
+      serviceAccountName: mail-sender
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector: {openupstream.io/mail-pool: POOL_NAME}
+      # What it has begun ends within three minutes (src/mail-sender/smtp.ts).
+      terminationGracePeriodSeconds: 200
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: mail-sender
+          image: ghcr.io/openupstream/operators:main
+          command: [node, operators/dist/mail-sender/main.js]
+          env:
+            - {name: MAIL_POOL, value: "POOL_NAME"}
+            - {name: CONTROL_PLANE_URL, value: "http://control-plane.project-00000000-0000-4000-8000-000000000002.svc:8081"}
+            - {name: TOKEN_PATH, value: /var/run/secrets/openupstream/control-plane/token}
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+            - {name: ADDRESS_DIRECTORY, value: /run/openupstream-mail}
+          volumeMounts:
+            - {name: control-plane-token, mountPath: /var/run/secrets/openupstream/control-plane, readOnly: true}
+            - {name: addresses, mountPath: /run/openupstream-mail, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            # Up to 200 MB of Messages at once (src/mail-sender/sender.ts).
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: addresses
+          hostPath: {path: /run/openupstream-mail, type: DirectoryOrCreate}
+        - name: control-plane-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: openupstream-control-plane
+                  expirationSeconds: 3600
+                  path: token

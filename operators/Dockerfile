@@ -17,8 +17,9 @@ COPY operators operators
 RUN npm run build --workspace sdk && npm run build --workspace operators
 
 FROM node:24-alpine
-# ip and tc with JSON output, for the bandwidth agent (busybox's have none).
-RUN apk add --no-cache iproute2
+# ip and tc with JSON output, for the bandwidth agent (busybox's have none);
+# nft for the mail address agent.
+RUN apk add --no-cache iproute2 nftables
 WORKDIR /repo
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./

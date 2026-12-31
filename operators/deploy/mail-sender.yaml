@@ -1,0 +1,168 @@
+# Mail's sender (ARCHITECTURE.md, "Mail"; decisions 248, 249, 257 and 258),
+# for installations with MAIL_HOST_DOMAIN. A mail node is labelled by hand
+# (docs/self-hosting.md, "Mail"):
+#
+#   openupstream.io/mail-pool      main or probation, one node each
+#   openupstream.io/mail-address   an IPv4 address of the node's, used for
+#                                  nothing but mail
+#   openupstream.io/mail-hostname  that address's reverse DNS name
+#
+# The sender itself is an ordinary pod without rights, which its
+# NetworkPolicy lets reach DNS, the control plane's internal API and port 25
+# outside the cluster, nothing else. The mail address agent beside it makes
+# those connections leave from the mail address. The two Deployments, one
+# per pool, are in mail-sender-deployment.yaml. Images are pinned by digest
+# when applied (infra/dev-cluster/platform.sh).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mail-sender
+  namespace: openupstream-system
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mail-sender
+  namespace: openupstream-system
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: mail-sender}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: project-00000000-0000-4000-8000-000000000002}
+      ports:
+        - {port: 8081, protocol: TCP}
+    # Recipients' mail servers, IPv4 only. The ranges are EGRESS_EXCEPT_V4 of
+    # operators/src/kubernetes.ts, which the sender refuses itself too.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - {port: 25, protocol: TCP}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mail-address-agent
+  namespace: openupstream-system
+---
+# Its node's labels; a node is not in a namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openupstream-mail-address-agent
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openupstream-mail-address-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openupstream-mail-address-agent
+subjects:
+  - kind: ServiceAccount
+    name: mail-address-agent
+    namespace: openupstream-system
+---
+# The senders' pods, for their addresses.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mail-address-agent
+  namespace: openupstream-system
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mail-address-agent
+  namespace: openupstream-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mail-address-agent
+subjects:
+  - kind: ServiceAccount
+    name: mail-address-agent
+    namespace: openupstream-system
+---
+# On the node's network as root with NET_ADMIN and no other capability, as
+# the bandwidth agent is: it writes one nftables table of its own.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mail-address-agent
+  namespace: openupstream-system
+  labels: {app.kubernetes.io/name: mail-address-agent}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: mail-address-agent}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: mail-address-agent}
+    spec:
+      hostNetwork: true
+      serviceAccountName: mail-address-agent
+      enableServiceLinks: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: openupstream.io/mail-pool, operator: Exists}
+      containers:
+        - name: mail-address-agent
+          image: ghcr.io/openupstream/operators:main
+          command: [node, operators/dist/mail-address-agent/main.js]
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: ADDRESS_DIRECTORY, value: /run/openupstream-mail}
+          volumeMounts:
+            - {name: addresses, mountPath: /run/openupstream-mail}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 192Mi}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL], add: [NET_ADMIN]}
+      volumes:
+        # Emptied when the node restarts, as its rules are.
+        - name: addresses
+          hostPath: {path: /run/openupstream-mail, type: DirectoryOrCreate}

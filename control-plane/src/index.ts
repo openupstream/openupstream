@@ -58,6 +58,7 @@ import { createMetricsApp } from './metrics.js';
 import { platformRowsMissing, seedPlatform } from './platform.js';
 import { mailDns, mailDomainsPass } from './mail/check.js';
 import { ensureDkimKeys } from './mail/keys.js';
+import { leaseDeliveries, leasedContent, recordOutcomes } from './mail/queue.js';
 import { type Message, sesClient, sesSend } from './mail.js';
 import { registryDeps } from './registry.js';
 import { err, ok } from './result.js';
@@ -170,6 +171,16 @@ async function main(): Promise<void> {
         jobsCallers: config.value.jobsCallers,
         functionsCallers: config.value.functionsCallers,
         dnsCallers: config.value.dnsCallers,
+        mailCallers: config.value.mailCallers,
+        ...(mailHost === undefined
+            ? {}
+            : {
+                  mail: {
+                      lease: (asking) => leaseDeliveries(pool, config.value.kek, asking),
+                      content: (messageId) => leasedContent(pool, config.value.kek, messageId),
+                      record: (outcomes) => recordOutcomes(pool, outcomes),
+                  },
+              }),
         madauthCallers: config.value.madauthCallers,
         listDatabaseRows: () => listDatabaseRows(pool, config.value.customerDomain),
         listDomainRoutings: () => listDomainRoutings(pool),
