@@ -28,7 +28,7 @@ defined in [GLOSSARY.md](GLOSSARY.md).
 - Synchronous multi-site writes (RPO 0). Replication is asynchronous; RPO is
   seconds, RTO is the failover time of CloudNativePG (measured: writes back
   88 s after a whole Site went dark, see Postgres).
-- Queues, mail, DNS, CDN, log analytics. See `docs/scope.md`.
+- Queues, mail, CDN, log analytics. See `docs/scope.md`.
 - Own hardware. Everything runs on rented servers (Hetzner, OVHcloud, netcup).
 - Building images on the platform. Customers bring a built image, or build
   it in their own CI with our GitHub Action (decision 229).
@@ -190,7 +190,10 @@ whose nodes do not match it.
   TTL 60 s. Custom domains CNAME to it. An apex domain cannot be a CNAME, and
   A/AAAA records copied into the customer's zone would never drop a failed
   Site, so apex domains need CNAME flattening (ALIAS/ANAME) at the customer's
-  DNS provider, or a `www` Domain with the apex redirecting to it.
+  DNS provider, or a `www` Domain with the apex redirecting to it. Decided,
+  not built yet (decision 240): a domain whose DNS zone the platform hosts
+  gets its apex answered with the compute Sites' health-checked records
+  (see Routing and domains).
 - bunny.net DNS health-checks both Sites over HTTP every 30 s from three
   regions and drops a failed Site's records. The checks run outside our
   Sites and do not depend on any hosting provider's API. They only ask port
@@ -1519,6 +1522,23 @@ grants and their newest calls), the demo app `keys` and the guide
   Hostnames under the customer domain and our own domain cannot be claimed,
   nor one another Project has verified. Deleting a custom domain deletes
   its Routes; the default Domain goes only with its Project.
+- DNS hosting (decision 240,
+  [ADR-0025](docs/adr/0025-dns-hosting.md)), decided and not built yet
+  (Build order 20). A Project may have DNS zones: a domain name with its
+  records (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS; zone files imported and
+  exported), kept in the control plane's Database, which is the source of
+  truth. An operator applies them to a DNS provider behind an interface,
+  bunny.net first, and removes there what the Database does not have. A
+  new zone is pending and takes records; it is published after the same
+  TXT proof as a custom domain, and active once the domain is delegated to
+  the installation's nameserver names, which are names of our own that
+  resolve to the provider's nameservers. A platform record points a name,
+  the apex included, at the compute Sites with the ingress name's health
+  checks; a hostname of a zone added as a Domain of the same Project needs
+  no proof and gets its platform record by itself. A zone can be signed
+  (DNSSEC), with the DS record shown for the registrar. Without a
+  configured provider an installation has no DNS zones. Customers whose
+  DNS stays elsewhere use the CNAME as before.
 - A Route sends a path prefix (`/` or `/a/b`, no trailing slash) to a Bucket,
   optionally with SPA fallback, to a Service or to a Function (decision
   159; the Route is stored since decision 216, served once the Functions
@@ -2374,6 +2394,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 237 | A dev cluster may run smaller Functions runner replicas: `FUNCTION_RUNNER_MEMORY_MB` for `infra/dev-cluster/platform.sh` (MiB, default 2048, at least 1024) is each replica's memory request and limit, and all but 512 MiB of it its pool (`MEMORY_POOL_MB`, decision 227); the script rewrites the manifest's three values when applying it and records the size in the ConfigMap `function-runner/function-runner-settings`, which later runs keep until it is set again, as decision 190 does for monitoring. Production and the Incus dev cluster keep 2 GiB. The install command `infra/dev-cluster-hetzner/up.sh` prints sets 1536 (a pool of 1024 MB) | running less monitoring on branch clusters (`GRAFANA=off PLATFORM_LOGS=off`, decision 190); platform Databases at 256 MB (constants of the SDK shared by the bootstrap, the control plane's seed and the recovery script, and production's control-plane Database has no memory to give); larger compute VMs (two `cpx42`: about €0.31 an hour instead of €0.19, and 20 shared cores where the account already refused 24); requesting less than the limit (the node would not hold the pool, which decision 227 wants held) | since decision 227 a replica requests 2 GiB where it requested 128 Mi, and on three `cpx32` (8 GB, about 7.6 GiB allocatable) the compute nodes are then at 76% and 88% of their memory requested: the second replica, which must be in the other Site, missed by about 0.25 GiB, `platform.sh` timed out at its rollout and the Functions operator after it was never applied (`pr-250`, `pr-263`, two installs on 2026-12-09). 512 MiB less per replica fits, and keeps the monitoring a branch's test may need. The Incus dev cluster's compute VMs (10 GiB, 63% and 66% requested with both replicas) are not affected. Costs: on a branch cluster two requests of 512 MB fill a replica, not three, so decision 227's recorded numbers (3 answers and 9 times 503 of 12) do not reproduce there without `FUNCTION_RUNNER_MEMORY_MB=2048` and room made for it; the default Site's node is then at 97% of its memory requested (about 0.2 GiB free) and the other compute node at 83%, little for a test's own Services, which need `GRAFANA=off` or `PLATFORM_LOGS=off` as well; a `sed` over the manifest that fails when its three lines change form. Run on a branch cluster (2026-12-13, `pr-264`, three `cpx32`): the printed install command ended with exit 0 and all 67 pods running, a replica in each compute Site with 1536Mi and a pool of 1024, and a second `platform.sh` without the setting kept the recorded size |
 | 238 | Security updates merge and are released without a person. Dependabot opens them for GitHub Actions, cargo and npm (npm: security updates only), and `.github/workflows/security-updates.yml` runs `scripts/security-updates/run.mjs` on `main` every hour. It merges, through the queue (decision 184), an update that GitHub links to an alert or that is in the group `security`, when every commit is Dependabot's own and verified, every check passed and every version change stays inside a caret range (so 0.3 to 0.4 does not); anything else, majors above all, stays open for a maintainer. When a merged npm update is of a runtime dependency of the CLI or the SDK, it releases that package: a version on `main` that has no tag yet is tagged as it is, otherwise a pull request raises the patch version first and the tag follows its merge; the SDK goes first when the CLI needs a version npm does not have. It acts as a GitHub App whose key is in the GitHub Environment `security-updates`, which only `main` may use. Changes decision 80: the Environment `npm-release` has no required reviewers any more, for releases by hand too, and the App is in the bypass list of the tag rulesets. Images are built on every push to `main` as before; clusters are still updated by hand | auto-merging majors too (what the tests miss reaches customers); keeping the approval (a fix waits while the maintainer is away); images only; a workflow on the pull request's event (`pull_request_target` next to a key that can write to `main`); the workflow's own `GITHUB_TOKEN` (cannot read alerts, and what it merges or tags starts no workflow); personal access tokens (one per owner, they expire, and act as a person) | a known hole is closed within hours, not when someone looks. Costs: a compromised patch release of a dependency that passes CI reaches `main` and, for a runtime dependency, npm, unseen; whoever can change a workflow on `main` can publish; a release ships everything on `main`, so unreleased features go out with it; GitHub turns a schedule off after 60 days without activity in the repository |
 | 239 | A Service takes an optional `command` and `args`, as a Job does (decision 95), instead of its image's entrypoint and command: `oup service deploy … -- <command>`, `--no-command` for the image's again; the dashboard shows them. With that, a Cloudflare Worker reaches a Database through Hyperdrive and a Cloudflare Tunnel the customer runs: the official `cloudflare/cloudflared` image as a Service without a port that names the Database, logging in with the Postgres role of an Account token granted that Database. Documented in a guide, not a feature of its own. Run end to end on 2026-12-30 on a three-Site Hetzner dev cluster: writes, transactions and prepared statements from a Worker; Hyperdrive's connections to PgBouncer on TLS 1.3, refused with its default certificate check; 100 requests, 50 at once, and the loss of one `cloudflared` replica without a failed request; the Worker locked out about 4 s after its token was deleted | the guide alone, with an image of the customer's own that sets the command; a managed connection that runs `cloudflared` for the customer; a public Postgres endpoint (Open question 13) | the official image prints its version and exits without a command, and every ready-made image that needs arguments has the same problem; Render's Docker Command and Fly's `--entrypoint` override it too; nothing new faces the internet (ADR-0005), and Cloudflare recommends the tunnel for private databases. Costs: the customer pays for and updates the `cloudflared` Service; Cloudflare cannot verify PgBouncer's certificate, whose CA is the Cluster's own and is not handed out, so that check is off inside the tunnel; the role ends with the token, at most 365 days unless rolled; Hyperdrive shares PgBouncer's 100 client connections per pod with the Project's Services |
+| 240 | DNS hosting in version 1, served by bunny.net ([ADR-0025](docs/adr/0025-dns-hosting.md); reverses "DNS" under "Deliberately not offered" in `docs/scope.md`). A Project may have DNS zones whose records are created and shown only in the dashboard, `oup` and the API; the control plane's Database is the source of truth and an operator applies it to a DNS provider behind an interface, bunny.net first, optional for an installation. A zone is published after the TXT proof of decision 85 and delegated to nameserver names of our own that resolve to bunny.net's nameservers. A platform record answers a name, the apex included, with the compute Sites' health-checked A and AAAA records. Full zones (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, zone-file import and export) with DNSSEC. Customer zones are in our existing bunny.net account, written with a scoped key. Decided 2026-12-31, not built yet (Build order 20) | leaving apex domains to the customer's DNS provider; fixed addresses for apex A records behind two fronts or anycast; nameservers of our own (PowerDNS); bunny.net as the only store; bunny.net's nameserver names; a separate bunny.net account; a flattened CNAME to the ingress name; no DNSSEC at first | apex domains are common and their record follows a failed Site only in a zone we answer for; bunny.net already health-checks our ingress, hosts 500 zones free and brings the anycast network we would otherwise run. Costs: our failure or bunny.net's then reaches a customer's e-mail too; the nameserver names' domain becomes critical; the scoped key reaches our own zones and customer zones count against the account's 500; several points of bunny.net's API are to check before building (ADR-0025) |
 
 ## Open questions
 
@@ -2500,7 +2521,11 @@ Decisions table once it is settled.
     DNS-only key, checked 2026-10-18): whoever reads the Secret
     `cert-manager/bunny-api` controls all our DNS. Options: a separate
     bunny.net account that holds only the zones cert-manager writes to, or
-    delegating `_acme-challenge` to such a zone.
+    delegating `_acme-challenge` to such a zone. Read in bunny.net's
+    documentation on 2026-12-31, not tried: API keys can now be scoped to
+    products, permissions, chosen resources and source addresses, which
+    DNS hosting's operator will use (decision 240); whether a key can be
+    limited to single zones is to check, and would settle this.
 18. **Billing rules with Mollie and lexoffice** (in the billing service,
     decision 77).
     - ~~How the billing service reads usage events~~: settled by decision
@@ -2789,6 +2814,20 @@ Decisions table once it is settled.
     for the GitHub Marketplace; a GitLab CI component; the commit a Service runs shown
     on the dashboard, from the image's `org.opencontainers.image.revision`
     label.
+50. **DNS hosting: what decision 240 left open**
+    ([ADR-0025](docs/adr/0025-dns-hosting.md)). The domain of the
+    nameserver names (one kept only for this, better two names under
+    different top-level domains). Whether and how a DNS zone is billed;
+    bunny.net charges us nothing for up to 500 zones. How many zones an
+    Account may have and how many records a zone. To check on a dev zone
+    before building, since bunny.net's documentation does not say:
+    whether one pair of custom nameserver names in another domain serves
+    many zones; DNSSEC with custom nameserver names, and its API; whether
+    a scoped key can be limited to chosen zones; the API's rate limits;
+    whether bunny.net's nameserver addresses are meant to be stable. Later:
+    a second DNS provider behind the same nameserver names (open question
+    2), and DNS-01 with wildcard certificates for Domains in a hosted
+    zone.
 
 ## Build order
 
@@ -3464,6 +3503,15 @@ Decisions table once it is settled.
     before each call and deployed a Service; this branch's `oup` exchanged
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
+20. DNS hosting (decision 240,
+    [ADR-0025](docs/adr/0025-dns-hosting.md)). Not started. Steps: (1) the
+    checks on a dev zone that open question 50 lists, and the nameserver
+    names' domain; (2) DNS zones and records in the data model and the
+    API, with the TXT proof and the zone-file import and export; (3) the
+    provider interface, bunny.net's implementation and the operator, with
+    the delegation check; (4) platform records and Domains in a hosted
+    zone; (5) DNSSEC; (6) the dashboard's pages, `oup dns`, the website's
+    documentation and `docs/self-hosting.md`.
 
 ### After v1: ProjectMatch
 

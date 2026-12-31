@@ -1,0 +1,162 @@
+# ADR-0025: DNS hosting, served by bunny.net
+
+Date: 2026-12-31
+Status: accepted
+
+## Context
+
+A custom domain reaches the platform through a CNAME to
+`ingress.<customer domain>`, whose A and AAAA records for both compute
+Sites are health-checked and lose a failed Site within a minute (decisions
+32 and 34). An apex domain (`example.com`) cannot be a CNAME: it always
+has SOA and NS records, and DNS forbids a CNAME next to other records. So
+far the customer needed CNAME flattening (ALIAS/ANAME) at their own DNS
+provider, or a `www` Domain with the apex redirecting to it. Apex domains
+are common, and many registrars' DNS has no flattening.
+
+Addresses copied into the customer's zone as A records do not solve it:
+our health checks cannot change a record in a zone we do not answer for,
+so a failed Site, or a failed front (open question 2), stays in the
+customer's answers until they edit it by hand. Fixed addresses would have
+to never fail and never change: two fronts at different providers, or
+anycast with address space of our own.
+
+The apex record follows our Sites only if we answer for the customer's
+zone. `docs/scope.md` listed DNS under "Deliberately not offered"; this
+decision reverses that.
+
+Running authoritative DNS well is its own business: nameservers on several
+networks, anycast, absorbing attacks. bunny.net already hosts our zones
+and health-checks our ingress. Read in its documentation on 2026-12-31:
+
+- Hosting is free for up to 500 zones per account and queries are not
+  billed; a zone holds up to 5,000 records. Both limits are raised on
+  request.
+- A zone may use custom nameserver names, which must resolve to
+  bunny.net's two nameserver addresses.
+- A, AAAA, CNAME, TXT, MX, SRV, CAA, NS, SVCB, HTTPS, TLSA and PTR
+  records; a CNAME at the apex is flattened.
+- A, AAAA and CNAME records can be monitored (ping, or HTTP on port 80),
+  every 30 s from three regions. When all records of a set are unhealthy,
+  all are returned.
+- DNSSEC with algorithm 13 (ECDSA P-256).
+- API keys can be scoped to chosen products, permissions, resources and
+  source addresses. In October 2026 there was only the account's key
+  (open question 17).
+
+## Decision
+
+openupstream offers DNS hosting, in version 1. To the customer the zone
+and its records are openupstream's: created, changed and shown in the
+dashboard, `oup` and the API, and nowhere else. bunny.net answers the
+queries and is named as a subprocessor, not as a place to configure
+anything.
+
+- **DNS zone.** A Project may have DNS zones, each a domain name with its
+  records. A DNS zone is not billed for now.
+- **Ownership.** A new DNS zone is pending and takes records at once, so
+  it can be prepared before anything changes for the domain. It is
+  published once the Account proves ownership as for a custom domain
+  (decision 85): the TXT record `_openupstream.<domain>` with the zone's
+  token, at the domain's present DNS provider. A pending zone reserves
+  nothing; a domain name is published for one Project at a time. After the
+  customer has changed the nameservers at their registrar, the platform
+  sees the delegation and shows the zone as active.
+- **Records.** A, AAAA, CNAME, MX, TXT, CAA, SRV and NS, each with a TTL,
+  and a zone file (BIND format) can be imported and exported.
+- **Platform records.** A name in the zone, the apex included, can point
+  at the platform instead of at addresses. It is answered with the
+  compute Sites' A and AAAA records, health-checked like the ingress
+  name's, so a failed Site leaves the answers the same way. A hostname of
+  the zone that is added as a Domain of the same Project needs no TXT
+  proof and gets its platform record by itself.
+- **The platform's database is the source of truth.** The control plane
+  stores zones and records. An operator applies them to the DNS provider
+  and removes there what the database does not have, as the Routes
+  operator does with Traefik. The dashboard and the API keep working while
+  the provider's API is down; changes reach the nameservers when it is
+  back.
+- **A provider interface.** The operator talks to a DNS provider through
+  an interface (publish and delete a zone, write its records, DNSSEC keys,
+  read its state), with bunny.net as the first implementation. DNS hosting
+  is optional for an installation: without a configured provider the API
+  refuses DNS zones and the dashboard does not show them, and custom
+  domains work by CNAME as before.
+- **Nameserver names of our own.** Customers delegate to names in a
+  domain of ours kept only for this, never to `kiki.bunny.net` and
+  `coco.bunny.net`. The names are the installation's configuration; their
+  address records and glue point at bunny.net's nameservers, and every
+  zone is published with them as its NS records. Another provider can be
+  added or bunny.net replaced by changing those address records, without
+  any customer changing a delegation.
+- **DNSSEC.** A zone can be signed. The platform shows the DS record to
+  enter at the registrar and whether the parent zone has it, and refuses
+  to switch signing off while the parent still does.
+- **bunny.net account.** Customer zones are in the account that holds our
+  own zones. The operator uses a scoped API key that may only manage DNS
+  zones.
+- **Certificates** for Domains in a hosted zone stay HTTP-01, as for
+  every custom domain.
+
+Alternatives considered:
+
+- **Leave it to the customer's provider** (the state so far): nothing to
+  build, but an apex domain works only where that provider flattens.
+- **Fixed addresses for apex A records**, as Vercel, Netlify and GitHub
+  Pages publish: no DNS hosting, but it needs two fronts at different
+  providers at least, better anycast (an own /24 and AS number, about
+  €150/month, open question 2), and an address once handed out can never
+  be given up.
+- **Nameservers of our own** (PowerDNS Authoritative, which has ALIAS
+  records, an API and health-checked Lua records): no dependence on a DNS
+  provider, but we would carry anycast or several unicast locations,
+  attacks and DNSSEC operation for a service whose outage takes down
+  every hosted domain. The provider interface and our own nameserver
+  names keep this open.
+- **bunny.net as the only store of records**: no sync, but the dashboard
+  would stop with bunny.net's API and another provider would mean a
+  migration of data, not of configuration.
+- **bunny.net's nameserver names**: nothing to register or maintain, but
+  leaving bunny.net would need every customer at their registrar.
+- **A separate bunny.net account for customer zones**: a leaked key could
+  not reach `openupstream.com`, and the 500 zones would be the customers'
+  alone; turned down for one account to run.
+- **A flattened CNAME to the ingress name for platform records**: one
+  place to change when a Site's address changes, but bunny.net does not
+  document health checks on flattened records. Monitored A and AAAA
+  records are what the ingress name uses and what was measured.
+- **Version 1 without DNSSEC**: less to build, but a customer with a
+  signed domain would have to unsign it to move.
+
+## Consequences
+
+- A failure of ours or of bunny.net now reaches a customer's e-mail and
+  every other name in a hosted zone, not only their site. Open question 2
+  (bunny.net as the single DNS provider) weighs more; our own nameserver
+  names are what lets a second provider be added.
+- The domain of the nameserver names becomes critical: if it expires or
+  its registrar account is taken over, every hosted zone is. It needs
+  registry lock and automatic renewal. If bunny.net changes its
+  nameserver addresses, the address records and glue must follow.
+- The scoped key can change every zone in the account, our own included,
+  and customer zones count against the account's 500. A raise is asked
+  for before 400 zones.
+- When all Sites fail their health check, bunny.net returns all records,
+  for platform records as for the ingress name.
+- A Site's address change rewrites the platform records of every zone;
+  the operator does it from the node list.
+- Customers who keep their DNS elsewhere use the CNAME, and for an apex
+  their provider's flattening or the `www` redirect, as before. Both paths
+  stay documented.
+- Self-hosters get the same product with a bunny.net account, nameserver
+  names and a domain for them of their own; `docs/self-hosting.md`
+  describes the setup when it is built.
+- To check on a dev zone before building, since bunny.net's documentation
+  does not say: whether one pair of custom nameserver names in another
+  domain serves many zones; whether DNSSEC works with custom nameserver
+  names, and its API; whether a scoped key can be limited to chosen zones
+  or to creating zones; the API's rate limits; whether its nameserver
+  addresses are meant to be stable. If the shared custom names do not
+  work, the nameserver names are decided again.
+- Still open (open question 50): the domain of the nameserver names,
+  whether and how DNS zones are billed, and limits per Account.
