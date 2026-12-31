@@ -24,6 +24,10 @@ at every path, and takes no Routes.
 
 ## Add a custom domain
 
+This is for a domain whose DNS stays with your DNS provider. In a domain
+whose [DNS is here](/docs/dns/#serve-your-project-at-it), adding the
+hostname is enough.
+
 1. Claim the hostname, with `oup domain add www.example.com` or:
 
    ```ts
@@ -54,9 +58,9 @@ Things to know:
 - The CNAME has to be in place before the first Route. After a failed
   attempt, the next try for a certificate comes an hour later; deleting the
   Route and adding it again starts over.
-- The apex of a domain (`example.com`) cannot be a CNAME. Use your DNS
-  provider's CNAME flattening (ALIAS or ANAME), or serve `www` and redirect
-  the apex to it. Do not copy the addresses into your zone: they change
+- The apex of a domain (`example.com`) cannot be a CNAME. Bring the
+  domain's [DNS here](/docs/dns/), use your DNS provider's CNAME flattening
+  (ALIAS or ANAME), or serve `www` and redirect the apex to it. Do not copy the addresses into your zone: they change
   when a Site fails.
 - A claim does not reserve a hostname. Whoever publishes the proof first
   gets it.

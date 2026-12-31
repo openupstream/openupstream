@@ -53,7 +53,8 @@ field the API objected to.
 | Databases | `listDatabases`, `createDatabase`, `getDatabase`, `updateDatabase`, `deleteDatabase`, `openDatabaseProxy` |
 | Postgres servers | `listPostgresServers`, `getPostgresServer`, `updatePostgresServer`, `restorePostgresServer`, `deletePostgresServer` |
 | Buckets | `listBuckets`, `createBucket`, `getBucket`, `deleteBucket` |
-| Domains and Routes | `listDomains`, `createDomain`, `verifyDomain`, `deleteDomain`, `listRoutes`, `createRoute`, `deleteRoute` |
+| Domains and Routes | `listDomains`, `createDomain`, `verifyDomain`, `pointDomain`, `deleteDomain`, `listRoutes`, `createRoute`, `deleteRoute` |
+| DNS | `listDnsZones`, `createDnsZone`, `getDnsZone`, `verifyDnsZone`, `deleteDnsZone`, `listDnsRecords`, `createDnsRecord`, `updateDnsRecord`, `deleteDnsRecord`, `importDnsZone`, `exportDnsZone`, `startDnssec`, `stopDnssec` |
 | Mail domains | `listMailDomains`, `createMailDomain`, `getMailDomain`, `verifyMailDomain`, `deleteMailDomain` |
 | Services | `listServices`, `createService`, `getService`, `updateService`, `deployService`, `deleteService`, `serviceLogs` |
 | Front Functions | `uploadFunctionComponent`, `listFunctions`, `createFunction`, `getFunction`, `updateFunction`, `deleteFunction`, `functionLogs` |

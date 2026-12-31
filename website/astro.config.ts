@@ -73,6 +73,7 @@ export default defineConfig({
                         { label: 'Deploy from Git', slug: 'docs/deploy-from-git' },
                         { label: 'Front Functions', slug: 'docs/front-functions' },
                         { label: 'Domains and Routes', slug: 'docs/domains' },
+                        { label: 'DNS', slug: 'docs/dns' },
                         { label: 'Secrets', slug: 'docs/secrets' },
                         { label: 'Keys', slug: 'docs/keys' },
                         { label: 'Logs', slug: 'docs/logs' },

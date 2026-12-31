@@ -1718,9 +1718,8 @@ codes, notifications, receipts.
   nor one another Project has verified. Deleting a custom domain deletes
   its Routes; the default Domain goes only with its Project.
 - DNS hosting (decision 246,
-  [ADR-0026](docs/adr/0026-dns-hosting.md)): the data model, the API and
-  the operator that has bunny.net serve the zones are built, and so are
-  platform records and DNSSEC; the dashboard's pages and `oup dns` are not
+  [ADR-0026](docs/adr/0026-dns-hosting.md)): managed in the dashboard's DNS section and with `oup dns`
+  (decision 264); off until an installation has nameserver names of its own
   (Build order 21). A Project may have DNS zones: a domain name with its
   records (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS; zone files imported and
   exported), kept in the control plane's Database as the desired state;
@@ -1775,7 +1774,7 @@ codes, notifications, receipts.
   have 10 zones, pending ones included, and a zone 1,000 records, both
   settings of the installation; its admins raise an Account's limit. The
   hosted service's nameserver names are `ns1.oupdns.net` and
-  `ns2.oupdns.eu`, in two domains kept only for this (still to register).
+  `ns2.oupdns.eu`, in two domains kept only for this.
   Without a configured provider an installation has no DNS zones. Customers whose
   DNS stays elsewhere use the CNAME as before.
 - A Route sends a path prefix (`/` or `/a/b`, no trailing slash) to a Bucket,
@@ -2660,6 +2659,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 261 | (Since decision 263 a job deletes a cluster past its hours.) Agents may spend up to €1 a day on Hetzner dev clusters without asking (changes the maintainer's go-ahead per test session). `infra/dev-cluster-hetzner/up.sh` reserves a cluster's planned hours (`HOURS`, 2 by default) at Hetzner's current price before it creates anything and refuses what exceeds the day's budget (`BUDGET_EUR`); `down.sh` replaces the reservation with the started hours. The ledger is one CSV per machine, outside the checkouts. While a cluster is past its reserved hours, no other is created | asking each time, as before; the rule in `AGENTS.md` alone, which nothing enforces and which sessions in parallel would exceed without noticing; the ledger in `.state/`, which is each checkout's own and deleted by `down.sh`; the ledger in the repository, which is public and would need a commit per test | a test costs cents and the question held up work. Estimates from list prices are enough at this size. Costs: a forgotten cluster still bills until someone deletes it, since Hetzner Cloud servers do not expire; the block on new ones makes it noticed |
 | 262 | How a Message is sent (carries out decision 242). A Service's or Job's pods send to the mail API, a port of the control plane of its own (8086), with a projected token for an audience of its own, `openupstream-mail`, beside the key API's; what they may send from is their grants on Mail domains, read on every call. The limit of 10 MB counts the Message as it is sent, and `from` must be at the Mail domain itself, not below it. An idempotency key answers the first Message for 24 hours and refuses another one under it. The signature also covers headers that are not there, so none can be added on the way. Each control plane replica admits 24 MiB of request bodies at a time, 12 MiB of one Project, and answers 503 above that, with 4 MiB beside it for requests of at most 256 KiB; its memory limit goes from 256 to 512 MiB. Until promotion exists every Account sends from the probation pool | the key API's port and token for both; pods calling the public API; no admission, with a larger memory limit | the audience is all that keeps a leaked token of one product from being used for the other, as our pods present it directly, where AWS and Google exchange it for credentials first; a 10 MB Message takes about ten times its size on the way (two at once and those waiting took a replica to about 340 MB), and customers' containers send as many as they like. Costs: one more port, egress rule and token; under many large Messages at once callers have to try again, which the SDK does |
 | 263 | A Hetzner dev cluster past its reserved hours (decision 261) is deleted automatically: a launchd job on the maintainer's Mac runs `infra/dev-cluster-hetzner/reaper.sh` every 10 minutes, which runs `down.sh` for each open entry of the ledger 15 minutes after its hours ended. It runs a copy of the scripts outside the checkouts, with the `hcloud` context pinned at the install | a scheduled GitHub Actions workflow, which runs while the Mac sleeps but needs the Hetzner token and the bunny.net key as secrets of a public repository; a background process started by `up.sh`, which a restart ends; servers that delete themselves, which would need the token on each; only blocking new clusters, as before | a forgotten cluster was the one way left to exceed the budget, by about €4.80 a day. Costs: a test whose hours nobody extends loses its cluster; nothing is deleted while the Mac sleeps; the copy is updated by hand |
+| 264 | How customers meet DNS hosting ([ADR-0026](docs/adr/0026-dns-hosting.md)). The dashboard keeps "Domains", the addresses a Project is served at, and gets a section "DNS" beside it for the domains whose records are kept here; each says in a line what it is for and links to the other. Neither it nor `oup` speaks of zones to the customer. `oup dns record` takes a record as `dig` prints it, name in full, then type, then value as separate words; it goes to the closest domain of the Project, and `--domain` names another. The website documents DNS hosting as part of the product | one section for both; renaming "Domains"; `<domain> <name> <type> <value>` with `@` for the domain itself (Vercel, doctl); the whole record as one quoted argument | a custom domain at another DNS provider stays the usual case, and most of a domain's records have nothing to do with a Project's addresses, so one list would mix two things. A full name can be pasted from `dig`, cannot be mistaken for a name below the domain and needs no `@` |
 
 ## Open questions
 
@@ -3884,8 +3884,9 @@ Decisions table once it is settled.
        66) before a customer's, ProjectMatch's first.
 21. DNS hosting (decision 246,
     [ADR-0026](docs/adr/0026-dns-hosting.md)). Steps: (1) the
-    checks on a dev zone, done 2026-12-31 (decision 252), and registering
-    `oupdns.net` and `oupdns.eu` with registry lock, not done yet; (2) DNS zones and records in the data model and the
+    checks on a dev zone, done 2026-12-31 (decision 252), and
+    `oupdns.net` and `oupdns.eu`, registered, their address records and
+    registry lock not set up yet; (2) DNS zones and records in the data model and the
     API, with both proofs and the zone-file import and export, done
     (decision 254; `control-plane/src/dns`); (3) the
     provider interface, bunny.net's implementation and the operator, with
@@ -3893,15 +3894,14 @@ Decisions table once it is settled.
     admins to have a zone given up, done (decision 256;
     `operators/src/dns`), run against bunny.net with throwaway zones but
     not in a cluster yet. DNS hosting stays off (`DNS_NAMESERVERS` empty)
-    until the two domains are registered; (4) platform records and Domains in a hosted
+    until the two domains are set up; (4) platform records and Domains in a hosted
     zone, done (decision 259; `control-plane/src/dns/domains.ts`), with
     `oup domain point` and the dashboard's Domain card; (5) DNSSEC, done in
-    the API and the operator (decision 260; `control-plane/src/dns/signing.ts`),
-    its texts for customers come with step 6: what to enter at the registrar and
-    when, and to delete the DS record before moving a domain away; (6) the dashboard's pages (they ask for
-    a domain, not for a zone, which most users do not know), `oup dns`, the website's
-    documentation (its "Not offered, on purpose" lists still name DNS
-    until then), the README and `docs/self-hosting.md`.
+    the API and the operator (decision 260; `control-plane/src/dns/signing.ts`); (6) the dashboard's DNS
+    section, `oup dns` and the documentation, done (decision 264;
+    `cli/src/dns.ts`, `dashboard/src/components/dns.tsx`). Left: setting up
+    the two domains and switching DNS hosting on, then the checks through a
+    real delegation (open question 53).
 
 ### After v1: ProjectMatch
 
