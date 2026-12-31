@@ -249,8 +249,7 @@ prometheus-node-exporter:
     limits: {memory: 96Mi}
 
 grafana:
-  # Reached by `kubectl port-forward`, later over Tailscale (decision on
-  # admin access); never through Traefik.
+  # Reached by `kubectl port-forward` (decision 271), never through Traefik.
   admin:
     existingSecret: grafana-admin
     userKey: admin-user

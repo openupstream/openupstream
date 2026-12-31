@@ -9,7 +9,7 @@ numbers in brackets are its decisions.
 Each section is written when the step was first done for real. Status of
 the platform itself: it runs on development clusters (`infra/dev-cluster`),
 with what the [build order](../ARCHITECTURE.md#build-order) marks as done;
-there is no production setup yet.
+no production cluster runs yet (its node setup: section 12).
 
 Credentials never go into this repository. The scripts read them from your
 machine (`~/.aws/credentials`, `~/.config/openupstream/`, the `hcloud` CLI's
@@ -1000,6 +1000,64 @@ service yet; correct them when they are.
    curl -s https://console.openupstream.com/api/v1/signup
    ```
 
+## 12. Production servers
+
+Three servers at three providers (ADR-0028), ordered by hand and set up by
+`infra/node/setup-nodes.sh` (decision 271). Tested in parts only so far: the
+firewall and SSH scripts on Debian in containers, the whole run against
+stand-ins for the servers.
+
+1. **Order** x86_64 servers, not ARM, with Ubuntu Server 24.04 and a public
+   IPv4 address each. Two compute servers with 16 GB or more, a third with
+   4 GB. Before customers' data goes on them, sign each provider's data
+   processing agreement (Art. 28 GDPR).
+2. **Partition the compute servers.** Providers' images give the whole disk
+   to the system, so install from Ubuntu's ISO in the provider's console,
+   with a custom layout:
+
+   | Partition | Size | Format |
+   | --- | --- | --- |
+   | `/` | the rest | ext4 |
+   | for the Databases | 60 GB | leave unformatted |
+   | for swap | 4 GB | leave unformatted |
+
+   Choose "Install OpenSSH server". The third server takes the provider's
+   image as it is.
+3. **Log in with your key.** `ssh-copy-id <user>@<address>`, then
+   `ssh <user>@<address>` once per server, which also records its host key:
+   compare it with the one the provider's console shows. The script switches
+   password logins off. A user other than root needs `sudo` without a
+   password.
+4. Give each server a hostname of its own (`hostnamectl set-hostname`): it
+   becomes the node's name.
+5. **Settings.** Copy the example out of the repository and fill it in;
+   `lsblk` on each compute server shows the partitions' names:
+
+   ```bash
+   mkdir -p ~/.config/openupstream && cp infra/node/servers.env.example ~/.config/openupstream/production.env
+   ```
+
+6. **Run it.** It checks all three servers first and refuses a partition
+   that is not empty:
+
+   ```bash
+   SETTINGS=~/.config/openupstream/production.env infra/node/setup-nodes.sh
+   ```
+
+   It prints the round-trip times between the servers: more than 10 ms
+   between the two compute servers is too far. Run again, it applies the
+   settings again and leaves k3s alone.
+7. **The Kubernetes API** is closed from outside. The script prints the
+   `ssh -N -L …` command for the tunnel and the `KUBECONFIG` to use with it.
+8. Install the platform with `CLUSTER_ID=production`,
+   `CLUSTER_ISSUER=letsencrypt`, `PLATFORM_DOMAIN` and `CUSTOMER_DOMAIN` set
+   ([infra/dev-cluster](../infra/dev-cluster/README.md)). First settle where
+   the backups go (ARCHITECTURE.md, Open question 55).
+
+If the firewall shuts SSH out, wait two minutes: rules that no new
+connection confirmed are taken out again. After that, the provider's console
+is the way in: `nft delete table inet openupstream`.
+
 ## Coming with build step 2
 
 - **No payment method needed** when you run openupstream yourself: leave
@@ -1023,7 +1081,8 @@ service yet; correct them when they are.
   (`infra/topolvm/values.yaml`). The two NVMe disks are mirrored
   (software RAID 1) in two parts, a small one for the operating system and
   the rest left empty for the volume group (ARCHITECTURE.md, decision
-  118); the device is that second `/dev/md…`.
+  118); the device is that second `/dev/md…`. On a VPS it is an empty
+  partition (section 12), and `infra/node/setup-nodes.sh` runs the script.
 - **Kernel settings on every server**, the quorum server included
   (ARCHITECTURE.md, decision 205): before installing k3s, run
   `infra/node/sysctl.sh` on each server as root (`ssh root@<server> bash -s
