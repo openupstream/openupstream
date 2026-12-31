@@ -74,13 +74,17 @@ deletes it all.
    ask for one of its own (public, decision 182); custom domains are
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
-   **DNS hosting** (decision 246, not built yet): a Project may hold the
+   **DNS hosting** (decision 246; built so far: the API, not the
+   serving): a Project may hold the
    DNS zone of a domain, with all its records (A, AAAA, CNAME, MX, TXT,
    CAA, SRV, NS), zone-file import and DNSSEC, managed in the dashboard,
    `oup` and the API. The customer delegates the domain to our nameserver
    names; an apex domain then points at the platform and follows a failed
    Site like any other hostname. The queries are answered by bunny.net's
-   network. Free; an Account may have 10 zones of up to 1,000 records.
+   network. A customer may bring a whole domain or just a
+   subdomain; a subdomain's records move along when the domain follows
+   (decision 254). Free; an Account may have 10 zones of up to 1,000
+   records.
 6. **Secrets**: encrypted key-value store injected as environment variables.
    Each Service, Job and Function names the Secrets it reads and carries
    its plain settings as Variables (decisions 170 and 216); a Secret that

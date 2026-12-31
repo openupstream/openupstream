@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@testcontainers/postgresql": "^12.2.4",
+    "@types/dns-packet": "^5.6.5",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.18",
@@ -32,6 +33,7 @@
     "@kubernetes/client-node": "^2.0.3",
     "@madauth/server": "0.7.16",
     "@openupstream/sdk": "^0.24.0",
+    "dns-packet": "^5.6.1",
     "hono": "^4.13.26",
     "jose": "^6.3.1",
     "node-pg-migrate": "^9.0.1",

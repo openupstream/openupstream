@@ -79,6 +79,9 @@ SES_PROFILE=${SES_PROFILE:-openupstream-ses}
 # e.g. NEW_ACCOUNT_HOLDS=payment-method and BILLING_CALLERS set to its
 # ServiceAccount (ARCHITECTURE.md, decision 78).
 NEW_ACCOUNT_HOLDS=${NEW_ACCOUNT_HOLDS:-}
+# DNS hosting (decision 246): the two nameserver names customers delegate
+# to. Leave it empty until an operator serves the zones (Build order 21).
+DNS_NAMESERVERS=${DNS_NAMESERVERS:-}
 BILLING_CALLERS=${BILLING_CALLERS:-}
 # The memory of each Functions runner replica, request and limit, in MiB
 # (decision 237): 2048 unless a dev cluster short of memory sets less, as
@@ -264,6 +267,9 @@ kubectl -n "$PLATFORM_NS" create configmap control-plane-config --dry-run=client
   --from-literal=BACKUP_RETENTION="$(jq -r .backup.retention "$CONFIG")" \
   --from-literal=NEW_ACCOUNT_HOLDS="$NEW_ACCOUNT_HOLDS" \
   --from-literal=BILLING_CALLERS="$BILLING_CALLERS" \
+  --from-literal=DNS_NAMESERVERS="$DNS_NAMESERVERS" \
+  --from-literal=DNS_ZONES_PER_ACCOUNT="${DNS_ZONES_PER_ACCOUNT:-}" \
+  --from-literal=DNS_RECORDS_PER_ZONE="${DNS_RECORDS_PER_ZONE:-}" \
   --from-literal=GARAGE_ADMIN_URL=http://garage.garage.svc:3903 \
   --from-literal=GARAGE_S3_URL=http://garage.garage.svc:3900 \
   --from-literal=CUSTOMER_DOMAIN="$CUSTOMER_DOMAIN" \

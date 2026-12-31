@@ -115,7 +115,7 @@ test('claims are limited, unique in a Project, refused with a Hold, and go with 
     await db.pool.query('delete from mail_domains where project_id = $1 and id <> $2', [project.id, mail.id]);
     await db.pool.query("insert into account_holds (account_id, reason) values ($1, 'payment-method')", [project.accountId]);
     assert.deepEqual(await create('b.example'), { ok: false, error: { kind: 'held' } });
-    assert.equal(await deleteProject(db.pool, [project.accountId], project.id), true);
+    assert.equal(await deleteProject(db.pool, [project.accountId], project.id), 'deleted');
     assert.equal(await recordCheck(db.pool, mail.id, FOUND), 'gone');
 });
 

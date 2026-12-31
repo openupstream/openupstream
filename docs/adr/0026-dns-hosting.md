@@ -256,7 +256,9 @@ Alternatives considered:
   15 s. With the ingress name's 60 s it is not measured and may be more.
 - bunny.net answers a name below a zone it hosts from that zone alone, so
   of two published zones where one lies below the other only the upper one
-  is served. What the platform does then is open (open question 53).
+  is served. Published zones therefore never lie below one another: a
+  Project's subdomain zone moves into its domain's zone when that is
+  proven, and between Projects the second is refused (decision 254).
 - A domain that is a zone in another bunny.net account is refused there,
   as far as the checks show. Its owner has to delete that zone first, and
   the domain has no answers until the operator has published ours.
@@ -266,7 +268,7 @@ Alternatives considered:
 - Self-hosters get the same product with a bunny.net account, nameserver
   names and a domain for them of their own; `docs/self-hosting.md`
   describes the setup when it is built.
-- Still open (open question 53): nested zones, a Domain added at a name
+- Still open (open question 53): a Domain added at a name
   that has records, what the checks could not cover, and what comes later (a second DNS provider, DNS-01, Mail's
   records written by the platform).
 

@@ -48,6 +48,8 @@ import {
     postgresNameFor,
     HOSTNAME,
     MAIL_LIMITS,
+    DNS_RECORD_TYPES,
+    MAX_ZONE_FILE_LENGTH,
     JOB_LIMITS,
     CPU_BURSTS,
     DEFAULT_CPU_BURST,
@@ -163,6 +165,23 @@ import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/ro
 import { sealBootstrapOwnerPassword, sealNewAppPassword } from '../databases/credentials.js';
 import { type RestoreSourceRecord, addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer, upgradeServer } from '../databases/store.js';
 import { databasesAt, deleteServer, getRestoreSourceServer, getServer, listServers, postgresNames, restoreServer } from '../databases/servers.js';
+import type { DelegationLookup } from '../dns/delegation.js';
+import {
+    type DnsHosting,
+    type RecordError,
+    createRecord,
+    createZone,
+    deleteRecord,
+    deleteZone,
+    exportZone,
+    getZone,
+    importZone,
+    listRecords,
+    listZones,
+    setZoneLimit,
+    updateRecord,
+    verifyZone,
+} from '../dns/store.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { createCustomDomain, defaultHostname, deleteDomain, getDomain, isReserved, listDomains, verifyDomain } from '../domains/store.js';
 import { GARAGE_REGION, type ObjectStorage } from '../garage.js';
@@ -236,6 +255,8 @@ export interface ApiDeps {
     readonly lookupTxt: TxtLookup;
     /** Mail (decision 240): the domain its hosts live under and how records are looked up; undefined: the installation has none, and its routes answer 503. */
     readonly mail?: { readonly hostDomain: string; readonly dns: MailDns };
+    /** DNS hosting (decision 246): its settings and where delegations are looked up; without it the API refuses DNS zones. */
+    readonly dns?: { readonly hosting: DnsHosting; readonly lookupDelegation: DelegationLookup };
     /** Where `oup login` signs in (decision 87); without it, `GET /v1/login` answers 404. */
     readonly cliLogin?: { readonly issuer: string; readonly clientId: string };
     /** The website with the privacy notice and the Impressum (WEBSITE_URL, no trailing slash), for `GET /v1/legal` (decision 226). */
@@ -503,6 +524,24 @@ const mailDomainInput = z
         bounceLabel: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens').optional(),
     })
     .refine((input) => (input.bounceLabel ?? DEFAULT_BOUNCE_LABEL).length + 1 + input.domain.length <= 253, { message: 'too long in front of the domain', path: ['bounceLabel'] });
+
+const dnsZoneInput = z.strictObject({
+    domain: z
+        .string()
+        .transform((domain) => domain.trim().toLowerCase().replace(/\.$/, ''))
+        .pipe(z.string().regex(HOSTNAME, 'a domain such as example.com: lowercase labels of letters, digits and hyphens')),
+});
+/** What the record may hold is checked by dns/records.ts, against its zone. */
+const dnsRecordInput = z.strictObject({
+    name: z.string().max(254),
+    type: z.enum(DNS_RECORD_TYPES),
+    ttl: z.int().optional(),
+    value: z.string().max(4096),
+});
+const dnsZoneFileInput = z.strictObject({ zoneFile: z.string().max(MAX_ZONE_FILE_LENGTH) });
+const dnsZoneLimitInput = z.strictObject({ limit: z.int().min(0).max(10_000).nullable() });
+/** How many of a zone file's problems an answer lists. */
+const MAX_LISTED_PROBLEMS = 50;
 
 const keyInput = z.strictObject({
     name: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens'),
@@ -1326,6 +1365,20 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return c.json({ ...site, description });
     });
 
+    /** How many DNS zones an Account may have (ADR-0026); null: the installation's setting. */
+    app.put('/v1/admin/accounts/:accountId/dns-zone-limit', async (c) => {
+        const refused = notAdmin(c, "set an Account's DNS zones");
+        if (refused !== undefined) {
+            return refused;
+        }
+        const input = dnsZoneLimitInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const id = c.req.param('accountId');
+        return UUID.test(id) && (await setZoneLimit(pool, id, input.data.limit)) ? c.json({ limit: input.data.limit }) : c.json(notFound, 404);
+    });
+
     app.get('/v1/accounts', async (c) => {
         const caller = c.get('identity');
         if (caller.kind !== 'account-token') {
@@ -1869,8 +1922,12 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
     app.delete('/v1/projects/:projectId', async (c) => {
         const id = c.req.param('projectId');
-        const deleted = UUID.test(id) && (await deleteProject(pool, c.get('accountIds'), id));
-        return deleted ? c.body(null, 202) : c.json(notFound, 404);
+        const deleted = UUID.test(id) ? await deleteProject(pool, c.get('accountIds'), id) : 'not-found';
+        return deleted === 'deleted'
+            ? c.body(null, 202)
+            : deleted === 'dns-zones'
+              ? c.json({ error: 'the Project has DNS zones; delete them first, since their domains stop being answered' }, 409)
+              : c.json(notFound, 404);
     });
 
     app.get('/v1/projects/:projectId/databases', async (c) => {
@@ -2653,6 +2710,216 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const deleted = project !== undefined && UUID.test(id) && (await deleteMailDomain(pool, project.id, id));
         return deleted ? c.body(null, 204) : c.json(notFound, 404);
     });
+
+    // DNS zones (decisions 246 and 254): what the Accounts want; nothing serves them yet.
+    const dns = deps.dns;
+    if (dns === undefined) {
+        app.all('/v1/projects/:projectId/dns-zones/*', (c) => c.json({ error: 'DNS hosting is not set up on this installation' }, 503));
+    } else {
+        const { hosting } = dns;
+        const zoneOf = async (c: Context<Env>, projectId: string, id: string) => {
+            const project = await projectOf(c.get('accountIds'), projectId);
+            return project === undefined || !UUID.test(id) ? undefined : getZone(pool, hosting, project.id, id);
+        };
+        const full = (c: Context<Env>, limit: number) => c.json({ error: `a DNS zone holds at most ${limit} records` }, 409);
+        const recordRefused = (c: Context<Env>, error: RecordError) => {
+            switch (error.kind) {
+                case 'not-found':
+                    return c.json(notFound, 404);
+                case 'invalid':
+                    return c.json({ error: error.reason }, 400);
+                case 'conflict':
+                    return c.json({ error: error.reason }, 409);
+                case 'limit':
+                    return full(c, error.limit);
+            }
+        };
+
+        app.get('/v1/projects/:projectId/dns-zones', async (c) => {
+            const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+            return project === undefined ? c.json(notFound, 404) : c.json(await listZones(pool, hosting, project.id));
+        });
+
+        app.post('/v1/projects/:projectId/dns-zones', async (c) => {
+            const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+            if (project === undefined) {
+                return c.json(notFound, 404);
+            }
+            const input = dnsZoneInput.safeParse(await body(c));
+            if (!input.success) {
+                return c.json(invalid(input.error.issues), 400);
+            }
+            const { domain } = input.data;
+            // Below one of ours, or above it: a zone there would answer for our names too.
+            const ours = [deps.customerDomain, deps.platformDomain, ...hosting.nameservers];
+            if (isReserved(domain, ours) || ours.some((name) => name.endsWith(`.${domain}`))) {
+                return c.json({ error: `${domain} is the platform's` }, 400);
+            }
+            const created = await createZone(pool, hosting, project.id, domain);
+            if (!created.ok) {
+                switch (created.error.kind) {
+                    case 'project-deleted':
+                        return c.json(notFound, 404);
+                    case 'held':
+                        return held(c, await holdsOf(pool, project.accountId));
+                    case 'exists':
+                        return c.json({ error: `this Project has a DNS zone for ${domain} already` }, 409);
+                    case 'covered':
+                        return c.json({ error: `this Project has the DNS zone ${created.error.by}; add the records of ${domain} there` }, 409);
+                    case 'limit':
+                        return c.json({ error: `this Account may have ${created.error.limit} DNS zones; ask us for more` }, 409);
+                }
+            }
+            c.header('location', `/v1/projects/${project.id}/dns-zones/${created.value.id}`);
+            return c.json(created.value, 201);
+        });
+
+        app.get('/v1/projects/:projectId/dns-zones/:zoneId', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            return zone === undefined ? c.json(notFound, 404) : c.json(zone);
+        });
+
+        app.post('/v1/projects/:projectId/dns-zones/:zoneId/verify', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            if (zone === undefined) {
+                return c.json(notFound, 404);
+            }
+            const verified = await verifyZone(pool, hosting, { lookupTxt: deps.lookupTxt, lookupDelegation: dns.lookupDelegation }, zone.projectId, zone.id);
+            if (!verified.ok) {
+                const { error } = verified;
+                switch (error.kind) {
+                    case 'not-found':
+                        return c.json(notFound, 404);
+                    case 'not-proven': {
+                        const { txtRecord, found, nameservers, delegatedTo } = error;
+                        return c.json(
+                            {
+                                error: `no TXT record ${txtRecord.name} with the value ${txtRecord.value} yet, and ${zone.domain} is not delegated to ${nameservers.join(' and ')}`,
+                                txtRecord,
+                                found,
+                                nameservers,
+                                delegatedTo,
+                            },
+                            409,
+                        );
+                    }
+                    case 'in-use':
+                        return c.json({ error: `${zone.domain} is delegated to the DNS zone of another Project; prove it by delegation, or have that zone deleted` }, 409);
+                    case 'overlaps':
+                        return c.json(
+                            {
+                                error: error.ownProject
+                                    ? `this Project has the DNS zone ${error.domain}; add the records of ${zone.domain} there and delete this zone`
+                                    : `another Project has the DNS zone ${error.domain}, and one cannot be above or below another; have it deleted, or ask us`,
+                            },
+                            409,
+                        );
+                    case 'too-many-records':
+                        return c.json({ error: `with the records of ${error.merged.join(', ')}, which move into it, ${zone.domain} would have ${error.records}; a DNS zone holds at most ${error.limit}` }, 409);
+                    case 'delegated-away':
+                        return c.json(
+                            { error: `the NS records of ${error.name} hand it to other nameservers, and the records of this Project's DNS zone ${error.child} below it would no longer be answered; delete those NS records or that zone first` },
+                            409,
+                        );
+                    case 'unavailable':
+                        deps.log?.({ msg: 'DNS zone proof lookup failed', zone: zone.id, error: error.reason });
+                        return c.json({ error: 'cannot look up the proofs now' }, 503);
+                }
+            }
+            return c.json(verified.value);
+        });
+
+        app.delete('/v1/projects/:projectId/dns-zones/:zoneId', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            const deleted = zone === undefined ? 'not-found' : await deleteZone(pool, zone.projectId, zone.id, c.req.query('confirm'));
+            return deleted === 'deleted'
+                ? c.body(null, 204)
+                : deleted === 'not-found' || zone === undefined
+                  ? c.json(notFound, 404)
+                  : c.json({ error: `every answer for ${zone.domain} stops, e-mail included; confirm with ?confirm=${zone.domain}` }, 409);
+        });
+
+        app.get('/v1/projects/:projectId/dns-zones/:zoneId/records', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            return zone === undefined ? c.json(notFound, 404) : c.json(await listRecords(pool, zone.id));
+        });
+
+        app.post('/v1/projects/:projectId/dns-zones/:zoneId/records', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            if (zone === undefined) {
+                return c.json(notFound, 404);
+            }
+            const input = dnsRecordInput.safeParse(await body(c));
+            if (!input.success) {
+                return c.json(invalid(input.error.issues), 400);
+            }
+            const { ttl, ...record } = input.data;
+            const created = await createRecord(pool, hosting, zone.id, { ...record, ...(ttl === undefined ? {} : { ttl }) });
+            return created.ok ? c.json(created.value, 201) : recordRefused(c, created.error);
+        });
+
+        app.put('/v1/projects/:projectId/dns-zones/:zoneId/records/:recordId', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            const recordId = c.req.param('recordId');
+            if (zone === undefined || !UUID.test(recordId)) {
+                return c.json(notFound, 404);
+            }
+            const input = dnsRecordInput.safeParse(await body(c));
+            if (!input.success) {
+                return c.json(invalid(input.error.issues), 400);
+            }
+            const { ttl, ...record } = input.data;
+            const updated = await updateRecord(pool, zone.id, recordId, { ...record, ...(ttl === undefined ? {} : { ttl }) });
+            return updated.ok ? c.json(updated.value) : recordRefused(c, updated.error);
+        });
+
+        app.delete('/v1/projects/:projectId/dns-zones/:zoneId/records/:recordId', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            const recordId = c.req.param('recordId');
+            return zone !== undefined && UUID.test(recordId) && (await deleteRecord(pool, zone.id, recordId)) ? c.body(null, 204) : c.json(notFound, 404);
+        });
+
+        app.get('/v1/projects/:projectId/dns-zones/:zoneId/zone-file', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            return zone === undefined ? c.json(notFound, 404) : c.json({ zoneFile: await exportZone(pool, zone) });
+        });
+
+        app.post(
+            '/v1/projects/:projectId/dns-zones/:zoneId/import',
+            // JSON escapes can double the file's length.
+            bodyLimit({ maxSize: 2 * MAX_ZONE_FILE_LENGTH, onError: (c) => c.json({ error: `a zone file has at most ${MAX_ZONE_FILE_LENGTH} characters` }, 413) }),
+            async (c) => {
+                const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+                if (zone === undefined) {
+                    return c.json(notFound, 404);
+                }
+                const input = dnsZoneFileInput.safeParse(await body(c));
+                if (!input.success) {
+                    return c.json(invalid(input.error.issues), 400);
+                }
+                const imported = await importZone(pool, hosting, zone.id, input.data.zoneFile);
+                if (imported.ok) {
+                    return c.json(imported.value);
+                }
+                switch (imported.error.kind) {
+                    case 'not-found':
+                        return c.json(notFound, 404);
+                    case 'limit':
+                        return full(c, imported.error.limit);
+                    case 'refused': {
+                        const { problems } = imported.error;
+                        return c.json(
+                            {
+                                error: `nothing imported: ${problems.length === 1 ? 'a line is' : `${problems.length} lines are`} refused, first line ${problems[0]?.line}: ${problems[0]?.reason}`,
+                                problems: problems.slice(0, MAX_LISTED_PROBLEMS),
+                            },
+                            400,
+                        );
+                    }
+                }
+            },
+        );
+    }
 
     app.get('/v1/projects/:projectId/domains/:domainId/routes', async (c) => {
         const domain = await domainOf(c.get('accountIds'), c.req.param('projectId'), c.req.param('domainId'));

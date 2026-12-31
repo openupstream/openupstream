@@ -249,7 +249,8 @@ _Avoid_: exposed service, service URL
 **DNS zone**:
 A domain name whose DNS records the platform hosts for a Project, once the
 Account has proven ownership and delegated the domain to the platform's
-nameservers.
+nameservers. A whole domain or a subdomain; never one below another. To
+customers the dashboard says "domain".
 _Avoid_: zone alone (a Site is not a zone either), hosted zone, nameserver
 domain
 
