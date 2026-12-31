@@ -74,8 +74,8 @@ deletes it all.
    ask for one of its own (public, decision 182); custom domains are
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
-   **DNS hosting** (decision 246; built so far: the API, not the
-   serving): a Project may hold the
+   **DNS hosting** (decision 246; built so far: the
+   API and the serving, not yet DNSSEC, the dashboard and `oup`): a Project may hold the
    DNS zone of a domain, with all its records (A, AAAA, CNAME, MX, TXT,
    CAA, SRV, NS), zone-file import and DNSSEC, managed in the dashboard,
    `oup` and the API. The customer delegates the domain to our nameserver

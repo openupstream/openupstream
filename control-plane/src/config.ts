@@ -33,6 +33,8 @@ export interface Config {
     readonly functionsCallers: ReadonlySet<string>;
     /** MAIL_CALLERS: who may lease Mail's deliveries and report on them (the sender). */
     readonly mailCallers: ReadonlySet<string>;
+    /** ServiceAccounts that may list DNS zones and report on them: the DNS operator. */
+    readonly dnsCallers: ReadonlySet<string>;
     /** MADAUTH_CALLERS: who may pass on madAuth's deleted users and revoked API keys (its sidecar). */
     readonly madauthCallers: ReadonlySet<string>;
     /** The Holds every new Account starts with, e.g. `payment-method`. None by default: no gate. */
@@ -142,6 +144,7 @@ export const DEFAULT_SERVICES_CALLERS = ['system:serviceaccount:openupstream-sys
 export const DEFAULT_JOBS_CALLERS = ['system:serviceaccount:openupstream-system:jobs-operator'];
 export const DEFAULT_FUNCTIONS_CALLERS = ['system:serviceaccount:openupstream-system:functions-operator'];
 export const DEFAULT_MAIL_CALLERS = ['system:serviceaccount:openupstream-system:mail-sender'];
+export const DEFAULT_DNS_CALLERS = ['system:serviceaccount:openupstream-system:dns-operator'];
 /** madAuth's pod, whose sidecar passes on its events, runs in the platform Project's namespace (infra/madauth). */
 export const DEFAULT_MADAUTH_CALLERS = [`system:serviceaccount:${projectNamespace(PLATFORM.project.id)}:madauth`];
 
@@ -288,6 +291,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         jobsCallers: new Set(list(env['JOBS_CALLERS'] ?? DEFAULT_JOBS_CALLERS.join(','))),
         functionsCallers: new Set(list(env['FUNCTIONS_CALLERS'] ?? DEFAULT_FUNCTIONS_CALLERS.join(','))),
         mailCallers: new Set(list(env['MAIL_CALLERS'] ?? DEFAULT_MAIL_CALLERS.join(','))),
+        dnsCallers: new Set(list(env['DNS_CALLERS'] ?? DEFAULT_DNS_CALLERS.join(','))),
         madauthCallers: new Set(list(env['MADAUTH_CALLERS'] ?? DEFAULT_MADAUTH_CALLERS.join(','))),
         newAccountHolds,
         auth: { issuer, madauthUrl, ...(jwks === '' ? {} : { jwks }), ...(cliClientId === '' ? {} : { cliClientId }) },

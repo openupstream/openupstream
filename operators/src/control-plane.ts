@@ -5,9 +5,12 @@
  */
 import {
     type DatabaseRow,
+    type DnsZoneReport,
+    type DnsZoneRow,
     type DomainRouting,
     type FunctionRow,
     INTERNAL_DATABASES_PATH,
+    INTERNAL_DNS_ZONES_PATH,
     INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
     INTERNAL_ROUTES_PATH,
@@ -175,6 +178,58 @@ export const parseFunctionRows = (body: unknown): Result<FunctionRow[], FetchRow
 
 export type FetchFunctions = () => Promise<Result<FunctionRow[], FetchRowsError>>;
 
+/** Only the shape the DNS operator relies on; the control plane checked the values when it stored them. */
+const isDnsZoneRow = (value: unknown): value is DnsZoneRow =>
+    isObject(value) &&
+    typeof value['id'] === 'string' &&
+    typeof value['domain'] === 'string' &&
+    value['domain'] !== '' &&
+    (value['kind'] === 'remove' ||
+        (value['kind'] === 'publish' &&
+            typeof value['state'] === 'string' &&
+            Array.isArray(value['nameservers']) &&
+            value['nameservers'].length === 2 &&
+            value['nameservers'].every((name: unknown) => typeof name === 'string') &&
+            Array.isArray(value['records']) &&
+            value['records'].every(
+                (record: unknown) =>
+                    isObject(record) &&
+                    ['id', 'name', 'type', 'value', 'state'].every((field) => typeof record[field] === 'string') &&
+                    typeof record['ttl'] === 'number' &&
+                    typeof record['version'] === 'number',
+            )));
+
+export const parseDnsZoneRows = (body: unknown): Result<DnsZoneRow[], FetchRowsError> =>
+    Array.isArray(body) && body.every(isDnsZoneRow)
+        ? ok(body)
+        : err({ kind: 'malformed', message: 'expected an array of { kind, id, domain, nameservers, state, records }' });
+
+export type FetchDnsZones = () => Promise<Result<DnsZoneRow[], FetchRowsError>>;
+
+/** What the DNS operator tells the control plane; an error is the report's, which the next pass makes again. */
+export interface DnsReports {
+    readonly zone: (id: string, report: DnsZoneReport) => Promise<Result<void, string>>;
+    readonly removed: (id: string) => Promise<Result<void, string>>;
+}
+
+export function controlPlaneDnsReports(baseUrl: string, token: () => Promise<string>): DnsReports {
+    const send = (method: string, path: string, body?: unknown): Promise<Result<void, string>> =>
+        token()
+            .then((bearer) =>
+                fetch(new URL(`${INTERNAL_DNS_ZONES_PATH}/${path}`, baseUrl), {
+                    method,
+                    headers: { authorization: `Bearer ${bearer.trim()}`, 'content-type': 'application/json' },
+                    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+                    signal: AbortSignal.timeout(10_000),
+                }),
+            )
+            .then(
+                (response) => (response.ok ? ok(undefined) : err(`the control plane answered ${response.status}`)),
+                (error: unknown) => err(describe(error)),
+            );
+    return { zone: (id, report) => send('PUT', `${id}/state`, report), removed: (id) => send('DELETE', `removals/${id}`) };
+}
+
 /**
  * `token` is read on every call: projected ServiceAccount tokens are
  * rotated by the kubelet.
@@ -193,6 +248,10 @@ export function controlPlaneServices(baseUrl: string, token: () => Promise<strin
 
 export function controlPlaneJobs(baseUrl: string, token: () => Promise<string>): FetchJobs {
     return fetchInternal(baseUrl, INTERNAL_JOBS_PATH, token, parseJobRows);
+}
+
+export function controlPlaneDnsZones(baseUrl: string, token: () => Promise<string>): FetchDnsZones {
+    return fetchInternal(baseUrl, INTERNAL_DNS_ZONES_PATH, token, parseDnsZoneRows);
 }
 
 export function controlPlaneFunctions(baseUrl: string, token: () => Promise<string>): FetchFunctions {

@@ -4,8 +4,8 @@
  * ServiceAccount, so each has only the rights it needs.
  *
  * Environment:
- * - OPERATOR: `databases` (default), `routes`, `services`, `jobs` or
- *   `functions`
+ * - OPERATOR: `databases` (default), `routes`, `services`, `jobs`,
+ *   `functions` or `dns`
  * - CONTROL_PLANE_URL: the control plane's internal API, e.g.
  *   http://control-plane.project-<id>.svc:8081
  * - TOKEN_PATH: the projected ServiceAccount token for the control plane's
@@ -18,14 +18,18 @@
  *   control plane's tunnel check. Without them no tunnel is applied
  * - for `routes`: CLUSTER_ISSUER, the ClusterIssuer of custom domains'
  *   certificates
+ * - for `dns`: DNS_NAMESERVERS, the installation's two nameserver names, and
+ *   BUNNY_API_KEY, a bunny.net key that may manage DNS zones
  */
 import { readFile } from 'node:fs/promises';
 import { KubeConfig } from '@kubernetes/client-node';
-import { INTERNAL_DATABASES_PATH, INTERNAL_FUNCTIONS_PATH, INTERNAL_JOBS_PATH, INTERNAL_SERVICES_PATH } from '@openupstream/sdk';
-import { controlPlaneFunctions, controlPlaneJobs, controlPlaneRoutings, controlPlaneRows, controlPlaneServices, controlPlaneWatch } from './control-plane.js';
+import { INTERNAL_DATABASES_PATH, INTERNAL_DNS_ZONES_PATH, INTERNAL_FUNCTIONS_PATH, INTERNAL_JOBS_PATH, INTERNAL_SERVICES_PATH } from '@openupstream/sdk';
+import { controlPlaneDnsReports, controlPlaneDnsZones, controlPlaneFunctions, controlPlaneJobs, controlPlaneRoutings, controlPlaneRows, controlPlaneServices, controlPlaneWatch } from './control-plane.js';
 import { type PassLog, databasesPass, runPasses, wakeup } from './databases/loop.js';
 import { databaseConfigProblem, type DatabaseConfig } from './databases/manifests.js';
 import { runGuard } from './databases/pause.js';
+import { bunnyProvider } from './dns/bunny.js';
+import { dnsPass, parseNameservers } from './dns/loop.js';
 import { followRows } from './follow.js';
 import { functionsPass } from './functions/loop.js';
 import { jobsPass } from './jobs/loop.js';
@@ -47,8 +51,8 @@ const required = (name: string): string => {
 };
 
 const operator = process.env['OPERATOR'] ?? 'databases';
-if (operator !== 'databases' && operator !== 'routes' && operator !== 'services' && operator !== 'jobs' && operator !== 'functions') {
-    log({ msg: 'OPERATOR must be databases, routes, services, jobs or functions', operator });
+if (operator !== 'databases' && operator !== 'routes' && operator !== 'services' && operator !== 'jobs' && operator !== 'functions' && operator !== 'dns') {
+    log({ msg: 'OPERATOR must be databases, routes, services, jobs, functions or dns', operator });
     process.exit(1);
 }
 const controlPlaneUrl = required('CONTROL_PLANE_URL');
@@ -120,19 +124,32 @@ const functions = (): (() => Promise<PassLog>) => {
     return () => functionsPass(fetchFunctions, listNodes, kube);
 };
 
-const passes = { databases, routes, services, jobs, functions } as const;
+const dns = (): (() => Promise<PassLog>) => {
+    const nameservers = parseNameservers(required('DNS_NAMESERVERS'));
+    if (nameservers === undefined) {
+        log({ msg: 'DNS_NAMESERVERS must be two host names, separated by a comma' });
+        process.exit(1);
+    }
+    const provider = bunnyProvider({ apiKey: required('BUNNY_API_KEY') });
+    const fetchZones = controlPlaneDnsZones(controlPlaneUrl, token);
+    const reports = controlPlaneDnsReports(controlPlaneUrl, token);
+    return () => dnsPass(fetchZones, provider, reports, nameservers);
+};
+
+const passes = { databases, routes, services, jobs, functions, dns } as const;
 const pass = await passes[operator]();
 log({ msg: `${operator} operator started`, controlPlaneUrl, intervalMs });
 // Next to the Databases pass: Poolers are paused while a primary restarts (decision 152).
 const guard = operator === 'databases' ? runGuard(kube, log, stop.signal) : Promise.resolve();
 // A deploy waits for the Services operator, a pre-deploy run for the Jobs operator, and a Service's or Job's role in a
 // Database for the Databases operator: all three are woken by a change (decision 178), and so is the Functions
-// operator, so a changed Function reaches the runner within seconds.
+// operator, so a changed Function reaches the runner within seconds, and the DNS operator, so a record is served as soon.
 const followed = {
     databases: INTERNAL_DATABASES_PATH,
     services: INTERNAL_SERVICES_PATH,
     jobs: INTERNAL_JOBS_PATH,
     functions: INTERNAL_FUNCTIONS_PATH,
+    dns: INTERNAL_DNS_ZONES_PATH,
 } as const;
 const follower =
     operator !== 'routes'

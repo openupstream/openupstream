@@ -47,7 +47,7 @@ async function sink(options: SMTPServerOptions = {}): Promise<{ readonly port: n
                     to: session.envelope.rcptTo.map((to) => to.address).join(),
                     content: Buffer.concat(chunks).toString('utf8'),
                     secure: session.secure,
-                    greeting: session.hostNameAppearsAs === false ? '' : session.hostNameAppearsAs,
+                    greeting: session.hostNameAppearsAs,
                     connection: session.id,
                     at: Date.now(),
                 });
@@ -154,8 +154,8 @@ test('a burst to one destination uses two connections, at the pace set, and 20 m
     assert.ok(Date.now() - started >= 440, 'not faster than one per 10 ms');
     assert.equal(server.received.length, 45);
     assert.equal(server.connections(), 2);
-    const perConnection = Map.groupBy(server.received, (mail) => mail.connection);
-    assert.ok(perConnection.size >= 3 && [...perConnection.values()].every((mails) => mails.length <= 20));
+    const connections = [...new Set(server.received.map((mail) => mail.connection))];
+    assert.ok(connections.length >= 3 && connections.every((id) => server.received.filter((mail) => mail.connection === id).length <= 20));
 });
 
 test('what does not fit in the wait for a destination goes back to the queue', async () => {

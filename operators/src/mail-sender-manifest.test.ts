@@ -22,7 +22,7 @@ test('the sender reaches DNS, the internal API and port 25 at public addresses, 
     const [dns, controlPlane, internet, ...more] = spec.egress;
     assert.deepEqual(more, []);
     assert.deepEqual(dns.ports.map((port: { port: number }) => port.port), [53, 53]);
-    assert.equal(controlPlane.to[0].namespaceSelector.matchLabels['kubernetes.io/metadata.name'], projectNamespace(PLATFORM.projectId));
+    assert.equal(controlPlane.to[0].namespaceSelector.matchLabels['kubernetes.io/metadata.name'], projectNamespace(PLATFORM.project.id));
     assert.deepEqual(internet, { to: [{ ipBlock: { cidr: '0.0.0.0/0', except: EGRESS_EXCEPT_V4 } }], ports: [{ port: 25, protocol: 'TCP' }] });
 });
 
@@ -39,7 +39,7 @@ test("each pool's sender is an unprivileged pod on that pool's node, under the p
         const [container] = template.spec.containers;
         const env = Object.fromEntries(container.env.map((entry: { name: string; value?: string }) => [entry.name, entry.value]));
         assert.equal(env['MAIL_POOL'], pool);
-        assert.equal(env['CONTROL_PLANE_URL'], `http://${CONTROL_PLANE_NAME}.${projectNamespace(PLATFORM.projectId)}.svc:8081`);
+        assert.equal(env['CONTROL_PLANE_URL'], `http://${CONTROL_PLANE_NAME}.${projectNamespace(PLATFORM.project.id)}.svc:8081`);
         assert.deepEqual(container.securityContext.capabilities, { drop: ['ALL'] });
         assert.ok(container.volumeMounts.every((mount: { readOnly?: boolean }) => mount.readOnly === true));
     }

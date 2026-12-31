@@ -7,6 +7,7 @@ import { err, ok } from '../result.js';
 import { parseKeyEncryptionKey } from '../secrets/envelope.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { fakeStorage } from '../testing/storage.js';
+import { delegationsPass, dnsZoneRemoved, listDnsZoneRows, reportDnsZone } from './serving.js';
 
 let db: TestDatabase;
 /** Public DNS: TXT records by name, and what each domain is delegated to. */
@@ -86,6 +87,7 @@ before(async () => {
 
 beforeEach(async () => {
     await db.pool.query('delete from dns_zones');
+    await db.pool.query('delete from dns_zone_removals');
     txt.clear();
     delegations.clear();
     [dnsDown, delegationDown] = [false, false];
@@ -364,4 +366,149 @@ test('the SDK speaks the same paths', async () => {
     } finally {
         globalThis.fetch = original;
     }
+});
+
+const hosting = { nameservers: OURS, zonesPerAccount: 6, recordsPerZone: 5 };
+const rowsNow = () => listDnsZoneRows(db.pool, hosting);
+const published = async (domain: string) => {
+    const row = (await rowsNow()).find((candidate) => candidate.kind === 'publish' && candidate.domain === domain);
+    assert.ok(row?.kind === 'publish');
+    return row;
+};
+const removals = async () => (await rowsNow()).flatMap((row) => (row.kind === 'remove' ? [row.domain] : []));
+const zoneNow = async (zone: DnsZone) => (await call<DnsZone>('GET', `${zones(zone.projectId)}/${zone.id}`, userOf(zone.projectId))).body;
+const recordsNow = async (zone: DnsZone) => (await call<DnsRecord[]>('GET', `${zones(zone.projectId)}/${zone.id}/records`, userOf(zone.projectId))).body;
+
+test('the operator gets verified zones only, with the nameserver names that prove or serve them', async () => {
+    const pending = await create(shop, 'pending.example');
+    assert.deepEqual([pending.publication, pending.delegation], [null, null]);
+    const zone = await verified(shop, 'example.com');
+    await add(zone, 'www', 'A', '203.0.113.7');
+    const own = await create(shop, 'new.example');
+    assert.ok(own.verification.state === 'pending');
+    delegations.set('new.example', own.verification.nameservers);
+    await verify(own);
+    assert.deepEqual((await rowsNow()).map((row) => row.domain), ['example.com', 'new.example']);
+    assert.deepEqual((await published('new.example')).nameservers, own.verification.nameservers);
+    const row = await published('example.com');
+    assert.deepEqual([row.nameservers, row.state, row.records.map(({ name, state, version }) => [name, state, version])], [OURS, 'waiting', [['www', 'waiting', 1]]]);
+    assert.deepEqual((await zoneNow(zone)).publication, { state: 'waiting', reason: null });
+});
+
+test('a report shows on the zone and its records; one about an older version of a record does not', async () => {
+    const zone = await verified(shop, 'example.com');
+    const [www, bad] = [(await add(zone, 'www', 'A', '203.0.113.7')).body, (await add(zone, 'bad', 'A', '203.0.113.8')).body];
+    await reportDnsZone(db.pool, zone.id, {
+        state: 'published',
+        reason: null,
+        records: [
+            { id: www.id, version: 1, state: 'applied', reason: null },
+            { id: bad.id, version: 1, state: 'refused', reason: 'not valid' },
+        ],
+    });
+    assert.deepEqual((await zoneNow(zone)).publication, { state: 'published', reason: null });
+    assert.deepEqual((await recordsNow(zone)).map(({ name, state, reason }) => [name, state, reason]), [['bad', 'refused', 'not valid'], ['www', 'applied', null]]);
+    const path = `${zones(shop)}/${zone.id}/records/${bad.id}`;
+    const changed = await call<DnsRecord>('PUT', path, 'alice', { name: 'bad', type: 'A', value: '203.0.113.9' });
+    assert.deepEqual([changed.body.state, changed.body.reason], ['waiting', null]);
+    await reportDnsZone(db.pool, zone.id, { state: 'published', reason: null, records: [{ id: bad.id, version: 1, state: 'applied', reason: null }] });
+    assert.equal((await recordsNow(zone)).find(({ id }) => id === bad.id)?.state, 'waiting');
+    assert.equal((await published('example.com')).records.find(({ id }) => id === bad.id)?.version, 2);
+    // Another zone's record is not reached through this one.
+    const other = await verified(shop, 'other.example');
+    await reportDnsZone(db.pool, other.id, { state: 'published', reason: null, records: [{ id: bad.id, version: 2, state: 'applied', reason: null }] });
+    assert.equal((await recordsNow(zone)).find(({ id }) => id === bad.id)?.state, 'waiting');
+});
+
+test('records of one name and type, and its A with its AAAA, have one TTL, and those it changes are applied again', async () => {
+    const zone = await verified(shop, 'example.com');
+    const first = (await add(zone, 'www', 'A', '203.0.113.1', { ttl: 600 })).body;
+    await reportDnsZone(db.pool, zone.id, { state: 'published', reason: null, records: [{ id: first.id, version: 1, state: 'applied', reason: null }] });
+    // Without a TTL it takes theirs, and theirs stays applied.
+    assert.equal((await add(zone, 'www', 'A', '203.0.113.2')).body.ttl, 600);
+    assert.equal((await recordsNow(zone))[0]?.state, 'applied');
+    await add(zone, 'www', 'TXT', 'x');
+    assert.equal((await add(zone, 'www', 'A', '203.0.113.3', { ttl: 60 })).body.ttl, 60);
+    assert.deepEqual((await recordsNow(zone)).map(({ type, ttl, state }) => [type, ttl, state]), [['A', 60, 'waiting'], ['A', 60, 'waiting'], ['A', 60, 'waiting'], ['TXT', 300, 'waiting']]);
+    await call('POST', `${zones(shop)}/${zone.id}/import`, 'alice', { zoneFile: 'www 900 A 203.0.113.4\n' });
+    assert.deepEqual(new Set((await recordsNow(zone)).filter(({ type }) => type === 'A').map(({ ttl }) => ttl)), new Set([60]));
+    // bunny.net keeps a name's A and AAAA records on one TTL.
+    await call('DELETE', `${zones(shop)}/${zone.id}/records/${first.id}`);
+    const six = (await add(zone, 'www', 'AAAA', '2001:db8::1')).body;
+    assert.equal(six.ttl, 60);
+    const ttls = async () => [...new Set((await recordsNow(zone)).map(({ type, ttl }) => `${type} ${ttl}`))].sort();
+    const put = (body: object) => call<DnsRecord>('PUT', `${zones(shop)}/${zone.id}/records/${six.id}`, 'alice', { name: 'www', type: 'AAAA', ...body });
+    await put({ value: '2001:db8::1', ttl: 900 });
+    assert.deepEqual(await ttls(), ['A 900', 'AAAA 900', 'TXT 300']);
+    // A change of the value alone leaves the TTL that they share.
+    assert.equal((await put({ value: '2001:db8::2' })).body.ttl, 900);
+    assert.deepEqual(await ttls(), ['A 900', 'AAAA 900', 'TXT 300']);
+});
+
+test('what goes at the provider is what was recorded to go: deleted, merged and released zones, until verified again', async () => {
+    const pending = await create(shop, 'pending.example');
+    await call('DELETE', `${zones(shop)}/${pending.id}`);
+    assert.deepEqual(await removals(), []);
+    const zone = await verified(shop, 'gone.example');
+    await call('DELETE', `${zones(shop)}/${zone.id}?confirm=gone.example`);
+    await verified(shop, 'app.example.com');
+    await verified(shop, 'example.com');
+    assert.deepEqual(await removals(), ['app.example.com', 'gone.example']);
+    // Its Account comes back before the operator got to it.
+    txt.clear();
+    await verified(shop, 'gone.example');
+    assert.deepEqual(await removals(), ['app.example.com']);
+    const [row] = (await rowsNow()).filter((candidate) => candidate.kind === 'remove');
+    await dnsZoneRemoved(db.pool, row?.id ?? '');
+    assert.deepEqual(await removals(), []);
+});
+
+test("a domain that changes hands is published from the new zone, and the old one's records wait again", async () => {
+    const old = await verified(shop, 'example.com');
+    const www = (await add(old, 'www', 'A', '203.0.113.7')).body;
+    await reportDnsZone(db.pool, old.id, { state: 'published', reason: null, records: [{ id: www.id, version: 1, state: 'applied', reason: null }] });
+    const next = await verified(other, 'example.com');
+    assert.deepEqual([(await published('example.com')).id, await removals()], [next.id, []]);
+    assert.deepEqual([(await zoneNow(old)).publication, (await recordsNow(old))[0]?.state], [null, 'waiting']);
+});
+
+test('an admin takes a zone from its Project: pending again with another token, and no longer served', async () => {
+    const zone = await verified(shop, 'example.com');
+    const release = (user: string, domain: string) => call<{ projectId: string }>('POST', '/v1/admin/dns-zones/release', user, { domain });
+    assert.equal((await release('alice', 'example.com')).status, 403);
+    assert.equal((await release('admin', 'nobody.example')).status, 404);
+    const released = await release('admin', 'example.com');
+    assert.deepEqual([released.status, released.body.projectId, await removals()], [200, shop, ['example.com']]);
+    assert.equal((await zoneNow(zone)).verification.state, 'pending');
+    // The old TXT record proves nothing any more.
+    assert.equal((await verify(zone)).status, 409);
+});
+
+test('the delegation is asked of public DNS and shown; a failed lookup leaves what was known', async () => {
+    const zone = await verified(shop, 'example.com');
+    assert.deepEqual((await zoneNow(zone)).delegation?.state, 'none');
+    const logged: unknown[] = [];
+    const look = () =>
+        delegationsPass({ pool: db.pool, hosting, lookupDelegation: async (domain) => (delegationDown ? err('timed out') : ok(delegations.get(domain) ?? [])), log: (entry) => logged.push(entry) });
+    const token = (await db.pool.query<{ token: string }>('select token from dns_zones where id = $1', [zone.id])).rows[0]?.token;
+    for (const [names, state] of [
+        [['ns.elsewhere.test'], 'elsewhere'],
+        [[OURS[0], 'ns.elsewhere.test'], 'partly'],
+        [[`${token}.${OURS[0]}`, OURS[1]], 'active'],
+    ] as const) {
+        delegations.set('example.com', names.map(String));
+        await look();
+        assert.equal((await zoneNow(zone)).delegation?.state, state);
+    }
+    // One that is active is asked again only after ten minutes.
+    delegations.set('example.com', []);
+    await look();
+    assert.equal((await zoneNow(zone)).delegation?.state, 'active');
+    await db.pool.query(`update dns_zones set delegation_checked_at = now() - interval '11 minutes'`);
+    delegationDown = true;
+    await look();
+    assert.deepEqual([(await zoneNow(zone)).delegation?.state, logged.length], ['active', 1]);
+    delegationDown = false;
+    await look();
+    assert.equal((await zoneNow(zone)).delegation?.state, 'none');
 });

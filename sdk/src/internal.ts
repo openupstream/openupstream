@@ -4,7 +4,7 @@
  * public API: it is served on its own port, never routed by ingress, and
  * callers authenticate with their Kubernetes ServiceAccount token.
  */
-import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, Domain, FunctionResource, Id, Job, Member, PostgresTier, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
+import type { Account, Database, DatabaseAccess, DatabaseConnection, DefinitionDatabaseAccess, DnsPublicationState, DnsRecordState, DnsRecordType, Domain, FunctionResource, Id, Job, Member, PostgresTier, Project, ResourceKind, Route, Service, Site, UsageUnit } from './model.js';
 import { DEFAULT_CPU_BURST, DEFAULT_SERVICE_ROLLOUT, type ServiceRollout } from './model.js';
 
 /**
@@ -859,3 +859,51 @@ export const platformRows = (homeSite: Site): DatabaseRow[] => [
     { project: PLATFORM.project, database: { ...PLATFORM.database, homeSite } },
     { project: PLATFORM.project, database: { ...PLATFORM.authDatabase, homeSite } },
 ];
+
+/**
+ * The DNS operator's (decision 256). `GET` lists what the DNS provider is
+ * to have (DnsZoneRow); `PUT <path>/<zone id>/state` reports what became of
+ * a zone (DnsZoneReport), `DELETE <path>/removals/<id>` that a removed one
+ * is gone. Both answer 204, also when the zone is no longer there.
+ */
+export const INTERNAL_DNS_ZONES_PATH = '/internal/v1/dns-zones';
+
+export interface DnsRecordRow {
+    readonly id: Id;
+    readonly name: string;
+    readonly type: DnsRecordType;
+    readonly ttl: number;
+    readonly value: string;
+    /** Goes up with each change of the record; a report names the one it is about. */
+    readonly version: number;
+    /** What was last reported. */
+    readonly state: DnsRecordState;
+    readonly reason: string | null;
+}
+
+export type DnsZoneRow =
+    | {
+          readonly kind: 'publish';
+          readonly id: Id;
+          readonly domain: string;
+          /** The zone's NS records: the installation's names, or the zone's own below them. */
+          readonly nameservers: readonly string[];
+          readonly state: DnsPublicationState;
+          readonly reason: string | null;
+          readonly records: readonly DnsRecordRow[];
+      }
+    | { readonly kind: 'remove'; readonly id: Id; readonly domain: string };
+
+export interface DnsRecordReport {
+    readonly id: Id;
+    readonly version: number;
+    readonly state: DnsRecordState;
+    readonly reason: string | null;
+}
+
+export interface DnsZoneReport {
+    readonly state: DnsPublicationState;
+    readonly reason: string | null;
+    /** Those whose state is not what the row had. */
+    readonly records: readonly DnsRecordReport[];
+}

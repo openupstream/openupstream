@@ -1,0 +1,8 @@
+# The DNS operator's identity for the control plane's internal API. It reads
+# and writes nothing in Kubernetes, so it has no Role: its work is at the
+# DNS provider.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dns-operator
+  namespace: openupstream-system

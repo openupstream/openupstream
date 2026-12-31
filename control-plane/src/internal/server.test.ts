@@ -10,7 +10,9 @@ import {
     type FunctionRow,
     type JobRow,
     INTERNAL_ACCOUNTS_PATH,
+    type DnsZoneRow,
     INTERNAL_DATABASES_PATH,
+    INTERNAL_DNS_ZONES_PATH,
     INTERNAL_FUNCTIONS_PATH,
     INTERNAL_JOBS_PATH,
     INTERNAL_MAIL_LEASES_PATH,
@@ -47,6 +49,9 @@ const routings: DomainRouting[] = [
 ];
 const rows: DatabaseRow[] = [{ project: PLATFORM.project, database: { ...PLATFORM.database, homeSite: 'hetzner-fsn1' } }];
 let databaseRowsNow = rows;
+const dnsOperator = 'system:serviceaccount:openupstream-system:dns-operator';
+const dnsRows: DnsZoneRow[] = [{ kind: 'remove', id: '0b7c3f1e-2d4a-4c8b-9e6f-999999999999', domain: 'old.example' }];
+const dnsReports: unknown[][] = [];
 const servicesOperator = 'system:serviceaccount:openupstream-system:services-operator';
 const serviceRows: ServiceRow[] = [
     {
@@ -166,6 +171,10 @@ before(async () => {
         servicesCallers: new Set([servicesOperator]),
         jobsCallers: new Set([jobsOperator]),
         functionsCallers: new Set([functionsOperator]),
+        dnsCallers: new Set([dnsOperator]),
+        listDnsZoneRows: async () => dnsRows,
+        reportDnsZone: async (id, report) => void dnsReports.push([id, report]),
+        dnsZoneRemoved: async (id) => void dnsReports.push([id]),
         madauthCallers: new Set([madauthSidecar]),
         mailCallers: new Set([mailSender]),
         mail: {
@@ -459,4 +468,22 @@ test('the sender leases deliveries, reads a leased Message and reports outcomes;
 
     assert.equal((await call(INTERNAL_MAIL_LEASES_PATH, { pool: 'main', limit: 1 }, operator)).status, 403);
     assert.equal((await call(internalMailContentPath(mailLease.messageId), undefined, operator)).status, 403);
+});
+
+test('the DNS operator lists zones and reports on them; others get 403', async () => {
+    const listed = await get(dnsOperator, INTERNAL_DNS_ZONES_PATH);
+    assert.deepEqual([listed.status, await listed.json()], [200, dnsRows]);
+    const send = (caller: string, method: string, path: string, body?: string) =>
+        fetch(`${base}${INTERNAL_DNS_ZONES_PATH}/${path}`, { method, headers: { authorization: `Bearer ${caller}` }, ...(body === undefined ? {} : { body }) });
+    const report = { state: 'published', reason: null, records: [{ id: accountId, version: 2, state: 'refused', reason: 'no' }] };
+    assert.equal((await send(dnsOperator, 'PUT', `${accountId}/state`, JSON.stringify(report))).status, 204);
+    assert.equal((await send(dnsOperator, 'DELETE', `removals/${accountId}`)).status, 204);
+    assert.deepEqual(dnsReports, [[accountId, report], [accountId]]);
+    for (const body of ['', 'x', '{}', JSON.stringify({ ...report, state: 'served' }), JSON.stringify({ ...report, records: [{ id: 'x' }] })]) {
+        assert.equal((await send(dnsOperator, 'PUT', `${accountId}/state`, body)).status, 400, body);
+    }
+    assert.equal((await get(routesOperator, INTERNAL_DNS_ZONES_PATH)).status, 403);
+    assert.equal((await send(routesOperator, 'PUT', `${accountId}/state`, JSON.stringify(report))).status, 403);
+    assert.equal((await send(routesOperator, 'DELETE', `removals/${accountId}`)).status, 403);
+    assert.equal(dnsReports.length, 2);
 });
