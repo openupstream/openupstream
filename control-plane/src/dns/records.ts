@@ -85,10 +85,10 @@ function checkedValue(type: DnsRecordType, raw: string): Result<string, string> 
         case 'SRV':
             return numbersAndHost(value, 3, 'priority, weight, port and target, such as 1 2 5060 sip.example.com');
         case 'CAA': {
-            const match = /^(0|128)\s+([a-z0-9]{1,15})\s+(?:"([\x20-\x21\x23-\x7e]{0,255})"|([\x21\x23-\x7e]{1,255}))$/i.exec(value);
+            const match = /^(0|128)\s+([a-z0-9]{1,15})\s+(?:"([\x20-\x21\x23-\x7e]{1,255})"|([\x21\x23-\x7e]{1,255}))$/i.exec(value);
             return match === null
                 ? err('expected flags (0 or 128), a tag and a value, such as 0 issue "letsencrypt.org"')
-                : ok(`${match[1]} ${match[2]?.toLowerCase()} "${match[3] ?? match[4] ?? ''}"`);
+                : ok(`${match[1]} ${match[2]?.toLowerCase()} "${match[3] ?? match[4]}"`);
         }
         case 'TXT':
             return value.length >= 1 && value.length <= MAX_TXT_LENGTH && /^[\x20-\x7e]*$/.test(value)

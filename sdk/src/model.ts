@@ -2035,8 +2035,24 @@ export interface DnsRecord extends DnsRecordInput {
     id: Id;
     /** Always relative, `@` for the domain itself. */
     name: string;
+    /** One for all records of a name and type, and for a name's A and AAAA records together: setting one sets all. */
     ttl: number;
+    /** Whether the nameservers have it: a change is saved before it is served. */
+    state: DnsRecordState;
+    /** The DNS provider's, when `refused`. */
+    reason: string | null;
     createdAt: Timestamp;
+}
+
+export type DnsRecordState = 'waiting' | 'applied' | 'refused';
+export type DnsPublicationState = 'waiting' | 'published' | 'refused';
+
+/** Whether the domain is delegated to the zone's nameservers, as public DNS says: `partly` when others answer beside them. */
+export interface DnsDelegation {
+    state: 'active' | 'partly' | 'elsewhere' | 'none';
+    /** Those the domain is delegated to now. */
+    nameservers: string[];
+    checkedAt: Timestamp;
 }
 
 /**
@@ -2061,6 +2077,10 @@ export interface DnsZone {
      * names when it was verified by delegation, which are set already.
      */
     nameservers: string[];
+    /** Whether the nameservers answer for the zone; null while it is pending. */
+    publication: { state: DnsPublicationState; reason: string | null } | null;
+    /** Null while the zone is pending or public DNS was not asked yet. */
+    delegation: DnsDelegation | null;
     recordCount: number;
     createdAt: Timestamp;
 }
@@ -2072,6 +2092,13 @@ export interface DnsZoneInput {
 /** A verified zone, and the Project's subdomain zones whose records moved into it (decision 254). */
 export interface VerifiedDnsZone extends DnsZone {
     merged: string[];
+}
+
+/** A zone an admin took from its Project (ADR-0026): it is pending again. */
+export interface ReleasedDnsZone {
+    domain: string;
+    projectId: Id;
+    accountId: Id;
 }
 
 export interface DnsZoneFile {

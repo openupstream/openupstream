@@ -459,6 +459,33 @@ by domaindiscount24. Do steps 2 to 4 once per subdomain.
 
    Then paste the key into that file with an editor.
 
+**DNS hosting for customers** (decision 246, optional, still being built)
+needs more, and stays off without it:
+
+1. Two nameserver names in domains kept only for this, better under two
+   top-level domains, ours `ns1.oupdns.net` and `ns2.oupdns.eu`. Each name,
+   and a wildcard below it (`*.ns1.oupdns.net`), needs the address records
+   of one of bunny.net's two nameservers.
+2. A second bunny.net API key, limited to DNS zones (list, create, change
+   and delete, for all zones: creating one cannot be limited to chosen
+   zones), in a file only you can read:
+
+   ```bash
+   touch ~/.config/openupstream/bunny-dns-key && chmod 600 ~/.config/openupstream/bunny-dns-key
+   ```
+
+   Then paste the key into that file with an editor.
+3. `DNS_NAMESERVERS=ns1.oupdns.net,ns2.oupdns.eu` for
+   `infra/dev-cluster/platform.sh`, on every run: it hands the names to the
+   control plane and installs the DNS operator with the key. A run without
+   it switches DNS hosting off and leaves the zones at bunny.net as they
+   are.
+
+The operator changes only zones whose nameserver names are these. Its log
+lists under `unknown` zones with these names that the control plane does
+not have, for example after restoring its Database: they keep answering
+until you delete them at bunny.net.
+
 The production zones (`openupstream.com` for our own services, #67, and the
 customer domain `openupstream.app`, #68) move to bunny.net entirely when the
 production servers exist; that part is written then.

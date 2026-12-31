@@ -110,6 +110,21 @@ Traefik already implements is configured, not reimplemented.
   Services' pods on their ports), pruning those labelled
   `openupstream.io/component=functions` that are no longer wanted. Nothing
   is applied without the Functions, the Nodes and every Secret read.
+- `src/dns/`: the DNS operator (ARCHITECTURE.md, decisions 246 and 256;
+  [ADR-0026](../docs/adr/0026-dns-hosting.md)), which touches nothing in
+  Kubernetes. `reconcileDns` compares the rows of `GET
+  /internal/v1/dns-zones` with every zone of the DNS provider's account,
+  creates, updates and deletes records (`recordChanges`, pure), deletes
+  the zones listed for removal and reports what became of each. A zone is
+  the installation's when its nameserver names are `DNS_NAMESERVERS` or
+  below them, or while it has the marker record of a creation that is not
+  finished; it touches no other, and logs one that no row knows under
+  `unknown` and leaves it. `provider.ts` is the interface a provider
+  implements, `bunny.ts` bunny.net's (`BUNNY_API_KEY`). A request that
+  bunny.net refuses (400) marks the zone or record refused, with its
+  reason; anything else is tried again on the next pass. The tests run
+  against `src/testing/bunny.ts`, a server that behaves as bunny.net was
+  seen to.
 - `src/owned.ts`: the apply-then-prune pass the Routes, Services, Jobs and
   Functions operators share.
 - `src/cpu-agent/`: the CPU agent (ARCHITECTURE.md, decision 115), the
@@ -133,7 +148,7 @@ Traefik already implements is configured, not reimplemented.
   limits themselves (`POD_BANDWIDTH_MBIT`, `POD_DISK_LIMIT`) are in
   `src/kubernetes.ts`, which the Services and Jobs manifests use.
 - `src/main.ts`: the image's entry point; `OPERATOR` (`databases`, the
-  default, `routes`, `services`, `jobs` or `functions`) picks which operator the process runs,
+  default, `routes`, `services`, `jobs`, `functions` or `dns`) picks which operator the process runs,
   each in its own Deployment with its own ServiceAccount.
 - `src/databases/loop.ts`: the Databases operator's pass, and `runPasses`,
   the loop both use. A pass every 30 s with the rows from
@@ -141,7 +156,7 @@ Traefik already implements is configured, not reimplemented.
   which authenticates with the projected ServiceAccount token (audience
   `openupstream-control-plane`) and rereads it every pass. A pass without
   rows applies nothing.
-- `src/follow.ts`: the Databases, Services, Jobs and Functions operators' long-poll of their
+- `src/follow.ts`: the Databases, Services, Jobs, Functions and DNS operators' long-poll of their
   rows (decision 178): a change wakes the pass at once, so a deploy no
   longer waits for the interval; the pass every 30 s stays.
 - `src/kube.ts`: the Kubernetes calls the operators make (server-side

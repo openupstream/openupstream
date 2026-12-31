@@ -288,7 +288,8 @@ issued for the audience `openupstream-control-plane`, checked with a
 TokenReview, from a ServiceAccount listed for that route (#53).
 `GET /internal/v1/databases`
 lists every Database with its Project, for the operators
-(`ALLOWED_CALLERS`). `GET /internal/v1/accounts/{id}` returns an Account
+(`ALLOWED_CALLERS`). The DNS operator alone also reports back: what became
+of each DNS zone and record at the provider (`DNS_CALLERS`, decision 256). `GET /internal/v1/accounts/{id}` returns an Account
 with its Holds and Members, and `PUT` and `DELETE
 /internal/v1/accounts/{id}/holds/{reason}` place and lift a Hold, for the
 billing service (`BILLING_CALLERS`, none by default; #78).
@@ -1689,16 +1690,21 @@ codes, notifications, receipts.
   nor one another Project has verified. Deleting a custom domain deletes
   its Routes; the default Domain goes only with its Project.
 - DNS hosting (decision 246,
-  [ADR-0026](docs/adr/0026-dns-hosting.md)): the data model and the API
-  are built, nothing serves the zones yet (Build order 21). A Project may have DNS zones: a domain name with its
+  [ADR-0026](docs/adr/0026-dns-hosting.md)): the data model, the API and
+  the operator that has bunny.net serve the zones are built; platform
+  records, DNSSEC, the dashboard and `oup` are not (Build order 21). A Project may have DNS zones: a domain name with its
   records (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS; zone files imported and
   exported), kept in the control plane's Database as the desired state;
   what the nameservers answer is the truth about the domain. An operator
   makes a DNS provider behind an interface, bunny.net first, match it: it
-  applies changes, reads back what the provider has, puts right and
-  reports what differs and removes there what the Database does not have.
+  applies changes, reads back what the provider has and puts right what
+  differs, records the Database does not have included. A zone is deleted
+  there only when its deletion is in the Database; one of ours that the
+  Database does not know is logged and keeps answering (decision 256).
   Every zone and record shows whether it is applied, waiting or refused
-  by the provider; delegation and DS records are asked of public DNS. A
+  by the provider, as the operator reports it to the internal API;
+  delegation is asked of public DNS, every minute until the domain is
+  delegated to us and every ten minutes after, and DS records will be. A
   new zone is pending and takes records. The Account proves to the
   platform that the domain is its own, in one of two ways. By the same
   TXT proof as a custom domain, at the domain's present DNS provider: the
@@ -1720,7 +1726,10 @@ codes, notifications, receipts.
   across Projects the second one is refused. A Project with a DNS zone cannot be deleted until its
   zones are, and deleting an active zone asks for the domain's name.
   Zones, records and queries have no price, but an Account needs a
-  payment method before its first DNS zone (decision 65). An Account may
+  payment method before its first DNS zone (decision 65). An installation's
+  admin can take a zone from its Project (`POST
+  /v1/admin/dns-zones/release`): it is pending again, with another token.
+  An Account may
   have 10 zones, pending ones included, and a zone 1,000 records, both
   settings of the installation; its admins raise an Account's limit. The
   hosted service's nameserver names are `ns1.oupdns.net` and
@@ -2598,6 +2607,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 253 | Mail signs with DKIM keys of the platform's, shared by all Mail domains, not a key per Mail domain (changes that part of decision 241; settles that part of Open question 52). Two selectors, `oup1` and `oup2` (named after the platform, since a provider's `s1` and `s2` may already be at the customer's domain), each a 2048-bit RSA key whose public half is one wildcard TXT record, `*.oup1.dkim.oupmail.net` and `*.oup2.dkim.oupmail.net`, set once by hand. A Mail domain's CNAMEs point to `<mail domain id>.<selector>.dkim.oupmail.net`, a name of its own that the wildcard answers. The control plane signs with one selector's key; a rotation replaces the other's record, waits and switches. The private keys are wrapped by the key-encryption key. Nothing is written to DNS when a Mail domain comes or goes. Later: a Mail domain in a zone we host (decision 246) gets its records written by the control plane, with a key of its own (Open question 53) | a key per Mail domain as two TXT records in our zone, written through bunny.net's API (what Amazon SES does in its own zone); a small authoritative DNS server of ours for `dkim.oupmail.net`; Mail only for domains whose zone we host | the control plane must open every key to sign, so a key per domain does not protect against its takeover, only against one key leaking by accident. Writing records at runtime would add a bunny.net API key that can replace any customer's public key, a dependency on that API when a domain is added, and bunny.net's 5,000 records a zone (2,500 Mail domains); a DNS server of ours is a public service that must stay up for mail to verify. Mailchimp publishes one key for all its customers the same way (`dkim2.mcsv.net`). A self-hosted installation sets two records once. Costs: one leaked key lets its holder sign as every Mail domain until we rotate, by hand; a removed Mail domain's CNAMEs still resolve to a valid key, which only we can sign with and no longer do; no key of its own for a customer whose DNS is elsewhere. A name per Mail domain is kept so that a record of its own can later override the wildcard without the customer changing anything |
 | 254 | A DNS zone may be a whole domain or a subdomain, and published zones never lie below one another (settles that part of Open question 53, since bunny.net answers only from the upper one). When a Project proves `example.com` and has the published zone `app.example.com`, its records move into the new zone in the same transaction and the old zone goes; what `example.com` had at or below `app`, the NS records that delegated it included, is dropped. With `example.com` published, a zone below it is refused with a pointer to it. Between Projects, of one Account or two, the second zone to be proven is refused. Refused too: a move that would exceed the record limit, or lie below a name whose NS records lead elsewhere. DNS messages are read and written with the library `dns-packet`, zone files with a parser of ours that refuses the whole file, naming every bad line. The proof by delegation asks the parent zone's nameservers over TCP, at public addresses only, and counts only a referral (the authority section), since a zone of the domain itself could claim any nameservers; a name that is a CNAME is no parent zone, since its target's owner would answer. 2026-12-31 | only whole domains as zones (a customer who may not or does not want to move their whole domain could bring none, and telling the two apart needs the Public Suffix List); refusing the upper zone while the lower exists (the customer would have to copy records by hand, with a gap in the answers); asking a resolver for the delegation (it asks the domain's own nameservers, which know nothing before the zone is published); a zone-file library; a DNS wire-format parser of ours | customers start with a subdomain and bring the rest later, and should not need to know what a zone is. Costs: a domain owner whose subdomain another Account has published here must have that zone deleted first, by its Account or by us; a signed subdomain will need its DS record removed before it moves (Build order 21, step 5) |
 | 255 | A Mail domain's records are looked up again and again: every 5 minutes for three days after it is added or lost, then every 6 hours; hourly once verified, every 10 minutes while a verified one's DKIM records are missing. After 72 hours without them it is unverified. A failed lookup changes nothing. Claims reserve nothing: any Project may add a domain another has verified, and the claim its CNAMEs name takes it over at once. At most 20 Mail domains a Project; an Account with a Hold adds none. (254 is DNS hosting's.) | a check only when asked; unverifying at the first miss; refusing a domain that is verified elsewhere, as for custom domains (decision 85) | the customer should not have to come back and press a button, and 72 hours is what SES gives; a resolver outage or a zone moved to another provider must not stop an app's mail. The CNAMEs carry the claim's own id, so DNS already says whose the domain is, and a domain that was sold or moved to another Account needs no support case. Costs: a domain whose records went away can be sent from for up to 72 hours more |
+| 256 | How the DNS zones reach the provider ([ADR-0026](docs/adr/0026-dns-hosting.md); narrows decision 246, which had the operator remove whatever the Database does not have). The DNS operator (`OPERATOR=dns`, `operators/src/dns`) lists the verified zones from the internal API, compares them with all zones of the bunny.net account and makes records match, extra ones removed. A zone in the account is the installation's when its two nameserver names are the installation's or below them, or while a TXT record of ours marks it as just being created; no other is touched, and a domain that is there already as someone else's zone is refused. A zone is deleted only when the control plane lists it for removal: a verified zone that was deleted, moved into its parent's or released by an admin, until the domain is verified again. A zone of ours that no row knows is logged and keeps answering. One that moved into its parent's goes only once that one is complete. The operator keeps no state: it reports a zone's and its records' states when they differ from what the row says, each record with its version, so that a late report says nothing about a newer change. Records that share a TTL are kept on one by the API: those of one name and type (RFC 2181), and a name's A and AAAA records, which bunny.net keeps on one. 2026-12-31 | deleting every zone with our nameserver names that the Database does not have; marking our zones by a list in the Database or a record in the zone; the control plane calling bunny.net itself; a table of provider ids; refusing a TTL that differs instead of applying it to all | a Database restored to an earlier state, or a listing that is wrong once, would otherwise take customers' domains down, e-mail included. The nameserver names mark a zone with nothing to keep in step and work for a second installation in the same account that has other names. Costs: a zone whose removal was lost has to be deleted by hand, and counts against the account's 500 until then; every pass reads all zones with their records; a name cannot have different TTLs for IPv4 and IPv6 |
 
 ## Open questions
 
@@ -3800,12 +3810,13 @@ Decisions table once it is settled.
     checks on a dev zone, done 2026-12-31 (decision 252), and registering
     `oupdns.net` and `oupdns.eu` with registry lock, not done yet; (2) DNS zones and records in the data model and the
     API, with both proofs and the zone-file import and export, done
-    (decision 254; `control-plane/src/dns`; off until `DNS_NAMESERVERS`
-    is set, which waits for step 3); (3) first check that bunny.net takes
-    the root name as target (`MX 0 .`), which the API accepts; then the
+    (decision 254; `control-plane/src/dns`); (3) the
     provider interface, bunny.net's implementation and the operator, with
     the state of each zone and record, the delegation shown and a way for
-    admins to have a zone given up; (4) platform records and Domains in a hosted
+    admins to have a zone given up, done (decision 256;
+    `operators/src/dns`), run against bunny.net with throwaway zones but
+    not in a cluster yet. DNS hosting stays off (`DNS_NAMESERVERS` empty)
+    until the two domains are registered; (4) platform records and Domains in a hosted
     zone; (5) DNSSEC; (6) the dashboard's pages (they ask for
     a domain, not for a zone, which most users do not know), `oup dns`, the website's
     documentation (its "Not offered, on purpose" lists still name DNS

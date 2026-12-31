@@ -48,6 +48,7 @@ test('what is no record is refused', () => {
         { name: '@', type: 'MX', value: '65536 mail.example.com' },
         { name: '@', type: 'SRV', value: '1 2 sip.example.com' },
         { name: '@', type: 'CAA', value: '1 issue x' },
+        { name: '@', type: 'CAA', value: '0 issue ""' },
         { name: '@', type: 'TXT', value: '' },
         { name: '@', type: 'TXT', value: 'a\nb' },
         { name: '@', type: 'TXT', value: 'x'.repeat(2049) },

@@ -79,9 +79,15 @@ SES_PROFILE=${SES_PROFILE:-openupstream-ses}
 # e.g. NEW_ACCOUNT_HOLDS=payment-method and BILLING_CALLERS set to its
 # ServiceAccount (ARCHITECTURE.md, decision 78).
 NEW_ACCOUNT_HOLDS=${NEW_ACCOUNT_HOLDS:-}
-# DNS hosting (decision 246): the two nameserver names customers delegate
-# to. Leave it empty until an operator serves the zones (Build order 21).
+# DNS hosting (decisions 246 and 256; docs/self-hosting.md, section 5): the
+# two nameserver names customers delegate to, comma-separated, and the
+# bunny.net key of the operator that serves the zones, in a file of its own
+# since it should be one that may only manage DNS zones. Empty: no DNS
+# hosting, and zones served before stay at bunny.net as they are.
 DNS_NAMESERVERS=${DNS_NAMESERVERS:-}
+DNS_KEY_FILE=${DNS_KEY_FILE:-$HOME/.config/openupstream/bunny-dns-key}
+[[ -z $DNS_NAMESERVERS || -s $DNS_KEY_FILE ]] ||
+  { echo "DNS_NAMESERVERS needs a bunny.net API key for DNS zones in $DNS_KEY_FILE (or DNS_KEY_FILE)" >&2; exit 1; }
 BILLING_CALLERS=${BILLING_CALLERS:-}
 # The memory of each Functions runner replica, request and limit, in MiB
 # (decision 237): 2048 unless a dev cluster short of memory sets less, as
@@ -372,3 +378,19 @@ kubectl apply -f "$ROOT/operators/deploy/functions-rbac.yaml" >/dev/null
 sed "s#ghcr.io/openupstream/operators:main#$OPERATORS_IMAGE#" "$ROOT/operators/deploy/functions-operator.yaml" |
   kubectl apply -f - >/dev/null
 kubectl -n openupstream-system rollout status deployment/functions-operator --timeout=5m
+
+# The DNS operator, only with DNS hosting (decision 256).
+if [[ -n $DNS_NAMESERVERS ]]; then
+  kubectl apply -f "$ROOT/operators/deploy/dns-rbac.yaml" >/dev/null
+  kubectl -n openupstream-system create secret generic dns-provider --dry-run=client -o yaml \
+    --from-literal=BUNNY_API_KEY="$(tr -d ' \n\r' <"$DNS_KEY_FILE")" | kubectl apply -f - >/dev/null
+  sed -e "s#ghcr.io/openupstream/operators:main#$OPERATORS_IMAGE#" -e "s#value: DNS_NAMESERVERS#value: \"$DNS_NAMESERVERS\"#" \
+    "$ROOT/operators/deploy/dns-operator.yaml" |
+    kubectl apply -f - >/dev/null
+  # A changed key reaches the pod only when it starts.
+  kubectl -n openupstream-system rollout restart deployment/dns-operator >/dev/null
+  kubectl -n openupstream-system rollout status deployment/dns-operator --timeout=5m
+else
+  kubectl -n openupstream-system delete deployment dns-operator --ignore-not-found >/dev/null
+  kubectl -n openupstream-system delete secret dns-provider --ignore-not-found >/dev/null
+fi
