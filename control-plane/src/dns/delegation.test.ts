@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type Packet, decode, encode, streamDecode } from 'dns-packet';
+import { AUTHORITATIVE_ANSWER, type Packet, decode, encode, streamDecode } from 'dns-packet';
 import { err, ok } from '../result.js';
-import { type DelegationDeps, delegationDeps, delegationLookup, referralIn } from './delegation.js';
+import { type DelegationDeps, delegationDeps, delegationLookup, dsLookup, dsRecordsIn, referralIn } from './delegation.js';
 
 const ns = (name: string, data: string) => ({ type: 'NS', name, data }) as const;
 const reply = (packet: Packet, domain = 'example.com'): Buffer => encode({ type: 'response', questions: [{ type: 'NS', name: domain }], ...packet });
@@ -69,4 +69,24 @@ test("a CNAME is no zone: its target's nameservers are not the parent's", async 
     assert.deepEqual(await nameserversOf('www.victim.test'), ok([]));
     assert.deepEqual(await nameserversOf('victim.test'), ok(['ns.victim.test']));
     assert.deepEqual(await nameserversOf('down.test'), err('ETIMEOUT'));
+});
+
+const ds = (name: string, keyTag: number, ttl = 86_400) => ({ type: 'DS', name, ttl, data: { keyTag, algorithm: 13, digestType: 2, digest: Buffer.from('ab01', 'hex') } }) as const;
+const dsReply = (packet: Packet): Buffer => encode({ type: 'response', id: 7, flags: AUTHORITATIVE_ANSWER, questions: [{ type: 'DS', name: 'example.com' }], ...packet });
+
+test("the DS records are the zone above's own answer, with their TTL", () => {
+    assert.deepEqual(dsRecordsIn(dsReply({ answers: [ds('Example.com', 7), ds('example.com', 5, 60), ds('other.com', 9)] }), 7, 'example.com'), ok({ records: ['5 13 2 AB01', '7 13 2 AB01'], ttl: 86_400 }));
+    assert.deepEqual(dsRecordsIn(dsReply({}), 7, 'example.com'), ok({ records: [], ttl: 0 }));
+    // A server that only refers elsewhere does not know that there are none.
+    assert.equal(dsRecordsIn(dsReply({ flags: 0 }), 7, 'example.com').ok, false);
+    assert.equal(dsRecordsIn(reply({ id: 7, flags: AUTHORITATIVE_ANSWER }), 7, 'example.com').ok, false);
+});
+
+test('the zone above is asked for the DS records', async () => {
+    const lookup = dsLookup({
+        nameserversOf: async (name) => ok(name === 'com' ? ['a.gtld.test'] : []),
+        addressesOf: async () => ['198.51.100.1'],
+        exchange: async (_address, message) => ok(dsReply({ id: streamDecode(message).id ?? 0, answers: [ds('example.com', 7)] })),
+    });
+    assert.deepEqual(await lookup('example.com'), ok({ records: ['7 13 2 AB01'], ttl: 86_400 }));
 });

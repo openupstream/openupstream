@@ -158,11 +158,14 @@ anything.
   any customer changing a delegation.
 - **DNSSEC.** A zone can be signed. The platform shows the DS record to
   enter at the registrar and whether the parent zone has it, and refuses
-  to switch signing off while the parent still does. A domain that is
+  to switch signing off while the parent still does, or resolvers may
+  still have it from their caches (decision 260). A domain that is
   signed at its present provider must lose its DS record before the
   nameservers change, since our keys are others: the platform warns while
   the parent zone still has a DS record that is not ours, and the domain
-  is signed again after the move.
+  is signed again after the move: a zone is signed only once it is
+  delegated to us, and its DS record is to be entered two days later,
+  when no resolver asks the old nameservers any more.
 - **bunny.net account.** Customer zones are in the account that holds our
   own zones. The operator uses a scoped API key that may only manage DNS
   zones.
@@ -301,8 +304,11 @@ through a delegation at a registrar.
 - **DNSSEC** works with a zone's own nameserver names: `POST` and `DELETE
   /dnszone/{id}/dnssec`, which answer the DS record; answers are signed,
   flattened ones and denials included. Switching it off and on again
-  changes the DS record (documentation). Not checked: validation through a
-  DS record at a parent.
+  changes the DS record, and so does making the zone anew; switching it on
+  when it is on answers the same key. The operator's code signed a zone
+  and stopped it, and the DS record the control plane made of the key was
+  that of the key which signed the zone's keys. Not checked: validation
+  through a DS record at a parent.
 - **Flattening.** A CNAME at the apex stood next to MX and TXT records. Its
   target was a name with two monitored A records, TTL 15 s. When the
   server answered 500, the target dropped its address after 13 s and the

@@ -1701,7 +1701,7 @@ codes, notifications, receipts.
 - DNS hosting (decision 246,
   [ADR-0026](docs/adr/0026-dns-hosting.md)): the data model, the API and
   the operator that has bunny.net serve the zones are built, and so are
-  platform records; DNSSEC, the dashboard's pages and `oup dns` are not
+  platform records and DNSSEC; the dashboard's pages and `oup dns` are not
   (Build order 21). A Project may have DNS zones: a domain name with its
   records (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS; zone files imported and
   exported), kept in the control plane's Database as the desired state;
@@ -1713,8 +1713,9 @@ codes, notifications, receipts.
   Database does not know is logged and keeps answering (decision 256).
   Every zone and record shows whether it is applied, waiting or refused
   by the provider, as the operator reports it to the internal API;
-  delegation is asked of public DNS, every minute until the domain is
-  delegated to us and every ten minutes after, and DS records will be. A
+  the delegation and the DS records above it are asked of public DNS, every
+  minute until the domain is delegated to us (and, if signed, has had its DS
+  record) and every ten minutes after. A
   new zone is pending and takes records. The Account proves to the
   platform that the domain is its own, in one of two ways. By the same
   TXT proof as a custom domain, at the domain's present DNS provider: the
@@ -1736,8 +1737,10 @@ codes, notifications, receipts.
   that it does not point here, and pointing it here (`oup domain point`, a
   button in the dashboard) replaces its A, AAAA and CNAME records and no
   others. A Domain shows the CAA records of its zone that keep Let's
-  Encrypt from issuing its certificate; they are not refused. A zone can be signed
-  (DNSSEC), with the DS record shown for the registrar. A later TXT
+  Encrypt from issuing its certificate; they are not refused. A zone that is
+  delegated to us can be signed (DNSSEC, decision 260), with the DS record
+  shown for the registrar and the time from which to enter it; signing
+  stops only once that record is gone there and from resolvers' caches. A later TXT
   proof by another Account takes a name over only from a zone the domain
   is not delegated to; a proof by delegation takes it over from any. A
   zone may be a whole domain or a subdomain, but published zones never
@@ -2633,6 +2636,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 257 | The mail sender is an ordinary pod, and a rule on its node makes its connections to port 25 leave from the mail address (changes decision 248, which put it on the node's network). The mail address agent, a DaemonSet on the nodes labelled `openupstream.io/mail-pool`, reads the node's labels `mail-address` and `mail-hostname` and the sender pods on it, keeps one nftables table of its own with a source translation that runs before the CNI's, and then writes a file per sender pod with the address and greeting name. A sender without its file leases nothing, so no mail leaves from another address | host networking, as designed; an egress gateway or a CNI that has one (Cilium); a second interface in the pod (Multus) | NetworkPolicies do not apply to pods on the node's network, and the sender is what strangers' mail servers answer and, from step 5 on, what they connect to: it should reach the internal API and port 25, not every port of the node and the cluster. The agent gets the right to change the node's network instead, and talks to nobody but the Kubernetes API. Costs: one more privileged agent (NET_ADMIN on the mail nodes, as the bandwidth agent has on the compute nodes), and a rule that depends on running before the CNI's |
 | 258 | How the queue is built. `mail_messages` holds a Message's sealed bytes once, `mail_deliveries` a row per recipient, `mail_senders` when each pool's sender last asked. The sender has three routes of the internal API, for its ServiceAccount only (`MAIL_CALLERS`): lease deliveries, read a leased Message's bytes, report outcomes. A lease counts as an attempt when it is given and sets the next attempt itself, no earlier than its own end. `delivered` and `bounced` are recorded whoever holds the lease by then, a deferral only from the lease that holds it. What the sender gives back untried (its destination busy or refusing us) costs no attempt. The control plane decides when to try again and when to give up; the sender only says what happened. Leasing and reporting take turns through one advisory lock | counting an attempt when its outcome is reported; `SELECT … FOR UPDATE SKIP LOCKED` without the lock; retry times decided by the sender | a Message that kills the sender uses up its attempts instead of being leased first forever; a late "delivered" is still true and must not be sent again; turns per Account need one look at the whole queue. Costs: leasing is serial, which is far above Mail's volume; a crash of the sender delays what it held by five minutes or more |
 | 259 | A Domain in a DNS zone of its Project ([ADR-0026](docs/adr/0026-dns-hosting.md); settles that part of open question 53). A platform record is a record of the type `PLATFORM` with a TTL of 60 s; a CNAME to the ingress name becomes one, and a zone file has it as that CNAME. A custom domain whose hostname lies in a verified zone of the same Project gets its platform record when it is added, or when the zone is verified after it, if nothing stands in the way. It is verified without a TXT record once the provider has that record and public DNS delegates the zone to our nameservers and no others; until then the TXT proof works as before. At a name with records, or one that a wildcard's addresses answer for, the Domain is added and they keep answering, until the Account points it here, which replaces the name's A, AAAA and CNAME records only and leaves the wildcard; others, and NS records that hand the name away, must be deleted by the Account first. Deleting the Domain deletes its platform record. A subdomain zone whose own name has a platform record beside other records does not move into its domain's zone until one of them is deleted. CAA records of the zone that keep Let's Encrypt from issuing a Domain's certificate (no `issue` for it, one bound to other methods than HTTP-01 or to an ACME account, an unknown critical tag) are shown at the Domain, in `oup` and in the dashboard, not refused | refusing such CAA records; refusing the Domain while the name has records; replacing them when the Domain is added; verifying as soon as the zone is proven, before it is in use; a certificate requested whether or not the name leads here | adding a Domain must not take a running site down, and a migration can be prepared before traffic moves. A zone proven long ago whose domain has gone elsewhere since must not claim hostnames, and a certificate asked for too early fails and waits an hour. Costs: one more state and action to understand; between the switch and the new certificate, about a minute, the name answers without a valid one, until DNS-01 (open question 53) |
+| 260 | DNSSEC of a DNS zone ([ADR-0026](docs/adr/0026-dns-hosting.md); makes "refuses to switch signing off while the parent has the DS record" stricter). The Account switches it on, once the domain is delegated to our nameservers alone. The operator has the provider sign and reports the public key; the control plane makes the DS record of it and shows it with the time from which to enter it, two days after the delegation. Which DS records the zone above has is asked of its nameservers with the delegation, for every verified zone, so one left from an earlier provider shows; a signed zone every minute until its DS record was seen. Signing stops only when ours is gone there and its TTL has passed since a look first found it gone (while the key is not reported yet, any DS record counts as ours); so does moving a signed subdomain into its domain's zone, unless the domain is delegated to us already. A zone that is signed at the provider though nobody asked for it here, after a takeover or a restored Database, stays signed and is shown so | signing every zone by itself; refusing only while the DS record is there, with a warning about caches; the DS record as the provider words it; switching off whatever the Database does not ask for | a DS record that outlives its key makes a domain unreachable for everyone behind a validating resolver, for up to a day, and nothing undoes it, since a new key needs a new DS record. Costs: switching off, and moving a signed subdomain, takes about a day at most registries; a deleted zone's DS record is still the customer's to remove |
 
 ## Open questions
 
@@ -3094,7 +3098,8 @@ Decisions table once it is settled.
     throwaway zones the same day (the ADR's "Checks"): shared and per-zone
     nameserver names, DNSSEC with them, flattening, probes and rate limits
     (decision 252). Settled with decision 254: one zone below another;
-    with decision 259: a Domain added at a name that has records.
+    with decision 259: a Domain added at a name that has records; with
+    decision 260: when signing may stop.
     Open: a zone reached through a real
     delegation and validated through its DS record, which needs
     `oupdns.net` and `oupdns.eu`; whether a flattened apex follows the
@@ -3862,7 +3867,10 @@ Decisions table once it is settled.
     not in a cluster yet. DNS hosting stays off (`DNS_NAMESERVERS` empty)
     until the two domains are registered; (4) platform records and Domains in a hosted
     zone, done (decision 259; `control-plane/src/dns/domains.ts`), with
-    `oup domain point` and the dashboard's Domain card; (5) DNSSEC; (6) the dashboard's pages (they ask for
+    `oup domain point` and the dashboard's Domain card; (5) DNSSEC, done in
+    the API and the operator (decision 260; `control-plane/src/dns/signing.ts`),
+    its texts for customers come with step 6: what to enter at the registrar and
+    when, and to delete the DS record before moving a domain away; (6) the dashboard's pages (they ask for
     a domain, not for a zone, which most users do not know), `oup dns`, the website's
     documentation (its "Not offered, on purpose" lists still name DNS
     until then), the README and `docs/self-hosting.md`.
