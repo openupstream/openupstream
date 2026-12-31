@@ -275,6 +275,15 @@ test("platform.sh refuses a malformed WEBSITE_URL with sign-up open too, before 
     }
 });
 
+test('platform.sh refuses a malformed MAIL_HOST_DOMAIN before it changes anything (decision 245)', () => {
+    for (const MAIL_HOST_DOMAIN of ['oupmail', 'https://oupmail.net']) {
+        const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), MAIL_HOST_DOMAIN });
+        assert.notEqual(status, 0);
+        assert.match(stderr, /MAIL_HOST_DOMAIN must be a domain name/);
+        assert.equal(log, '');
+    }
+});
+
 test('platform.sh refuses a Functions runner too small for its pool, before it changes anything (decision 237)', () => {
     for (const FUNCTION_RUNNER_MEMORY_MB of ['1023', '512', '1.5', '2Gi', '02048']) {
         const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), FUNCTION_RUNNER_MEMORY_MB });

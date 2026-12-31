@@ -80,6 +80,15 @@ test('Database volumes are dedicated unless said to be shared', () => {
     assert.deepEqual(bad.ok ? [] : bad.error, ['DATABASE_VOLUMES must be dedicated or shared']);
 });
 
+test('Mail is off without MAIL_HOST_DOMAIN, which is a domain name', () => {
+    const off = configFrom({ ...env, MAIL_HOST_DOMAIN: '' });
+    assert.ok(off.ok && !('mailHostDomain' in off.value));
+    const on = configFrom({ ...env, MAIL_HOST_DOMAIN: 'oupmail.net' });
+    assert.equal(on.ok && on.value.mailHostDomain, 'oupmail.net');
+    const bad = configFrom({ ...env, MAIL_HOST_DOMAIN: 'https://oupmail.net' });
+    assert.deepEqual(bad.ok ? [] : bad.error, ['MAIL_HOST_DOMAIN must be a domain name, e.g. oupmail.net']);
+});
+
 test('every problem is reported at once', () => {
     const config = configFrom({ AUTH_JWKS: '{"keys": ', BACKUP_RETENTION: '1w', PORT: 'http' });
     assert.deepEqual(config.ok ? [] : config.error, [

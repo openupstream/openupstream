@@ -1697,6 +1697,72 @@ export interface CustomDomainInput {
     hostname: string;
 }
 
+export const MAIL_LIMITS = {
+    /** Mail domains per Project. */
+    maxDomainsPerProject: 20,
+    /** A Mail domain's length: with `oup1._domainkey.` in front it is still a DNS name. */
+    maxDomainLength: 237,
+    /** How long a verified Mail domain whose DKIM records are gone stays verified. */
+    graceHours: 72,
+} as const;
+
+/** The label of a Mail domain's bounce subdomain unless another is given. */
+export const DEFAULT_BOUNCE_LABEL = 'bounce';
+
+/** What the last check found for a DNS record; `unchecked` before the first. */
+export type MailDomainRecordState = 'unchecked' | 'found' | 'missing' | 'different';
+
+/** A DNS record to set for a Mail domain. */
+export interface MailDomainRecord {
+    /** `dkim` proves the domain and signs its mail; `bounce` aligns SPF; `dmarc` tells recipients what to do with forged mail. */
+    purpose: 'dkim' | 'bounce' | 'dmarc';
+    /** Only the DKIM records are needed to send. */
+    required: boolean;
+    type: 'CNAME' | 'TXT';
+    name: string;
+    value: string;
+    state: MailDomainRecordState;
+}
+
+export type MailDomainVerification =
+    /** `lostAt`: when it stopped being verified, if it ever was. */
+    | { state: 'pending'; lostAt: Timestamp | null }
+    /** `failingSince`: since when its DKIM records are not found; it is pending again after MAIL_LIMITS.graceHours. */
+    | { state: 'verified'; verifiedAt: Timestamp; failingSince: Timestamp | null };
+
+/**
+ * A domain a Project sends e-mail from (ARCHITECTURE.md, "Mail"). No Domain
+ * of the routing table: the same name may be both.
+ */
+export interface MailDomain {
+    id: Id;
+    projectId: Id;
+    /** Lowercase. Only one verified Mail domain per name exists. */
+    domain: string;
+    verification: MailDomainVerification;
+    records: MailDomainRecord[];
+    /** When the records were last looked up; null before the first check. */
+    checkedAt: Timestamp | null;
+    createdAt: Timestamp;
+}
+
+export interface MailDomainInput {
+    domain: string;
+    /** The label of the optional bounce subdomain; DEFAULT_BOUNCE_LABEL when not given. */
+    bounceLabel?: string;
+}
+
+/**
+ * The DNS records the installation itself needs for Mail, once per
+ * installation, for its admins (`GET /v1/admin/mail`, decision 253).
+ */
+export interface MailHostReport {
+    /** The domain the mail hosts live under, e.g. `oupmail.net`. */
+    hostDomain: string;
+    /** `state` is `unknown` when the record could not be looked up now. */
+    records: { type: 'TXT'; name: string; value: string; state: 'found' | 'missing' | 'different' | 'unknown' }[];
+}
+
 /** A Route's path prefix: `/` or `/segment[/segment…]`, no trailing slash (the schema checks the same). */
 export const PATH_PREFIX = /^(\/|(\/[A-Za-z0-9._~-]+)+)$/;
 

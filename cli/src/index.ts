@@ -39,6 +39,7 @@
  *   oup key log <name> [--limit <n>] [--json]   who encrypted and decrypted, kept 30 days
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
  *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
+ *   oup mail domain list | add <domain> [--bounce <label>] | show <domain> | verify <domain> | delete <domain>
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | add <address> --function <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
  *   oup alerts [--json]   what only you can fix on the Project's Resources, firing now
@@ -46,7 +47,7 @@
  *   oup site deploy <dir> --bucket <name> [--keep] [--force]
  *   oup version
  *
- * Database, service, job, function, secret, key, bucket, domain, route, usage, alerts and events commands act on the linked Project; `--project`
+ * Database, service, job, function, secret, key, bucket, domain, mail, route, usage, alerts and events commands act on the linked Project; `--project`
  * or `OUP_PROJECT` names another.
  *
  * `OUP_API_KEY` (a madAuth API key or an Account token) replaces `oup login`, e.g. in CI, with
@@ -114,6 +115,7 @@ import { componentProblem, describeChange, formatBytes, formatFunctions, parseLi
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
+import { formatMailDomains, formatMailRecords, mailDomainNamed, mailDomainState } from './mail.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
 import { type DesiredEnvironment, ENVIRONMENT_FLAGS, ENVIRONMENT_OPTIONS, type Environment, type EnvironmentFlags, desiredEnvironment, removedNames } from './environment.js';
@@ -220,6 +222,11 @@ const USAGE = `usage:
   oup domain add <hostname>                    (a custom domain; prints the DNS records to publish)
   oup domain verify <hostname>
   oup domain delete <hostname>                 (and its Routes)
+  oup mail domain list
+  oup mail domain add <domain> [--bounce <label>]   (a domain to send e-mail from; prints the DNS records to publish)
+  oup mail domain show <domain>                (its records and which of them were found)
+  oup mail domain verify <domain>              (looks the records up now)
+  oup mail domain delete <domain>
   oup route list
   oup route add <address> --bucket <name> [--spa]
   oup route add <address> --service <name>
@@ -1801,6 +1808,56 @@ async function domain(args: string[]): Promise<void> {
     return deleted.ok ? console.log(`Deleted ${hostname} and its Routes from ${project.name}.`) : fail(deleted.error.message);
 }
 
+/** `oup mail domain`: the domains the linked Project sends e-mail from (decision 241). */
+async function mail(args: string[]): Promise<void> {
+    const [noun, verb, ...rest] = args;
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { project: { type: 'string' }, bounce: { type: 'string' } } });
+    const [typed] = positionals;
+    if (
+        noun !== 'domain' ||
+        verb === undefined ||
+        !['list', 'add', 'show', 'verify', 'delete'].includes(verb) ||
+        (verb !== 'list' && typed === undefined) ||
+        (verb !== 'add' && values.bounce !== undefined)
+    ) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const name = hostnameOf(typed ?? '');
+    if (verb === 'add') {
+        const problem = hostnameProblem(name);
+        if (problem !== undefined) {
+            return fail(problem);
+        }
+        const created = await client.createMailDomain(project.id, { domain: name, ...(values.bounce === undefined ? {} : { bounceLabel: values.bounce }) });
+        if (!created.ok) {
+            return fail(created.error.message);
+        }
+        console.log(`Added the Mail domain ${name} to ${project.name}. Publish these DNS records:\n${formatMailRecords(created.value.records).join('\n')}`);
+        console.log(`It is verified by itself once both DKIM records are found; oup mail domain verify ${name} looks now.`);
+        return;
+    }
+    const listed = await client.listMailDomains(project.id);
+    const domains = listed.ok ? listed.value : fail(listed.error.message);
+    if (verb === 'list') {
+        console.log(formatMailDomains(domains).join('\n'));
+        return;
+    }
+    const found = mailDomainNamed(domains, name, project.name);
+    if (!found.ok) {
+        return fail(found.error);
+    }
+    if (verb === 'delete') {
+        const deleted = await client.deleteMailDomain(project.id, found.value.id);
+        return deleted.ok ? console.log(`Deleted the Mail domain ${name} from ${project.name}. Its DNS records can go too.`) : fail(deleted.error.message);
+    }
+    const looked = verb === 'show' ? undefined : await client.verifyMailDomain(project.id, found.value.id);
+    const current = looked === undefined ? found.value : looked.ok ? looked.value : fail(looked.error.message);
+    const report = `${name}: ${mailDomainState(current)}\n${formatMailRecords(current.records).join('\n')}`;
+    // `verify` in a script: its exit code says whether the domain is verified.
+    return verb === 'verify' && current.verification.state === 'pending' ? fail(report) : console.log(report);
+}
+
 /** `oup route`: what is served where. A Route is named by its address, `<hostname>/<path>`, or `/<path>` on the default Domain. */
 async function route(args: string[]): Promise<void> {
     const [verb, ...rest] = args;
@@ -2348,6 +2405,8 @@ const run = async (): Promise<void> => {
             return bucket(rest);
         case 'domain':
             return domain(rest);
+        case 'mail':
+            return mail(rest);
         case 'route':
             return route(rest);
         case 'usage':

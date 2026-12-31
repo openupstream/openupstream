@@ -54,6 +54,7 @@ field the API objected to.
 | Postgres servers | `listPostgresServers`, `getPostgresServer`, `updatePostgresServer`, `restorePostgresServer`, `deletePostgresServer` |
 | Buckets | `listBuckets`, `createBucket`, `getBucket`, `deleteBucket` |
 | Domains and Routes | `listDomains`, `createDomain`, `verifyDomain`, `deleteDomain`, `listRoutes`, `createRoute`, `deleteRoute` |
+| Mail domains | `listMailDomains`, `createMailDomain`, `getMailDomain`, `verifyMailDomain`, `deleteMailDomain` |
 | Services | `listServices`, `createService`, `getService`, `updateService`, `deployService`, `deleteService`, `serviceLogs` |
 | Front Functions | `uploadFunctionComponent`, `listFunctions`, `createFunction`, `getFunction`, `updateFunction`, `deleteFunction`, `functionLogs` |
 | Jobs | `listJobs`, `createJob`, `getJob`, `updateJob`, `deployJob`, `deleteJob`, `startJobRun`, `listJobRuns`, `getJobRun`, `deleteJobRun`, `jobRunLogs` |

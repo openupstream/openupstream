@@ -103,7 +103,7 @@ export async function createProject(
 
 /**
  * Marks the Project and its live Databases, Postgres servers and Buckets deleted and deletes
- * its Domains with their Routes, so nothing of it is served any more; false
+ * its Domains with their Routes and its Mail domains, so nothing of it is served or sent any more; false
  * when there was no such live Project.
  */
 export async function deleteProject(pool: pg.Pool, accountIds: readonly string[], id: string): Promise<boolean> {
@@ -125,6 +125,8 @@ export async function deleteProject(pool: pg.Pool, accountIds: readonly string[]
              from project where b.project_id = project.id and b.deleted_at is null
          ), domains as (
              delete from domains d using project where d.project_id = project.id
+         ), mail_domains as (
+             delete from mail_domains m using project where m.project_id = project.id
          )
          select id from project`,
         [id, accountIds],

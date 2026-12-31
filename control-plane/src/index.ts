@@ -54,6 +54,8 @@ import { SIZING_INTERVAL_MS, sizingPass } from './services/sizing.js';
 import { siteReader } from './sites.js';
 import { createMetricsApp } from './metrics.js';
 import { platformRowsMissing, seedPlatform } from './platform.js';
+import { mailDns, mailDomainsPass } from './mail/check.js';
+import { ensureDkimKeys } from './mail/keys.js';
 import { type Message, sesClient, sesSend } from './mail.js';
 import { registryDeps } from './registry.js';
 import { err, ok } from './result.js';
@@ -91,6 +93,9 @@ const DATABASE_SETUP_LOCK = 7_310_009;
 const RETIRED_NAMES_LOCK = 7_310_010;
 const MEMORY_SIZING_LOCK = 7_310_011;
 const EVENTS_LOCK = 7_310_012;
+const MAIL_DOMAINS_LOCK = 7_310_014;
+/** How often the Mail domains whose check is due are looked for (decision 255). */
+const MAIL_DOMAINS_INTERVAL_MS = 30_000;
 /** How often the stops of Services' and runs' containers are recorded (decision 203); Kubernetes keeps a container's last stop until its next. */
 const EVENTS_INTERVAL_MS = 30_000;
 /** How often the roles that nothing has confirmed are asked about: a deploy waits for it, and a pass without one is one query. */
@@ -140,6 +145,14 @@ async function main(): Promise<void> {
         log({ msg: 'default Domains created for existing Projects', domains });
     }
     const storage = garageStorage(config.value.garage);
+    const { mailHostDomain } = config.value;
+    const mailHost = mailHostDomain === undefined ? undefined : { hostDomain: mailHostDomain, dns: mailDns() };
+    if (mailHost !== undefined) {
+        const selectors = await ensureDkimKeys(pool, config.value.kek);
+        if (selectors.length > 0) {
+            log({ msg: 'DKIM keys created: publish their TXT records (GET /v1/admin/mail)', selectors });
+        }
+    }
 
     const stop = new AbortController();
     // The operators' long-polls wait for these (decision 178).
@@ -238,6 +251,7 @@ async function main(): Promise<void> {
         databaseVolumes: config.value.databaseVolumes,
         signup: config.value.signup,
         lookupTxt: txtLookup(),
+        ...(mailHost === undefined ? {} : { mail: mailHost }),
         newAccountHolds: config.value.newAccountHolds,
         ...(auth.cliClientId === undefined ? {} : { cliLogin: { issuer: auth.issuer, clientId: auth.cliClientId } }),
         ...(config.value.websiteUrl === undefined ? {} : { websiteUrl: config.value.websiteUrl }),
@@ -296,6 +310,7 @@ async function main(): Promise<void> {
         newAccountHolds: config.value.newAccountHolds,
         usageAndMetering: config.value.prometheusUrl === undefined ? 'off (no PROMETHEUS_URL)' : config.value.prometheusUrl,
         storageAutoGrow: config.value.prometheusUrl === undefined ? 'off (no PROMETHEUS_URL)' : config.value.databaseVolumes === 'shared' ? 'off (DATABASE_VOLUMES=shared)' : 'on',
+        mail: mailHostDomain ?? 'off (no MAIL_HOST_DOMAIN)',
         signup: config.value.signup,
         waitlist: waitlist === undefined ? 'off' : { websiteUrl: waitlist.websiteUrl, port: waitlist.port, mail: waitlist.mail.kind },
     });
@@ -379,6 +394,9 @@ async function main(): Promise<void> {
                       log,
                   ),
               ]),
+        ...(mailHost === undefined
+            ? []
+            : [runExclusively('mail domains', locks('mail domains'), MAIL_DOMAINS_LOCK, () => mailDomainsPass({ pool, ...mailHost, log }), MAIL_DOMAINS_INTERVAL_MS, stop.signal, log)]),
         runExclusively('events', locks('events'), EVENTS_LOCK, () => eventsPass({ pool, listResourcePods: resourcePodsLister(kubeConfig), log }), EVENTS_INTERVAL_MS, stop.signal, log),
     ]);
     // What was counted since the last minute's flush, before the pool goes.

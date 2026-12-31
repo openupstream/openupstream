@@ -44,6 +44,9 @@ import type {
     JobRun,
     JobRunInput,
     LogEntry,
+    MailDomain,
+    MailDomainInput,
+    MailHostReport,
     LogQuery,
     NodesReport,
     KeyEncryptionKeyCopy,
@@ -293,6 +296,11 @@ export class OpenUpstreamClient {
         return this.#call('GET', '/v1/admin/platform');
     }
 
+    /** The DNS records the installation needs for Mail; only for madAuth's `admin` role, signed in (decision 253). 503 without Mail. */
+    getMailHost(): Promise<ApiResult<MailHostReport>> {
+        return this.#call('GET', '/v1/admin/mail');
+    }
+
     /** Whether an admin has saved the key-encryption key; only for madAuth's `admin` role, signed in (decision 180). */
     getKeyEncryptionKeyTask(): Promise<ApiResult<KeyEncryptionKeyTask>> {
         return this.#call('GET', '/v1/admin/key-encryption-key');
@@ -430,6 +438,29 @@ export class OpenUpstreamClient {
     /** Looks up the custom domain's TXT record now; once found, the Domain is verified and its Routes are served. */
     verifyDomain(projectId: Id, domainId: Id): Promise<ApiResult<Domain>> {
         return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(domainId)}/verify`);
+    }
+
+    /** The Project's Mail domains; 503 on an installation without Mail. */
+    listMailDomains(projectId: Id): Promise<ApiResult<MailDomain[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains`);
+    }
+
+    /** A pending Mail domain with the DNS records to set; it is verified by itself once they are found. */
+    createMailDomain(projectId: Id, input: MailDomainInput): Promise<ApiResult<MailDomain>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains`, input);
+    }
+
+    getMailDomain(projectId: Id, mailDomainId: Id): Promise<ApiResult<MailDomain>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains/${encodeURIComponent(mailDomainId)}`);
+    }
+
+    /** Looks the Mail domain's records up now and returns it as it is then, verified or not. */
+    verifyMailDomain(projectId: Id, mailDomainId: Id): Promise<ApiResult<MailDomain>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains/${encodeURIComponent(mailDomainId)}/verify`);
+    }
+
+    deleteMailDomain(projectId: Id, mailDomainId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/mail/domains/${encodeURIComponent(mailDomainId)}`);
     }
 
     /** Deletes a custom domain and its Routes; the default Domain cannot be deleted. */

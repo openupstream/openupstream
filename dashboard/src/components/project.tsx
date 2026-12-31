@@ -8,6 +8,7 @@ import {
     type FunctionResource,
     type JobDetails,
     type Key,
+    type MailDomain,
     type OpenUpstreamClient,
     type Project,
     type PostgresTier,
@@ -30,11 +31,13 @@ import { api, refused } from '../lib/session';
 import { TIER_CHOICES, VERSION_CHOICES, databaseNameProblem, upgradeChoices, versionLabel, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, groupByServer, placementOf, resizeOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
-import { SECTIONS, type SectionCounts, type SectionId, sectionOf } from '../lib/sections';
+import { mailDomainLabel } from '../lib/mail';
+import { type SectionCounts, type SectionId, sectionOf, shownSections } from '../lib/sections';
 import { scheduleLabel } from '../lib/jobs';
 import { JobCard, JobForm } from './jobs';
 import { BucketCard, BucketForm, DomainCard, DomainForm } from './routing';
 import { Keys, LISTED_CALLS } from './keys';
+import { MailDomainCard, MailDomainForm } from './mail';
 import { Secrets } from './secrets';
 import { useAccounts } from './accounts';
 import { ServiceCard, ServiceForm } from './services';
@@ -70,6 +73,8 @@ type Loaded = {
     readonly keys: readonly Key[];
     readonly buckets: readonly Bucket[];
     readonly domains: readonly Domain[];
+    /** Undefined on an installation without Mail. */
+    readonly mailDomains: readonly MailDomain[] | undefined;
     readonly routes: Readonly<Record<string, readonly Route[]>>;
     readonly usage: ProjectUsage | undefined;
     /** The customer alerts firing now (decision 199); undefined when the API could not say. */
@@ -112,6 +117,7 @@ const loadGranted = async (client: OpenUpstreamClient, project: Project): Promis
             keys: [],
             buckets: [],
             domains: [],
+            mailDomains: undefined,
             routes: {},
             usage: undefined,
             alerts: undefined,
@@ -126,7 +132,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (reached.ok && accounts.ok && accounts.value.find((account) => account.id === reached.value.accountId)?.role === null) {
         return loadGranted(client, reached.value);
     }
-    const [project, databases, servers, services, jobs, functions, secrets, keys, buckets, domains, usage, sites, alerts, events] = await Promise.all([
+    const [project, databases, servers, services, jobs, functions, secrets, keys, buckets, domains, mailDomains, usage, sites, alerts, events] = await Promise.all([
         client.getProject(id),
         client.listDatabases(id),
         client.listPostgresServers(id),
@@ -137,6 +143,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
         client.listKeys(id),
         client.listBuckets(id),
         client.listDomains(id),
+        client.listMailDomains(id),
         client.getUsage(id),
         client.listSites(),
         client.listAlerts(id),
@@ -175,6 +182,10 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (!domains.ok) {
         return domains;
     }
+    // A 503 is an installation without Mail, a 404 a control plane from before it.
+    if (!mailDomains.ok && mailDomains.error.status !== 404 && mailDomains.error.status !== 503) {
+        return mailDomains;
+    }
     const routes = await Promise.all(domains.value.map((domain) => client.listRoutes(id, domain.id)));
     // A 404 is a Domain deleted since the list: it has no Routes, and the next load no longer has it.
     const failed = routes.find((result) => !result.ok && result.error.status !== 404);
@@ -194,6 +205,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
                   keys: keys.ok ? keys.value : [],
                   buckets: buckets.value,
                   domains: domains.value,
+                  mailDomains: mailDomains.ok ? mailDomains.value : undefined,
                   routes: Object.fromEntries(domains.value.map((domain, index) => [domain.id, routes[index]?.ok ? routes[index].value : []])),
                   usage: usage.ok ? usage.value : undefined,
                   // A control plane from before decision 199 answers 404: shown as not readable.
@@ -267,7 +279,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     if (loaded.granted !== undefined) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
-    const { project, databases, serverNames, failedUpgrades, services, jobs, functions, secrets, keys, buckets, domains, routes, usage, alerts, events, sites } = loaded;
+    const { project, databases, serverNames, failedUpgrades, services, jobs, functions, secrets, keys, buckets, domains, mailDomains, routes, usage, alerts, events, sites } = loaded;
     const secretNames = secrets.map((secret) => secret.name);
     const databaseNames = databases.map((database) => database.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
@@ -286,6 +298,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
         keys: keys.length,
         buckets: buckets.length,
         domains: domains.length,
+        mail: mailDomains?.length ?? 0,
     };
     return (
         <SitesContext.Provider value={sites}>
@@ -302,7 +315,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
 
             <div className="project">
                 <nav className="sections" aria-label="Project">
-                    {SECTIONS.map(({ id: sectionId, label }) => (
+                    {shownSections(mailDomains !== undefined).map(({ id: sectionId, label }) => (
                         <a key={sectionId} href={`#${sectionId}`} aria-current={sectionId === section ? 'page' : undefined}>
                             {label}
                             {sectionId !== 'overview' && <small className={sectionId === 'alerts' && firing > 0 ? 'firing' : undefined}>{counts[sectionId]}</small>}
@@ -488,6 +501,29 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             ))}
                         </ul>
                     </Section>
+                    {mailDomains !== undefined && (
+                        <Section
+                            hidden={section !== 'mail'}
+                            title="Mail"
+                            none={mailDomains.length === 0 ? 'No Mail domains yet. A Mail domain is a domain of yours that this Project sends e-mail from.' : undefined}
+                            create={{
+                                label: 'New Mail domain',
+                                form: (done) => <MailDomainForm existing={mailDomains} onCreate={(input) => done(change((client) => client.createMailDomain(project.id, input)))} />,
+                            }}
+                        >
+                            <p className="notice">Sending is not available yet: you can set up your domains now.</p>
+                            <ul className="resources">
+                                {mailDomains.map((mail) => (
+                                    <MailDomainCard
+                                        key={mail.id}
+                                        mail={mail}
+                                        onVerify={() => change((client) => client.verifyMailDomain(project.id, mail.id))}
+                                        onDelete={() => change((client) => client.deleteMailDomain(project.id, mail.id))}
+                                    />
+                                ))}
+                            </ul>
+                        </Section>
+                    )}
                 </div>
             </div>
         </SitesContext.Provider>
@@ -567,7 +603,7 @@ function Overview({
     readonly defaultHostname: string | undefined;
     readonly onDelete: () => Promise<string | undefined>;
 }) {
-    const { project, databases, serverNames, services, jobs, functions, secrets, keys, buckets, domains, alerts } = loaded;
+    const { project, databases, serverNames, services, jobs, functions, secrets, keys, buckets, domains, mailDomains, alerts } = loaded;
     const [refusal, setRefusal] = useState<string | undefined>(undefined);
     const firing = alertCounts(alerts?.alerts ?? []);
     const [deleting, setDeleting] = useState(false);
@@ -635,9 +671,12 @@ function Overview({
                     detail: domain.kind === 'default' ? 'default' : domain.verification.state === 'pending' ? 'not verified yet' : 'verified',
                 }))}
             />
+            {mailDomains !== undefined && (
+                <Kind section="mail" title="Mail" rows={mailDomains.map((mail) => ({ id: mail.id, name: mail.domain, detail: mailDomainLabel(mail) }))} />
+            )}
             <h2>Delete this Project</h2>
             <p>
-                <small>Deletes {project.name} with everything in it: its Databases and their data, Services, Jobs, Functions, Secrets, Keys, Buckets and Domains. This cannot be undone.</small>
+                <small>Deletes {project.name} with everything in it: its Databases and their data, Services, Jobs, Functions, Secrets, Keys, Buckets, Domains and Mail domains. This cannot be undone.</small>
             </p>
             {refusal !== undefined && <p role="alert">{refusal}</p>}
             <button

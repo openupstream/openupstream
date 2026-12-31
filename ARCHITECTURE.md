@@ -1467,9 +1467,9 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245 and 248 to 251,
-[ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)),
-not built (Build order 20). Sending only, and for transactional mail:
+Designed (decisions 240 to 245, 248 to 251, 253 and 255,
+[ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
+Built so far: Mail domains (Build order 20, step 2). Sending only, and for transactional mail:
 codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
@@ -1488,16 +1488,20 @@ codes, notifications, receipts.
     the other's record, waits and switches. The private keys are wrapped
     by the key-encryption key. Each Mail domain's CNAMEs have a name of
     their own, so a record for one domain can later override the
-    wildcard. A pass resolves the CNAMEs: both
+    wildcard. A pass resolves the CNAMEs (decision 255): both
     right makes the Mail domain verified, which is also the proof of
-    ownership, and a verified one whose records disappear is unverified
-    again after a grace period and refuses sends.
+    ownership, and a verified one whose records are gone for 72 hours is
+    unverified again and refuses sends. A lookup that fails counts as
+    nothing found out, never as a missing record. Several Projects may
+    claim one domain; the CNAMEs name one claim, which takes the domain
+    from the one verified before.
   - Bounce subdomain, optional: a CNAME `bounce.<domain>` (the label is
     the customer's choice) to `bounce.oupmail.net`, which has the MX and
     SPF records. With it the envelope sender is at the customer's domain
     and SPF aligns; without it the envelope sender is at
     `bounce.oupmail.net` and DMARC passes by DKIM alone.
-  - DMARC: recommended and shown as present or missing, not required.
+  - DMARC: recommended and shown as present or missing, not required. A
+    policy at a domain above counts.
 - Sending (decision 242): `POST /v1/projects/{id}/mail/messages` with
   `from`, `to`, `cc`, `bcc`, `replyTo`, `subject`, `text`, `html`,
   `attachments`, `headers` and an optional idempotency key, answered 202
@@ -1620,9 +1624,11 @@ codes, notifications, receipts.
   destination deferring or refusing a pool, a sender not leasing, an
   Account paused. The dashboard's admins
   see each Account's pool, send limit, rates and pause.
-- A self-hosted installation has Mail off by default. It needs a domain
+- A self-hosted installation has Mail off by default
+  (`MAIL_HOST_DOMAIN`). It needs a domain
   for its mail hosts, the two wildcard TXT records with its DKIM keys in
-  that domain's zone, which the control plane shows, and addresses with
+  that domain's zone, which the control plane shows its admins (the
+  Platform page, `GET /v1/admin/mail`), and addresses with
   port 25 open both ways and reverse DNS.
 
 ## Routing and domains
@@ -2586,6 +2592,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 251 | The send limit: an Account out of probation sends to at most 10,000 recipients in any 24 hours, more for an Account that asks, after a look at its history; over it the API answers 429. Mail is for transactional mail | 50,000, as Amazon SES gives a new production account; 2,000; no limit | it keeps Mail to codes and notifications, which is what the sender is built for, and limits what one Account can do to an address's reputation in a day. Costs: a larger customer has to ask, and we have to answer |
 | 252 | At bunny.net a platform record is a CNAME to the ingress name, flattened at the apex, instead of monitored A and AAAA records in each zone ([ADR-0026](docs/adr/0026-dns-hosting.md), "Checks"; the ADR named this as what a successful check changes). Checked 2026-12-31 on throwaway zones: a flattened apex dropped a failed address 18 s after the name it points at | monitored A and AAAA records per compute Site in every zone | a Site's address changes in one place, no customer zone is rewritten and none adds health checks. Costs: a flattened answer follows a failed Site a little later; below the apex a name with a platform record can have no other records |
 | 253 | Mail signs with DKIM keys of the platform's, shared by all Mail domains, not a key per Mail domain (changes that part of decision 241; settles that part of Open question 52). Two selectors, `oup1` and `oup2` (named after the platform, since a provider's `s1` and `s2` may already be at the customer's domain), each a 2048-bit RSA key whose public half is one wildcard TXT record, `*.oup1.dkim.oupmail.net` and `*.oup2.dkim.oupmail.net`, set once by hand. A Mail domain's CNAMEs point to `<mail domain id>.<selector>.dkim.oupmail.net`, a name of its own that the wildcard answers. The control plane signs with one selector's key; a rotation replaces the other's record, waits and switches. The private keys are wrapped by the key-encryption key. Nothing is written to DNS when a Mail domain comes or goes. Later: a Mail domain in a zone we host (decision 246) gets its records written by the control plane, with a key of its own (Open question 53) | a key per Mail domain as two TXT records in our zone, written through bunny.net's API (what Amazon SES does in its own zone); a small authoritative DNS server of ours for `dkim.oupmail.net`; Mail only for domains whose zone we host | the control plane must open every key to sign, so a key per domain does not protect against its takeover, only against one key leaking by accident. Writing records at runtime would add a bunny.net API key that can replace any customer's public key, a dependency on that API when a domain is added, and bunny.net's 5,000 records a zone (2,500 Mail domains); a DNS server of ours is a public service that must stay up for mail to verify. Mailchimp publishes one key for all its customers the same way (`dkim2.mcsv.net`). A self-hosted installation sets two records once. Costs: one leaked key lets its holder sign as every Mail domain until we rotate, by hand; a removed Mail domain's CNAMEs still resolve to a valid key, which only we can sign with and no longer do; no key of its own for a customer whose DNS is elsewhere. A name per Mail domain is kept so that a record of its own can later override the wildcard without the customer changing anything |
+| 255 | A Mail domain's records are looked up again and again: every 5 minutes for three days after it is added or lost, then every 6 hours; hourly once verified, every 10 minutes while a verified one's DKIM records are missing. After 72 hours without them it is unverified. A failed lookup changes nothing. Claims reserve nothing: any Project may add a domain another has verified, and the claim its CNAMEs name takes it over at once. At most 20 Mail domains a Project; an Account with a Hold adds none. (254 is DNS hosting's.) | a check only when asked; unverifying at the first miss; refusing a domain that is verified elsewhere, as for custom domains (decision 85) | the customer should not have to come back and press a button, and 72 hours is what SES gives; a resolver outage or a zone moved to another provider must not stop an app's mail. The CNAMEs carry the claim's own id, so DNS already says whose the domain is, and a domain that was sold or moved to another Account needs no support case. Costs: a domain whose records went away can be sent from for up to 72 hours more |
 
 ## Open questions
 
@@ -3741,9 +3748,9 @@ Decisions table once it is settled.
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
 
-20. Mail (decisions 240 to 245 and 248 to 251, [ADR-0025](docs/adr/0025-mail.md),
+20. Mail (decisions 240 to 245, 248 to 251, 253 and 255, [ADR-0025](docs/adr/0025-mail.md),
     [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-    Designed, nothing built. Steps, a pull request each:
+    Steps, a pull request each; 1 and 2 are done:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
        written for it, nothing kept in the repository (decision 247).
@@ -3762,7 +3769,10 @@ Decisions table once it is settled.
        header taken off, and failed after HTTP injection. After it
        KumoMTA was replaced by a sender of our own (decision 248).
     2. Mail domains: the API, the DKIM keys and their records, the
-       verification pass, `oup mail domain`, the dashboard.
+       verification pass, `oup mail domain`, the dashboard. Built
+       (decision 255; `control-plane/src/mail`). Rotating the DKIM keys
+       (decision 253) is not: it belongs with step 8, before the keys
+       are a year old.
     3. The queue and the sender: the tables, the lease and outcome
        routes of the internal API, `operators/src/mail-sender` with its
        turns, limits and retries, tested against a mail sink; its
