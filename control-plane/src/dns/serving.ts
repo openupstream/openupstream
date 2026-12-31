@@ -101,7 +101,9 @@ const CONCURRENT_LOOKUPS = 10;
 /**
  * Asks public DNS where the verified domains are delegated to, and which
  * DS records the zone above has for them: every
- * minute for one that is not delegated to us, every ten for one that is.
+ * minute for one that is not delegated to us, or is signed and never had
+ * its DS record there, every ten for the others: a DS record that no look
+ * has seen would not be waited for when signing stops.
  * A failed lookup leaves what was known and is tried again next time.
  * Domains whose zone is in use now are verified.
  */
@@ -111,6 +113,7 @@ export async function delegationsPass(deps: { readonly pool: pg.Pool; readonly h
           where z.verified_at is not null
             and (z.delegation_checked_at is null or z.delegation_checked_at < now() - interval '10 minutes'
                  or cardinality(z.delegated_to) = 0
+                 or (z.signing = 'on' and z.parent_ds_ttl is null)
                  or exists (select 1 from unnest(z.delegated_to) as name
                              where not exists (select 1 from unnest($1::text[]) as ours where name in (ours, z.token || '.' || ours))))
           order by z.delegation_checked_at nulls first`,

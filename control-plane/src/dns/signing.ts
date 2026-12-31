@@ -33,7 +33,9 @@ export async function startSigning(pool: pg.Pool, hosting: DnsHosting, projectId
         return err({ kind: 'not-in-use' });
     }
     // Being switched off, it may have lost its key already: the operator says which it has.
-    await pool.query(`update dns_zones set signing = 'on', dnskey = case when signing = 'off' then null else dnskey end where id = $1 and verified_at is not null`, [id]);
+    await pool.query(`update dns_zones set signing = 'on', dnskey = case when signing = 'off' then null else dnskey end,
+                parent_ds_ttl = case when signing = 'on' then parent_ds_ttl end
+          where id = $1 and verified_at is not null`, [id]);
     return answer(pool, hosting, projectId, id);
 }
 
@@ -53,13 +55,11 @@ export async function stopSigning(pool: pg.Pool, hosting: DnsHosting, lookup: Ds
     if (zone.signing !== 'on') {
         return answer(pool, hosting, projectId, id);
     }
-    if (zone.dnskey !== null) {
-        const found = await lookup(zone.domain);
-        if (!found.ok) {
-            return err({ kind: 'unavailable', reason: found.error });
-        }
-        await recordParentDs(pool, zone, found.value);
+    const found = await lookup(zone.domain);
+    if (!found.ok) {
+        return err({ kind: 'unavailable', reason: found.error });
     }
+    await recordParentDs(pool, zone, found.value);
     const now = await row();
     if (now === undefined) {
         return err({ kind: 'not-found' });

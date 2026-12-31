@@ -269,7 +269,7 @@ export async function verifyZone(
         ? []
         : (
               await pool.query<{ id: string; domain: string; dnskey: string | null; parent_ds: string[] | null }>(
-                  `select id, domain, dnskey, parent_ds from dns_zones where project_id = $1 and verified_at is not null and dnskey is not null and right(domain, length($2) + 1) = '.' || $2`,
+                  `select id, domain, dnskey, parent_ds from dns_zones where project_id = $1 and verified_at is not null and right(domain, length($2) + 1) = '.' || $2`,
                   [projectId, zone.domain],
               )
           ).rows;

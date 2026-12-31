@@ -75,10 +75,11 @@ export interface SignedRow {
 
 /**
  * Why the zone's key must stay: the parent has its DS record, or had it so
- * short a time ago that resolvers may. Undefined when signing may stop.
+ * short a time ago that resolvers may. While the zone's key is not known
+ * here, any DS record may be its. Undefined when signing may stop.
  */
 export const keyNeeded = (zone: SignedRow, now: Date): { readonly until: Date | null } | undefined =>
-    hasOurDs(zone.domain, zone.dnskey, zone.parent_ds)
+    (zone.dnskey === null ? (zone.parent_ds ?? []).length > 0 : hasOurDs(zone.domain, zone.dnskey, zone.parent_ds))
         ? { until: null }
         : zone.ds_cached_until !== null && zone.ds_cached_until > now
           ? { until: zone.ds_cached_until }

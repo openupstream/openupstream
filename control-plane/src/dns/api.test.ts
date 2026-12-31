@@ -880,3 +880,41 @@ test('a domain delegated here already does not wait for its signed subdomain: no
     delegations.set('example.com', zone.verification.nameservers);
     assert.deepEqual((await verify(zone)).body.merged, ['app.example.com']);
 });
+
+test('signing does not stop while the key is unknown and the domain has a DS record', async () => {
+    const zone = await verified(shop, 'example.com');
+    await delegate('example.com');
+    dsAbove.set('example.com', [dsFor('example.com')]);
+    await dnssec('POST', zone);
+    // Signed at the provider before, which the operator has not told yet.
+    assert.equal((await dnssec('DELETE', zone)).status, 409);
+    assert.deepEqual(await wantedSigning('example.com'), ['on', null]);
+    dsAbove.clear();
+    assert.equal((await dnssec('DELETE', zone)).status, 200);
+});
+
+test('a subdomain whose key is unknown and that has a DS record does not move', async () => {
+    const child = await verified(shop, 'app.example.com');
+    dsAbove.set('app.example.com', [dsFor('app.example.com')]);
+    const zone = await create(shop, 'example.com');
+    publishTxt(zone);
+    assert.equal((await verify(zone)).status, 409);
+    assert.equal((await zoneNow(child)).verification.state, 'verified');
+});
+
+test('a signed zone is looked at on every pass until its DS record was seen', async () => {
+    const looks: string[] = [];
+    const pass = () =>
+        delegationsPass({ pool: db.pool, hosting, lookupDelegation: async (domain) => ok(delegations.get(domain) ?? []), lookupDs: (domain) => (looks.push(domain), lookupDs(domain)), log: () => undefined });
+    const zone = await verified(shop, 'example.com');
+    await delegate('example.com');
+    await pass();
+    assert.deepEqual(looks, []);
+    await dnssec('POST', zone);
+    await reportKey(zone, KEY);
+    await pass();
+    dsAbove.set('example.com', [dsFor('example.com')]);
+    await pass();
+    await pass();
+    assert.deepEqual(looks, ['example.com', 'example.com']);
+});
