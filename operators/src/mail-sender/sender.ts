@@ -256,7 +256,7 @@ export function mailSender({ pool, queue, route, connect, ready, log, limits = S
     const take = async (lease: MailLease, leasedAt: number): Promise<void> => {
         const found = await route(lease.recipient.slice(lease.recipient.lastIndexOf('@') + 1).toLowerCase());
         if (!found.ok) {
-            report(lease, { result: found.error.permanent ? 'bounced' : 'deferred', response: found.error.reason });
+            report(lease, { result: found.error.permanent ? 'bounced' : 'deferred', response: found.error.reason, ...(found.error.status === undefined ? {} : { status: found.error.status }) });
             return;
         }
         const destination = destinationOf(found.value.destination);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lostFrom, mailDomainLabel, mailDomainProblem, purposeLabel } from './mail';
+import { lostFrom, mailDomainLabel, mailDomainProblem, mailEventLabel, purposeLabel, webhookLabel, webhookProblem } from './mail';
 import { shownSections } from './sections';
 
 const at = '2026-12-31T09:00:00.000Z';
@@ -28,4 +28,13 @@ test('a new Mail domain is checked before it is sent', () => {
 test('the Mail section shows only where the installation has Mail', () => {
     assert.ok(shownSections(true).some((section) => section.id === 'mail'));
     assert.ok(!shownSections(false).some((section) => section.id === 'mail'));
+});
+
+test('an event says why it bounced, and a webhook whether it works', () => {
+    assert.equal(mailEventLabel({ type: 'bounced', bounce: 'address' }), 'bounced: no such address');
+    assert.equal(mailEventLabel({ type: 'complained', bounce: null }), 'reported as spam');
+    const at = '2026-12-31T08:00:00.000Z';
+    assert.deepEqual([{ failingSince: null, lastSuccessAt: null }, { failingSince: null, lastSuccessAt: at }, { failingSince: at, lastSuccessAt: at }].map(webhookLabel), ['not called yet', 'working', 'failing']);
+    assert.equal(webhookProblem('https://shop.example/hooks'), undefined);
+    assert.ok(webhookProblem('http://shop.example/') !== undefined && webhookProblem('shop') !== undefined);
 });

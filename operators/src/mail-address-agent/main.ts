@@ -3,7 +3,8 @@
  * mail node (operators/deploy/mail-sender.yaml), on the node's network. The
  * sender is an ordinary pod behind NetworkPolicies, whose connections would
  * leave from whatever address the node uses for all its pods; a rule of
- * this agent's makes those to port 25 leave from the node's mail address.
+ * this agent's makes those to port 25 leave from the node's mail address,
+ * and another leads what connects to port 25 of that address to the sender.
  *
  * Every two seconds it reads its node's labels and the senders running on
  * it, writes the rule where it changed or is gone, and then a file per
@@ -88,7 +89,13 @@ async function pass(): Promise<Result<string, string>> {
               .flatMap((pod) => (pod.status?.podIP !== undefined && isIPv4(pod.status.podIP) ? [pod.status.podIP] : []))
               .sort()
         : [];
-    const wanted = rules(podIps, mail.ok ? mail.value.address : undefined);
+    // The one that runs and is not ending; while the next one starts, servers try again.
+    const listener = mail.ok
+        ? pods.value.items.find(
+              (pod) => pod.status?.phase === 'Running' && pod.metadata?.deletionTimestamp === undefined && pod.status.podIP !== undefined && podIps.includes(pod.status.podIP),
+          )?.status?.podIP
+        : undefined;
+    const wanted = rules(podIps, mail.ok ? mail.value.address : undefined, listener);
     const file = mail.ok ? mailAddressFile(mail.value) : '';
     const present = await readdir(directory);
     // One whose rule goes, or whose address changes, stops first.
@@ -99,7 +106,7 @@ async function pass(): Promise<Result<string, string>> {
     await Promise.all(present.filter((name) => !kept.has(name)).map((name) => rm(join(directory, name), { force: true })));
 
     const listed = await run('nft', ['list', 'table', 'ip', 'openupstream-mail']);
-    const inPlace = listed.ok && podIps.every((ip) => listed.value.includes(ip)) && (podIps.length === 0 || listed.value.includes('snat to'));
+    const inPlace = listed.ok && podIps.every((ip) => listed.value.includes(ip)) && (podIps.length === 0 || listed.value.includes('snat to')) && (listener === undefined || listed.value.includes(`dnat to ${listener}:`));
     if (wanted !== written || !inPlace) {
         const applied = await run('nft', ['-f', '-'], wanted);
         if (!applied.ok) {
@@ -107,7 +114,7 @@ async function pass(): Promise<Result<string, string>> {
             return err(`nft: ${applied.error}`);
         }
         written = wanted;
-        log({ msg: 'rule written', senders: podIps, ...(mail.ok ? { address: mail.value.address } : {}) });
+        log({ msg: 'rules written', senders: podIps, listener: listener ?? null, ...(mail.ok ? { address: mail.value.address } : {}) });
     }
     for (const ip of podIps.filter((podIp) => !kept.has(`${podIp}.address`))) {
         const path = join(directory, `${ip}.address`);

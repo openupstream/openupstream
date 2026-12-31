@@ -3,7 +3,7 @@
  * API's `POST …/mail/messages` and the mail API for Services and Jobs do
  * with a Message. Both answer what `sendMessage` returns.
  */
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { MAIL_LIMITS, type MailMessage, type MailPool } from '@openupstream/sdk';
 import type pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
@@ -12,7 +12,8 @@ import { type Result, err, ok } from '../result.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { dkimSigningKey } from './keys.js';
 import { type Message, buildMessage, domainOf, parseMessage, recipientsOf } from './message.js';
-import { enqueueMessage } from './queue.js';
+import { suppressedAmong } from './events.js';
+import { enqueueMessage, messageTag } from './queue.js';
 import { bounceHost } from './records.js';
 
 export interface MailSending {
@@ -24,9 +25,9 @@ export interface MailSending {
 
 export type SendReply =
     | { readonly status: 202; readonly body: MailMessage }
-    | { readonly status: 400 | 403 | 404 | 409 | 413; readonly body: { readonly error: string; readonly issues?: readonly { readonly path: string; readonly message: string }[] } };
+    | { readonly status: 400 | 403 | 404 | 409 | 413 | 422; readonly body: { readonly error: string; readonly issues?: readonly { readonly path: string; readonly message: string }[] } };
 
-const refuse = (status: 400 | 403 | 404 | 409 | 413, error: string): SendReply => ({ status, body: { error } });
+const refuse = (status: 400 | 403 | 404 | 409 | 413 | 422, error: string): SendReply => ({ status, body: { error } });
 
 /**
  * Every Account sends from the probation pool until it can be promoted
@@ -34,10 +35,6 @@ const refuse = (status: 400 | 403 | 404 | 409 | 413, error: string): SendReply =
  * pool's sends it too, since that one takes over a pool nobody asks for.
  */
 const POOL: MailPool = 'probation';
-
-/** The value of a Message's `X-Oup-Message` header: its id with a MAC, so that only who got the Message can name it in a complaint. */
-export const messageTag = (kek: KeyEncryptionKey, messageId: string): string =>
-    `${messageId}.${createHmac('sha256', kek.key).update(`openupstream/mail-message/v1/${messageId}`).digest('hex').slice(0, 24)}`;
 
 interface SendingDomain {
     readonly bounceHost: string;
@@ -136,6 +133,12 @@ export async function sendMessage(sending: MailSending, projectId: string, calle
             if (earlier !== undefined) {
                 return answerEarlier(earlier);
             }
+            const recipients = recipientsOf(message);
+            const suppressed = await suppressedAmong(client, projectId, recipients);
+            const left = recipients.filter((recipient) => !suppressed.includes(recipient));
+            if (left.length === 0) {
+                return refuse(422, `every recipient is on this Project's Suppression list: ${suppressed.join(', ')} (oup mail suppression list)`);
+            }
             const queued = await enqueueMessage(client, sending.kek, {
                 id,
                 accountId,
@@ -144,14 +147,14 @@ export async function sendMessage(sending: MailSending, projectId: string, calle
                 bounceHost: domain.value.bounceHost,
                 from: message.from.address,
                 subject: message.subject,
-                recipients: recipientsOf(message),
+                recipients: left,
                 content,
                 ...(key === undefined || hash === undefined ? {} : { idempotency: { key, hash } }),
             });
             if (!queued.ok) {
                 throw new Error(`cannot seal a Message: ${queued.error.kind}`);
             }
-            return { status: 202, body: { id: queued.value } };
+            return { status: 202, body: { id: queued.value, ...(suppressed.length === 0 ? {} : { suppressed }) } };
         },
         (reply) => reply.status === 202,
     );

@@ -25,7 +25,10 @@ import {
     type JobRun,
     type LogEntry,
     type MailDomain,
+    type MailEvent,
     type MailHostReport,
+    type MailSuppression,
+    type MailWebhook,
     type Member,
     type Invitation,
     type CapacityReport,
@@ -2764,6 +2767,57 @@ describe('Mail domains', () => {
         assert.equal((await call('DELETE', grant, 'bob')).status, 404);
         assert.equal((await call('DELETE', grant, 'alice')).status, 204);
         assert.equal((await call('DELETE', grant, 'alice')).status, 404);
+    });
+
+    test('what became of Messages is listed, and a suppressed address is not sent to until it is taken off', async () => {
+        const mailPath = (rest: string) => `/v1/projects/${projectId}/mail/${rest}`;
+        const message = { from: 'hi@sending.example', to: ['ada@a.example', 'Gone@a.example'], subject: 'Hi', text: 'Hello' };
+        await db.pool.query(`insert into mail_suppressions (project_id, address, reason) values ($1, 'gone@a.example', 'bounced')`, [projectId]);
+        const sent = await call('POST', mailPath('messages'), 'alice', message);
+        const { id, suppressed } = (await sent.json()) as { id: string; suppressed?: string[] };
+        assert.deepEqual([sent.status, suppressed], [202, ['Gone@a.example']]);
+        const events = (await (await call('GET', mailPath(`events?message=${id}&type=accepted&limit=5`), 'alice')).json()) as MailEvent[];
+        assert.deepEqual(events.map((event) => [event.messageId, event.recipient, event.type]), [[id, 'ada@a.example', 'accepted']]);
+        assert.deepEqual(await (await call('GET', mailPath(`events?before=${events[0]?.id}&message=${id}`), 'alice')).json(), []);
+        for (const query of ['limit=0', 'limit=1001', 'before=x', 'type=lost', 'message=1']) {
+            assert.equal((await call('GET', mailPath(`events?${query}`), 'alice')).status, 400, query);
+        }
+        assert.equal((await call('GET', mailPath('events'), 'bob')).status, 404);
+
+        const onlyGone = { ...message, to: 'gone@a.example' };
+        assert.equal((await call('POST', mailPath('messages'), 'alice', onlyGone)).status, 422);
+        const listed = (await (await call('GET', mailPath('suppressions?address=GONE@a.example'), 'alice')).json()) as MailSuppression[];
+        assert.deepEqual(listed.map((entry) => [entry.address, entry.reason]), [['gone@a.example', 'bounced']]);
+        assert.equal((await call('GET', mailPath('suppressions'), 'bob')).status, 404);
+        const entry = mailPath(`suppressions/${encodeURIComponent('gone@a.example')}`);
+        assert.equal((await call('DELETE', entry, 'bob')).status, 404);
+        assert.equal((await call('DELETE', entry, 'alice')).status, 204);
+        assert.equal((await call('DELETE', entry, 'alice')).status, 404);
+        assert.equal((await call('POST', mailPath('messages'), 'alice', onlyGone)).status, 202);
+    });
+
+    test('a webhook shows its secret when it is made or replaced, and never again', async () => {
+        const webhook = `/v1/projects/${projectId}/mail/webhook`;
+        const url = 'https://shop.example/hooks';
+        assert.equal((await call('GET', webhook, 'alice')).status, 404);
+        assert.equal((await call('POST', `${webhook}/secret`, 'alice')).status, 404);
+        for (const wrong of ['http://shop.example/', 'ftp://shop.example', 'shop.example', 'https://a:b@shop.example/', `https://shop.example/${'x'.repeat(2000)}`]) {
+            assert.equal((await call('PUT', webhook, 'alice', { url: wrong })).status, 400, wrong);
+        }
+        assert.equal((await call('PUT', webhook, 'bob', { url })).status, 404);
+        const made = await call('PUT', webhook, 'alice', { url });
+        const { secret, ...rest } = (await made.json()) as MailWebhook;
+        assert.equal(made.status, 201);
+        assert.match(secret ?? '', /^whsec_[A-Za-z0-9+/]{43}=$/);
+        assert.deepEqual(await (await call('GET', webhook, 'alice')).json(), rest);
+        const moved = await call('PUT', webhook, 'alice', { url: `${url}/2` });
+        assert.deepEqual([moved.status, await moved.json()], [200, { ...rest, url: `${url}/2` }]);
+        assert.equal((await call('POST', `${webhook}/secret`, 'bob')).status, 404);
+        const rotated = (await (await call('POST', `${webhook}/secret`, 'alice')).json()) as MailWebhook;
+        assert.ok(rotated.secret !== undefined && rotated.secret !== secret);
+        assert.equal((await call('DELETE', webhook, 'bob')).status, 404);
+        assert.equal((await call('DELETE', webhook, 'alice')).status, 204);
+        assert.equal((await call('GET', webhook, 'alice')).status, 404);
     });
 
     test("the installation's records are the admins'", async () => {

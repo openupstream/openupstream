@@ -54,6 +54,7 @@ import type { ObjectStorage } from './garage.js';
 import type { ControlPlaneKube, ObjectRef } from './kube.js';
 import { dropExpiredTokenRoles } from './accounts/tokens.js';
 import { purgeOldKeyCalls } from './keys/calls.js';
+import { purgeOldMail } from './mail/events.js';
 import { purgeDeletedKeys } from './keys/store.js';
 import { purgeUnusedComponents } from './functions/store.js';
 import { purgeUnconfirmed } from './waitlist/store.js';
@@ -390,6 +391,7 @@ export async function cleanupPass(deps: CleanupDeps): Promise<void> {
     }
     // The key API's records are kept 30 days (decision 169).
     await purgeOldKeyCalls(deps.pool);
+    await purgeOldMail(deps.pool);
     // A component no Function names goes a day after its upload (decision 216).
     const components = await purgeUnusedComponents(deps.pool);
     if (components > 0) {

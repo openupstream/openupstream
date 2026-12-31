@@ -2,7 +2,7 @@
  * `oup mail`: the domains a Project sends e-mail from, and sending
  * (ARCHITECTURE.md, "Mail"). Pure, so it is tested without an API.
  */
-import type { MailAttachment, MailDomain, MailDomainRecord, MailMessageInput } from '@openupstream/sdk';
+import { MAIL_EVENT_TYPES, MAIL_LIMITS, type MailAttachment, type MailDomain, type MailDomainRecord, type MailEvent, type MailEventType, type MailMessageInput, type MailSuppression, type MailWebhook } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 const when = (timestamp: string): string => `${timestamp.slice(0, 16).replace('T', ' ')} UTC`;
@@ -45,6 +45,67 @@ export const formatMailGrants = (mail: Pick<MailDomain, 'grants'>): string[] =>
     (mail.grants ?? []).length === 0
         ? ['GRANTS: none; Members and Account tokens can send, Services and Jobs need one (oup mail grant)']
         : [`GRANTS: ${(mail.grants ?? []).map((grant) => `${grant.holder} ${grant.name}`).join(', ')}`];
+
+const BOUNCE: Record<NonNullable<MailEvent['bounce']>, string> = {
+    address: 'no such address, now on the Suppression list',
+    undeliverable: 'undeliverable',
+    refused: 'refused for its content or the sender',
+    expired: 'not delivered in time',
+};
+
+/** Control characters out of what a stranger's server wrote, which a terminal would obey. */
+const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim();
+
+/** `oup mail log`, a line per event: when, what, whom, the Message, and what the server answered. */
+export const formatMailEvents = (events: readonly MailEvent[]): string[] =>
+    events.map((event) => {
+        const why = [
+            ...(event.bounce === null ? [] : [BOUNCE[event.bounce]]),
+            ...(event.type === 'delivered' && event.encrypted === false ? ['not encrypted'] : []),
+            ...(event.response === null ? [] : [printable(event.response)]),
+        ].join(': ');
+        return `${event.at.slice(0, 19).replace('T', ' ')}  ${event.type.padEnd(10)} ${(event.recipient ?? '(recipient not named)').padEnd(32)} ${event.messageId}${why === '' ? '' : `  ${why}`}`;
+    });
+
+export const formatMailSuppressions = (entries: readonly MailSuppression[]): string[] =>
+    entries.map((entry) => `${entry.address.padEnd(48)} ${entry.reason.padEnd(10)} ${when(entry.createdAt)}`);
+
+/** Where events go, and whether they arrive. */
+export const formatMailWebhook = (webhook: MailWebhook): string[] => [
+    webhook.url,
+    webhook.failingSince === null
+        ? webhook.lastSuccessAt === null
+            ? '  not called yet'
+            : `  works; last event taken ${when(webhook.lastSuccessAt)}`
+        : `  fails since ${when(webhook.failingSince)}: ${webhook.lastError ?? 'unknown'}`,
+    ...(webhook.waiting === 0 ? [] : [`  ${webhook.waiting} events wait${webhook.failingSince === null ? '' : `, each ${MAIL_LIMITS.webhookHoldHours} hours at most; oup mail log has them all`}`]),
+    ...(webhook.secret === undefined ? [] : [`  Its secret, shown this once: ${webhook.secret}`, '  Check the signature of every call with it (standardwebhooks.com has libraries).']),
+];
+
+export interface MailLogOptions {
+    readonly limit?: string | undefined;
+    readonly message?: string | undefined;
+    readonly recipient?: string | undefined;
+    readonly type?: string | undefined;
+}
+
+/** What `oup mail log` asks for. */
+export const mailLogQuery = (options: MailLogOptions): Result<{ limit?: number; messageId?: string; recipient?: string; type?: MailEventType }, string> => {
+    const limit = options.limit === undefined ? undefined : /^\d{1,4}$/.test(options.limit) ? Number(options.limit) : 0;
+    if (limit !== undefined && (limit < 1 || limit > MAIL_LIMITS.maxListed)) {
+        return err(`--limit is a number from 1 to ${MAIL_LIMITS.maxListed}`);
+    }
+    const type = MAIL_EVENT_TYPES.find((name) => name === options.type);
+    if (options.type !== undefined && type === undefined) {
+        return err(`--type is one of ${MAIL_EVENT_TYPES.join(', ')}`);
+    }
+    return ok({
+        ...(limit === undefined ? {} : { limit }),
+        ...(options.message === undefined ? {} : { messageId: options.message }),
+        ...(options.recipient === undefined ? {} : { recipient: options.recipient }),
+        ...(type === undefined ? {} : { type }),
+    });
+};
 
 /** The Message `oup mail send` was asked for; what was not given is left out. */
 export const mailMessage = (given: {

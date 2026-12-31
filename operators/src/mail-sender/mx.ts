@@ -24,6 +24,8 @@ export interface NoRoute {
     /** Whether another try can change it. */
     readonly permanent: boolean;
     readonly reason: string;
+    /** The enhanced status code (RFC 3463) a server would have given, for what is permanent. */
+    readonly status?: string;
 }
 
 /** The two lookups, as node:dns's Resolver has them. */
@@ -55,18 +57,18 @@ const asked = <T>(lookup: Promise<readonly T[]>): Promise<Answer<T>> =>
         (error: NodeJS.ErrnoException): Answer<T> => (error.code === 'ENODATA' ? ok([]) : err(error.code === 'ENOTFOUND' || error.code === 'EBADNAME' ? 'no-name' : 'outage')),
     );
 
-const permanent = (reason: string): Result<never, NoRoute> => err({ permanent: true, reason });
+const permanent = (reason: string, status: string): Result<never, NoRoute> => err({ permanent: true, reason, status });
 const temporary = (reason: string): Result<never, NoRoute> => err({ permanent: false, reason });
 
 /** `accepts`: which addresses may be connected to; tests let loopback in. */
 export async function mailRoute(dns: MailLookups, domain: string, accepts: (address: string) => boolean = isPublicAddress): Promise<Result<MailRoute, NoRoute>> {
     const mx = await asked(dns.resolveMx(domain));
     if (!mx.ok) {
-        return mx.error === 'no-name' ? permanent(`the domain ${domain} does not exist`) : temporary(`cannot look up the mail servers of ${domain}`);
+        return mx.error === 'no-name' ? permanent(`the domain ${domain} does not exist`, '5.1.2') : temporary(`cannot look up the mail servers of ${domain}`);
     }
     // RFC 7505: a single record that names no host.
     if (mx.value.length > 0 && mx.value.every((record) => record.exchange === '' || record.exchange === '.')) {
-        return permanent(`${domain} accepts no mail`);
+        return permanent(`${domain} accepts no mail`, '5.1.10');
     }
     const names =
         mx.value.length === 0
@@ -89,7 +91,7 @@ export async function mailRoute(dns: MailLookups, domain: string, accepts: (addr
         return temporary(`cannot look up the addresses of the mail servers of ${domain}`);
     }
     if (all.length > 0) {
-        return permanent(`the mail servers of ${domain} are at private addresses`);
+        return permanent(`the mail servers of ${domain} are at private addresses`, '5.4.4');
     }
-    return mx.value.length === 0 ? permanent(`${domain} has no mail server`) : temporary(`the mail servers of ${domain} have no IPv4 address`);
+    return mx.value.length === 0 ? permanent(`${domain} has no mail server`, '5.4.4') : temporary(`the mail servers of ${domain} have no IPv4 address`);
 }

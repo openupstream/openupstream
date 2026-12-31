@@ -25,6 +25,7 @@ import {
     INTERNAL_MAIL_LEASES_PATH,
     INTERNAL_MAIL_MESSAGES_PATH,
     INTERNAL_MAIL_OUTCOMES_PATH,
+    INTERNAL_MAIL_RETURNS_PATH,
     INTERNAL_ROUTES_PATH,
     INTERNAL_SERVICES_PATH,
     INTERNAL_USERS_PATH,
@@ -35,6 +36,7 @@ import {
     type MailLease,
     type MailLeaseRequest,
     type MailOutcome,
+    type MailReturn,
     type ServiceRow,
     UUID,
 } from '@openupstream/sdk';
@@ -50,6 +52,8 @@ export interface InternalMail {
     /** The signed bytes of a leased Message; undefined when none is leased, an error when they cannot be opened. */
     readonly content: (messageId: string) => Promise<Result<Buffer | undefined, unknown>>;
     readonly record: (outcomes: readonly MailOutcome[]) => Promise<void>;
+    /** A bounce notice or complaint report; whether it named a delivery of ours. */
+    readonly returned: (returned: MailReturn) => Promise<boolean>;
 }
 
 export interface InternalApi {
@@ -186,6 +190,21 @@ const mailOutcomes = z.object({
         )
         .max(MAIL_BATCH),
 });
+const mailReturn = z.discriminatedUnion('kind', [
+    z.object({
+        kind: z.literal('bounce'),
+        address: z.string().max(64),
+        status: z.string().max(20).optional(),
+        response: z.string().max(4000),
+        host: z.string().max(255).optional(),
+    }),
+    z.object({
+        kind: z.literal('complaint'),
+        address: z.string().max(64).optional(),
+        message: z.string().max(100).optional(),
+        recipients: z.array(z.string().max(320)).max(50),
+    }),
+]);
 const noMail: Reply = { status: 503, body: { error: 'this installation has no Mail' } };
 const badRequest = (error: string): Reply => ({ status: 400, body: { error } });
 
@@ -278,6 +297,20 @@ function mailRouteFor(api: InternalApi, path: string): Route | undefined {
                 }
                 await mail.record(report.data.outcomes as readonly MailOutcome[]);
                 return { status: 204 };
+            },
+        };
+    }
+    if (path === INTERNAL_MAIL_RETURNS_PATH) {
+        return {
+            methods: ['POST'],
+            callers,
+            takesBody: true,
+            handle: async (_, body) => {
+                const returned = mailReturn.safeParse(body);
+                if (mail === undefined) {
+                    return noMail;
+                }
+                return returned.success ? { status: 200, body: { recorded: await mail.returned(returned.data as MailReturn) } } : badRequest(z.prettifyError(returned.error));
             },
         };
     }

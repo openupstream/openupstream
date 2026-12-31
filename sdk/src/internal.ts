@@ -311,6 +311,35 @@ export type MailOutcome = { deliveryId: Id; leaseId: Id } & (
     | { result: 'postponed'; seconds: number; refused: boolean }
 );
 
+/**
+ * What came back to a sender's port 25 (decision 250): a bounce notice or a
+ * complaint report, POSTed one at a time. The answer, `{ recorded }`, says
+ * whether it named a delivery of ours; one that did not is dropped.
+ */
+export const INTERNAL_MAIL_RETURNS_PATH = '/internal/v1/mail/returns';
+
+export type MailReturn =
+    | {
+          kind: 'bounce';
+          /** The local part it came to: a delivery's envelope sender. */
+          address: string;
+          /** Its enhanced status code. */
+          status?: string;
+          /** What the server that gave up says. */
+          response: string;
+          /** That server. */
+          host?: string;
+      }
+    | {
+          kind: 'complaint';
+          /** The local part of the envelope sender the report names, if it does. */
+          address?: string;
+          /** The value of the returned Message's `X-Oup-Message` header, if it is there. */
+          message?: string;
+          /** The recipients the report names. */
+          recipients: string[];
+      };
+
 /** An Account's usage of one month: `${INTERNAL_ACCOUNTS_PATH}/{id}/usage?month=YYYY-MM`, for the billing service. */
 export const internalUsagePath = (accountId: Id, month: string): string => `${INTERNAL_ACCOUNTS_PATH}/${accountId}/usage?month=${month}`;
 

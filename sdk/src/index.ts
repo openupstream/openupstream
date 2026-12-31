@@ -54,6 +54,11 @@ import type {
     MailDomainInput,
     MailMessage,
     MailMessageInput,
+    MailEvent,
+    MailEventType,
+    MailSuppression,
+    MailWebhook,
+    MailWebhookInput,
     MailHostReport,
     LogQuery,
     NodesReport,
@@ -129,6 +134,12 @@ export interface ApiError {
 }
 
 export type ApiResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: ApiError };
+
+/** `?a=1&b=2` of what is given, or nothing. */
+const searchOf = (query: Readonly<Record<string, string | number | undefined>>): string => {
+    const search = new URLSearchParams(Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [[name, String(value)]]))).toString();
+    return search === '' ? '' : `?${search}`;
+};
 
 export class OpenUpstreamClient {
     readonly baseUrl: string;
@@ -494,6 +505,47 @@ export class OpenUpstreamClient {
     /** Queues a Message for its recipients. A Service or Job sends with `@openupstream/sdk/mail` instead, without a credential. */
     sendMail(projectId: Id, input: MailMessageInput): Promise<ApiResult<MailMessage>> {
         return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/mail/messages`, input);
+    }
+
+    /**
+     * The Project's Delivery events, newest first (kept 30 days): at most
+     * `limit` (100 by default, 1000 at most), those before the event
+     * `before` when given, of one Message, recipient or type if wanted.
+     */
+    listMailEvents(
+        projectId: Id,
+        query: { limit?: number; before?: string; messageId?: Id; recipient?: string; type?: MailEventType } = {},
+    ): Promise<ApiResult<MailEvent[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/mail/events${searchOf({ limit: query.limit, before: query.before, message: query.messageId, recipient: query.recipient, type: query.type })}`);
+    }
+
+    /** The addresses the Project's Messages are no longer sent to, newest first; `before` a MailSuppression's id, `address` for one of them. */
+    listMailSuppressions(projectId: Id, query: { limit?: number; before?: string; address?: string } = {}): Promise<ApiResult<MailSuppression[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/mail/suppressions${searchOf(query)}`);
+    }
+
+    /** Takes an address off the Suppression list: Messages are sent to it again. */
+    deleteMailSuppression(projectId: Id, address: string): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/mail/suppressions/${encodeURIComponent(address)}`);
+    }
+
+    /** Where the Project's Delivery events are sent; 404 without one. */
+    getMailWebhook(projectId: Id): Promise<ApiResult<MailWebhook>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/mail/webhook`);
+    }
+
+    /** Sets the Project's webhook or changes its URL. A new one answers its `secret`, this once. */
+    putMailWebhook(projectId: Id, input: MailWebhookInput): Promise<ApiResult<MailWebhook>> {
+        return this.#call('PUT', `/v1/projects/${encodeURIComponent(projectId)}/mail/webhook`, input);
+    }
+
+    /** Replaces the webhook's secret and answers the new one, this once; the old one signs beside it for 24 hours. */
+    rotateMailWebhookSecret(projectId: Id): Promise<ApiResult<MailWebhook>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/mail/webhook/secret`);
+    }
+
+    deleteMailWebhook(projectId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/mail/webhook`);
     }
 
     /** The Project's DNS zones (decision 246); 503 on an installation without DNS hosting. */
