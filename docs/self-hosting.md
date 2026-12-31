@@ -468,22 +468,48 @@ more, and stays off without it: the dashboard then has no DNS section, and
 `oup dns` says that DNS hosting is not set up.
 
 1. Two nameserver names in domains kept only for this, better under two
-   top-level domains, ours `ns1.oupdns.net` and `ns2.oupdns.eu`. Each name,
-   and a wildcard below it (`*.ns1.oupdns.net`), needs the address records
-   of one of bunny.net's two nameservers: `dig +short A kiki.bunny.net` and
-   `dig +short A coco.bunny.net`, and the same with `AAAA`. Look now and
-   then whether they are still these. No customer's domain resolves while
-   the names do not, so switch on the registry lock where the registrar has
-   one, and automatic renewal.
-2. A second bunny.net API key, limited to DNS zones (list, create, change
-   and delete, for all zones: creating one cannot be limited to chosen
-   zones), in a file only you can read:
+   top-level domains, ours `ns1.oupdns.net` and `ns2.oupdns.eu`. Make a
+   zone for each domain at bunny.net (**DNS → Add DNS Zone**) with these
+   records, TTL one hour (decision 267):
+
+   | Zone | Name | Type | Value |
+   | --- | --- | --- | --- |
+   | `oupdns.net` | `ns1` and `*.ns1` | A, AAAA | the addresses of `kiki.bunny.net` |
+   | `oupdns.eu` | `ns2` and `*.ns2` | A, AAAA | the addresses of `coco.bunny.net` |
+   | both | the domain itself | TXT | `v=spf1 -all` |
+   | both | `_dmarc` | TXT | `v=DMARC1; p=reject` |
+
+   `dig +short A kiki.bunny.net` prints an address, `AAAA` the IPv6 one.
+   Look now and then whether they are still the same: bunny.net does not
+   promise it. The TXT records say that the domains send no e-mail.
+
+   Then set `kiki.bunny.net` and `coco.bunny.net` as the nameservers of
+   both domains at the registrar. At domaindiscount24: open the domain,
+   **Whois / Nameserver**, type **External nameserver**, **Save changes**.
+   Glue records are not needed, since the domains' nameservers are
+   bunny.net's own names.
+
+   No customer's domain resolves while the names do not, so have both
+   domains renew automatically, and switch on the registry lock where the
+   registrar has one.
+2. A second bunny.net API key, limited to DNS zones: **Account → Scoped API
+   keys → Create API Key**, with the permissions `DnsZone.Read`,
+   `DnsZone.Create`, `DnsZone.Update` and `DnsZone.Delete` for **All**
+   zones (creating one cannot be limited to chosen zones). bunny.net shows
+   the key once. Keep it in a file only you can read:
 
    ```bash
    touch ~/.config/openupstream/bunny-dns-key && chmod 600 ~/.config/openupstream/bunny-dns-key
    ```
 
-   Then paste the key into that file with an editor.
+   Then paste the key into that file with an editor. Limited to all zones,
+   it reaches those of step 1 too; the operator leaves them alone, since
+   their nameservers are not the installation's names.
+
+   Such a key always has an expiry date, and bunny.net sends an e-mail
+   before it. After it zones keep answering, but no change to them is
+   published any more. Before then make a new one (**Clone** in the key's
+   menu), put it into the file, and run `platform.sh` as in step 3.
 3. `DNS_NAMESERVERS=ns1.oupdns.net,ns2.oupdns.eu` for
    `infra/dev-cluster/platform.sh`, on every run: it hands the names to the
    control plane and installs the DNS operator with the key. A run without
