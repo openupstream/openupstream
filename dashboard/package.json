@@ -12,7 +12,7 @@
     "test": "node --test --import tsx 'src/**/*.test.ts'"
   },
   "dependencies": {
-    "@madauth/web": "0.7.16",
+    "@madauth/web": "0.7.17",
     "@openupstream/sdk": "^0.24.0",
     "next": "16.5.3",
     "react": "19.3.1",

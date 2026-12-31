@@ -55,8 +55,11 @@ spec:
       securityContext:
         runAsNonRoot: true
       containers:
+        # A newer madAuth upgrades its tables when it starts, and an older one
+        # then refuses the database: dump it before changing the version, a way
+        # back needs the dump (decision 269).
         - name: madauth
-          image: ghcr.io/inouiw/madauth-server:0.7.9@sha256:9f82478393a81f64dc919a812368076841ea734669a7d8fecd3c491ed0a6df0d
+          image: ghcr.io/inouiw/madauth-server:0.7.17@sha256:04762c35910cf7db8080d273755cd6766b0930c0270bebfd3eb63a33995622fc
           env:
             - name: DATABASE_URL
               valueFrom:
@@ -76,7 +79,7 @@ spec:
             httpGet: {path: /health, port: http}
             periodSeconds: 5
           # Traefik and the control plane keep connecting to a pod for a moment
-          # after it is told to stop. madAuth 0.7.9 ignores SIGTERM and serves
+          # after it is told to stop. madAuth 0.7.17 ignores SIGTERM and serves
           # until it is killed; this is for a version that stops on it.
           lifecycle:
             preStop:

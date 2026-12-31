@@ -199,13 +199,13 @@ prefix, to the control plane at `API_URL` (default
 
 - a madAuth server with `MADAUTH_ISSUER` and `ALLOWED_ORIGINS` set to
   `http://localhost:3000` and e-mail and password on, e.g.
-  `npx @madauth/server@0.7.9 init --app-url http://localhost:3000 --password --webhook-url http://127.0.0.1:8788/webhooks`
-  and `npx @madauth/server@0.7.9 start --env-file .env`, with the control
+  `npx @madauth/server@0.7.17 init --app-url http://localhost:3000 --password --webhook-url http://127.0.0.1:8788/webhooks`
+  and `npx @madauth/server@0.7.17 start --env-file .env`, with the control
   plane's sidecar as its webhook receiver
   (`WEBHOOK_SECRET=… MAIL=log node control-plane/dist/madauth-sidecar.js`
   writes the e-mails, with their codes, to its log). The sidecar checks
   the `WEBHOOK_SECRET` signature, which `init` no longer writes: add one to
-  `.env` from `npx @madauth/server@0.7.9 generate-webhook-secret`. For the
+  `.env` from `npx @madauth/server@0.7.17 generate-webhook-secret`. For the
   cluster's sign-in methods (decision 222), also add
   `PASSKEY_RP_ID=localhost` and `platform.sh`'s `WEBHOOK_EVENTS`, then pipe
   the setup token from madAuth's log into
