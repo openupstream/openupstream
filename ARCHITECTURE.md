@@ -3802,9 +3802,12 @@ Decisions table once it is settled.
        routes of the internal API, `operators/src/mail-sender` with its
        turns, limits and retries, tested against a mail sink; its
        manifests and NetworkPolicies. Built (decisions 257 and 258),
-       with the mail address agent. That its rule wins over a
-       masquerade like the CNI's was checked in a container, not on a
-       cluster yet.
+       with the mail address agent. Run on a Hetzner cluster
+       2026-12-31: mail left from the node's second address past the
+       CNI's masquerade, the pod reached nothing but DNS, the internal
+       API and port 25, and 40 messages arrived once each through a
+       restart of the sender. The sink was in a network namespace on
+       the mail node, since Hetzner blocks outgoing port 25.
     4. Sending: `POST …/mail/messages`, grants, `@openupstream/sdk/mail`,
        `oup mail send`.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
