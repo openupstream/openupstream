@@ -7,6 +7,7 @@
 import type { Project } from '@openupstream/sdk';
 import type pg from 'pg';
 import { unlessUnique } from '../db/errors.js';
+import { inTransaction } from '../db/transaction.js';
 import { defaultHostname } from '../domains/store.js';
 import { type Result, ok } from '../result.js';
 
@@ -103,13 +104,27 @@ export async function createProject(
 
 /**
  * Marks the Project and its live Databases, Postgres servers and Buckets deleted and deletes
- * its Domains with their Routes, so nothing of it is served any more; false
- * when there was no such live Project.
+ * its Domains with their Routes, so nothing of it is served any more;
+ * `not-found` when there was no such live Project. One with DNS zones is
+ * not deleted (`dns-zones`): a whole domain, e-mail included, would stop
+ * being answered (decision 246).
  */
-export async function deleteProject(pool: pg.Pool, accountIds: readonly string[], id: string): Promise<boolean> {
+export async function deleteProject(pool: pg.Pool, accountIds: readonly string[], id: string): Promise<'deleted' | 'not-found' | 'dns-zones'> {
+    return inTransaction(pool, (client) => deleteLockedProject(client, accountIds, id), (result) => result === 'deleted');
+}
+
+async function deleteLockedProject(client: pg.PoolClient, accountIds: readonly string[], id: string): Promise<'deleted' | 'not-found' | 'dns-zones'> {
+    // Locked first, in a statement of its own, so that a zone created meanwhile is seen.
+    const project = await client.query('select 1 from projects where id = $1 and account_id = any($2) and deleted_at is null for update', [id, accountIds]);
+    if (project.rowCount !== 1) {
+        return 'not-found';
+    }
+    if (((await client.query('select 1 from dns_zones where project_id = $1 limit 1', [id])).rowCount ?? 0) > 0) {
+        return 'dns-zones';
+    }
     // A data-modifying CTE runs to completion whether or not the outer
     // query reads it, so the Resources are marked in the same statement.
-    const { rowCount } = await pool.query(
+    await client.query(
         `with project as (
              update projects set deleted_at = now()
              where id = $1 and account_id = any($2) and deleted_at is null
@@ -129,7 +144,7 @@ export async function deleteProject(pool: pg.Pool, accountIds: readonly string[]
          select id from project`,
         [id, accountIds],
     );
-    return rowCount === 1;
+    return 'deleted';
 }
 
 /** A Project with its Account's name (decision 183); `deletedAt` set for one deleted whose namespace may still be there. */

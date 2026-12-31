@@ -187,3 +187,16 @@ test('BACKUP_PREFIX becomes the backup folder and must be a plain name', () => {
     const bad = configFrom({ ...env, BACKUP_PREFIX: 'a/b' });
     assert.deepEqual(bad.ok ? [] : bad.error, ['BACKUP_PREFIX must be lowercase letters, digits and dashes, e.g. 20261127-a1b2c3']);
 });
+
+test('DNS hosting is off without nameserver names, and takes two', () => {
+    const off = configFrom(env);
+    assert.equal(off.ok && off.value.dnsHosting, undefined);
+    const on = configFrom({ ...env, DNS_NAMESERVERS: 'ns1.oupdns.net,ns2.oupdns.eu', DNS_ZONES_PER_ACCOUNT: '20', DNS_RECORDS_PER_ZONE: '' });
+    assert.ok(on.ok);
+    assert.deepEqual(on.value.dnsHosting, { nameservers: ['ns1.oupdns.net', 'ns2.oupdns.eu'], zonesPerAccount: 20, recordsPerZone: 1000 });
+    const bad = configFrom({ ...env, DNS_NAMESERVERS: 'ns1.oupdns.net', DNS_RECORDS_PER_ZONE: '0.5' });
+    assert.deepEqual(bad.ok ? [] : bad.error, [
+        'DNS_NAMESERVERS must be two different hostnames, e.g. ns1.oupdns.net,ns2.oupdns.eu',
+        'DNS_RECORDS_PER_ZONE must be a whole number from 1 to 5000',
+    ]);
+});

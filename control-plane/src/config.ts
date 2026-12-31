@@ -5,6 +5,7 @@
 import { COMPONENTS_PORT, DNS_LABEL, KEYS_PORT, PLATFORM, projectNamespace } from '@openupstream/sdk';
 import { BACKUP_ENDPOINT, CLUSTER_PREFIX } from './backups.js';
 import { retentionInterval } from './cleanup.js';
+import type { DnsHosting } from './dns/store.js';
 import type { GarageConfig } from './garage.js';
 import { type KeyEncryptionKey, parseKeyEncryptionKey } from './secrets/envelope.js';
 import { type Result, err, ok } from './result.js';
@@ -66,6 +67,8 @@ export interface Config {
     readonly customerDomain: string;
     /** Our own hostnames live under it (decision 67); like the customer domain, no Account may claim it. */
     readonly platformDomain: string;
+    /** DNS hosting (decision 246); without DNS_NAMESERVERS the installation has no DNS zones. */
+    readonly dnsHosting?: DnsHosting;
     readonly cleanupIntervalMs: number;
     /** The platform's Prometheus, where storage auto-grow reads volume usage (decision 111); without it, nothing grows by itself. */
     readonly prometheusUrl: string | undefined;
@@ -218,6 +221,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
     if (platformDomain !== '' && !domainName.test(platformDomain)) {
         problems.push('PLATFORM_DOMAIN must be a domain name, e.g. console.openupstream.com');
     }
+    const dnsHosting = dnsHostingFrom(env, domainName, problems);
     const publicPort = port(env['PORT'], 8080);
     const internalPort = port(env['INTERNAL_PORT'], 8081);
     const metricsPort = port(env['METRICS_PORT'], 8083);
@@ -290,6 +294,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         kek: kek.value,
         customerDomain,
         platformDomain,
+        ...(dnsHosting === undefined ? {} : { dnsHosting }),
         cleanupIntervalMs: cleanupSeconds * 1000,
         prometheusUrl: env['PROMETHEUS_URL'] || undefined,
         databaseVolumes: databaseVolumes === 'shared' ? 'shared' : 'dedicated',
@@ -298,6 +303,25 @@ export function configFrom(env: Env): Result<Config, string[]> {
         ...(waitlist === undefined ? {} : { waitlist }),
         ...(mail === undefined ? {} : { mail }),
     });
+}
+
+/** DNS hosting's settings; off without DNS_NAMESERVERS. Problems are added to `problems`. */
+function dnsHostingFrom(env: Env, domainName: RegExp, problems: string[]): DnsHosting | undefined {
+    const nameservers = list(env['DNS_NAMESERVERS']);
+    if (nameservers.length === 0) {
+        return undefined;
+    }
+    if (nameservers.length !== 2 || nameservers[0] === nameservers[1] || !nameservers.every((name) => domainName.test(name))) {
+        problems.push('DNS_NAMESERVERS must be two different hostnames, e.g. ns1.oupdns.net,ns2.oupdns.eu');
+    }
+    const count = (name: string, fallback: number, max: number): number => {
+        const value = Number(env[name] || fallback);
+        if (!Number.isInteger(value) || value < 1 || value > max) {
+            problems.push(`${name} must be a whole number from 1 to ${max}`);
+        }
+        return value;
+    };
+    return { nameservers, zonesPerAccount: count('DNS_ZONES_PER_ACCOUNT', 10, 10_000), recordsPerZone: count('DNS_RECORDS_PER_ZONE', 1_000, 5_000) };
 }
 
 /** An http(s) URL without its trailing slashes, or undefined when it is none. */

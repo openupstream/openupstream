@@ -37,6 +37,7 @@ import { meteringPass } from './usage/meter.js';
 import { accountUsage } from './usage/store.js';
 import { type MailConfig, configFrom } from './config.js';
 import { listDatabaseRows } from './databases/rows.js';
+import { delegationDeps, delegationLookup } from './dns/delegation.js';
 import { txtLookup } from './domains/dns.js';
 import { ensureDefaultDomains } from './domains/store.js';
 import { garageStorage } from './garage.js';
@@ -238,6 +239,7 @@ async function main(): Promise<void> {
         databaseVolumes: config.value.databaseVolumes,
         signup: config.value.signup,
         lookupTxt: txtLookup(),
+        ...(config.value.dnsHosting === undefined ? {} : { dns: { hosting: config.value.dnsHosting, lookupDelegation: delegationLookup(delegationDeps()) } }),
         newAccountHolds: config.value.newAccountHolds,
         ...(auth.cliClientId === undefined ? {} : { cliLogin: { issuer: auth.issuer, clientId: auth.cliClientId } }),
         ...(config.value.websiteUrl === undefined ? {} : { websiteUrl: config.value.websiteUrl }),

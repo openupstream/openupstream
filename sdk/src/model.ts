@@ -1939,3 +1939,85 @@ export interface UsageEvent {
     intervalEnd: Timestamp;
     recordedAt: Timestamp;
 }
+
+/** The record types a DNS zone holds (ARCHITECTURE.md, decision 246). */
+export const DNS_RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'CAA', 'SRV', 'NS'] as const;
+export type DnsRecordType = (typeof DNS_RECORD_TYPES)[number];
+
+/** Bounds of a DNS record's TTL, in seconds, and what it is when not given. */
+export const DNS_TTL = { min: 60, max: 604_800, default: 300 } as const;
+
+/** The longest zone file an import takes, in characters. */
+export const MAX_ZONE_FILE_LENGTH = 1_000_000;
+
+/** One record of a DNS zone, as the Account wants it. */
+export interface DnsRecordInput {
+    /** Relative to the zone's domain: `@` for the domain itself, `www`, `*.dev`; or in full with a trailing dot. */
+    name: string;
+    type: DnsRecordType;
+    /** Seconds; DNS_TTL.default when not given. */
+    ttl?: number;
+    /**
+     * As in a zone file, with names in full: `203.0.113.7`, `10
+     * mail.example.com`, `0 issue "letsencrypt.org"`, `1 2 5060
+     * sip.example.com`. A TXT record's is its text, without quotes.
+     */
+    value: string;
+}
+
+export interface DnsRecord extends DnsRecordInput {
+    id: Id;
+    /** Always relative, `@` for the domain itself. */
+    name: string;
+    ttl: number;
+    createdAt: Timestamp;
+}
+
+/**
+ * How the Account proves that the domain is its own (ADR-0026): the TXT
+ * record at the domain's present DNS provider, or, with nowhere to put
+ * one, setting `nameservers` for the domain at its registrar (for a
+ * subdomain: as NS records at the domain's DNS provider).
+ */
+export type DnsZoneVerification =
+    | { state: 'pending'; txtRecord: TxtRecord; nameservers: string[] }
+    | { state: 'verified'; verifiedAt: Timestamp; by: 'txt' | 'delegation' };
+
+/** A domain whose DNS records the platform holds for a Project (decision 246). */
+export interface DnsZone {
+    id: Id;
+    projectId: Id;
+    /** Lowercase, a whole domain (`example.com`) or a subdomain (`app.example.com`). */
+    domain: string;
+    verification: DnsZoneVerification;
+    /**
+     * Once verified: the nameservers to set for the domain. The zone's own
+     * names when it was verified by delegation, which are set already.
+     */
+    nameservers: string[];
+    recordCount: number;
+    createdAt: Timestamp;
+}
+
+export interface DnsZoneInput {
+    domain: string;
+}
+
+/** A verified zone, and the Project's subdomain zones whose records moved into it (decision 254). */
+export interface VerifiedDnsZone extends DnsZone {
+    merged: string[];
+}
+
+export interface DnsZoneFile {
+    /** BIND format. */
+    zoneFile: string;
+}
+
+/** What an import did: all of the file, or nothing when a record in it is refused. */
+export interface DnsZoneImport {
+    added: number;
+    /** Already in the zone. */
+    unchanged: number;
+    /** Lines left out on purpose: the SOA, the domain's own NS records and types a zone does not hold. */
+    skipped: { line: number; reason: string }[];
+}
