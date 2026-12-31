@@ -1,6 +1,6 @@
 ---
 title: Usage and billing
-description: The billed units (memory, CPU, storage, egress, and a Function's requests and CPU time), their prices, what a production app costs, what each Resource is billed for, and how to see what a Project uses now.
+description: The billed units (memory, CPU, storage, egress, a Function's requests and CPU time, and e-mail recipients), their prices, what a production app costs, what each Resource is billed for, and how to see what a Project uses now.
 ---
 
 :::note
@@ -15,9 +15,10 @@ will charge once it does.
 | Memory, in GB-hours | The memory you configured, for as long as the Resource exists or runs. A Postgres server's memory has its own price, one for production and one for development servers; it includes the standby and the CPU. |
 | CPU, in CPU-hours | The CPU you configured for a Service or Job, for as long as its containers run. Its CPU burst sets how far a container may use idle cores of its server beyond that: not at all, up to twice or up to four times it. Each choice has its own price per CPU-hour; what a container uses beyond its CPU is not counted. |
 | Storage, in GB-hours | A Postgres server's configured storage, at its own price for production and for development servers (the standby's copy and the backups included); what a Bucket holds. |
-| Egress, in GB | Bytes sent to the internet in HTTP responses, for your Domains and Buckets. |
+| Egress, in GB | Bytes sent to the internet in HTTP responses, for your Domains and Buckets, and in the e-mails you send: an e-mail's size, attachments included, times its recipients. |
 | Function requests, in millions | Every request a Function answers, whatever its outcome: an answer, a failure, a used-up CPU budget or a timeout. |
 | Function CPU time, in millions of ms | The milliseconds a Function's code runs, counted in 1 ms ticks; waiting on the network costs at most one tick per wait. Its memory and wall time are included. |
+| Mail recipients, in thousands | Each recipient the platform accepts an e-mail for, also one whose server then turns it away. One e-mail to three people counts three. Not counted: recipients left out because they are on your Suppression list, and e-mails refused, for example over the send limit. |
 
 A GB is 2^30 bytes. [DNS](/docs/dns/) costs nothing.
 
@@ -42,6 +43,11 @@ with German VAT (19%).
 | Egress | €0.010 per GB | €0.0119 |
 | Function requests | €0.20 per million | €0.238 |
 | Function CPU time | €0.02 per million ms | €0.0238 |
+| Mail (not available yet) | €0.25 per 1,000 recipients | €0.2975 |
+
+Sending e-mail from your own domain is planned and not there yet; this
+is what it will cost. 10,000 e-mails of 50 KB to one recipient each come
+to €2.50 net, and less than a cent for their 0.5 GB of egress.
 
 A production server's price includes its standby in a second Site, the
 CPU that comes with its memory (a quarter core per GB guaranteed on each
@@ -80,6 +86,7 @@ net (€4.78 with VAT) more a month.
 | Service | memory, CPU, egress |
 | Job | memory and CPU for the time its Runs take |
 | Front Function | requests, CPU time, egress (its responses, as for any Route) |
+| Mail domain | recipients, egress |
 
 Not billed:
 

@@ -136,6 +136,26 @@ test('three complaints of 0.1 % pause an Account, one per Message counted', asyn
     assert.equal(await paused(), 'complaints');
 });
 
+test('what is billed: the recipients accepted, not those refused or suppressed nor a repeated call, and it outlives the Project', async () => {
+    const billed = async () =>
+        (
+            await db.pool.query(
+                `select b.account_id = $1 and b.project_id = $2 and b.mail_domain_id = d.id as whose, b.recipients, b.size_bytes = m.size_bytes as size
+                 from mail_message_accounts b left join mail_messages m on m.id = b.message_id left join mail_domains d on d.project_id = b.project_id where b.account_id = $1 order by b.recipients`,
+                [accountId, projectId],
+            )
+        ).rows;
+    await db.pool.query(`insert into mail_suppressions (project_id, address, reason) values ($1, 'u0@a.example', 'bounced')`, [projectId]);
+    const once = { idempotencyKey: 'order-1' };
+    assert.deepEqual([(await send(addresses(3), once)).status, (await send(addresses(3), once)).status, (await send(['u0@a.example'])).status], [202, 202, 422]);
+    await changeMailAccount(db.pool, accountId, { sendLimit: 3 });
+    assert.equal((await send(addresses(2, 'v'))).status, 429);
+    assert.deepEqual(await billed(), [{ whose: true, recipients: 2, size: true }]);
+    await report(await lease(), GONE);
+    await db.pool.query('delete from projects where id = $1', [projectId]);
+    assert.deepEqual((await billed()).map((row) => row.recipients), [2]);
+});
+
 test('complaints about the Messages of a deleted Project count too', async () => {
     const tags: string[] = [];
     for (const name of ['u', 'v', 'w']) {
