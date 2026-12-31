@@ -34,6 +34,7 @@ interface BunnyZone {
     readonly Nameserver1: string | null;
     readonly Nameserver2: string | null;
     readonly Records: readonly BunnyRecord[] | null;
+    readonly DnsSecEnabled?: boolean;
 }
 
 /** A record as bunny.net takes it. Every field that has a say in the answer is set, so an update leaves none as it was. */
@@ -94,6 +95,7 @@ const toZone = (zone: BunnyZone): ProviderZone => ({
     domain: zone.Domain.toLowerCase(),
     nameservers: zone.CustomNameserversEnabled ? [host(zone.Nameserver1 ?? ''), host(zone.Nameserver2 ?? '')] : undefined,
     records: (zone.Records ?? []).map(fromBunny),
+    signed: zone.DnsSecEnabled === true,
 });
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -180,6 +182,18 @@ export function bunnyProvider({ apiKey, baseUrl = 'https://api.bunny.net' }: { r
                     Nameserver2: nameservers[1],
                 }),
             ),
+        // Asked again it answers the same key; switched off and on it makes another (ADR-0026, "Checks").
+        signZone: async (zoneId) => {
+            const answer = await call('POST', `/dnszone/${zoneId}/dnssec`);
+            if (!answer.ok) {
+                return answer;
+            }
+            const key = answer.value;
+            return isObject(key) && key['Enabled'] === true && typeof key['PublicKey'] === 'string' && typeof key['Algorithm'] === 'number' && typeof key['Flags'] === 'number'
+                ? ok(`${key['Flags']} 3 ${key['Algorithm']} ${key['PublicKey']}`)
+                : unavailable('bunny.net answered no DNSSEC key');
+        },
+        unsignZone: (zoneId) => done(call('DELETE', `/dnszone/${zoneId}/dnssec`)),
         deleteZone: (zoneId) => deleted(`/dnszone/${zoneId}`),
         createRecord: (zoneId, record) => done(call('PUT', `/dnszone/${zoneId}/records`, toBunny(record))),
         updateRecord: (zoneId, recordId, record) => done(call('POST', `/dnszone/${zoneId}/records/${recordId}`, { Id: Number(recordId), ...toBunny(record) })),

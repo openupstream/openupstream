@@ -499,6 +499,16 @@ export class OpenUpstreamClient {
         return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}${confirm === undefined ? '' : `?confirm=${encodeURIComponent(confirm)}`}`);
     }
 
+    /** Has the zone signed (DNSSEC); its `dnssec.dsRecord` is there within a minute. Only one whose domain is delegated to the platform. */
+    startDnssec(projectId: Id, zoneId: Id): Promise<ApiResult<DnsZone>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/dnssec`);
+    }
+
+    /** Has signing stopped; refused while the DS record is at the registrar or may be in resolvers' caches. */
+    stopDnssec(projectId: Id, zoneId: Id): Promise<ApiResult<DnsZone>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/dnssec`);
+    }
+
     listDnsRecords(projectId: Id, zoneId: Id): Promise<ApiResult<DnsRecord[]>> {
         return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/records`);
     }

@@ -7,6 +7,7 @@ import { err, ok } from '../result.js';
 import { parseKeyEncryptionKey } from '../secrets/envelope.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { fakeStorage } from '../testing/storage.js';
+import { dsRecordOf } from './dnssec.js';
 import { delegationsPass, dnsZoneRemoved, listDnsZoneRows, reportDnsZone } from './serving.js';
 
 let db: TestDatabase;
@@ -15,6 +16,10 @@ const txt = new Map<string, string[]>();
 const delegations = new Map<string, string[]>();
 let dnsDown = false;
 let delegationDown = false;
+/** The DS records of each domain at the zone above, their TTL a day. */
+const dsAbove = new Map<string, string[]>();
+let dsDown = false;
+const lookupDs = async (domain: string) => (dsDown ? err('timed out') : ok({ records: dsAbove.get(domain) ?? [], ttl: 86_400 }));
 let api: ReturnType<typeof createApi>;
 let deps: Parameters<typeof createApi>[0];
 /** Two Projects of alice's Account and one of bob's. */
@@ -75,6 +80,7 @@ before(async () => {
         dns: {
             hosting,
             lookupDelegation: async (domain) => (delegationDown ? err('timed out') : ok(delegations.get(domain) ?? [])),
+            lookupDs,
         },
         authenticate: async (token) => ok({ subject: token, email: `${token}@test.test`, scopes: undefined, ...(token === 'admin' ? { roles: ['admin'] } : {}) }),
     };
@@ -93,7 +99,8 @@ beforeEach(async () => {
     await db.pool.query('delete from dns_zone_removals');
     txt.clear();
     delegations.clear();
-    [dnsDown, delegationDown] = [false, false];
+    dsAbove.clear();
+    [dnsDown, delegationDown, dsDown] = [false, false, false];
 });
 
 after(() => db.close());
@@ -491,7 +498,7 @@ test('the delegation is asked of public DNS and shown; a failed lookup leaves wh
     assert.deepEqual((await zoneNow(zone)).delegation?.state, 'none');
     const logged: unknown[] = [];
     const look = () =>
-        delegationsPass({ pool: db.pool, hosting, lookupDelegation: async (domain) => (delegationDown ? err('timed out') : ok(delegations.get(domain) ?? [])), log: (entry) => logged.push(entry) });
+        delegationsPass({ pool: db.pool, hosting, lookupDelegation: async (domain) => (delegationDown ? err('timed out') : ok(delegations.get(domain) ?? [])), lookupDs, log: (entry) => logged.push(entry) });
     const token = (await db.pool.query<{ token: string }>('select token from dns_zones where id = $1', [zone.id])).rows[0]?.token;
     for (const [names, state] of [
         [['ns.elsewhere.test'], 'elsewhere'],
@@ -536,7 +543,7 @@ const serve = async () => {
 const delegate = async (domain: string, nameservers = OURS) => {
     delegations.set(domain, nameservers);
     await db.pool.query('update dns_zones set delegation_checked_at = null');
-    await delegationsPass({ pool: db.pool, hosting, lookupDelegation: async (name) => ok(delegations.get(name) ?? []), log: () => undefined });
+    await delegationsPass({ pool: db.pool, hosting, lookupDelegation: async (name) => ok(delegations.get(name) ?? []), lookupDs, log: () => undefined });
 };
 const PLATFORM = `PLATFORM ${INGRESS}`;
 
@@ -737,4 +744,139 @@ test('a subdomain zone moves up with its platform record, unless others stand be
     await call('DELETE', `${zones(shop)}/${child.id}/records/${beside?.id}`);
     assert.equal((await verify(zone)).status, 200);
     assert.deepEqual(await recordsOf(zone), [`app ${PLATFORM}`]);
+});
+
+/** A real key, and the DS record that a registry has for a domain signed with it. */
+const KEY = '257 3 13 UmQJqFJiY2s074KAAcVKB3pVQ7LOWcMUj9BcWO8N9sxFLxY9qPB4IkipGyyzAXJULSiS21DF0Te71r6B8QpdLw==';
+const dsFor = (domain: string) => {
+    const ds = dsRecordOf(domain, KEY);
+    assert.ok(ds);
+    return `${ds.keyTag} ${ds.algorithm} ${ds.digestType} ${ds.digest}`;
+};
+const dnssec = (method: 'POST' | 'DELETE', zone: DnsZone) => call<DnsZone & { error?: string; until?: string | null }>(method, `${zones(zone.projectId)}/${zone.id}/dnssec`, userOf(zone.projectId));
+const reportKey = (zone: DnsZone, dnskey: string | null) => reportDnsZone(db.pool, hosting, zone.id, { state: 'published', reason: null, records: [], dnskey });
+const wantedSigning = async (domain: string) => {
+    const row = (await listDnsZoneRows(db.pool, hosting)).find((candidate) => candidate.domain === domain);
+    return row?.kind === 'publish' ? [row.signing, row.dnskey] : undefined;
+};
+const waitOver = () => db.pool.query(`update dns_zones set ds_cached_until = ds_cached_until - interval '1 day'`);
+/** Signed, with its DS record above. */
+const signed = async (project: string, domain: string) => {
+    const zone = await verified(project, domain);
+    await delegate(domain);
+    assert.equal((await dnssec('POST', zone)).status, 200);
+    await reportKey(zone, KEY);
+    dsAbove.set(domain, [dsFor(domain)]);
+    await delegate(domain);
+    return zone;
+};
+
+test('a zone is signed once its domain is delegated to us, and shows what to enter at the registrar', async () => {
+    const zone = await create(shop, 'example.com');
+    assert.equal(zone.dnssec, null);
+    assert.equal((await dnssec('POST', zone)).status, 409);
+    publishTxt(zone);
+    await verify(zone);
+    await delegate('example.com', [...OURS, 'ns1.old.example']);
+    assert.match((await dnssec('POST', zone)).body.error ?? '', /not delegated to/);
+    await delegate('example.com');
+    assert.deepEqual([(await zoneNow(zone)).dnssec?.signing, (await zoneNow(zone)).dnssec?.parent?.state, await wantedSigning('example.com')], ['off', 'none', [null, null]]);
+    const started = await dnssec('POST', zone);
+    assert.deepEqual([started.status, started.body.dnssec?.signing, started.body.dnssec?.dsRecord], [200, 'starting', null]);
+    assert.deepEqual(await wantedSigning('example.com'), ['on', null]);
+    await reportKey(zone, KEY);
+    const now = (await zoneNow(zone)).dnssec;
+    assert.deepEqual([now?.signing, now?.dsRecord && `${now.dsRecord.keyTag} 13 2 ${now.dsRecord.digest}`], ['on', dsFor('example.com')]);
+    // Two days after the delegation: resolvers may ask the old nameservers until then.
+    const inHours = (Date.parse(now?.dsRecord?.enterFrom ?? '') - Date.now()) / 3_600_000;
+    assert.ok(inHours > 47.9 && inHours <= 48, String(inHours));
+    dsAbove.set('example.com', [dsFor('example.com')]);
+    await delegate('example.com');
+    assert.equal((await zoneNow(zone)).dnssec?.parent?.state, 'ours');
+    // Delegated elsewhere, our key signs nothing that is asked.
+    await delegate('example.com', ['ns1.new.example']);
+    assert.equal((await zoneNow(zone)).dnssec?.dsRecord?.enterFrom, null);
+    assert.equal((await call('POST', `${zones(other)}/${zone.id}/dnssec`, 'bob')).status, 404);
+});
+
+test("a DS record above that is not the zone's own is shown, signed or not", async () => {
+    dsAbove.set('example.com', ['1 8 2 AB']);
+    const zone = await verified(shop, 'example.com');
+    await delegate('example.com', ['ns1.old.example']);
+    assert.deepEqual([(await zoneNow(zone)).dnssec?.parent?.state, (await zoneNow(zone)).dnssec?.parent?.records], ['other', ['1 8 2 AB']]);
+});
+
+test('signing stops only when the DS record is gone and caches have dropped it', async () => {
+    const zone = await signed(shop, 'example.com');
+    const refused = await dnssec('DELETE', zone);
+    assert.deepEqual([refused.status, refused.body.until], [409, null]);
+    assert.match(refused.body.error ?? '', /still at its registrar/);
+    dsDown = true;
+    assert.equal((await dnssec('DELETE', zone)).status, 503);
+    dsDown = false;
+    dsAbove.delete('example.com');
+    const early = await dnssec('DELETE', zone);
+    const inHours = (Date.parse(early.body.until ?? '') - Date.now()) / 3_600_000;
+    assert.ok(early.status === 409 && inHours > 23.9 && inHours <= 24, String(inHours));
+    // Asked again, the wait does not start over.
+    const again = await dnssec('DELETE', zone);
+    assert.deepEqual([again.body.until, (await zoneNow(zone)).dnssec?.cachedUntil], [early.body.until, early.body.until]);
+    assert.deepEqual(await wantedSigning('example.com'), ['on', KEY]);
+    await waitOver();
+    const stopped = await dnssec('DELETE', zone);
+    assert.deepEqual([stopped.status, stopped.body.dnssec?.signing, await wantedSigning('example.com')], [200, 'stopping', ['off', KEY]]);
+    await reportKey(zone, null);
+    assert.deepEqual([(await zoneNow(zone)).dnssec?.signing, await wantedSigning('example.com')], ['off', [null, null]]);
+    assert.equal((await dnssec('DELETE', zone)).status, 200);
+});
+
+test('switched on again before it was off, it waits for the key it has then', async () => {
+    const zone = await verified(shop, 'example.com');
+    await delegate('example.com');
+    await dnssec('POST', zone);
+    await reportKey(zone, KEY);
+    await dnssec('DELETE', zone);
+    await dnssec('POST', zone);
+    assert.deepEqual(await wantedSigning('example.com'), ['on', null]);
+    // The operator had stopped it meanwhile.
+    await reportKey(zone, null);
+    assert.deepEqual([(await zoneNow(zone)).dnssec?.signing, await wantedSigning('example.com')], ['starting', ['on', null]]);
+});
+
+test('a key that nobody asked for here is kept: the domain may have its DS record', async () => {
+    const old = await signed(shop, 'example.com');
+    const next = await create(other, 'example.com');
+    assert.ok(next.verification.state === 'pending');
+    delegations.set('example.com', next.verification.nameservers);
+    assert.equal((await verify(next)).status, 200);
+    assert.equal((await zoneNow(old)).dnssec, null);
+    assert.deepEqual(await wantedSigning('example.com'), [null, null]);
+    await reportKey(next, KEY);
+    await delegate('example.com', next.verification.nameservers);
+    assert.deepEqual([(await zoneNow(next)).dnssec?.signing, (await zoneNow(next)).dnssec?.parent?.state], ['on', 'ours']);
+});
+
+test('a signed subdomain moves into its domain once no resolver has its DS record', async () => {
+    const child = await signed(shop, 'app.example.com');
+    const zone = await create(shop, 'example.com');
+    publishTxt(zone);
+    const refused = await verify(zone);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error ?? '', /app\.example\.com is signed: its DS record is still/);
+    dsDown = true;
+    assert.equal((await verify(zone)).status, 503);
+    dsDown = false;
+    dsAbove.delete('app.example.com');
+    assert.match((await verify(zone)).body.error ?? '', /may keep it until/);
+    assert.equal((await zoneNow(child)).verification.state, 'verified');
+    await waitOver();
+    assert.deepEqual((await verify(zone)).body.merged, ['app.example.com']);
+});
+
+test('a domain delegated here already does not wait for its signed subdomain: nothing answers for it until then', async () => {
+    await signed(shop, 'app.example.com');
+    const zone = await create(shop, 'example.com');
+    assert.ok(zone.verification.state === 'pending');
+    delegations.set('example.com', zone.verification.nameservers);
+    assert.deepEqual((await verify(zone)).body.merged, ['app.example.com']);
 });

@@ -890,6 +890,10 @@ export type DnsZoneRow =
           readonly nameservers: readonly string[];
           readonly state: DnsPublicationState;
           readonly reason: string | null;
+          /** DNSSEC (decision 260). Null: as it is at the provider, and reported if it is signed. */
+          readonly signing: 'on' | 'off' | null;
+          /** The key that was last reported. */
+          readonly dnskey: string | null;
           readonly records: readonly DnsRecordRow[];
       }
     | { readonly kind: 'remove'; readonly id: Id; readonly domain: string };
@@ -906,4 +910,6 @@ export interface DnsZoneReport {
     readonly reason: string | null;
     /** Those whose state is not what the row had. */
     readonly records: readonly DnsRecordReport[];
+    /** The key the zone is signed with, `flags protocol algorithm key`, null once it is not signed; absent when it is what the row had. */
+    readonly dnskey?: string | null;
 }

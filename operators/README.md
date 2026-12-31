@@ -110,12 +110,14 @@ Traefik already implements is configured, not reimplemented.
   Services' pods on their ports), pruning those labelled
   `openupstream.io/component=functions` that are no longer wanted. Nothing
   is applied without the Functions, the Nodes and every Secret read.
-- `src/dns/`: the DNS operator (ARCHITECTURE.md, decisions 246, 256 and 259;
+- `src/dns/`: the DNS operator (ARCHITECTURE.md, decisions 246, 256, 259 and 260;
   [ADR-0026](../docs/adr/0026-dns-hosting.md)), which touches nothing in
   Kubernetes. `reconcileDns` compares the rows of `GET
   /internal/v1/dns-zones` with every zone of the DNS provider's account,
   creates, updates and deletes records (`recordChanges`, pure), deletes
-  the zones listed for removal and reports what became of each. A zone is
+  the zones listed for removal, signs a zone or stops it (DNSSEC) and
+  reports what became of each, with the key; a signed zone that nobody asked
+  about stays signed. A zone is
   the installation's when its nameserver names are `DNS_NAMESERVERS` or
   below them, or while it has the marker record of a creation that is not
   finished; it touches no other, and logs one that no row knows under

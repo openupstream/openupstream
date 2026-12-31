@@ -16,6 +16,9 @@ export interface FakeZone {
     Nameserver1: string;
     Nameserver2: string;
     Records: BunnyRecord[];
+    DnsSecEnabled: boolean;
+    /** Another one each time signing is switched on. */
+    key?: string;
 }
 
 export interface FakeBunny {
@@ -60,6 +63,7 @@ export async function fakeBunny(): Promise<FakeBunny> {
             Nameserver1: nameservers?.[0] ?? 'kiki.bunny.net',
             Nameserver2: nameservers?.[1] ?? 'coco.bunny.net',
             Records: [],
+            DnsSecEnabled: false,
         };
         for (const record of records.filter((candidate) => problemOf(candidate, zone.Records) === undefined)) {
             put(zone, record);
@@ -86,6 +90,17 @@ export async function fakeBunny(): Promise<FakeBunny> {
         const zone = zones.get(Number(zoneId));
         if (zone === undefined) {
             return { status: 404 };
+        }
+        if (url.pathname.endsWith('/dnssec')) {
+            const on = method === 'POST';
+            const key = on ? (zone.key ?? Buffer.from(`key ${nextId++}`).toString('base64')) : undefined;
+            zone.DnsSecEnabled = on;
+            if (key === undefined) {
+                delete zone.key;
+            } else {
+                zone.key = key;
+            }
+            return { status: 200, body: { Enabled: on, PublicKey: key ?? null, Algorithm: on ? 13 : 0, Flags: on ? 257 : 0 } };
         }
         if (!url.pathname.includes('/records')) {
             if (method === 'DELETE') {

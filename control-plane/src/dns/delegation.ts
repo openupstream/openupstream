@@ -1,7 +1,8 @@
 /**
  * Which nameservers a domain is delegated to, asked of the zone above it
  * (ARCHITECTURE.md, decision 246; ADR-0026): the proof by delegation, and
- * whether a published zone is in use.
+ * whether a published zone is in use. Its DS records are the zone above's
+ * too, and asked the same way.
  *
  * A resolver does not answer this: it asks the domain's own nameservers,
  * and before the zone is published those know nothing. So the parent's
@@ -17,12 +18,20 @@
 import { randomInt } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { connect } from 'node:net';
-import { decode, streamEncode } from 'dns-packet';
+import { AUTHORITATIVE_ANSWER, type Packet, decode, streamEncode } from 'dns-packet';
 import { isForbiddenAddress } from '../registry.js';
 import { type Result, err, ok } from '../result.js';
 
 /** The names of the nameservers `domain` is delegated to, lowercase; none when it is not delegated. */
 export type DelegationLookup = (domain: string) => Promise<Result<string[], string>>;
+
+/** The DS records the zone above has for `domain`: key tag, algorithm, digest type and digest; with their TTL there. */
+export interface DsRecords {
+    readonly records: string[];
+    readonly ttl: number;
+}
+
+export type DsLookup = (domain: string) => Promise<Result<DsRecords, string>>;
 
 export interface DelegationDeps {
     /** The NS records of a name as public DNS has them; none when it has none of its own, as with a CNAME. */
@@ -40,8 +49,8 @@ const MAX_REPLY_BYTES = 65_535;
 
 const normal = (name: string): string => name.toLowerCase().replace(/\.$/, '');
 
-/** The referral for `domain` in a reply, none for an authoritative "no such delegation", or why the reply is of no use. */
-export function referralIn(reply: Buffer, id: number, domain: string): Result<string[], string> {
+/** The reply to our question, or why it is of no use. */
+function answered(reply: Buffer, id: number, type: 'NS' | 'DS', domain: string): Result<Packet, string> {
     const packet = (() => {
         try {
             return decode(reply);
@@ -50,7 +59,7 @@ export function referralIn(reply: Buffer, id: number, domain: string): Result<st
         }
     })();
     const question = packet?.questions?.[0];
-    if (packet === undefined || packet.type !== 'response' || packet.id !== id || question?.type !== 'NS' || normal(question.name) !== domain) {
+    if (packet === undefined || packet.type !== 'response' || packet.id !== id || question?.type !== type || normal(question.name) !== domain) {
         return err('not a reply to the question');
     }
     // decode puts the response code's name here, which its types leave out.
@@ -58,14 +67,37 @@ export function referralIn(reply: Buffer, id: number, domain: string): Result<st
     if (rcode !== 'NOERROR' && rcode !== 'NXDOMAIN') {
         return err(`the nameserver answered ${rcode ?? 'without a code'}`);
     }
-    return ok(
-        (packet.authorities ?? []).flatMap((record) => (record.type === 'NS' && normal(record.name) === domain ? [normal(record.data)] : [])),
-    );
+    return ok(packet);
 }
 
-export const delegationLookup =
-    (deps: DelegationDeps): DelegationLookup =>
-    async (domain) => {
+/** The referral for `domain` in a reply, none for an authoritative "no such delegation", or why the reply is of no use. */
+export function referralIn(reply: Buffer, id: number, domain: string): Result<string[], string> {
+    const packet = answered(reply, id, 'NS', domain);
+    return packet.ok
+        ? ok((packet.value.authorities ?? []).flatMap((record) => (record.type === 'NS' && normal(record.name) === domain ? [normal(record.data)] : [])))
+        : packet;
+}
+
+/** The DS records in a reply of the zone above, whose own they are; only a nameserver of it can say that there are none. */
+export function dsRecordsIn(reply: Buffer, id: number, domain: string): Result<DsRecords, string> {
+    const packet = answered(reply, id, 'DS', domain);
+    if (!packet.ok) {
+        return packet;
+    }
+    if (((packet.value.flags ?? 0) & AUTHORITATIVE_ANSWER) === 0) {
+        return err('the nameserver is not one of the zone above');
+    }
+    const found = (packet.value.answers ?? []).flatMap((record) => (record.type === 'DS' && normal(record.name) === domain ? [record] : []));
+    return ok({
+        records: found.map(({ data }) => `${data.keyTag} ${data.algorithm} ${data.digestType} ${data.digest.toString('hex').toUpperCase()}`).sort(),
+        ttl: Math.max(0, ...found.map((record) => record.ttl ?? 0)),
+    });
+}
+
+/** Asks the nameservers of the zone above `domain`, one after another until one gives an answer that `read` can use. */
+const askAbove =
+    <T>(deps: DelegationDeps, type: 'NS' | 'DS', read: (reply: Buffer, id: number, domain: string) => Result<T, string>) =>
+    async (domain: string): Promise<Result<T, string>> => {
         // The closest name above that is a zone; `com` at the latest.
         const labels = domain.split('.');
         let servers: string[] = [];
@@ -84,15 +116,18 @@ export const delegationLookup =
                 continue;
             }
             const id = randomInt(65_536);
-            const reply = await deps.exchange(address, streamEncode({ type: 'query', id, flags: 0, questions: [{ type: 'NS', name: domain }] }));
-            const referral = reply.ok ? referralIn(reply.value, id, domain) : reply;
-            if (referral.ok) {
-                return referral;
+            const reply = await deps.exchange(address, streamEncode({ type: 'query', id, flags: 0, questions: [{ type, name: domain }] }));
+            const found = reply.ok ? read(reply.value, id, domain) : reply;
+            if (found.ok) {
+                return found;
             }
-            problem = `${server}: ${referral.error}`;
+            problem = `${server}: ${found.error}`;
         }
         return err(problem);
     };
+
+export const delegationLookup = (deps: DelegationDeps): DelegationLookup => askAbove(deps, 'NS', referralIn);
+export const dsLookup = (deps: DelegationDeps): DsLookup => askAbove(deps, 'DS', dsRecordsIn);
 
 /** One DNS message over TCP: two bytes of length, then the message, both ways. */
 const tcpExchange = (address: string, message: Buffer): Promise<Result<Buffer, string>> =>

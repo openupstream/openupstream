@@ -103,10 +103,29 @@ interface ZoneOutcome {
     readonly reason: string | null;
     /** Absent when the records were not reached: they stay as they were. */
     readonly records?: readonly DnsRecordReport[];
+    /** The zone's key, null when it is not signed; absent when it was not looked at. */
+    readonly dnskey?: string | null;
     /** Requests made at the provider. */
     readonly changes: number;
     /** What kept it from being done; the next pass tries again. */
     readonly problem?: string;
+}
+
+/**
+ * Signs the zone or stops it (decision 260). Nothing asked for leaves it as
+ * it is and tells its key: a zone taken over from another Project, or one
+ * whose row is older than its signing, may have a DS record at the parent.
+ */
+async function sign(provider: DnsProvider, row: PublishRow, zone: ProviderZone): Promise<Pick<ZoneOutcome, 'dnskey' | 'changes' | 'problem'>> {
+    if (row.signing === 'off') {
+        const stopped = zone.signed ? await provider.unsignZone(zone.id) : undefined;
+        return stopped === undefined ? { dnskey: null, changes: 0 } : stopped.ok ? { dnskey: null, changes: 1 } : { changes: 1, problem: `DNSSEC: ${stopped.error.reason}` };
+    }
+    if (row.signing === 'on' ? zone.signed && row.dnskey !== null : !zone.signed) {
+        return { changes: 0 };
+    }
+    const key = await provider.signZone(zone.id);
+    return key.ok ? { dnskey: key.value, changes: 1 } : { changes: 1, problem: `DNSSEC: ${key.error.reason}` };
 }
 
 /** Makes one zone and its records so. */
@@ -165,12 +184,15 @@ async function publish(provider: DnsProvider, row: PublishRow, present: Provider
     });
     await inParallel(update, async ({ id: recordId, record }) => reported(record, await provider.updateRecord(id, recordId, record)));
     await inParallel(create, async (record) => reported(record, await provider.createRecord(id, record)));
+    const signed = await sign(provider, row, zone);
+    const problem = problems[0] ?? signed.problem;
     return {
         state: 'published',
         reason: null,
         records: reports,
-        changes: changes + remove.length + update.length + create.length,
-        ...(problems[0] === undefined ? {} : { problem: problems[0] }),
+        ...(signed.dnskey === undefined ? {} : { dnskey: signed.dnskey }),
+        changes: changes + remove.length + update.length + create.length + signed.changes,
+        ...(problem === undefined ? {} : { problem }),
     };
 }
 
@@ -180,7 +202,11 @@ function reportOf(row: PublishRow, outcome: ZoneOutcome) {
         const known = row.records.find((record) => record.id === report.id);
         return known?.state !== report.state || known.reason !== report.reason;
     });
-    return records.length === 0 && row.state === outcome.state && row.reason === outcome.reason ? undefined : { state: outcome.state, reason: outcome.reason, records };
+    // That signing has stopped is always told: the row asks for it until then.
+    const dnskey = outcome.dnskey === undefined || (outcome.dnskey === row.dnskey && row.signing === 'on') ? {} : { dnskey: outcome.dnskey };
+    return records.length === 0 && row.state === outcome.state && row.reason === outcome.reason && !('dnskey' in dnskey)
+        ? undefined
+        : { state: outcome.state, reason: outcome.reason, records, ...dnskey };
 }
 
 export interface DnsPassResult {
