@@ -1003,9 +1003,10 @@ service yet; correct them when they are.
 ## 12. Production servers
 
 Three servers at three providers (ADR-0028), ordered by hand and set up by
-`infra/node/setup-nodes.sh` (decision 271). Tested in parts only so far: the
-firewall and SSH scripts on Debian in containers, the whole run against
-stand-ins for the servers.
+`infra/node/setup-nodes.sh` (decision 271). Run on three
+Hetzner Cloud VMs with Ubuntu 24.04 (2026-12-31): the whole setup, a second
+run, a server restarted, and rules taken out because nothing confirmed them.
+Not run yet: servers at three providers, and swap on a partition.
 
 1. **Order** x86_64 servers, not ARM, with Ubuntu Server 24.04 and a public
    IPv4 address each. Two compute servers with 16 GB or more, a third with
