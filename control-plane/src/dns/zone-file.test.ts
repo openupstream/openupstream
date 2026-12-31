@@ -65,6 +65,8 @@ test('an exported zone reads back as it was', () => {
         { name: '@', type: 'A', ttl: 60, value: '203.0.113.7' },
         { name: '@', type: 'CAA', ttl: 300, value: '0 issue "ca.example; policy=\\x"' },
         { name: '@', type: 'MX', ttl: 300, value: '10 mail.example.com' },
+        { name: 'nomail', type: 'MX', ttl: 300, value: '0 .' },
+        { name: '_pop3._tcp', type: 'SRV', ttl: 300, value: '0 0 0 .' },
         { name: '_dkim', type: 'TXT', ttl: 300, value: `quo"te \\ ; ${'x'.repeat(600)}` },
         { name: '_sip._tcp', type: 'SRV', ttl: 300, value: '1 2 5060 sip.example.org' },
         { name: 'www', type: 'CNAME', ttl: 300, value: 'shop.example.org' },
@@ -74,4 +76,12 @@ test('an exported zone reads back as it was', () => {
 
 test('TTLs with units', () => {
     assert.deepEqual(['300', '5m', '1h30m', '1W', 'x', '5', ''].map(ttlOf), [300, 300, 5400, 604_800, undefined, 5, undefined]);
+});
+
+test("a TTL out of bounds becomes the nearest allowed one, such as Cloudflare's 1 for automatic", () => {
+    assert.deepEqual(short('www.example.com.\t1\tIN\tA\t203.0.113.7 ; cf_tags=cf-proxied:true\nold 9w A 203.0.113.7\n'), ['www 60 A 203.0.113.7', 'old 604800 A 203.0.113.7']);
+});
+
+test('the root as origin, as BIND writes it for the name of the zone itself', () => {
+    assert.deepEqual(short('$ORIGIN .\nexample.com 300 IN MX 10 mail.example.com\n$ORIGIN example.com.\nwww A 203.0.113.7\n'), ['@ 300 MX 10 mail.example.com', 'www 300 A 203.0.113.7']);
 });

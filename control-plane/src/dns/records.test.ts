@@ -25,6 +25,8 @@ test('values are brought to one form', () => {
     assert.equal(checked({ name: 'www', type: 'CNAME', value: 'Shop.Example.org.' }), 'shop.example.org');
     assert.equal(checked({ name: '@', type: 'MX', value: '010  mail.example.com.' }), '10 mail.example.com');
     assert.equal(checked({ name: '_sip._tcp', type: 'SRV', value: '1 2 5060 sip.example.com' }), '1 2 5060 sip.example.com');
+    assert.equal(checked({ name: '@', type: 'MX', value: '0 .' }), '0 .');
+    assert.equal(checked({ name: '_pop3._tcp', type: 'SRV', value: '0 0 0 .' }), '0 0 0 .');
     assert.equal(checked({ name: '@', type: 'CAA', value: '0 ISSUE letsencrypt.org' }), '0 issue "letsencrypt.org"');
     assert.equal(checked({ name: '@', type: 'CAA', value: '0 issue ";"' }), '0 issue ";"');
     assert.equal(checked({ name: '@', type: 'TXT', value: 'v=spf1 -all' }), 'v=spf1 -all');
@@ -41,6 +43,8 @@ test('what is no record is refused', () => {
         { name: '@', type: 'CNAME', value: 'shop.example.org' },
         { name: '@', type: 'NS', value: 'ns1.example.org' },
         { name: '@', type: 'MX', value: 'mail.example.com' },
+        { name: '@', type: 'MX', value: '10 .' },
+        { name: 'www', type: 'CNAME', value: '.' },
         { name: '@', type: 'MX', value: '65536 mail.example.com' },
         { name: '@', type: 'SRV', value: '1 2 sip.example.com' },
         { name: '@', type: 'CAA', value: '1 issue x' },

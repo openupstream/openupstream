@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type Packet, decode, encode, streamDecode } from 'dns-packet';
 import { err, ok } from '../result.js';
-import { type DelegationDeps, delegationLookup, referralIn } from './delegation.js';
+import { type DelegationDeps, delegationDeps, delegationLookup, referralIn } from './delegation.js';
 
 const ns = (name: string, data: string) => ({ type: 'NS', name, data }) as const;
 const reply = (packet: Packet, domain = 'example.com'): Buffer => encode({ type: 'response', questions: [{ type: 'NS', name: domain }], ...packet });
@@ -55,4 +55,18 @@ test("a nameserver at a private address is never reached: a subdomain's parent i
 
 test('a failed lookup of the parent is an error, not "not delegated"', async () => {
     assert.deepEqual(await deps({ nameserversOf: async () => err('ETIMEOUT') }).lookup('example.com'), err('ETIMEOUT'));
+});
+
+test("a CNAME is no zone: its target's nameservers are not the parent's", async () => {
+    const failing = (code: string) => Promise.reject(Object.assign(new Error(code), { code }));
+    const { nameserversOf } = delegationDeps({
+        resolveCname: (name) => (name === 'www.victim.test' ? Promise.resolve(['shop.attacker.test']) : failing(name === 'down.test' ? 'ETIMEOUT' : 'ENODATA')),
+        // As a resolver does, also for the alias.
+        resolveNs: async (name) => [name === 'victim.test' ? 'NS.victim.test' : 'ns.attacker.test'],
+        resolve4: (() => failing('ENODATA')) as never,
+        resolve6: (() => failing('ENODATA')) as never,
+    });
+    assert.deepEqual(await nameserversOf('www.victim.test'), ok([]));
+    assert.deepEqual(await nameserversOf('victim.test'), ok(['ns.victim.test']));
+    assert.deepEqual(await nameserversOf('down.test'), err('ETIMEOUT'));
 });

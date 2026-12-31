@@ -59,6 +59,10 @@ const numbersAndHost = (value: string, count: number, form: string): Result<stri
     if (parts.length !== count + 1 || numbers.some((number) => number === undefined)) {
         return err(`expected ${form}`);
     }
+    // The root name says that there is none: no mail (RFC 7505, with priority 0), no such service (RFC 2782).
+    if (parts[count] === '.' && (count !== 1 || numbers[0] === 0)) {
+        return ok([...numbers, '.'].join(' '));
+    }
     const host = hostOf(parts[count] ?? '');
     return host.ok ? ok([...numbers, host.value].join(' ')) : host;
 };

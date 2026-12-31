@@ -25,7 +25,7 @@ import { type Result, err, ok } from '../result.js';
 export type DelegationLookup = (domain: string) => Promise<Result<string[], string>>;
 
 export interface DelegationDeps {
-    /** The NS records of a name as public DNS has them; none when it has none. */
+    /** The NS records of a name as public DNS has them; none when it has none of its own, as with a CNAME. */
     readonly nameserversOf: (name: string) => Promise<Result<string[], string>>;
     readonly addressesOf: (host: string) => Promise<readonly string[]>;
     /** Sends one DNS message to port 53 and answers the reply. */
@@ -120,12 +120,22 @@ const tcpExchange = (address: string, message: Buffer): Promise<Result<Buffer, s
         socket.on('close', () => finish(err('closed without an answer')));
     });
 
-export const delegationDeps = (resolver: Resolver = new Resolver({ timeout: 2_000, tries: 2 })): DelegationDeps => ({
-    nameserversOf: (name) =>
-        resolver.resolveNs(name).then(
-            (names) => ok(names.map(normal)),
-            (error: NodeJS.ErrnoException) => (NO_RECORDS.has(error.code ?? '') ? ok([]) : err(error.code ?? String(error))),
-        ),
+type Lookups = Pick<Resolver, 'resolveCname' | 'resolveNs' | 'resolve4' | 'resolve6'>;
+
+/** A lookup's names, none when the name or such records do not exist. */
+const namesOf = (lookup: Promise<string[]>): Promise<Result<string[], string>> =>
+    lookup.then(
+        (names) => ok(names.map(normal)),
+        (error: NodeJS.ErrnoException) => (NO_RECORDS.has(error.code ?? '') ? ok([]) : err(error.code ?? String(error))),
+    );
+
+export const delegationDeps = (resolver: Lookups = new Resolver({ timeout: 2_000, tries: 2 })): DelegationDeps => ({
+    // The resolver follows a CNAME to the nameservers of its target, whose
+    // owner could then answer for a domain below the name. A CNAME is no zone.
+    nameserversOf: async (name) => {
+        const alias = await namesOf(resolver.resolveCname(name));
+        return !alias.ok ? alias : alias.value.length > 0 ? ok([]) : namesOf(resolver.resolveNs(name));
+    },
     // IPv4 first: a node may have no IPv6 route.
     addressesOf: async (host) => [...(await resolver.resolve4(host).catch(() => [])), ...(await resolver.resolve6(host).catch(() => []))],
     exchange: tcpExchange,

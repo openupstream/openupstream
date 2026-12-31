@@ -127,8 +127,11 @@ export function ttlOf(text: string): number | undefined {
         : undefined;
 }
 
+/** The nearest TTL a record may have: a file is not refused for one, since Cloudflare writes 1 for its automatic TTL. */
+const allowedTtl = (ttl: number): number => Math.min(Math.max(ttl, DNS_TTL.min), DNS_TTL.max);
+
 /** A name in full with its trailing dot, taken relative to `origin` (which has one). */
-const absolute = (name: string, origin: string): string => (name === '@' ? origin : name.endsWith('.') ? name : `${name}.${origin}`);
+const absolute = (name: string, origin: string): string => (name === '@' ? origin : name.endsWith('.') ? name : origin === '.' ? `${name}.` : `${name}.${origin}`);
 
 const isType = (type: string): type is DnsRecordType => (DNS_RECORD_TYPES as readonly string[]).includes(type);
 
@@ -202,7 +205,7 @@ export function parseZoneFile(text: string, domain: string): Result<ParsedZoneFi
             skipped.push({ line, reason: `${type} records are not supported` });
             continue;
         }
-        const checked = checkRecord({ name: owner, type, ttl: ttl ?? DNS_TTL.default, value: valueOf(type, data, origin) }, domain);
+        const checked = checkRecord({ name: owner, type, ttl: allowedTtl(ttl ?? DNS_TTL.default), value: valueOf(type, data, origin) }, domain);
         if (checked.ok) {
             records.push({ ...checked.value, line });
         } else {
@@ -218,7 +221,7 @@ const quotedText = (value: string): string =>
 
 /** The value as a zone file has it: names in it end with a dot. */
 const writtenValue = ({ type, value }: CheckedRecord): string =>
-    type === 'TXT' ? quotedText(value) : type === 'CAA' ? value.replace(/\\/g, '\\\\') : HOST_FIELD[type] === undefined ? value : `${value}.`;
+    type === 'TXT' ? quotedText(value) : type === 'CAA' ? value.replace(/\\/g, '\\\\') : HOST_FIELD[type] === undefined || value.endsWith(' .') ? value : `${value}.`;
 
 export function writeZoneFile(domain: string, records: readonly CheckedRecord[]): string {
     const lines = records.map((record) => `${fullName(record.name, domain)}.\t${record.ttl}\tIN\t${record.type}\t${writtenValue(record)}`);
