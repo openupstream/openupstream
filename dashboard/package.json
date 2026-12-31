@@ -12,17 +12,17 @@
     "test": "node --test --import tsx 'src/**/*.test.ts'"
   },
   "dependencies": {
-    "@madauth/web": "0.7.9",
+    "@madauth/web": "0.7.16",
     "@openupstream/sdk": "^0.24.0",
-    "next": "16.4.6",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.0.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.18",
     "typescript": "^5.7.0"
   }
 }
