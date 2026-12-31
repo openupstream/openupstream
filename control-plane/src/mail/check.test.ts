@@ -50,6 +50,9 @@ test('an outage at a DKIM record is an error, at an optional one it leaves that 
 
 test('a DMARC policy counts at the domain and above it', async () => {
     assert.deepEqual(dmarcNames('a.shop.example'), ['_dmarc.a.shop.example', '_dmarc.shop.example']);
+    const long = dmarcNames(`${'a.'.repeat(100)}shop.example`);
+    assert.equal(long.length, 8);
+    assert.deepEqual([long[0], long.at(-1)], [`_dmarc.${'a.'.repeat(100)}shop.example`, '_dmarc.shop.example']);
     assert.equal(isDmarc('v=DMARC1; p=reject'), true);
     assert.equal(isDmarc('v=DMARC10; p=reject'), false);
     assert.equal(isDmarc('v=spf1 -all'), false);

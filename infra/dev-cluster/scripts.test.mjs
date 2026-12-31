@@ -284,6 +284,13 @@ test('platform.sh refuses a malformed MAIL_HOST_DOMAIN before it changes anythin
     }
 });
 
+test('platform.sh gives MAIL_HOST_DOMAIN to the control plane, not to madAuth (decision 245)', () => {
+    const platform = readFileSync(join(here, 'platform.sh'), 'utf8');
+    const written = (name) => platform.slice(platform.indexOf(`create configmap ${name}`)).split('| kubectl apply')[0];
+    assert.match(written('control-plane-config'), /--from-literal=MAIL_HOST_DOMAIN="\$MAIL_HOST_DOMAIN" /);
+    assert.doesNotMatch(written('madauth-config'), /MAIL_HOST_DOMAIN/);
+});
+
 test('platform.sh refuses a Functions runner too small for its pool, before it changes anything (decision 237)', () => {
     for (const FUNCTION_RUNNER_MEMORY_MB of ['1023', '512', '1.5', '2Gi', '02048']) {
         const { status, stderr, log } = run('./platform.sh', { LAYOUT_STUB: 'multi-node', CLUSTER_ID_STUB: 'c1', ROOT_STUB: repository(), FUNCTION_RUNNER_MEMORY_MB });

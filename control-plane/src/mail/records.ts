@@ -48,10 +48,18 @@ export const mailDomainRecords = (
     { purpose: 'dmarc', required: false, type: 'TXT', name: `_dmarc.${mail.domain}`, value: 'v=DMARC1; p=none', state: states.dmarc },
 ];
 
-/** Where a domain's DMARC policy may be: at the domain or at a domain above it, down to two labels. */
+/** At most this many names are looked up for a DMARC policy, however many labels the domain has. */
+const DMARC_LOOKUPS = 8;
+
+/**
+ * Where a domain's DMARC policy may be: at the domain or at a domain above
+ * it, down to two labels. Of a long name the domain itself and the shortest
+ * ones above it, as DMARC's tree walk does.
+ */
 export const dmarcNames = (domain: string): string[] => {
     const labels = domain.split('.');
-    return labels.slice(0, -1).map((_, index) => `_dmarc.${labels.slice(index).join('.')}`);
+    const names = labels.slice(0, -1).map((_, index) => `_dmarc.${labels.slice(index).join('.')}`);
+    return names.length <= DMARC_LOOKUPS ? names : [...names.slice(0, 1), ...names.slice(1 - DMARC_LOOKUPS)];
 };
 
 /** Whether a TXT record is a DMARC policy (RFC 7489: the version tag comes first). */
