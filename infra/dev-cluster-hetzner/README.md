@@ -2,9 +2,8 @@
 
 A throwaway k3s cluster with the three Sites' layout, for one working
 session (ARCHITECTURE.md, decisions 33 and 52). Three Hetzner Cloud VMs
-stand in for the Sites; by default the nodes carry production's Site ids
-(`SITES` and `LOCATIONS`, space-separated, choose others; the first two are
-the compute Sites):
+stand in for the Sites (`SITES` and `LOCATIONS`, space-separated, choose
+others; the first two are the compute Sites):
 
 | Node | Location | Stands in for |
 | --- | --- | --- |
@@ -23,8 +22,8 @@ three or more Sites. For one machine instead, see its single-node layout.
 
 ## Use
 
-Needs `hcloud` with a context for the dev Cloud project, `kubectl`, `ssh`,
-`curl`, `openssl` and `jq` ([docs/self-hosting.md](../../docs/self-hosting.md),
+Needs `hcloud` with a context for the dev Cloud project, `ssh`,
+`curl` and `jq` ([docs/self-hosting.md](../../docs/self-hosting.md),
 section 3), and for the install what `infra/dev-cluster` lists.
 
 ```bash
@@ -39,8 +38,11 @@ export KUBECONFIG=$PWD/.state/kubeconfig
 FUNCTION_RUNNER_MEMORY_MB=1536 ../dev-cluster/install-multi-node.sh
 ```
 
-`up.sh` creates the VMs, a firewall (SSH and the Kubernetes API only from
-your IP, HTTP and HTTPS from everywhere, everything between the nodes),
+`up.sh` creates the VMs, their volumes and Hetzner's firewall (SSH and the
+Kubernetes API only from your IP, HTTP and HTTPS from everywhere,
+everything between the nodes), then runs `infra/node/setup-nodes.sh`, the
+node setup production uses (decision 271): the nodes' own firewall, SSH
+with keys only,
 the inotify limits every node gets (`infra/node/sysctl.sh`, decision 205),
 gVisor on the two compute nodes (`infra/gvisor`), their volumes with the
 volume group (`infra/topolvm/vgcreate.sh`), and k3s with embedded

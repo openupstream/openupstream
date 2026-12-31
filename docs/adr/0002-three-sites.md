@@ -3,6 +3,8 @@
 Date: 2026-10-16
 Status: accepted; amended by ADR-0007 (the Sites are read from the nodes'
 labels, and this layout is production's, not the only one the code allows)
+and by ADR-0028 (production starts on VPSs at netcup, IP-Projects and
+Hetzner Cloud)
 
 ## Context
 

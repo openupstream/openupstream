@@ -17,7 +17,7 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present && npm run test:infra && npm run test:actions && npm run test:scripts",
-    "test:infra": "node --test infra/dev-cluster/scripts.test.mjs infra/dev-cluster-hetzner/budget.test.mjs infra/dev-cluster-incus/scripts.test.mjs infra/madauth/scripts.test.mjs infra/monitoring/values.test.mjs infra/node/sysctl.test.mjs",
+    "test:infra": "node --test infra/dev-cluster/scripts.test.mjs infra/dev-cluster-hetzner/budget.test.mjs infra/dev-cluster-incus/scripts.test.mjs infra/madauth/scripts.test.mjs infra/monitoring/values.test.mjs infra/node/setup-nodes.test.mjs infra/node/sysctl.test.mjs",
     "test:actions": "node --test actions/deploy/deploy.test.mjs",
     "test:scripts": "node --test scripts/security-updates/*.test.mjs",
     "lint": "npm run lint --workspaces --if-present",

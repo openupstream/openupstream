@@ -1,6 +1,6 @@
-# The k3s server arguments every node of a multi-node dev cluster gets,
-# shared by ../dev-cluster-hetzner/up.sh and ../dev-cluster-incus/up.sh so
-# both stay as production is set up. Sourced, not run.
+# The k3s server arguments every node of a multi-node cluster gets,
+# shared by ../node/setup-nodes.sh (production and the Hetzner dev cluster)
+# and ../dev-cluster-incus/up.sh. Sourced, not run.
 #
 # A dark node is marked NotReady after 20 s instead of 50 s, and its pods
 # are replaced 30 s later instead of 300 s, so a dark Site's Services and

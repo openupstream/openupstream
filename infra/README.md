@@ -23,6 +23,11 @@ which is why it lives in the monorepo.
   not: inotify limits high enough to follow every pod's logs
   (`fs.inotify.max_user_instances` 8192, `max_user_watches` 524288;
   ARCHITECTURE.md, decision 205). Every node setup runs it.
+  `setup-nodes.sh` turns three fresh servers into the k3s cluster, for
+  production and for `dev-cluster-hetzner/` (decision 271), with
+  `firewall.sh` (the host firewall) and `sshd.sh` (keys only) on each node;
+  `servers.env.example` lists its settings. How to use it:
+  `docs/self-hosting.md`, section 12.
 - `topolvm/` — TopoLVM, the Databases' local volumes: thick logical
   volumes in the volume group `openupstream` on the compute Sites
   (`values.yaml`), made by `vgcreate.sh` from a block device
@@ -42,16 +47,14 @@ which is why it lives in the monorepo.
   development, with nodes in three or more Sites or on a single node,
   after checking the Sites' node labels (ADR-0007), and sets up one Linux
   machine as such a node (ARCHITECTURE.md, decision 112). The node setup
-  (`dev-cluster-hetzner/up.sh`, `dev-cluster-incus/up.sh`,
+  (`node/setup-nodes.sh`, `dev-cluster-incus/up.sh`,
   `dev-cluster/k3s-single-node.sh`) is the only place that labels nodes.
 - `dev-cluster-hetzner/` — a throwaway three-Site k3s cluster on Hetzner
   Cloud for one working session (ARCHITECTURE.md, decisions 33 and 52).
 
 Bootstrap order: servers ordered by hand (ARCHITECTURE.md, decision 117) →
-node setup over SSH (host firewall, AppArmor profile, kernel settings
-(`node/sysctl.sh`), gVisor, volume group,
-k3s; the production script is not written yet, `dev-cluster-hetzner/up.sh`
-does it for the dev cluster) → `dev-cluster/install-multi-node.sh` (Helm
+node setup over SSH (`node/setup-nodes.sh`: volume group, host firewall,
+SSH, AppArmor profile, kernel settings, gVisor, swap, k3s) → `dev-cluster/install-multi-node.sh` (Helm
 releases, Garage layout, control plane, DNS records and health checks). The
 backup bucket is made by hand (`docs/self-hosting.md`, section 4). A runbook lives in `docs/runbooks/bootstrap.md` once
 the first cluster exists.

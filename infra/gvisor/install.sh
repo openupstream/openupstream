@@ -39,7 +39,9 @@ cat >/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl <<'TOML'
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runsc]
   runtime_type = "io.containerd.runsc.v1"
 TOML
-runsc --version | head -1
+# sed reads to the end: head would close the pipe early, which now and then
+# fails runsc and, under pipefail, the whole node setup.
+runsc --version | sed -n 1p
 # A k3s that already runs renders the template only when it starts again.
 if systemctl is-active --quiet k3s; then
   systemctl restart k3s
