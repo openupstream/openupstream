@@ -32,6 +32,12 @@ import type {
     PostgresServerRestoreInput,
     DatabaseProxy,
     DatabaseProxyInput,
+    DnsRecord,
+    DnsRecordInput,
+    DnsZone,
+    DnsZoneFile,
+    DnsZoneImport,
+    DnsZoneInput,
     Domain,
     FunctionComponent,
     FunctionInput,
@@ -83,6 +89,7 @@ import type {
     SiteDescriptionInput,
     SiteDetails,
     SiteInfo,
+    VerifiedDnsZone,
 } from './model.js';
 
 /** The API is under `/api` of the platform's host (ARCHITECTURE.md, decision 120). */
@@ -430,6 +437,57 @@ export class OpenUpstreamClient {
     /** Looks up the custom domain's TXT record now; once found, the Domain is verified and its Routes are served. */
     verifyDomain(projectId: Id, domainId: Id): Promise<ApiResult<Domain>> {
         return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(domainId)}/verify`);
+    }
+
+    /** The Project's DNS zones (decision 246); 503 on an installation without DNS hosting. */
+    listDnsZones(projectId: Id): Promise<ApiResult<DnsZone[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones`);
+    }
+
+    /** A pending DNS zone: add its records, prove the domain as `verification` says, then call verifyDnsZone. */
+    createDnsZone(projectId: Id, input: DnsZoneInput): Promise<ApiResult<DnsZone>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones`, input);
+    }
+
+    getDnsZone(projectId: Id, zoneId: Id): Promise<ApiResult<DnsZone>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}`);
+    }
+
+    /** Looks both proofs up now. The Project's verified zones below the domain move into it. */
+    verifyDnsZone(projectId: Id, zoneId: Id): Promise<ApiResult<VerifiedDnsZone>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/verify`);
+    }
+
+    /** Deletes a DNS zone with its records; a verified one only with its domain as `confirm`. */
+    deleteDnsZone(projectId: Id, zoneId: Id, confirm?: string): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}${confirm === undefined ? '' : `?confirm=${encodeURIComponent(confirm)}`}`);
+    }
+
+    listDnsRecords(projectId: Id, zoneId: Id): Promise<ApiResult<DnsRecord[]>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/records`);
+    }
+
+    createDnsRecord(projectId: Id, zoneId: Id, input: DnsRecordInput): Promise<ApiResult<DnsRecord>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/records`, input);
+    }
+
+    /** Replaces the whole record; a TTL not given is the default again. */
+    updateDnsRecord(projectId: Id, zoneId: Id, recordId: Id, input: DnsRecordInput): Promise<ApiResult<DnsRecord>> {
+        return this.#call('PUT', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/records/${encodeURIComponent(recordId)}`, input);
+    }
+
+    deleteDnsRecord(projectId: Id, zoneId: Id, recordId: Id): Promise<ApiResult<void>> {
+        return this.#call('DELETE', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/records/${encodeURIComponent(recordId)}`);
+    }
+
+    /** The zone's records in BIND format. */
+    exportDnsZone(projectId: Id, zoneId: Id): Promise<ApiResult<DnsZoneFile>> {
+        return this.#call('GET', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/zone-file`);
+    }
+
+    /** Adds a zone file's records, all or none (400 with the lines refused). */
+    importDnsZone(projectId: Id, zoneId: Id, input: DnsZoneFile): Promise<ApiResult<DnsZoneImport>> {
+        return this.#call('POST', `/v1/projects/${encodeURIComponent(projectId)}/dns-zones/${encodeURIComponent(zoneId)}/import`, input);
     }
 
     /** Deletes a custom domain and its Routes; the default Domain cannot be deleted. */
