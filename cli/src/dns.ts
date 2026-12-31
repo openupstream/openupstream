@@ -3,7 +3,7 @@
  * (ARCHITECTURE.md, decisions 246 and 262). Pure, so it is tested without
  * an API. A record is named as `dig` names it, in full: `www.example.com A`.
  */
-import { DNS_RECORD_TYPES, type DnsRecord, type DnsRecordType, type DnsZone, type DnsZoneImport, type DnsZoneState, type TxtRecord, dnsZoneState } from '@openupstream/sdk';
+import { DNS_RECORD_TYPES, type DnsRecord, type DnsRecordType, type DnsZone, type DnsZoneImport, type DnsZoneState, type TxtRecord, dnsZoneState, txtText } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 const when = (timestamp: string): string => `${timestamp.slice(0, 16).replace('T', ' ')} UTC`;
@@ -55,9 +55,16 @@ export const recordType = (typed: string | undefined): Result<DnsRecordType, str
         : ok(found);
 };
 
-/** The value from the words after the type; none for a platform record, which has none. */
+/**
+ * The value from the words after the type; none for a platform record, which
+ * has none. A text is one word: the shell takes the quotes off, so of several
+ * nobody can tell whether a space belongs between them.
+ */
 export const recordValue = (type: DnsRecordType, words: readonly string[]): Result<string | undefined, string> => {
-    const value = words.join(' ');
+    if (type === 'TXT' && words.length > 1) {
+        return err(`put the whole text of a TXT record in quotes, as in "v=spf1 -all"; text that dig prints as several quoted strings goes in single quotes as it is: '"part one" "part two"'`);
+    }
+    const value = type === 'TXT' ? txtText(words[0] ?? '') : words.join(' ');
     return type === 'PLATFORM' ? (value === '' ? ok(undefined) : err('a PLATFORM record has no value: it points its name at the platform')) : value === '' ? err(`a ${type} record needs a value`) : ok(value);
 };
 

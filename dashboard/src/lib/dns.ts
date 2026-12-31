@@ -1,4 +1,4 @@
-import { DNS_RECORD_TYPES, DNS_TTL, type DnsRecord, type DnsRecordInput, type DnsRecordType, type DnsZone, type DnsZoneState, HOSTNAME, dnsZoneState } from '@openupstream/sdk';
+import { DNS_RECORD_TYPES, DNS_TTL, type DnsRecord, type DnsRecordInput, type DnsRecordType, type DnsZone, type DnsZoneState, HOSTNAME, dnsZoneState, txtText } from '@openupstream/sdk';
 
 const LABEL: Record<DnsZoneState, string> = {
     pending: 'not verified yet',
@@ -65,7 +65,7 @@ export const recordInput = (fields: RecordFields, domain: string): DnsRecordInpu
         ? 'Enter a value.'
         : !/^\d+$/.test(fields.ttl.trim()) || ttl < DNS_TTL.min || ttl > DNS_TTL.max
           ? `The TTL is ${DNS_TTL.min} to ${DNS_TTL.max} seconds.`
-          : { name, type: fields.type, ttl, value: fields.type === 'TXT' ? fields.value : fields.value.trim() };
+          : { name, type: fields.type, ttl, value: fields.type === 'TXT' ? txtText(fields.value) : fields.value.trim() };
 };
 
 /** Whether the nameservers have the record, in words; undefined when they do, and before the domain is verified. */

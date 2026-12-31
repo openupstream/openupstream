@@ -120,3 +120,9 @@ test('deleting a domain in use says what stops, and the DS record first', () => 
     assert.match(deleteWarning(zone({ dnssec: { ...OFF, parent: { state: 'ours', records: [], checkedAt: at } } })), /delete that first/);
     assert.equal(importReport({ added: 1, unchanged: 2, skipped: [{ line: 3, reason: 'the SOA' }] }, 'example.com'), 'Added 1 record to example.com; 2 it had already.\nLeft out:\n  line 3: the SOA');
 });
+
+test('a TXT value is one text, with or without the quotes dig prints', () => {
+    assert.deepEqual(recordValue('TXT', ['v=spf1 -all']), { ok: true, value: 'v=spf1 -all' });
+    assert.deepEqual(recordValue('TXT', ['"v=DKIM1; p=AAA" "BBB"']), { ok: true, value: 'v=DKIM1; p=AAABBB' });
+    assert.equal(recordValue('TXT', ['v=DKIM1; p=AAA', 'BBB']).ok, false);
+});

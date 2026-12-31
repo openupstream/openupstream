@@ -98,7 +98,8 @@ oup dns record delete www.example.com A
 
 Name, type and value are written as `dig` prints them, with the name in
 full. Quote what your shell would take apart or change: a text with spaces,
-a name with `*`. In the dashboard and in the API the name is relative to the
+a name with `*`. A long text that `dig` prints as several quoted strings
+goes in single quotes as it is. In the dashboard and in the API the name is relative to the
 domain, as in `www`.
 
 - The types are A, AAAA, CNAME, MX, TXT, CAA, SRV, NS and `PLATFORM`, which

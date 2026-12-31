@@ -31,6 +31,7 @@ test('a record form takes the name alone, in full, or none for the domain itself
     };
     assert.deepEqual(['www', 'WWW.example.com.', '', '@', 'example.com', '*.dev'].map(name), ['www', 'www', '@', '@', '@', '*.dev']);
     assert.deepEqual(recordInput({ ...NEW_RECORD, type: 'PLATFORM', ttl: '' }, 'example.com'), { name: '@', type: 'PLATFORM' });
+    assert.deepEqual(recordInput({ ...NEW_RECORD, type: 'TXT', value: '"v=spf1 " "-all"' }, 'example.com'), { name: '@', type: 'TXT', ttl: 300, value: 'v=spf1 -all' });
     assert.equal(recordInput(NEW_RECORD, 'example.com'), 'Enter a value.');
     assert.match(String(recordInput({ ...NEW_RECORD, value: 'x', ttl: '10' }, 'example.com')), /60 to 604800/);
     assert.match(String(recordInput({ ...NEW_RECORD, value: 'x', ttl: '' }, 'example.com')), /TTL/);

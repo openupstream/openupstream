@@ -2261,6 +2261,19 @@ export function dnsZoneState(zone: Pick<DnsZone, 'verification' | 'publication' 
               : 'nameservers';
 }
 
+/**
+ * The text of a TXT record as typed or pasted. `dig` and most DNS providers
+ * show it in quotes, a long one as several quoted strings that belong
+ * together without a space; anything not wholly in quotes is the text itself.
+ */
+export function txtText(typed: string): string {
+    return /^\s*"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*\s*$/.test(typed)
+        ? [...typed.matchAll(/"((?:[^"\\]|\\.)*)"/g)]
+              .map(([, text = '']) => text.replace(/\\(\d{3}|.)/g, (_, escaped: string) => (escaped.length === 3 ? String.fromCharCode(Number(escaped)) : escaped)))
+              .join('')
+        : typed;
+}
+
 export interface DnsZoneInput {
     domain: string;
 }

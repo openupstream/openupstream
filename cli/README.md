@@ -414,7 +414,8 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   `oup dns record add example.com MX 10 mail.example.com`. It goes to the
   Project's closest domain; `--domain <domain>` names another. Only what
   your shell would take apart or change needs quotes: a TXT value with
-  spaces, a name with `*`. `set` replaces the one record of that name and
+  spaces, a name with `*`. A long text that `dig` prints as several quoted
+  strings goes in single quotes as it is. `set` replaces the one record of that name and
   type, and keeps its TTL without `--ttl`; `delete` needs the value where
   there are several. The type `PLATFORM`, without a value, points the name
   at the platform, `example.com` itself included. A TTL is 60 to 604800
