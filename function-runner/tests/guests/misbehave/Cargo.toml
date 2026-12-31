@@ -7,7 +7,7 @@ publish = false
 description = "A test Function that does what a Function must not get away with"
 
 [dependencies]
-wstd = "0.6"
+wstd = "0.7"
 
 [profile.release]
 opt-level = "s"
