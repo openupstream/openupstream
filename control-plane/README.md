@@ -617,6 +617,8 @@ completed and settled hour into usage events, CPU, egress and Functions'
 requests and CPU ms (the runner's counters, decision 218) from
 Prometheus, each Function under its row's Project or, once deleted, its
 counters' `project` label, Databases' sizes from their rows, Buckets' bytes from Garage,
+Mail's recipients and bytes per Mail domain from the rows kept beside the
+Messages (`mail_message_accounts`, decision 270),
 and lists the hour in `metered_hours`; an hour whose figures cannot all be
 read waits for the next pass. It also needs `PROMETHEUS_URL`.
 

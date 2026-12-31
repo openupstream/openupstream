@@ -354,7 +354,7 @@ describe('meteringPass', () => {
         assert.equal((await tdb.pool.query(`select 1 from metered_hours where hour = '2026-11-15T12:00:00Z'`)).rowCount, 0);
         await meteringPass({ pool: tdb.pool, prometheus: prometheus(false, true), storage, log: (e) => logs.push(e), now: () => new Date('2026-11-15T15:01:00Z') });
         assert.equal((await tdb.pool.query(`select 1 from metered_hours where hour = '2026-11-15T12:00:00Z'`)).rowCount, 1);
-        assert.ok(logs.some((e) => e['msg'] === 'metering: no Prometheus data for the hour; only Databases and Buckets metered'));
+        assert.ok(logs.some((e) => e['msg'] === 'metering: no Prometheus data for the hour; only Databases, Buckets and Mail metered'));
         const cpu = await tdb.pool.query(`select 1 from usage_events where unit = 'cpu_hours_2x' and interval_start = '2026-11-15T12:00:00Z'`);
         assert.equal(cpu.rowCount, 0);
     });
@@ -396,6 +396,34 @@ describe('meteringPass', () => {
                 [projectId, functionId, 'function_cpu_ms', 340],
                 [projectId, deleted, 'function_requests', 2],
                 [projectId, functionId, 'function_requests', 10],
+            ],
+        );
+    });
+
+    test("a Mail domain's recipients and bytes of the hour, also when the Project is gone by then", async () => {
+        const mailDomain = '77777777-7777-4777-8777-777777777777';
+        const gone = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        const message = (of: string, id: string, recipients: number, bytes: number, at: string) =>
+            tdb.pool.query(
+                `insert into mail_message_accounts (message_id, account_id, project_id, mail_domain_id, recipients, size_bytes, created_at) values (gen_random_uuid(), $1, $2, $3, $4, $5, $6)`,
+                [accountId, of, id, recipients, bytes, at],
+            );
+        await message(projectId, mailDomain, 50, 10 * 1024 ** 2, '2026-11-15T18:00:00Z');
+        await message(projectId, mailDomain, 3, 2048, '2026-11-15T18:59:59Z');
+        await message(projectId, mailDomain, 9, 2048, '2026-11-15T19:00:00Z');
+        await message(gone, gone, 2, 1024 ** 2, '2026-11-15T18:30:00Z');
+        // Prometheus has nothing: the rows say it all.
+        await meteringPass({ pool: tdb.pool, prometheus: prometheus(false, true), storage, log: () => undefined, now: () => new Date('2026-11-15T21:01:00Z') });
+        const events = await tdb.pool.query<{ account_id: string; project_id: string; resource_id: string; unit: string; quantity: string }>(
+            `select account_id, project_id, resource_id, unit, quantity from usage_events where resource_kind = 'mail_domain' and interval_start = '2026-11-15T18:00:00Z' order by resource_id, unit`,
+        );
+        assert.deepEqual(
+            events.rows.map((r) => [r.account_id, r.project_id, r.resource_id, r.unit, Number(r.quantity)]),
+            [
+                [accountId, projectId, mailDomain, 'egress_gb', 0.488287],
+                [accountId, projectId, mailDomain, 'mail_recipients', 53],
+                [accountId, gone, gone, 'egress_gb', 0.001953],
+                [accountId, gone, gone, 'mail_recipients', 2],
             ],
         );
     });

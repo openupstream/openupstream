@@ -32,7 +32,7 @@ beforeEach(async () => {
 const enqueue = async (...recipients: string[]): Promise<string> => {
     const queued = await inTransaction(
         db.pool,
-        (client) => enqueueMessage(client, kek, { projectId, accountId, pool: 'main', bounceHost: 'bounce.mail.test', from: 'hi@shop.example', subject: 'Hi', recipients, content: Buffer.from('x') }),
+        (client) => enqueueMessage(client, kek, { projectId, accountId, pool: 'main', mailDomainId: randomUUID(), bounceHost: 'bounce.mail.test', from: 'hi@shop.example', subject: 'Hi', recipients, content: Buffer.from('x') }),
         (result) => result.ok,
     );
     assert.ok(queued.ok);

@@ -2065,7 +2065,7 @@ export type RouteInput =
       };
 
 /** `database` for usage before decision 189; a Postgres server's since. `function`: a Function (decision 216). */
-export const RESOURCE_KINDS = ['database', 'postgres_server', 'bucket', 'service', 'job', 'function'] as const;
+export const RESOURCE_KINDS = ['database', 'postgres_server', 'bucket', 'service', 'job', 'function', 'mail_domain'] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
 /**
@@ -2229,7 +2229,9 @@ export interface ProjectAlerts {
  * units stay for the events from before. A Function's are
  * `function_requests` (requests, whatever their outcome) and
  * `function_cpu_ms` (the 1 ms ticks its instances ran through), decision
- * 211; its response bytes are `egress_gb` like any Route's.
+ * 211; its response bytes are `egress_gb` like any Route's. A Mail domain's
+ * are `mail_recipients`, the recipients its Messages were accepted for, and
+ * `egress_gb`, each Message's bytes times its recipients (decision 244).
  */
 export const USAGE_UNITS = [
     'cpu_seconds',
@@ -2246,6 +2248,7 @@ export const USAGE_UNITS = [
     'egress_gb',
     'function_requests',
     'function_cpu_ms',
+    'mail_recipients',
 ] as const;
 export type UsageUnit = (typeof USAGE_UNITS)[number];
 

@@ -1486,12 +1486,12 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262, 265
-and 266,
+Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262, 265,
+266 and 270,
 [ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
 Built so far: Mail domains, the queue, the sender, sending, Delivery
-events, the Suppression list, the webhook, the send limit, the pause and
-the platform alerts (Build order 20, steps 2 to 6). Sending only, and for
+events, the Suppression list, the webhook, the send limit, the pause,
+the platform alerts and metering (Build order 20, steps 2 to 7). Sending only, and for
 transactional mail: codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
@@ -1708,8 +1708,9 @@ transactional mail: codes, notifications, receipts.
 - Metering and price (decision 244): each recipient the API accepts is
   one unit, €0.25 net per 1,000, a bounced one included and one refused
   for the Suppression list or the send limit not; a Message's bytes times its
-  recipients count as the Project's Egress. Hourly Usage events, as for
-  Functions. No free allowance beyond decision 209's month under €1.
+  recipients count as the Project's Egress. Hourly Usage events of the
+  Mail domain (`mail_recipients` and `egress_gb`, decision 270; "Metering
+  and billing"). No free allowance beyond decision 209's month under €1.
 - Platform alerts (decision 266, `rules.yaml`, group `mail`), from what
   the control plane serves on its metrics port (`src/mail/metrics.ts`,
   read from the rows): a due delivery that waited 10 minutes
@@ -2120,7 +2121,7 @@ transactional mail: codes, notifications, receipts.
   per Resource, unit and interval start, so an emitter can retry without
   billing twice.
 - Units (GB is 2^30 bytes, as the sizes are); Resources are Databases,
-  Buckets, Services, Jobs and Functions; since decision 189 the Postgres server is
+  Buckets, Services, Jobs, Functions and Mail domains; since decision 189 the Postgres server is
   the Resource in place of the Database (kind `postgres_server`; events
   from before stay `database`, under the same id):
   - `cpu_hours_1x`, `cpu_hours_2x`, `cpu_hours_4x` (decisions 195 and
@@ -2176,6 +2177,13 @@ transactional mail: codes, notifications, receipts.
     a runner's restart is no loss of the counts before it. The Project is
     the Function's row's, or the counters' `project` label for a Function
     deleted since (its row is gone), so its last hour is billed.
+  - `mail_recipients` (decisions 244 and 270): the recipients a Mail
+    domain's Messages were accepted for in the hour, whatever became of
+    them. Each Message's bytes times its recipients are the Mail domain's
+    `egress_gb`. Both are written when the Message is accepted, in its
+    transaction, beside whose it was (`mail_message_accounts`, kept 30
+    days, more than the 14 an hour can wait), so neither deleting the
+    Project nor the Mail domain loses them, and no Prometheus is needed.
 - The billing service reads an Account's month through the internal API,
   `GET /internal/v1/accounts/{id}/usage?month=YYYY-MM`: quantities summed
   per Project, Resource and unit, with the hours metered so far.
@@ -2732,6 +2740,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 267 | The domains of the nameserver names (`oupdns.net`, `oupdns.eu`) are zones at bunny.net, delegated to `kiki.bunny.net` and `coco.bunny.net` ([ADR-0026](docs/adr/0026-dns-hosting.md); `docs/self-hosting.md`, section 5). Each holds the address records of its name and of the wildcard below it, and TXT records that say it sends no e-mail. No glue. The DNS operator leaves both alone, since their nameservers are not the installation's names. | leaving them at the registrar's nameservers (domaindiscount24); delegating them to their own names, with glue | customers' zones are answered by bunny.net anyway, so no second provider has to be up for them to resolve. Its own names need no glue that would have to follow its addresses. Leaving bunny.net means moving these two zones first |
 | 268 | Every npm workspace is compiled and checked with TypeScript 7, the native compiler, except `website/`, which stays on 5.9: `astro check` uses the compiler's JavaScript API, which 7 no longer has in that form, and accepts versions below 7 only. `tsconfig.base.json` names `node` in `types`, since 7 loads no `@types` package by itself | staying on 5.9 everywhere until Astro supports 7; TypeScript 7 for the website too, without `astro check` (its pages would go unchecked) | the emitted JavaScript is the same, and checking the control plane takes 0.2 s instead of 1.7 s. Costs: two compiler versions in the lockfile, and a further `@types` package with globals has to be named in `types`. The website follows once `@astrojs/check` accepts 7 |
 | 269 | madAuth 0.7.17 (from 0.7.9), with what it adds left off: users changing their e-mail address, impersonation and enterprise connections. `WEBHOOK_EVENTS` stays as it is, so the first is not offered, nobody gets the role `impersonate`, and no connection is added. A newer madAuth upgrades its tables when it starts and an older one then refuses them, so its Database is dumped before such an update | offering the address change now; staying on 0.7.9 | an address decides who may sign up and which invitation is whose (decisions 86 and 142), and the control plane does not look at who is behind an impersonated session, so each needs its own decision first. Replicas of both versions serve the same users during the rollout, tried with sessions, API keys and sign-ups in both directions. Costs: going back means restoring the dump, and what changed in between is lost |
+| 270 | How Mail is metered (carries out decision 244). The billed Resource is the Mail domain (kind `mail_domain`): its units are `mail_recipients` and, for the bytes, the `egress_gb` other Resources have. Both are written with the Message when it is accepted and read by the metering pass from there | the Project as the billed Resource, or the Service or Job that sent; a unit of its own for Mail's bytes; counters in Prometheus, as for Functions; counting deliveries once they have ended | an invoice names what the customer set up, and a Member's Message has no Service or Job. The bytes have the price of Egress. Prometheus' `increase` estimates and loses what a restart cuts off, while the rows are exact. A delivery may end 72 hours later, in the next month. Costs: the customer sees per Mail domain, not per Service, what sent; a Mail domain deleted and added again is two on the invoice; a delivery that a pause lets expire is billed all the same |
 | 271 | The node setup of decision 117 is `infra/node/setup-nodes.sh`: it takes three SSH targets, checks all of them before it changes any, and sets up the host firewall, SSH, AppArmor, kernel settings, volume group, gVisor, swap and k3s; `infra/dev-cluster-hetzner/up.sh` runs it on its VMs. Admin access is SSH open to the internet with keys only; the Kubernetes API is closed from outside and reached through an SSH tunnel, or opened for addresses in `API_FROM` (changes decision 28, which planned Tailscale). The firewall is an nftables table of our own beside k3s's rules, and takes itself out after two minutes unless a new SSH connection confirms it. The k3s token stays on the nodes | Tailscale for admin access; SSH and the API from the admin's address only, as Hetzner's firewall does for the dev cluster; ufw; the provider's firewall (IP-Projects sells one as an appliance from €100 a month) | SSH by key needs no further company, account or agent on the nodes, and no list that shuts the admin out when a home address changes. ufw's reload and nftables.service (`flush ruleset`) get in the way of the rules k3s writes; a table of our own does not. Costs: port 22 sees login attempts; `kubectl` needs the tunnel; a hole in OpenSSH is exposed until the server is updated |
 | 272 | Production starts on three VPSs at three German providers: netcup in Nuremberg and IP-Projects in Frankfurt as compute Sites (8 vCPU and 16 GB each), Hetzner Cloud in Falkenstein for the third vote, with the neutral Site ids `site-1` to `site-3` ([ADR-0028](docs/adr/0028-first-production-servers.md); changes decisions 1, 24, 33 and 119) | the dedicated servers of ADR-0002 from the start; three VMs at Hetzner Cloud; ids that name the provider | ProjectMatch and the platform request about 6.5 GiB per compute node, and dedicated servers cost about four times as much before any revenue, with no stock in Limburg. One Site per provider stays. Costs: shared CPUs, little room for customers, a later move to larger servers, and a compute Site in the same city as the backups (Open question 55) |
 
@@ -3915,7 +3924,7 @@ Decisions table once it is settled.
 
 20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262 and 265, [ADR-0025](docs/adr/0025-mail.md),
     [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-    Steps, a pull request each; 1 to 5 are done:
+    Steps, a pull request each; 1 to 7 are done:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
        written for it, nothing kept in the repository (decision 247).
@@ -3966,7 +3975,10 @@ Decisions table once it is settled.
     6. The send limit, probation, pausing, the platform alerts and the
        admins' page. Built (decision 266), with `oup mail status` and the
        e-mail to the owners.
-    7. Metering and the price on the website's billing page.
+    7. Metering and the price on the website's billing page. Built
+       (decision 270). The billing service needs the price of
+       `mail_recipients` before step 8; the page says that Mail is not
+       available yet, until then.
     8. Going live: the two addresses and their reverse DNS, port 25
        opened by the providers, the zone `oupmail.net`, `abuse@` and
        `postmaster@`, registration with Google Postmaster Tools,
