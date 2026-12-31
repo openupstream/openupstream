@@ -29,8 +29,8 @@ import {
     customerResources,
     containerEnvironment,
     databaseEnv,
-    keyIdentity,
-    keyServiceAccount,
+    podIdentity,
+    podServiceAccount,
     projectNamespace,
     projectObjectsFor,
     requireComputeSite,
@@ -68,8 +68,8 @@ const labels = (projectId: string) => ({
 
 const cronJob = (row: JobRow): KubeObject => {
     const { project, job } = row;
-    // With a grant on a Key its runs can tell the key API which Job they are (decision 168).
-    const identity = row.keyAccess === true ? keyIdentity(jobObjectName(job)) : undefined;
+    // With a grant on a Key or a Mail domain its runs can tell those APIs which Job they are (decisions 168 and 262).
+    const identity = podIdentity(jobObjectName(job), row);
     const environment = containerEnvironment(row, jobEnvSecret(job), [
         ...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)),
         ...(identity?.env ?? []),
@@ -152,7 +152,7 @@ export function planJobs(rows: readonly JobRow[], nodes: NodeBlocks): KubeObject
             customerEgressPolicy(project.id, 'job-egress', JOBS_COMPONENT, labels(project.id), nodes),
         ]),
         ...rows.flatMap((row) => [
-            ...(row.keyAccess === true ? [keyServiceAccount(row.project.id, jobObjectName(row.job), { ...labels(row.project.id), [JOB_ID_LABEL]: row.job.id })] : []),
+            ...(row.keyAccess === true || row.mailAccess === true ? [podServiceAccount(row.project.id, jobObjectName(row.job), { ...labels(row.project.id), [JOB_ID_LABEL]: row.job.id })] : []),
             cronJob(row),
         ]),
     ];

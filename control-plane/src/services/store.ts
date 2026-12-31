@@ -546,6 +546,7 @@ interface OperatorRow extends Row {
     env_version: string;
     databases: NamedRow[];
     key_access: boolean;
+    mail_access: boolean;
     template_memory_request_mb: number | null;
 }
 
@@ -564,6 +565,7 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                 coalesce(s.env_version, '') as env_version,
                 ${databasesOf('s', 'service_id')} as databases,
                 exists (select 1 from key_grants kg where kg.service_id = s.id) as key_access,
+                exists (select 1 from mail_grants mg where mg.service_id = s.id) as mail_access,
                 s.template_memory_request_mb
          from services s join projects p on p.id = s.project_id
          where p.deleted_at is null and ($1::uuid is null or s.project_id = $1)
@@ -605,6 +607,8 @@ export async function listServiceRows(pool: pg.Pool, defaultSite: Site, projectI
                     : {}),
                 databases: rowDatabases(row.databases),
                 keyAccess: row.key_access,
+                // Only when set, so a row without a grant is the one it was.
+                ...(row.mail_access ? { mailAccess: true } : {}),
                 // Only when below the limit, so a Service the sizing pass has not lowered keeps the row it had.
                 ...(row.template_memory_request_mb !== null && row.template_memory_request_mb < service.memoryMb
                     ? { memoryRequestMb: row.template_memory_request_mb }

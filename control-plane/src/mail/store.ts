@@ -3,7 +3,7 @@
  * 255): claimed at once, verified when their two DKIM CNAMEs are found, and
  * pending again when those have been gone for the grace period.
  */
-import { MAIL_LIMITS, type MailDomain, type MailDomainRecordState } from '@openupstream/sdk';
+import { MAIL_LIMITS, type MailDomain, type MailDomainRecordState, type MailGrant } from '@openupstream/sdk';
 import type pg from 'pg';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
@@ -34,10 +34,22 @@ interface MailDomainRow {
     dmarc_state: 'found' | 'missing' | null;
     checked_at: Date | null;
     created_at: Date;
+    grants: (Omit<MailGrant, 'createdAt'> & { createdAt: string })[];
 }
 
 const COLUMNS =
     'id, project_id, domain, bounce_label, verified_at, failing_since, lost_at, dkim1_state, dkim2_state, bounce_state, dmarc_state, checked_at, created_at';
+/** With who may send from it, as a Key has its grants. */
+const COLUMNS_WITH_GRANTS = `${COLUMNS},
+    coalesce(
+        (select json_agg(json_build_object('holder', g.holder, 'id', g.id, 'name', g.name, 'createdAt', g.created_at) order by g.holder desc, g.name)
+         from (select 'service' as holder, s.id, s.name, mg.created_at
+               from mail_grants mg join services s on s.id = mg.service_id where mg.mail_domain_id = mail_domains.id
+               union all
+               select 'job', j.id, j.name, mg.created_at
+               from mail_grants mg join jobs j on j.id = mg.job_id where mg.mail_domain_id = mail_domains.id) g),
+        '[]'::json
+    ) as grants`;
 
 const iso = (date: Date | null): string | null => date?.toISOString() ?? null;
 
@@ -59,15 +71,17 @@ const toMailDomain =
         }),
         checkedAt: iso(row.checked_at),
         createdAt: row.created_at.toISOString(),
+        // Postgres writes a time in JSON in its own form.
+        grants: row.grants.map((grant) => ({ ...grant, createdAt: new Date(grant.createdAt).toISOString() })),
     });
 
 export async function listMailDomains(pool: pg.Pool, hostDomain: string, projectId: string): Promise<MailDomain[]> {
-    const { rows } = await pool.query<MailDomainRow>(`select ${COLUMNS} from mail_domains where project_id = $1 order by domain`, [projectId]);
+    const { rows } = await pool.query<MailDomainRow>(`select ${COLUMNS_WITH_GRANTS} from mail_domains where project_id = $1 order by domain`, [projectId]);
     return rows.map(toMailDomain(hostDomain));
 }
 
 export async function getMailDomain(pool: pg.Pool, hostDomain: string, projectId: string, id: string): Promise<MailDomain | undefined> {
-    const { rows } = await pool.query<MailDomainRow>(`select ${COLUMNS} from mail_domains where id = $1 and project_id = $2`, [id, projectId]);
+    const { rows } = await pool.query<MailDomainRow>(`select ${COLUMNS_WITH_GRANTS} from mail_domains where id = $1 and project_id = $2`, [id, projectId]);
     return rows.map(toMailDomain(hostDomain))[0];
 }
 
@@ -103,7 +117,7 @@ export async function createMailDomain(
             const inserted = await unlessCodes<pg.QueryResult<MailDomainRow>, CreateMailDomainError>(
                 client.query<MailDomainRow>(
                     // The first check a little later: the customer sets the records only now.
-                    `insert into mail_domains (project_id, domain, bounce_label, next_check_at) values ($1, $2, $3, now() + interval '1 minute') returning ${COLUMNS}`,
+                    `insert into mail_domains (project_id, domain, bounce_label, next_check_at) values ($1, $2, $3, now() + interval '1 minute') returning ${COLUMNS_WITH_GRANTS}`,
                     [projectId, input.domain, input.bounceLabel],
                 ),
                 { [UNIQUE_VIOLATION]: { kind: 'claimed' }, [ACCOUNT_HELD]: { kind: 'held' } },

@@ -377,13 +377,30 @@ test('a Service with a grant on a Key runs as a ServiceAccount of its own with a
     ]);
 });
 
+test('a grant on a Mail domain gives a token for the mail API, beside that for the key API with both', () => {
+    const podOf = (r: ServiceRow) => {
+        const objects = planServices([r], NODE_BLOCKS);
+        assert.equal(objects.filter((o) => o.kind === 'ServiceAccount').length, 1);
+        return (objects.find((o) => o.kind === 'Deployment')?.['spec'] as { template: { spec: { volumes: { projected: { sources: { serviceAccountToken: { audience: string; path: string } }[] } }[]; containers: { env: { name: string; value: string }[] }[] } } }).template.spec;
+    };
+    const tokens = (r: ServiceRow) => podOf(r).volumes[0]?.projected.sources.map((source) => [source.serviceAccountToken.audience, source.serviceAccountToken.path]);
+    assert.deepEqual(tokens({ ...row(), mailAccess: true }), [['openupstream-mail', 'mail-token']]);
+    assert.deepEqual(tokens({ ...row(), keyAccess: true, mailAccess: true }), [['openupstream-keys', 'token'], ['openupstream-mail', 'mail-token']]);
+    assert.deepEqual(podOf({ ...row(), mailAccess: true }).containers[0]?.env, [
+        { name: 'OUP_MAIL_URL', value: 'http://control-plane.project-00000000-0000-4000-8000-000000000002.svc.cluster.local:8086' },
+        { name: 'OUP_MAIL_TOKEN_FILE', value: '/var/run/secrets/openupstream/mail-token' },
+    ]);
+});
+
 test('the first and the last grant change the spec version, so the Service rolls; without one it is as before Keys', () => {
     const annotations = (r: ServiceRow) => planServices([r], NODE_BLOCKS).find((o) => o.kind === 'Deployment')?.metadata.annotations;
     assert.deepEqual(annotations({ ...row(), keyAccess: false }), annotations(row()));
     assert.notDeepEqual(annotations({ ...row(), keyAccess: true }), annotations(row()));
+    assert.notDeepEqual(annotations({ ...row(), mailAccess: true }), annotations(row()));
+    assert.notDeepEqual(annotations({ ...row(), mailAccess: true }), annotations({ ...row(), keyAccess: true }));
 });
 
-test("Service pods reach the control plane's pods on the key API's port only", () => {
+test("Service pods reach the control plane's pods on the key API's and the mail API's port only", () => {
     const policy = planServices([row()], NODE_BLOCKS).find((o) => o.metadata.name === 'service-egress');
     const rules = (policy?.['spec'] as { egress: { to: Record<string, unknown>[]; ports?: unknown }[] }).egress;
     const keys = rules.filter((rule) => JSON.stringify(rule.to).includes('control-plane'));
@@ -395,7 +412,7 @@ test("Service pods reach the control plane's pods on the key API's port only", (
                     podSelector: { matchLabels: { 'app.kubernetes.io/name': 'control-plane' } },
                 },
             ],
-            ports: [{ port: 8084, protocol: 'TCP' }],
+            ports: [{ port: 8084, protocol: 'TCP' }, { port: 8086, protocol: 'TCP' }],
         },
     ]);
 });

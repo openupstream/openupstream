@@ -15,7 +15,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { DNS_LABEL, KEY_CALL_LIMITS, UUID } from '@openupstream/sdk';
 import { z } from 'zod';
 import type { Authenticate } from '../internal/auth.js';
-import type { Result } from '../result.js';
+import { type Result, err, ok } from '../result.js';
 import { type KeyContext, contextProblem, decrypt, encrypt, parseCiphertext } from './cipher.js';
 import type { RateLimit, RateLimiter } from './limit.js';
 import type { CallableKey, KeyCaller, KeyStoreError } from './store.js';
@@ -31,7 +31,7 @@ export interface KeyApi {
     readonly log?: (entry: Record<string, unknown>) => void;
 }
 
-interface Reply {
+export interface Reply {
     readonly status: number;
     readonly body: unknown;
 }
@@ -119,7 +119,7 @@ const invalid = (message: string): Reply => ({ status: 400, body: { error: messa
 /** One answer for every ciphertext that does not decrypt, so it does not say whether the context, the Key or the data was wrong. */
 const cannotDecrypt: Reply = { status: 400, body: { error: 'cannot decrypt: the ciphertext, its Key or the context does not match' } };
 const notFound: Reply = { status: 404, body: { error: 'not found' } };
-const tooMany: Reply = { status: 429, body: { error: 'too many calls; try again in a moment' } };
+export const tooMany: Reply = { status: 429, body: { error: 'too many calls; try again in a moment' } };
 const pendingDeletion = (name: string): Reply => ({ status: 409, body: { error: `the Key ${name} is pending deletion` } });
 
 const allows = (access: CallableKey['access'], operation: KeyOperation): boolean => access === 'both' || access === operation;
@@ -236,18 +236,18 @@ export async function keyCall(api: KeyApi, caller: KeyCaller, name: string, oper
 
 const callPath = /^\/v1\/keys\/([^/]+)\/(encrypt|decrypt)$/;
 
-const send = (res: ServerResponse, reply: Reply): void => {
+export const send = (res: ServerResponse, reply: Reply): void => {
     res.writeHead(reply.status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(reply.body));
 };
 
-/** The request's body as JSON; undefined when it is larger than the limit or no JSON. */
-const readBody = async (req: IncomingMessage): Promise<{ readonly json: unknown } | undefined> => {
+/** The request's body as JSON; undefined when it has more than `maxBytes` or is no JSON. */
+export const readBody = async (req: IncomingMessage, maxBytes: number): Promise<{ readonly json: unknown } | undefined> => {
     const chunks: Buffer[] = [];
     let bytes = 0;
     for await (const chunk of req) {
         bytes += (chunk as Buffer).length;
-        if (bytes > KEY_CALL_LIMITS.maxBodyBytes) {
+        if (bytes > maxBytes) {
             return undefined;
         }
         chunks.push(chunk as Buffer);
@@ -267,14 +267,14 @@ const readBody = async (req: IncomingMessage): Promise<{ readonly json: unknown 
  * would be its way to fill the log.
  */
 export const REFUSAL_LOG_MS = 10_000;
-export const refusalLog = (now: () => number = Date.now) => {
+export const refusalLog = (now: () => number = Date.now, name = 'key api') => {
     let since = 0;
     let count = 0;
     return {
         note(log: KeyApi['log'], error: unknown): void {
             count += 1;
             if (now() - since >= REFUSAL_LOG_MS) {
-                log?.({ msg: 'key api: tokens refused', count, last: error });
+                log?.({ msg: `${name}: tokens refused`, count, last: error });
                 since = now();
                 count = 0;
             }
@@ -291,6 +291,43 @@ const refusals = refusalLog();
  */
 export const KEY_API_LIMITS = { headersTimeoutMs: 5_000, requestTimeoutMs: 10_000, keepAliveTimeoutMs: 5_000, maxConnections: 2_000 } as const;
 
+/**
+ * Who calls the key API or the mail API: the Service or Job its bearer token
+ * names, or the answer for a caller without a valid one.
+ */
+export async function identify(
+    api: { readonly authenticate: Authenticate; readonly limits?: { readonly refusals: RateLimiter }; readonly log?: KeyApi['log'] },
+    refused: ReturnType<typeof refusalLog>,
+    tokenFileEnv: string,
+    req: IncomingMessage,
+): Promise<Result<KeyCaller, Reply>> {
+    // The address a pod's connection comes from is the pod's own: nothing proxies these APIs.
+    const address = req.socket.remoteAddress ?? '';
+    if (api.limits !== undefined && !api.limits.refusals.has(address)) {
+        return err(tooMany);
+    }
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+    if (token === undefined) {
+        api.limits?.refusals.take(address);
+        return err({ status: 401, body: { error: `bearer token required: the file ${tokenFileEnv} names` } });
+    }
+    const reviewed = await api.authenticate(token);
+    if (!reviewed.ok) {
+        if (reviewed.error.kind === 'unauthenticated') {
+            api.limits?.refusals.take(address);
+        }
+        refused.note(api.log, reviewed.error);
+        return err(reviewed.error.kind === 'review-failed' ? { status: 503, body: { error: 'cannot check the token now' } } : { status: 401, body: { error: 'invalid token' } });
+    }
+    const caller = callerOf(reviewed.value.username);
+    if (caller === undefined) {
+        api.limits?.refusals.take(address);
+        refused.note(api.log, { kind: 'not-a-service-or-job', username: reviewed.value.username });
+        return err({ status: 401, body: { error: 'invalid token' } });
+    }
+    return ok(caller);
+}
+
 async function handle(api: KeyApi, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const match = callPath.exec(new URL(req.url ?? '/', 'http://keys').pathname);
     const name = match?.[1];
@@ -302,39 +339,18 @@ async function handle(api: KeyApi, req: IncomingMessage, res: ServerResponse): P
         res.setHeader('allow', 'POST');
         return send(res, { status: 405, body: { error: 'method not allowed' } });
     }
-    // The address a pod's connection comes from is the pod's own: nothing proxies the key API.
-    const address = req.socket.remoteAddress ?? '';
-    if (api.limits !== undefined && !api.limits.refusals.has(address)) {
-        return send(res, tooMany);
+    const identified = await identify(api, refusals, 'OUP_KEYS_TOKEN_FILE', req);
+    if (!identified.ok) {
+        return send(res, identified.error);
     }
-    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
-    if (token === undefined) {
-        api.limits?.refusals.take(address);
-        return send(res, { status: 401, body: { error: 'bearer token required: the file OUP_KEYS_TOKEN_FILE names' } });
-    }
-    const reviewed = await api.authenticate(token);
-    if (!reviewed.ok) {
-        if (reviewed.error.kind === 'unauthenticated') {
-            api.limits?.refusals.take(address);
-        }
-        refusals.note(api.log, reviewed.error);
-        return reviewed.error.kind === 'review-failed'
-            ? send(res, { status: 503, body: { error: 'cannot check the token now' } })
-            : send(res, { status: 401, body: { error: 'invalid token' } });
-    }
-    const caller = callerOf(reviewed.value.username);
-    if (caller === undefined) {
-        api.limits?.refusals.take(address);
-        refusals.note(api.log, { kind: 'not-a-service-or-job', username: reviewed.value.username });
-        return send(res, { status: 401, body: { error: 'invalid token' } });
-    }
+    const caller = identified.value;
     const who = `${caller.projectId}/${caller.holder}/${caller.id}`;
     // The caller's own bucket first: a call it refuses takes nothing from the Key's.
     if (api.limits !== undefined && (!api.limits.callers.take(who) || !api.limits.calls.take(`${who}/${name}`))) {
         api.limits.limited(caller, name, operation);
         return send(res, tooMany);
     }
-    const body = await readBody(req);
+    const body = await readBody(req, KEY_CALL_LIMITS.maxBodyBytes);
     if (body === undefined) {
         return send(res, invalid(`expected a JSON body of at most ${KEY_CALL_LIMITS.maxBodyBytes} bytes`));
     }

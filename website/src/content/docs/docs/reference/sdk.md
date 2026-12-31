@@ -106,3 +106,39 @@ second. Errors come back as `{ ok: false, error }` with a `kind` of
 `no-identity` (no grant on any Key), `unreachable` or `status` (403 without
 a grant for the operation, 404 for no such Key, 400 for what does not
 decrypt, 429 above 20 calls a second).
+
+## Mail from inside a container
+
+A Service or Job with a grant on a Mail domain (`oup mail grant`) sends
+from any address at it with `@openupstream/sdk/mail`, in Node:
+
+```ts
+import { mail } from '@openupstream/sdk/mail';
+
+const sent = await mail().send({
+    from: 'Shop <orders@example.com>',
+    to: 'ada@example.net',
+    subject: 'Your order',
+    text: 'It is on its way.',
+    html: '<p>It is on its way.</p>',
+    attachments: [{ filename: 'invoice.pdf', content: pdfBytes }],
+    idempotencyKey: `order-${orderId}`,
+});
+```
+
+`to`, `cc`, `bcc` and `replyTo` take one address or a list, together at
+most 50 recipients, who each get the Message once. A Message has at most
+10 MB as it is sent, where an attachment is a third larger than its file;
+attachments are bytes or base64. `headers` adds headers of your own, such
+as `List-Unsubscribe` or `In-Reply-To`.
+
+`{ ok: true, value: { id } }` means the Message is queued, not that it has
+arrived. The same `idempotencyKey` again within 24 hours sends nothing and
+answers the first Message's id, so a job that starts over does not mail
+twice; without one, the client still makes sure that its own repeated
+attempts are not sent twice. Errors come back as for Keys: `no-identity`,
+`unreachable`, or `status` with 400 for a Message that is not valid, 403
+without a grant or while the Mail domain is not verified, 409 for an
+idempotency key that was used for another Message, 413 above 10 MB and 429
+above 20 calls a second. From outside the platform, send with
+`client.sendMail(projectId, message)` and an Account token.

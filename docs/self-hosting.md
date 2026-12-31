@@ -494,8 +494,9 @@ production servers exist; that part is written then.
 
 ### Mail's DKIM records
 
-Only for an installation that is to offer Mail (off by default; the API to
-send is not built yet, Build order 20). Take a domain used for nothing else, ours
+Only for an installation that is to offer Mail (off by default; without a
+send limit, events or a Suppression list yet, Build order 20, so for
+Accounts you trust). Take a domain used for nothing else, ours
 is `oupmail.net`, with its zone at bunny.net, and install with it:
 
 ```bash

@@ -1304,10 +1304,10 @@ digest (#55).
   and CPU limited to the request times the Job's CPU burst, no ServiceAccount token, `envFrom` its
   own `job-<id>-env` when it names Secrets, its Variables, the Databases'
   URLs, the egress policy), in the Job's
-  Site by preference. A Service or Job with a grant on a Key is the one
-  exception to "no ServiceAccount token": it runs as a ServiceAccount of
-  its own, bound to no role, with a token that only the key API accepts
-  (decision 168, "Keys").
+  Site by preference. A Service or Job with a grant on a Key or a Mail
+  domain is the one exception to "no ServiceAccount token": it runs as a
+  ServiceAccount of its own, bound to no role, with a token that only the
+  key API or only the mail API accepts (decisions 168 and 262).
   It carries the spec version of the row (`jobSpecVersion` in the sdk);
   until it carries the current one the Job is `deploying` and a run is
   refused with 409, so no run starts from an old template. A run is never
@@ -1468,10 +1468,10 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, 248 to 251, 253, 255, 257 and 258,
+Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 262,
 [ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-Built so far: Mail domains, the queue and the sender (Build order 20,
-steps 2 and 3); nothing puts a Message in the queue yet. Sending only, and for transactional mail:
+Built so far: Mail domains, the queue, the sender and sending (Build
+order 20, steps 2 to 4). Sending only, and for transactional mail:
 codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
@@ -1510,7 +1510,17 @@ codes, notifications, receipts.
   with the Message's id. At most 50 recipients and 10 MB a Message. A
   Member or an Account token with the developer role may send; a Service
   or Job sends without a secret through `@openupstream/sdk/mail`, by a
-  grant on the Mail domain and its pod's projected token, as with Keys.
+  grant on the Mail domain and its pod's projected token, as with Keys:
+  the mail API, a port of the control plane of its own (8086), takes the
+  same Message from customer pods (decision 262), with a token for its own
+  audience. The 10 MB count the Message as it is sent, where an attachment
+  is a third larger than its file. The same idempotency key within 24 hours
+  answers the first Message. A `bcc` recipient is named in no header. Each
+  replica admits 24 MiB of request bodies at a time, 12 MiB of one
+  Project, and answers 503 above that; requests of at most 256 KiB have
+  room of their own (4 MiB, 1 MiB of one Project), so that others' large or
+  slow ones do not hold up a sign-in code, and a body has 30 seconds to
+  arrive.
   No SMTP submission (Open question 50), no templates: the customer
   sends finished content.
 - The control plane refuses a Message whose `from` is at no verified Mail
@@ -1846,10 +1856,11 @@ codes, notifications, receipts.
   on, Traefik's hostPort rewrites such a connection to Traefik's pod
   address before the policy sees it, so the policy also allows Traefik's
   pods by selector, on their ports 8000 and 8443 only (decision 104). The
-  same egress applies to a Job's runs (`job-egress`). One part of the
-  control plane is allowed too: its pods on the key API's port, 8084
-  (decision 168), which the platform Project's namespace admits from
-  Project namespaces (`key-api-from-projects`). Its components port,
+  same egress applies to a Job's runs (`job-egress`). Two ports of the
+  control plane's pods are allowed too: the key API's, 8084 (decision
+  168), and the mail API's, 8086 (decision 262), which the platform
+  Project's namespace admits from Project namespaces
+  (`key-api-from-projects`, `mail-api-from-projects`). Its components port,
   8085 (decision 216), admits the namespace `function-runner` alone
   (`components-from-function-runner`), never a Project's. The nodes' own
   addresses, where the Kubernetes API, kubelet and etcd listen, are left
@@ -2638,6 +2649,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 259 | A Domain in a DNS zone of its Project ([ADR-0026](docs/adr/0026-dns-hosting.md); settles that part of open question 53). A platform record is a record of the type `PLATFORM` with a TTL of 60 s; a CNAME to the ingress name becomes one, and a zone file has it as that CNAME. A custom domain whose hostname lies in a verified zone of the same Project gets its platform record when it is added, or when the zone is verified after it, if nothing stands in the way. It is verified without a TXT record once the provider has that record and public DNS delegates the zone to our nameservers and no others; until then the TXT proof works as before. At a name with records, or one that a wildcard's addresses answer for, the Domain is added and they keep answering, until the Account points it here, which replaces the name's A, AAAA and CNAME records only and leaves the wildcard; others, and NS records that hand the name away, must be deleted by the Account first. Deleting the Domain deletes its platform record. A subdomain zone whose own name has a platform record beside other records does not move into its domain's zone until one of them is deleted. CAA records of the zone that keep Let's Encrypt from issuing a Domain's certificate (no `issue` for it, one bound to other methods than HTTP-01 or to an ACME account, an unknown critical tag) are shown at the Domain, in `oup` and in the dashboard, not refused | refusing such CAA records; refusing the Domain while the name has records; replacing them when the Domain is added; verifying as soon as the zone is proven, before it is in use; a certificate requested whether or not the name leads here | adding a Domain must not take a running site down, and a migration can be prepared before traffic moves. A zone proven long ago whose domain has gone elsewhere since must not claim hostnames, and a certificate asked for too early fails and waits an hour. Costs: one more state and action to understand; between the switch and the new certificate, about a minute, the name answers without a valid one, until DNS-01 (open question 53) |
 | 260 | DNSSEC of a DNS zone ([ADR-0026](docs/adr/0026-dns-hosting.md); makes "refuses to switch signing off while the parent has the DS record" stricter). The Account switches it on, once the domain is delegated to our nameservers alone. The operator has the provider sign and reports the public key; the control plane makes the DS record of it and shows it with the time from which to enter it, two days after the delegation. Which DS records the zone above has is asked of its nameservers with the delegation, for every verified zone, so one left from an earlier provider shows; a signed zone every minute until its DS record was seen. Signing stops only when ours is gone there and its TTL has passed since a look first found it gone (while the key is not reported yet, any DS record counts as ours); so does moving a signed subdomain into its domain's zone, unless the domain is delegated to us already. A zone that is signed at the provider though nobody asked for it here, after a takeover or a restored Database, stays signed and is shown so | signing every zone by itself; refusing only while the DS record is there, with a warning about caches; the DS record as the provider words it; switching off whatever the Database does not ask for | a DS record that outlives its key makes a domain unreachable for everyone behind a validating resolver, for up to a day, and nothing undoes it, since a new key needs a new DS record. Costs: switching off, and moving a signed subdomain, takes about a day at most registries; a deleted zone's DS record is still the customer's to remove |
 | 261 | Agents may spend up to €1 a day on Hetzner dev clusters without asking (changes the maintainer's go-ahead per test session). `infra/dev-cluster-hetzner/up.sh` reserves a cluster's planned hours (`HOURS`, 2 by default) at Hetzner's current price before it creates anything and refuses what exceeds the day's budget (`BUDGET_EUR`); `down.sh` replaces the reservation with the started hours. The ledger is one CSV per machine, outside the checkouts. While a cluster is past its reserved hours, no other is created | asking each time, as before; the rule in `AGENTS.md` alone, which nothing enforces and which sessions in parallel would exceed without noticing; the ledger in `.state/`, which is each checkout's own and deleted by `down.sh`; the ledger in the repository, which is public and would need a commit per test | a test costs cents and the question held up work. Estimates from list prices are enough at this size. Costs: a forgotten cluster still bills until someone deletes it, since Hetzner Cloud servers do not expire; the block on new ones makes it noticed |
+| 262 | How a Message is sent (carries out decision 242). A Service's or Job's pods send to the mail API, a port of the control plane of its own (8086), with a projected token for an audience of its own, `openupstream-mail`, beside the key API's; what they may send from is their grants on Mail domains, read on every call. The limit of 10 MB counts the Message as it is sent, and `from` must be at the Mail domain itself, not below it. An idempotency key answers the first Message for 24 hours and refuses another one under it. The signature also covers headers that are not there, so none can be added on the way. Each control plane replica admits 24 MiB of request bodies at a time, 12 MiB of one Project, and answers 503 above that, with 4 MiB beside it for requests of at most 256 KiB; its memory limit goes from 256 to 512 MiB. Until promotion exists every Account sends from the probation pool | the key API's port and token for both; pods calling the public API; no admission, with a larger memory limit | the audience is all that keeps a leaked token of one product from being used for the other, as our pods present it directly, where AWS and Google exchange it for credentials first; a 10 MB Message takes about ten times its size on the way (two at once and those waiting took a replica to about 340 MB), and customers' containers send as many as they like. Costs: one more port, egress rule and token; under many large Messages at once callers have to try again, which the SDK does |
 
 ## Open questions
 
@@ -3806,9 +3818,9 @@ Decisions table once it is settled.
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
 
-20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257 and 258, [ADR-0025](docs/adr/0025-mail.md),
+20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 262, [ADR-0025](docs/adr/0025-mail.md),
     [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-    Steps, a pull request each; 1 to 3 are done:
+    Steps, a pull request each; 1 to 4 are done:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
        written for it, nothing kept in the repository (decision 247).
@@ -3842,7 +3854,12 @@ Decisions table once it is settled.
        restart of the sender. The sink was in a network namespace on
        the mail node, since Hetzner blocks outgoing port 25.
     4. Sending: `POST …/mail/messages`, grants, `@openupstream/sdk/mail`,
-       `oup mail send`.
+       `oup mail send`. Built (decision 262), with `oup mail grant` and the
+       grants on the dashboard. The signature is checked in the tests by a
+       verifier of their own. Tried on a Hetzner dev cluster: a Service
+       and a Job sent with their grants, a Service without one or with one
+       just revoked could not, small Messages went through while large
+       ones were refused, and a control plane replica peaked at 248 MB.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
        bounce notices and complaint reports, the Suppression list, the
        webhook, `oup mail log`.

@@ -509,6 +509,8 @@ export interface ServiceRow {
      * Absent from a control plane older than Keys.
      */
     readonly keyAccess?: boolean;
+    /** Whether it has a grant on a Mail domain (decision 262), as for a Key: a token for the mail API. */
+    readonly mailAccess?: boolean;
     /**
      * What its pod template requests of memory, below `service.memoryMb`,
      * which stays the limit (decision 193): the sizing pass's request as of
@@ -531,8 +533,17 @@ export const KEYS_URL_ENV = 'OUP_KEYS_URL';
 export const KEYS_TOKEN_FILE_ENV = 'OUP_KEYS_TOKEN_FILE';
 /** The name of the control plane's pods' label and of their Kubernetes Service (control-plane/deploy). */
 export const CONTROL_PLANE_NAME = 'control-plane';
+
+/** As for the key API, for the mail API (decision 262): an audience, a port, a token file and variables of its own. */
+export const MAIL_AUDIENCE = 'openupstream-mail';
+export const MAIL_PORT = 8086;
+export const MAIL_TOKEN_FILE = 'mail-token';
+export const MAIL_URL_ENV = 'OUP_MAIL_URL';
+export const MAIL_TOKEN_FILE_ENV = 'OUP_MAIL_TOKEN_FILE';
 /** The key API as a pod of any Project reaches it. */
 export const keysUrl = (): string => `http://${CONTROL_PLANE_NAME}.${projectNamespace(PLATFORM.project.id)}.svc.cluster.local:${KEYS_PORT}`;
+/** The mail API as a pod of any Project reaches it. */
+export const mailUrl = (): string => `http://${CONTROL_PLANE_NAME}.${projectNamespace(PLATFORM.project.id)}.svc.cluster.local:${MAIL_PORT}`;
 
 /**
  * A Database a Service's or Job's row names (decision 173). With `role`,
@@ -632,7 +643,7 @@ export const SPEC_VERSION_ANNOTATION = 'openupstream.io/spec-version';
  * so a change is not `running` before it has been applied and rolled out.
  */
 export const serviceSpecVersion = (
-    row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess' | 'secrets' | 'variables' | 'envVersion' | 'memoryRequestMb'>,
+    row: Pick<ServiceRow, 'service' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess' | 'mailAccess' | 'secrets' | 'variables' | 'envVersion' | 'memoryRequestMb'>,
 ): string =>
     [
         row.pinnedImage,
@@ -647,6 +658,7 @@ export const serviceSpecVersion = (
         ...row.databases.map(rowDatabaseVersion),
         // Only when set, so a Service without a grant keeps the version an operator from before Keys computes.
         ...(row.keyAccess === true ? ['keys'] : []),
+        ...(row.mailAccess === true ? ['mail'] : []),
         // Only when set, so a Service whose request is its limit keeps the version it had.
         ...(row.memoryRequestMb === undefined ? [] : [`request:${row.memoryRequestMb}`]),
         // Only when not the default, so a Service that bursts 2× keeps the version it had.
@@ -682,6 +694,8 @@ export interface JobRow {
     readonly variables: Readonly<Record<string, string>>;
     /** Whether the Job has a grant on a Key (decision 168), as a ServiceRow's. */
     readonly keyAccess?: boolean;
+    /** Whether it has a grant on a Mail domain, as a ServiceRow's. */
+    readonly mailAccess?: boolean;
 }
 
 /**
@@ -691,7 +705,7 @@ export interface JobRow {
  * template. The Secrets are not part of it: a run's pod reads them when it
  * starts, so nothing needs to change when they do.
  */
-export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess' | 'secrets' | 'variables'>): string =>
+export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' | 'databases' | 'keyAccess' | 'mailAccess' | 'secrets' | 'variables'>): string =>
     JSON.stringify([
         row.pinnedImage,
         row.job.command,
@@ -705,6 +719,7 @@ export const jobSpecVersion = (row: Pick<JobRow, 'job' | 'pinnedImage' | 'site' 
         row.databases,
         // Only when set, as in serviceSpecVersion.
         ...(row.keyAccess === true ? ['keys'] : []),
+        ...(row.mailAccess === true ? ['mail'] : []),
         { secrets: row.secrets, variables: sortedEntries(row.variables) },
         // Only when not the default, as in serviceSpecVersion.
         ...(row.job.cpuBurst === DEFAULT_CPU_BURST ? [] : [{ burst: row.job.cpuBurst }]),

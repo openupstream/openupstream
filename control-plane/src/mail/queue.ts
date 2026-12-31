@@ -41,6 +41,8 @@ export const bounceAddress = (kek: KeyEncryptionKey, deliveryId: string, host: s
     `b-${deliveryId}.${createHmac('sha256', kek.key).update(`openupstream/mail-bounce/v1/${deliveryId}`).digest('hex').slice(0, 24)}@${host}`;
 
 export interface QueuedMessage {
+    /** A new one when not given. */
+    readonly id?: string;
     readonly accountId: string;
     readonly projectId: string;
     readonly pool: MailPool;
@@ -51,18 +53,20 @@ export interface QueuedMessage {
     readonly recipients: readonly string[];
     /** The finished, signed message. */
     readonly content: Buffer;
+    /** The caller's key for this Message, and the hash of what it sent. */
+    readonly idempotency?: { readonly key: string; readonly hash: Buffer };
 }
 
 /** Puts a signed Message in the queue, a delivery per recipient; answers its id. */
 export async function enqueueMessage(client: pg.PoolClient, kek: KeyEncryptionKey, message: QueuedMessage): Promise<Result<string, SecretStoreError>> {
-    const id = randomUUID();
+    const id = message.id ?? randomUUID();
     const sealed = await sealProjectBytes(client, kek, message.projectId, sealedAs(id), message.content);
     if (!sealed.ok) {
         return sealed;
     }
     await client.query(
-        `insert into mail_messages (id, project_id, bounce_host, from_address, subject, size_bytes, sealed) values ($1, $2, $3, $4, $5, $6, $7)`,
-        [id, message.projectId, message.bounceHost, message.from, message.subject, message.content.length, sealed.value],
+        `insert into mail_messages (id, project_id, bounce_host, from_address, subject, size_bytes, sealed, idempotency_key, request_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [id, message.projectId, message.bounceHost, message.from, message.subject, message.content.length, sealed.value, message.idempotency?.key ?? null, message.idempotency?.hash ?? null],
     );
     await client.query(`insert into mail_deliveries (message_id, account_id, pool, recipient) select $1, $2, $3, unnest($4::text[])`, [
         id,

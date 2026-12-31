@@ -74,8 +74,8 @@ gives every Project without one its default Domain, then listens on `PORT`
 Site checks for Prometheus, decision 153, why a Postgres server's storage
 will not grow, decision 199, and the Services' deploy times,
 decision 177, `src/services/deploy-times.ts`), `KEYS_PORT` (8084, the key
-API, see below) and `COMPONENTS_PORT` (8085, Functions' components for the
-runner, see below), and with `SIGNUP=closed` on `WAITLIST_PORT` (8082).
+API, see below), `COMPONENTS_PORT` (8085, Functions' components for the
+runner, see below) and `MAIL_PORT` (8086, the mail API, see below), and with `SIGNUP=closed` on `WAITLIST_PORT` (8082).
 
 In the cluster it runs from the image built by `Dockerfile` (GitHub Actions
 pushes it to `ghcr.io/openupstream/control-plane`) with
@@ -215,6 +215,9 @@ what the control plane sees.
 | `GET /v1/projects/{id}/mail/domains/{id}` | the Mail domain |
 | `POST /v1/projects/{id}/mail/domains/{id}/verify` | looks the records up now → 200 with the Mail domain as it is then, verified or not; 503 when DNS does not answer |
 | `DELETE /v1/projects/{id}/mail/domains/{id}` | 204 |
+| `PUT /v1/projects/{id}/mail/domains/{id}/grants/{service or job id}` | lets the Service or Job send from it through the mail API → 200 with the Mail domain, whose `grants` name them; 404 for neither in the Project |
+| `DELETE /v1/projects/{id}/mail/domains/{id}/grants/{service or job id}` | 204; its next call is refused |
+| `POST /v1/projects/{id}/mail/messages` | `{from, to, cc?, bcc?, replyTo?, subject, text?, html?, attachments?, headers?, idempotencyKey?}` → 202 with `{id}` once it is queued (decisions 242 and 262). 400 with `issues` for what is not valid; 403 when `from` is at no verified Mail domain of the Project; 409 for an idempotency key used for another Message in the last 24 hours; 413 above 12 MiB of JSON or 10 MiB as sent; 408 for a body that takes over 30 seconds; 503 with `Retry-After` while there is no room for another large one, and on an installation without Mail |
 | `GET /v1/projects/{id}/keys` | the Project's Keys (decision 167), those pending deletion included: `{id, name, version, state, deletesAt, createdAt, rotatedAt}`, never any key material |
 | `POST /v1/projects/{id}/keys` | `{name}` (a DNS label) → 201 with the Key at version 1; 409 for a name in use (a Key pending deletion keeps its name) and for more than 20 Keys in the Project; 402 for an Account with a Hold |
 | `GET /v1/projects/{id}/keys/{id}` | the Key |
@@ -319,8 +322,15 @@ in `recordCheck` (`store.ts`, decision 255).
 `queue.ts` is the queue (decision 258): a Message's signed bytes, sealed
 with its Project's data key until its last delivery ends, and a delivery
 per recipient, which the sender (`operators/src/mail-sender`) leases and
-reports on through the internal API. Nothing puts a Message in it yet
-(Build order 20, step 4).
+reports on through the internal API.
+
+`send.ts` puts a Message there, for the public API and the mail API alike:
+it checks it and the caller's right to its Mail domain (`message.ts`,
+`grants.ts`), builds and signs it, and answers an idempotency key's first
+Message again. A large Message takes about ten times its size in memory on
+the way, so each replica admits 24 MiB of request bodies at a time, 12 MiB
+of one Project, with 4 MiB beside it for requests of at most 256 KiB, and a
+body has 30 seconds to arrive (`budget.ts`).
 
 ## Cleanup
 
@@ -496,6 +506,19 @@ A ciphertext is `oupk1.<key id>.<version>.<base64url of nonce, ciphertext
 and tag>`, AES-256-GCM (`src/keys/cipher.ts`). Its associated data is the
 Key's id and the context's entries sorted by the bytes of their names, each
 name and value with its length in front.
+
+## Mail API
+
+What the pods of a Project's Services and Jobs send from (decision 262,
+`src/mail/api.ts`), on a port of its own that only Project namespaces reach
+(`mail-api-from-projects`). `POST /v1/messages` takes and answers what `POST
+/v1/projects/{id}/mail/messages` does, with 403 without a grant on the Mail
+domain of `from`, read on every call. The caller is who its token says, as
+for the key API, but the token is for the audience `openupstream-mail`: it
+is at the path in `OUP_MAIL_TOKEN_FILE`, next to `OUP_MAIL_URL`, in the
+containers of the Services and Jobs with a grant on a Mail domain. 20 calls
+a second per Service or Job on each replica, with a burst of 40.
+`@openupstream/sdk/mail` does all of this.
 
 ## Components port
 

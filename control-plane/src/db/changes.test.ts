@@ -112,6 +112,6 @@ test("every table the Databases', Services', Jobs', Functions' and DNS zones' ro
     );
     assert.deepEqual(
         rows.map((row) => row.table),
-        ['database_roles', 'databases', 'definition_roles', 'dns_records', 'dns_zone_removals', 'dns_zones', 'function_origins', 'functions', 'jobs', 'key_grants', 'postgres_servers', 'projects', 'services'],
+        ['database_roles', 'databases', 'definition_roles', 'dns_records', 'dns_zone_removals', 'dns_zones', 'function_origins', 'functions', 'jobs', 'key_grants', 'mail_grants', 'postgres_servers', 'projects', 'services'],
     );
 });

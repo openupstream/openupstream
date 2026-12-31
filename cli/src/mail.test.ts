@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MailDomain } from '@openupstream/sdk';
-import { formatMailDomains, formatMailRecords, mailDomainNamed, mailDomainState } from './mail.js';
+import { formatMailDomains, formatMailGrants, formatMailRecords, mailDomainNamed, mailDomainState, mailMessage } from './mail.js';
 
 const mail = (over: Partial<MailDomain> = {}): MailDomain => ({
     id: '7b0c1c0e-5d0a-4a43-9f3e-000000000001',
@@ -39,4 +39,17 @@ test('its records are grouped by what they are for, with what was found', () => 
 test('a Mail domain is named by its domain', () => {
     assert.ok(mailDomainNamed([mail()], 'example.com', 'shop').ok);
     assert.deepEqual(mailDomainNamed([mail()], 'other.com', 'shop'), { ok: false, error: 'no Mail domain other.com in shop; oup mail domain list shows them' });
+});
+
+test('its grants are named, and none says who can send then', () => {
+    const createdAt = '2026-12-31T08:00:00.000Z';
+    assert.match(formatMailGrants(mail())[0] ?? '', /^GRANTS: none/);
+    assert.deepEqual(formatMailGrants(mail({ grants: [{ holder: 'service', id: 's', name: 'api', createdAt }, { holder: 'job', id: 'j', name: 'digest', createdAt }] })), ['GRANTS: service api, job digest']);
+});
+
+test('a Message has only what was given', () => {
+    const message = { from: 'a@b.example', to: ['c@d.example'], subject: 'Hi', text: 'Hello' };
+    assert.deepEqual(mailMessage({ ...message, cc: undefined, html: undefined, attachments: [] }), message);
+    const attachments = [{ filename: 'a', content: '' }];
+    assert.deepEqual(mailMessage({ ...message, bcc: ['e@f.example'], attachments }), { ...message, bcc: ['e@f.example'], attachments });
 });
