@@ -50,6 +50,15 @@ case ${1:-} in
     for cluster in $clusters; do
       # Its hours may have been extended while the one before was deleted.
       ./budget.sh overdue "$GRACE_MINUTES" | grep -qxF "$cluster" || continue
+      # up.sh may have run in another hcloud context: down.sh would find
+      # nothing here and close the entry of a cluster that still bills.
+      selector=openupstream=dev,cluster=$cluster
+      if ! found=$(hcloud server list --selector "$selector" -o noheader -o columns=name &&
+        hcloud volume list --selector "$selector" -o noheader -o columns=name) || [[ -z $found ]]; then
+        echo "$(date '+%F %T') $cluster is past its reserved hours, but the hcloud context ${HCLOUD_CONTEXT:-in use} shows no servers of it: its entry stays open. Run down.sh in the context that made it" >&2
+        failed=1
+        continue
+      fi
       echo "$(date '+%F %T') $cluster is past its reserved hours: deleting it"
       # down.sh knows the domains of a cluster named oup-dev… only and
       # refuses others without them. A domain in no zone lets it delete the
@@ -64,8 +73,7 @@ case ${1:-} in
     ;;
   install)
     [[ $(uname) == Darwin ]] || fail "the job is a launchd job: macOS only"
-    # Pinned: with another context active, down.sh would find no servers,
-    # and close the entry of a cluster that still bills.
+    # Pinned, so the job does not follow a later switch to another project.
     context=$(hcloud context active)
     [[ -n $context ]] || fail "hcloud has no active context"
     tools=$(dirname "$(command -v hcloud)"):$(dirname "$(command -v jq)")

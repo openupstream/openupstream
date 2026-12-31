@@ -39,7 +39,7 @@ case "$*" in
   "server-type describe"*) [[ \${PRICE_FAIL:-} != 1 ]] || exit 1
     echo '{"prices":[{"location":"fsn1","price_hourly":{"gross":"0.1000"}},{"location":"nbg1","price_hourly":{"gross":"0.1000"}}]}' ;;
   "firewall describe"*|"ssh-key describe"*) exit 1 ;;
-  "server list"*) [[ \${LIST_FAIL:-} != 1 ]] || exit 1 ;;
+  "server list"*) [[ \${LIST_FAIL:-} != 1 ]] || exit 1; [[ \${NO_SERVERS:-} == 1 ]] || echo a-server ;;
   "context active") echo test-project ;;
 esac
 `,
@@ -169,10 +169,13 @@ test('reaper.sh deletes only clusters past their hours and the grace period', ()
 
 test('reaper.sh keeps the entry of a cluster it could not delete, for the next run', () => {
     const { run, rows } = setup(openRow('oup-dev-pr-1', 16));
-    const { status, stderr } = run('./reaper.sh run', { LIST_FAIL: '1' });
-    assert.notEqual(status, 0);
-    assert.match(stderr, /oup-dev-pr-1 is not deleted; the next run tries again/);
-    assert.match(rows()[0], /,open,/);
+    // hcloud fails, or looks into another project than the cluster's.
+    for (const env of [{ LIST_FAIL: '1' }, { NO_SERVERS: '1' }]) {
+        const { status, stderr } = run('./reaper.sh run', env);
+        assert.notEqual(status, 0);
+        assert.match(stderr, /shows no servers of it: its entry stays open/);
+        assert.match(rows()[0], /,open,/);
+    }
 });
 
 test('reaper.sh installs a copy that works alone, on the active context and the ledger', () => {

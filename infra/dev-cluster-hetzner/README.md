@@ -132,7 +132,8 @@ context that was active at the install, and logs to
 `~/.local/state/openupstream/dev-cluster-reaper.log`.
 
 - It deletes only clusters in the ledger; one made without `up.sh` or on
-  another machine it does not know.
+  another machine it does not know. One made in another `hcloud` context
+  stays, with its entry open and a line in the log.
 - The 15 minutes start another billed hour, about €0.20 more than was
   reserved, so a day can end slightly above the budget.
 - It does not remove the DNS records of a cluster made with a `PREFIX` of
