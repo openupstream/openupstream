@@ -3802,8 +3802,9 @@ Decisions table once it is settled.
        routes of the internal API, `operators/src/mail-sender` with its
        turns, limits and retries, tested against a mail sink; its
        manifests and NetworkPolicies. Built (decisions 257 and 258),
-       with the mail address agent. Not run on a cluster yet: that the
-       agent's rule wins over the CNI's.
+       with the mail address agent. That its rule wins over a
+       masquerade like the CNI's was checked in a container, not on a
+       cluster yet.
     4. Sending: `POST …/mail/messages`, grants, `@openupstream/sdk/mail`,
        `oup mail send`.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
