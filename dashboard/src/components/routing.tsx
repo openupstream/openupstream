@@ -225,8 +225,10 @@ export function DomainCard(props: {
                         ? `This name does not point here: records of ${dns.zone} stand in the way. Delete them first, then point it here.`
                         : dns.replaced.length > 0
                           ? `This name does not point here yet: these records of ${dns.zone} answer for it, and keep doing so until you point it here.`
-                          : `This name does not point here: it has no record in ${dns.zone}.`}
-                    <DnsRecords records={dns.blockedBy.length > 0 ? dns.blockedBy : dns.replaced} />
+                          : dns.wildcard.length > 0
+                            ? `This name does not point here yet: these wildcard records of ${dns.zone} answer for it. Pointing it here leaves them for the other names.`
+                            : `This name does not point here: it has no record in ${dns.zone}.`}
+                    <DnsRecords records={dns.blockedBy.length > 0 ? dns.blockedBy : dns.replaced.length > 0 ? dns.replaced : dns.wildcard} />
                     {dns.blockedBy.length === 0 && (
                         <button
                             type="button"

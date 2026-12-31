@@ -50,20 +50,20 @@ export async function domainsDns(pool: pg.Pool, hosting: DnsHosting, projectId: 
     if (zones.rows.length === 0) {
         return new Map();
     }
-    // Only what has a say: the hostnames' own records, NS records, which may hand them away, and CAA records, which hold for the names below them.
+    // Only what has a say: the hostnames' own records, NS records, which may hand them away, and CAA records and wildcards, which hold for the names below them.
     const { rows } = await pool.query<NamedRecord & { zone_id: string }>(
         `select r.id, r.zone_id, r.name, r.type, r.ttl, r.value from dns_records r
-          where r.zone_id = any($1) and (r.type in ('NS', 'CAA') or r.name = any($2)) order by r.name, r.type, r.value collate "C"`,
+          where r.zone_id = any($1) and (r.type in ('NS', 'CAA') or left(r.name, 1) = '*' or r.name = any($2)) order by r.name, r.type, r.value collate "C"`,
         [zones.rows.map((zone) => zone.id), zones.rows.map((zone) => nameIn(zone.hostname, zone.domain))],
     );
     return new Map(
         zones.rows.map((zone) => {
             const name = nameIn(zone.hostname, zone.domain);
             const records = rows.filter((record) => record.zone_id === zone.id);
-            const { pointsHere, replaced, blockedBy } = pointingOf(name, records);
+            const { pointsHere, replaced, wildcard, blockedBy } = pointingOf(name, records);
             const certificateBlockedBy = certificateBlockers(name, records).map(shown);
             const delegated = delegatedOnlyTo(zone.delegated_to ?? [], [...hosting.nameservers, ...ownNameservers(zone.token, hosting)]);
-            return [zone.hostname, { zoneId: zone.id, zone: zone.domain, delegated, pointsHere, replaced: replaced.map(shown), blockedBy: blockedBy.map(shown), certificateBlockedBy }];
+            return [zone.hostname, { zoneId: zone.id, zone: zone.domain, delegated, pointsHere, replaced: replaced.map(shown), wildcard: wildcard.map(shown), blockedBy: blockedBy.map(shown), certificateBlockedBy }];
         }),
     );
 }

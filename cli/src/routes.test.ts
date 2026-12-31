@@ -87,13 +87,14 @@ test('Domains with their state, and the DNS records of one that is not verified'
 });
 
 test("a Domain in the Project's own DNS zone says whether it points here, and what to do", () => {
-    const dns = { zoneId: 'z', zone: 'example.com', delegated: true, pointsHere: true, replaced: [], blockedBy: [], certificateBlockedBy: [] };
+    const dns = { zoneId: 'z', zone: 'example.com', delegated: true, pointsHere: true, replaced: [], wildcard: [], blockedBy: [], certificateBlockedBy: [] };
     const address = { id: 'r1', name: 'new', type: 'A' as const, value: '203.0.113.7' };
     const text = { id: 'r2', name: 'new', type: 'TXT' as const, value: 'x' };
     const cases = [
         [{ ...pending, dns }, 'not verified, starting', /within a minute or two/],
         [{ ...pending, dns: { ...dns, delegated: false } }, 'not verified, waiting for its nameservers', /once example\.com is delegated/],
         [{ ...pending, dns: { ...dns, pointsHere: false, replaced: [address] } }, 'not verified, does not point here', /To replace them, run: oup domain point new\.example\.com\n  A      new   203\.0\.113\.7/],
+        [{ ...pending, dns: { ...dns, pointsHere: false, wildcard: [{ ...address, name: '*' }] } }, 'not verified, does not point here', /these wildcard records.*leave them.*\n  A      \*/],
         [{ ...pending, dns: { ...dns, pointsHere: false, replaced: [address], blockedBy: [text] } }, 'not verified, does not point here', /Delete them.*\n  TXT/],
         [{ ...verified, dns: { ...dns, pointsHere: false } }, 'verified, does not point here', /has no record/],
     ] as const;
@@ -109,7 +110,7 @@ test("a Domain in the Project's own DNS zone says whether it points here, and wh
 });
 
 test('CAA records that block the certificate are named, with what to do', () => {
-    const dns = { zoneId: 'z', zone: 'example.com', delegated: true, pointsHere: true, replaced: [], blockedBy: [], certificateBlockedBy: [] };
+    const dns = { zoneId: 'z', zone: 'example.com', delegated: true, pointsHere: true, replaced: [], wildcard: [], blockedBy: [], certificateBlockedBy: [] };
     const caa = { id: 'r', name: '@', type: 'CAA' as const, value: '0 issue "digicert.com"' };
     const blocked: Domain = { ...verified, dns: { ...dns, certificateBlockedBy: [caa] } };
     assert.match(certificateAdvice(blocked) ?? '', /cannot get a certificate for www\.example\.com[^]*letsencrypt\.org[^]*\n  CAA    @   0 issue "digicert\.com"/);

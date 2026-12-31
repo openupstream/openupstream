@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DnsRecordInput } from '@openupstream/sdk';
-import { type CheckedRecord, certificateBlockers, checkRecord, conflictWith, mergedRecords, relativeName } from './records.js';
+import { type CheckedRecord, certificateBlockers, checkRecord, conflictWith, mergedRecords, pointingOf, relativeName } from './records.js';
 
 const DOMAIN = 'example.com';
 const checked = (input: DnsRecordInput) => {
@@ -98,4 +98,13 @@ test("the closest name's CAA records decide whether Let's Encrypt may issue the 
     assert.deepEqual(values('www', caa('@', ours), caa('@', '128 tbs "x"'), caa('@', '0 later "x"')), ['128 tbs "x"']);
     // Handed to other nameservers: these records are not answered there.
     assert.deepEqual(values('x.dev', caa('@', other), { name: 'dev', type: 'NS', ttl: 300, value: 'ns1.example.org' }), []);
+});
+
+test('the closest wildcard with an address answers for a name without records', () => {
+    const at = (name: string, type: CheckedRecord['type'], value: string): CheckedRecord => ({ name, type, ttl: 300, value });
+    const records = [at('*', 'A', '203.0.113.1'), at('*.eu', 'CNAME', 'old.example.org'), at('*.us', 'MX', '10 mail.example.org')];
+    const wildcard = (name: string, ...more: CheckedRecord[]) => pointingOf(name, [...records, ...more]).wildcard.map((record) => record.name);
+    assert.deepEqual([wildcard('www'), wildcard('a.eu'), wildcard('a.b.eu'), wildcard('a.us'), wildcard('@')], [['*'], ['*.eu'], ['*.eu'], ['*'], []]);
+    assert.deepEqual(wildcard('www', at('www', 'TXT', 'x')), []);
+    assert.deepEqual(wildcard('www', at('www', 'PLATFORM', 'ingress.example.net')), []);
 });

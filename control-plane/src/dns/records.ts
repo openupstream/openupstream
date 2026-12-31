@@ -231,6 +231,8 @@ export interface Pointing<R> {
     readonly pointsHere: boolean;
     /** What a platform record would take the place of. */
     readonly replaced: readonly R[];
+    /** What answers for the name now, without a record of its own, and would not once it had a platform record. */
+    readonly wildcard: readonly R[];
     /** What must be gone first. */
     readonly blockedBy: readonly R[];
 }
@@ -241,13 +243,17 @@ export function pointingOf<R extends CheckedRecord>(name: string, records: reado
     const handedAway = records.filter((record) => record.type === 'NS' && name.endsWith(`.${record.name}`));
     const atName = records.filter((record) => record.name === name);
     if (atName.some((record) => record.type === 'PLATFORM')) {
-        return { pointsHere: handedAway.length === 0, replaced: [], blockedBy: handedAway };
+        return { pointsHere: handedAway.length === 0, replaced: [], wildcard: [], blockedBy: handedAway };
     }
     const wanted = platformRecord(name, '');
     const excluded = atName.filter((record) => excludes(wanted, record));
+    // Of the wildcards above the name the closest one, also where a name between the two would keep it from answering: the Account decides then, rather than a site going down.
+    const above = name === '@' ? [] : name.split('.').map((_, index, labels) => ['*', ...labels.slice(index + 1)].join('.'));
+    const answering = above.map((wildcard) => records.filter((record) => record.name === wildcard && ADDRESS_TYPES.includes(record.type))).find((found) => found.length > 0) ?? [];
     return {
         pointsHere: false,
         replaced: excluded.filter((record) => ADDRESS_TYPES.includes(record.type)),
+        wildcard: handedAway.length > 0 || atName.length > 0 ? [] : answering,
         blockedBy: [...handedAway, ...excluded.filter((record) => !ADDRESS_TYPES.includes(record.type))],
     };
 }

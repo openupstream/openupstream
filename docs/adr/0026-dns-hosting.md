@@ -110,7 +110,8 @@ anything.
   platform record is its implementation's: at bunny.net, a CNAME to the
   ingress name, which it flattens at the apex (see "Checks"). Apart from
   the apex, a name with a platform record therefore has no other records,
-  as with any CNAME. A Domain added at a name that has records leaves
+  as with any CNAME. A Domain added at a name that has records, or
+  that a wildcard's addresses answer for, leaves
   them, and says that it does not point here; pointing it here is a step
   of its own, which replaces A, AAAA and CNAME records and no others
   (decision 259).

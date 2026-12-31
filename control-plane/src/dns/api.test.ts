@@ -568,7 +568,7 @@ test('a Domain in a zone of its Project gets its platform record, and is verifie
     const zone = await verified(shop, 'example.com');
     const www = await addDomain(shop, 'www.example.com');
     const apex = await addDomain(shop, 'example.com');
-    assert.deepEqual(www.dns, { zoneId: zone.id, zone: 'example.com', delegated: false, pointsHere: true, replaced: [], blockedBy: [], certificateBlockedBy: [] });
+    assert.deepEqual(www.dns, { zoneId: zone.id, zone: 'example.com', delegated: false, pointsHere: true, replaced: [], wildcard: [], blockedBy: [], certificateBlockedBy: [] });
     assert.equal(www.verification.state, 'pending');
     assert.deepEqual(await recordsOf(zone), [`@ ${PLATFORM}`, `www ${PLATFORM}`]);
     // Served, but the domain is still elsewhere: whoever holds it now decides.
@@ -625,6 +625,22 @@ test('a Domain at a name with records leaves them; pointing it here replaces its
     assert.deepEqual(await recordsOf(zone), ['@ MX 10 mail.example.org', `@ ${PLATFORM}`, `www ${PLATFORM}`]);
     await serve();
     assert.equal((await domainNow(apex)).verification.state, 'verified');
+});
+
+test('a name that a wildcard answers for leads here only once it is pointed here', async () => {
+    const early = await addDomain(shop, 'early.example.com');
+    const zone = await create(shop, 'example.com');
+    await add(zone, '*', 'A', '203.0.113.7');
+    publishTxt(zone);
+    assert.equal((await verify(zone)).status, 200);
+    const late = await addDomain(shop, 'late.example.com');
+    assert.deepEqual(await recordsOf(zone), ['* A 203.0.113.7']);
+    for (const domain of [await domainNow(early), late]) {
+        assert.deepEqual([domain.dns?.pointsHere, domain.dns?.replaced, domain.dns?.wildcard.map(({ name }) => name)], [false, [], ['*']]);
+    }
+    const pointed = await point(late);
+    assert.deepEqual([pointed.body.dns?.pointsHere, pointed.body.dns?.wildcard], [true, []]);
+    assert.deepEqual(await recordsOf(zone), ['* A 203.0.113.7', `late ${PLATFORM}`]);
 });
 
 test('records that a platform record cannot stand beside are never deleted for it', async () => {

@@ -406,7 +406,8 @@ const ttlFor = (record: CheckedRecord, asked: number | undefined, others: readon
 
 /**
  * Gives the Project's custom domains among `hostnames` their platform
- * records where nothing stands in the way and the zone has room; the others
+ * records where nothing stands in the way or answers for the name, a
+ * wildcard included, and the zone has room; the others
  * keep the records they have (decision 259). Call it with the zone's row
  * locked.
  */
@@ -415,8 +416,8 @@ export async function pointFreeNames(client: pg.PoolClient, hosting: DnsHosting,
     const free = hostnames
         .map((hostname) => nameIn(hostname, zone.domain))
         .filter((name) => {
-            const { pointsHere, replaced, blockedBy } = pointingOf(name, rows);
-            return !pointsHere && replaced.length === 0 && blockedBy.length === 0;
+            const { pointsHere, replaced, wildcard, blockedBy } = pointingOf(name, rows);
+            return !pointsHere && [...replaced, ...wildcard, ...blockedBy].length === 0;
         });
     await insertRecords(
         client,

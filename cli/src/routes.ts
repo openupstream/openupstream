@@ -137,7 +137,9 @@ export const hostedAdvice = (domain: Domain): string | undefined => {
                   ? `${domain.hostname} does not point here: these records of ${dns.zone} stand in the way. Delete them, then run: oup domain point ${domain.hostname}\n${recordLines(dns.blockedBy)}`
                   : dns.replaced.length > 0
                     ? `${domain.hostname} does not point here yet: these records of ${dns.zone} answer for it. To replace them, run: oup domain point ${domain.hostname}\n${recordLines(dns.replaced)}`
-                    : `${domain.hostname} has no record in ${dns.zone}. To point it here, run: oup domain point ${domain.hostname}`;
+                    : dns.wildcard.length > 0
+                      ? `${domain.hostname} does not point here yet: these wildcard records of ${dns.zone} answer for it. To point it here and leave them for the other names, run: oup domain point ${domain.hostname}\n${recordLines(dns.wildcard)}`
+                      : `${domain.hostname} has no record in ${dns.zone}. To point it here, run: oup domain point ${domain.hostname}`;
         case 'nameservers':
             return `${domain.hostname} is verified by itself once ${dns?.zone} is delegated to the platform's nameservers.`;
         case 'starting':

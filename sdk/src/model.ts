@@ -1689,6 +1689,8 @@ export interface DomainDns {
     pointsHere: boolean;
     /** While it has not: the A, AAAA and CNAME records that answer instead, which pointing it here replaces. */
     replaced: DomainDnsRecord[];
+    /** While it has no record of its own: the wildcard's A, AAAA and CNAME records that answer for it. Pointing it here leaves them, for the other names. */
+    wildcard: DomainDnsRecord[];
     /** Records that must be deleted before it can be pointed here: others at the hostname, or NS records that hand it to other nameservers. */
     blockedBy: DomainDnsRecord[];
     /** The zone's CAA records that keep Let's Encrypt from issuing the hostname's certificate; HTTPS fails at the first request or renewal while there are any. */
