@@ -1464,8 +1464,8 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, [ADR-0025](docs/adr/0025-mail.md)), not
-built (Build order 20). Sending only.
+Designed (decisions 240 to 245 and 247, [ADR-0025](docs/adr/0025-mail.md)),
+not built (Build order 20). Sending only.
 
 - A Mail domain is a domain of the customer's that a Project sends
   e-mail from, any address at it. It is no Domain of the routing table:
@@ -1499,17 +1499,22 @@ built (Build order 20). Sending only.
   domain of the Project, whose Account is paused or over its quota, or
   that has no recipient left after those on the Suppression list are
   taken out. It builds the MIME message, signs it with the Mail domain's
-  DKIM key, so no private key leaves the control plane, and injects it
-  into KumoMTA over HTTP inside the cluster. It keeps a Message's
-  envelope, subject and size, not its body.
+  DKIM key, so no private key leaves the control plane, and hands it to
+  KumoMTA by SMTP inside the cluster (decision 247), the Account and its
+  pool in a header that KumoMTA takes off again. Not by KumoMTA's HTTP
+  injection: that parses and rewrites every message, which breaks the
+  signature. It keeps a Message's envelope, subject and size, not its
+  body.
 - KumoMTA (Apache-2.0) only delivers: queues per Account and destination,
   throttling per mailbox provider, retries for up to 72 hours. It runs
   once in each compute Site on a labelled node, with host networking and
   an address of the node's used for nothing but mail, its spool on a
-  local volume, and takes injections from the control plane's pods only.
+  local volume, and relays only what the control plane's pods hand it,
+  on a listener of its own that nothing else reaches.
   It pushes each outcome to the control plane's internal API, and
   receives on port 25 of the mail addresses only bounces and complaint
-  reports (the bounce host's MX), which it classifies. Nothing of this
+  reports (the bounce host's MX), which it classifies, and relays nothing
+  from there. Nothing of this
   passes Traefik.
 - A Delivery event is what happened to a Message for one recipient:
   accepted, delivered, deferred, bounced, complained. Kept 30 days, read
@@ -2466,6 +2471,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 243 | Two sending pools. A new Account sends from the probation pool under a daily quota and moves to the main pool after a clean history; an Account over a bounce or complaint threshold is paused. One address per pool to start with: the main pool's in the default Home site, the probation pool's in the other compute Site; while a Site is down both pools send from the other's address | one shared pool; a dedicated address per customer (Open question 51); four addresses, each pool in both Sites | mailbox providers and blocklists judge the IP as well as the domain (Google: any sender on a shared IP affects all of them), so an abuser must not share an address with proven customers; two addresses warm faster on early volume than four. Costs: during an outage of the main pool's Site proven customers send from the weaker address; the thresholds are starting values |
 | 244 | Mail costs €0.25 net per 1,000 recipients the API accepts (bounced ones included, suppressed or refused ones not), and a Message's bytes times its recipients are billed as the Project's Egress. No free allowance of its own: decision 209's month under €1 covers about 4,000 recipients for an Account that uses nothing else | undercutting SES ($0.10); plans with included volume; a free 1,000 or 3,000 a month; a price per GB of attachments | Scaleway TEM, the one EU provider billing per use, asks the same, and plan-based EU providers four times it or more; a free allowance saves a customer under a euro and draws spammers, and a payment method before the first Mail domain is the best filter. Costs: no "free tier" to advertise |
 | 245 | The mail hosts live under a domain of their own, `oupmail.net` (registered 2026-12-31): the addresses' reverse DNS and greeting names, the bounce host, the DKIM keys' names, `abuse@` and `postmaster@`. A self-hosted installation names its own | `openupstream.app`; `openupstream.com` | domain blocklists list a provider's own domain too. `openupstream.app` carries customers' sites, so one phishing page could take the mail hosts with it, and `openupstream.com` carries the console and our own mail, which a customer's mail must not be able to harm. Amazon (`amazonses.com`), Postmark (`mtasv.net`), SendGrid and Mailgun do the same. Costs: one more zone, and a new domain is distrusted for its first weeks |
+| 247 | The control plane hands a signed Message to KumoMTA by SMTP inside the cluster, not through KumoMTA's HTTP injection (settles the first part of Open question 52). The Account and its pool travel in a header that KumoMTA takes off. KumoMTA has a listener that only the control plane's pods reach and that relays; the one on port 25 of the mail addresses takes bounces and complaint reports and relays nothing. Found in the spike of 2026-12-31 (KumoMTA 2026.12.14; Build order 20, step 1) | HTTP injection with KumoMTA signing (tested: it verifies) | KumoMTA's HTTP API is a message generator: it expands templates per recipient and then parses and rebuilds each message (a base64 body left as quoted-printable, `To` rewritten, headers reordered), unconditionally in its source, so a signature made before it fails. We send one finished Message as the customer gave it and generate nothing, and signing in KumoMTA would put every Mail domain's private key on the nodes that face the internet on port 25 (against decision 241). SMTP delivered the same message byte for byte. Costs: an SMTP client in the control plane; KumoMTA's batching of recipients over HTTP is not used; with templating on, `{{` in a customer's text would be expanded, which this avoids altogether |
 
 ## Open questions
 
@@ -2903,17 +2909,17 @@ Decisions table once it is settled.
     foreign blocks, or sit behind a tunnel from one. Not needed for two
     addresses.
 
-52. **What Mail's spike must settle** (Build order 20, step 1) before
-    anything is built on it: that KumoMTA takes injections, pools,
-    throttling per destination and pushed delivery logs as its
-    documentation says, and delivers a message the control plane signed
-    unchanged; how the DKIM public keys are published in a zone of ours
-    at runtime (bunny.net's API, as cert-manager's webhook uses it, or a
-    small authoritative server for `dkim.<mail host domain>`), and what a
-    self-hosted installation without either does; whether outbound port
-    25 is open on the compute Sites' servers at Hetzner and OVH or needs
-    a request; whether a second address on a node can be the source for
-    mail alone. The probation quota, the promotion rule and the pause
+52. **What Mail's spike left open** (Build order 20, step 1; the rest
+    is settled by decision 247): how the DKIM public keys are published
+    in a zone of ours at runtime (bunny.net's API, as cert-manager's
+    webhook uses it, or a small authoritative server for
+    `dkim.<mail host domain>`), and what a self-hosted installation
+    without either does; whether outbound port 25 is open on the compute
+    Sites' servers at Hetzner and OVH or needs a request; KumoMTA's
+    traffic shaping automation (its `tsa-daemon`, which lowers a
+    destination's rate when it defers), not run in the spike; sending
+    from the other Site's address while a Site is down, which needs two
+    instances. The probation quota, the promotion rule and the pause
     thresholds are starting values until real traffic sets them.
 
 ## Build order
@@ -3591,9 +3597,23 @@ Decisions table once it is settled.
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
 
-20. Mail (decisions 240 to 245, [ADR-0025](docs/adr/0025-mail.md)).
+20. Mail (decisions 240 to 245 and 247, [ADR-0025](docs/adr/0025-mail.md)).
     Designed, nothing built. Steps, a pull request each:
-    1. A spike: KumoMTA against a mail sink, and the other points of
+    1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
+       KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
+       written for it, nothing kept in the repository (decision 247).
+       Seen: each pool leaving from its own address with its own
+       greeting name, the second address added to the same interface; a
+       destination limited to 2 messages a second taking 9.2 s for 20; a
+       550 reported as a bounce and classified `InvalidRecipient`; a 451
+       retried and delivered on the third attempt; a bounce notice and a
+       complaint report sent to port 25 reported with the envelope
+       sender, which carries our Message's id, and the recipient; a
+       stranger's relay attempt refused; every outcome pushed to the
+       webhook with the Account and a header of ours, and kept while the
+       receiver was down; queued mail sent after a restart. A message
+       signed before the handover verified after SMTP, also with our
+       header taken off, and failed after HTTP injection. What it left:
        Open question 52.
     2. Mail domains: the API, the DKIM keys and their records, the
        verification pass, `oup mail domain`, the dashboard.
