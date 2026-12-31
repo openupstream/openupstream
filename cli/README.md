@@ -395,7 +395,8 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   after an hour. In a DNS zone of the Project neither record is needed:
   `add` says what the Domain waits for, and where other records answer for
   the name, `point` replaces its A, AAAA and CNAME records with one that
-  points here.
+  points here. All but `delete` also say when CAA records of that zone keep
+  Let's Encrypt from issuing the Domain's certificate.
 - `oup mail domain list`, `oup mail domain add <domain> [--bounce <label>]`,
   `oup mail domain show <domain>`, `oup mail domain verify <domain>`,
   `oup mail domain delete <domain>`. The domains the Project sends e-mail

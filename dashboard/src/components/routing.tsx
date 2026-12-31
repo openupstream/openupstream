@@ -197,6 +197,7 @@ export function DomainCard(props: {
                     </strong>{' '}
                     <span className={`state ${pending === undefined ? 'ready' : 'pending'}`}>{domain.kind === 'default' ? 'default' : pending === undefined ? 'verified' : 'not verified'}</span>
                     {hosted === 'elsewhere' && <span className="state pending">does not point here</span>}
+                    {dns !== undefined && dns.certificateBlockedBy.length > 0 && <span className="state pending">certificate blocked</span>}
                 </span>
                 <span className="actions">
                     <button type="button" className="link" onClick={() => setAdding(!adding)}>
@@ -242,6 +243,13 @@ export function DomainCard(props: {
                 </div>
             )}
             {hosted === 'starting' && <div className="notice">This name points here. It is verified by itself within a minute or two.</div>}
+            {dns !== undefined && dns.certificateBlockedBy.length > 0 && (
+                <div className="notice">
+                    {dns.delegated ? 'The platform cannot' : `Once ${dns.zone} uses the platform's nameservers, the platform cannot`} get a certificate for this name, which HTTPS needs: these CAA records of {dns.zone} keep Let&apos;s Encrypt from issuing it. Delete them, or, where their tag is <code>issue</code>, add the CAA record{' '}
+                    <code>0 issue &quot;letsencrypt.org&quot;</code> beside them.
+                    <DnsRecords records={dns.certificateBlockedBy} />
+                </div>
+            )}
             {pending !== undefined && dns?.delegated !== true && (
                 <div className="notice">
                     {dns === undefined

@@ -99,8 +99,20 @@ export const ingressOf = (domains: readonly Domain[]): string | undefined => {
     return hostname === undefined ? undefined : `ingress.${hostname.slice(hostname.indexOf('.') + 1)}`;
 };
 
+const recordLines = (records: DomainDns['replaced']) => records.map(({ name, type, value }) => `  ${type.padEnd(5)}  ${name}   ${value}`).join('\n');
+
+/** The CAA records of the Project's own DNS zone that keep the platform from getting the Domain's certificate, and what to do; undefined without any. */
+export const certificateAdvice = (domain: Domain): string | undefined => {
+    const dns = domain.kind === 'custom' ? domain.dns : undefined;
+    return dns === undefined || dns.certificateBlockedBy.length === 0
+        ? undefined
+        : `${dns.delegated ? 'The platform cannot' : `Once ${dns.zone} uses the platform's nameservers, the platform cannot`} get a certificate for ${domain.hostname}, which HTTPS needs: these CAA records of ${dns.zone} keep Let's Encrypt from issuing it. Delete them, or, where their tag is issue, add CAA 0 issue "letsencrypt.org" beside them.\n${recordLines(dns.certificateBlockedBy)}`;
+};
+
 /** Whether a Domain is served, the default one always, a custom one once verified; and whether its name leads here, where the Project's own DNS says so. */
-const state = (domain: Domain): string => {
+const state = (domain: Domain): string => `${servedState(domain)}${certificateAdvice(domain) === undefined ? '' : ', CAA records block its certificate'}`;
+
+const servedState = (domain: Domain): string => {
     const verified = domain.kind === 'default' ? 'default' : domain.verification.state === 'verified' ? 'verified' : 'not verified';
     switch (hostedDomainState(domain)) {
         case 'elsewhere':
@@ -117,15 +129,14 @@ const state = (domain: Domain): string => {
 /** What a Domain in a DNS zone of the Project waits for, and what to do about it; undefined where nothing is left to do or there is no such zone. */
 export const hostedAdvice = (domain: Domain): string | undefined => {
     const dns = domain.kind === 'custom' ? domain.dns : undefined;
-    const list = (records: DomainDns['replaced']) => records.map(({ name, type, value }) => `  ${type.padEnd(5)}  ${name}   ${value}`).join('\n');
     switch (dns === undefined ? undefined : hostedDomainState(domain)) {
         case 'elsewhere':
             return dns === undefined
                 ? undefined
                 : dns.blockedBy.length > 0
-                  ? `${domain.hostname} does not point here: these records of ${dns.zone} stand in the way. Delete them, then run: oup domain point ${domain.hostname}\n${list(dns.blockedBy)}`
+                  ? `${domain.hostname} does not point here: these records of ${dns.zone} stand in the way. Delete them, then run: oup domain point ${domain.hostname}\n${recordLines(dns.blockedBy)}`
                   : dns.replaced.length > 0
-                    ? `${domain.hostname} does not point here yet: these records of ${dns.zone} answer for it. To replace them, run: oup domain point ${domain.hostname}\n${list(dns.replaced)}`
+                    ? `${domain.hostname} does not point here yet: these records of ${dns.zone} answer for it. To replace them, run: oup domain point ${domain.hostname}\n${recordLines(dns.replaced)}`
                     : `${domain.hostname} has no record in ${dns.zone}. To point it here, run: oup domain point ${domain.hostname}`;
         case 'nameservers':
             return `${domain.hostname} is verified by itself once ${dns?.zone} is delegated to the platform's nameservers.`;

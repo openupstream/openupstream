@@ -184,6 +184,49 @@ export function mergedRecords(
 /** `hostname` relative to `domain`, which is the hostname or above it. */
 export const nameIn = (hostname: string, domain: string): string => (hostname === domain ? '@' : hostname.slice(0, -domain.length - 1));
 
+/** What Let's Encrypt calls itself in CAA records, for its staging environment too. */
+const CERTIFICATE_ISSUER = 'letsencrypt.org';
+/** CAA tags it knows: any other one stops it when marked critical (flags 128). */
+const KNOWN_CAA_TAGS = ['issue', 'issuewild', 'iodef', 'issuemail', 'issuevmc'];
+
+/**
+ * Whether an `issue` value lets the platform have a certificate: Let's
+ * Encrypt, over HTTP-01 (RFC 8657), and bound to no ACME account, since the
+ * platform's is not the customer's.
+ */
+const allowsPlatform = (value: string): boolean => {
+    const [issuer, ...parameters] = value.split(';').map((part) => part.trim());
+    const pairs = parameters.filter((part) => part !== '').map((part) => part.split('=').map((side) => side.trim()));
+    const methods = pairs.filter(([tag]) => tag === 'validationmethods');
+    return (
+        issuer === CERTIFICATE_ISSUER &&
+        pairs.every(([tag, text]) => text !== undefined && tag !== 'accounturi') &&
+        (methods.length === 0 || (methods.length === 1 && (methods[0]?.[1] ?? '').split(',').includes('http-01')))
+    );
+};
+
+/**
+ * The CAA records of a zone that keep Let's Encrypt from issuing a
+ * certificate for `name` (RFC 8659): those of the closest name that has
+ * any, `name` itself or one above it, decide. Records above the zone are
+ * not known here.
+ */
+export function certificateBlockers<R extends CheckedRecord>(name: string, records: readonly R[]): readonly R[] {
+    if (records.some((record) => record.type === 'NS' && record.name !== '@' && (name === record.name || name.endsWith(`.${record.name}`)))) {
+        return [];
+    }
+    const labels = name === '@' ? [] : name.split('.');
+    const names = [...labels.map((_, index) => labels.slice(index).join('.')), '@'];
+    const deciding = names.map((at) => records.filter((record) => record.type === 'CAA' && record.name === at)).find((set) => set.length > 0) ?? [];
+    const parsed = deciding.map((record) => {
+        const [, flags = '', tag = '', value = ''] = /^(\d+) (\S+) "(.*)"$/.exec(record.value) ?? [];
+        return { record, flags, tag, value };
+    });
+    const unknown = parsed.filter(({ flags, tag }) => flags === '128' && !KNOWN_CAA_TAGS.includes(tag));
+    const issue = parsed.filter(({ tag }) => tag === 'issue');
+    return (unknown.length > 0 ? unknown : issue.some(({ value }) => allowsPlatform(value)) ? [] : issue).map(({ record }) => record);
+}
+
 export interface Pointing<R> {
     readonly pointsHere: boolean;
     /** What a platform record would take the place of. */

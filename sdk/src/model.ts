@@ -1691,6 +1691,8 @@ export interface DomainDns {
     replaced: DomainDnsRecord[];
     /** Records that must be deleted before it can be pointed here: others at the hostname, or NS records that hand it to other nameservers. */
     blockedBy: DomainDnsRecord[];
+    /** The zone's CAA records that keep Let's Encrypt from issuing the hostname's certificate; HTTPS fails at the first request or renewal while there are any. */
+    certificateBlockedBy: DomainDnsRecord[];
 }
 
 /** A record of the DNS zone, its name as there: relative, `@` for the domain itself. */

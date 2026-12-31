@@ -114,6 +114,11 @@ anything.
   them, and says that it does not point here; pointing it here is a step
   of its own, which replaces A, AAAA and CNAME records and no others
   (decision 259).
+- **Certificates.** A Domain in a hosted zone gets its certificate as any
+  other, over HTTP-01. CAA records in the zone that keep Let's Encrypt from
+  issuing it are accepted, since they may be meant, and shown at the
+  Domain (decision 259); those above a hosted subdomain are not known to
+  us. DNS-01 comes later, with what it needs first in open question 53.
 - **The platform's database holds the desired state.** The control plane
   stores the zones and records the customer asked for. What the
   nameservers answer is the truth about the domain, and the two can

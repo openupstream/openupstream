@@ -81,7 +81,8 @@ deletes it all.
    `oup` and the API. The customer delegates the domain to our nameserver
    names; an apex domain then points at the platform and follows a failed
    Site like any other hostname, and a Domain needs neither the TXT record
-   nor a CNAME set by hand (decision 259). The queries are answered by bunny.net's
+   nor a CNAME set by hand, and says so when a CAA record blocks its
+   certificate (decision 259). The queries are answered by bunny.net's
    network. A customer may bring a whole domain or just a
    subdomain; a subdomain's records move along when the domain follows
    (decision 254). Free; an Account may have 10 zones of up to 1,000

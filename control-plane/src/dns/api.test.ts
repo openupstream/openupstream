@@ -568,7 +568,7 @@ test('a Domain in a zone of its Project gets its platform record, and is verifie
     const zone = await verified(shop, 'example.com');
     const www = await addDomain(shop, 'www.example.com');
     const apex = await addDomain(shop, 'example.com');
-    assert.deepEqual(www.dns, { zoneId: zone.id, zone: 'example.com', delegated: false, pointsHere: true, replaced: [], blockedBy: [] });
+    assert.deepEqual(www.dns, { zoneId: zone.id, zone: 'example.com', delegated: false, pointsHere: true, replaced: [], blockedBy: [], certificateBlockedBy: [] });
     assert.equal(www.verification.state, 'pending');
     assert.deepEqual(await recordsOf(zone), [`@ ${PLATFORM}`, `www ${PLATFORM}`]);
     // Served, but the domain is still elsewhere: whoever holds it now decides.
@@ -642,6 +642,17 @@ test('records that a platform record cannot stand beside are never deleted for i
         assert.match(refused.body.error ?? '', named);
     }
     assert.deepEqual(await recordsOf(zone), before);
+});
+
+test("a Domain shows the zone's CAA records that keep Let's Encrypt from issuing its certificate", async () => {
+    const zone = await verified(shop, 'example.com');
+    await add(zone, '@', 'CAA', '0 issue "digicert.com"');
+    const www = await addDomain(shop, 'www.example.com');
+    const blockers = async () => (await domainNow(www)).dns?.certificateBlockedBy.map(({ name, type, value }) => `${name} ${type} ${value}`);
+    assert.deepEqual(www.dns?.certificateBlockedBy.length, 1);
+    assert.deepEqual(await blockers(), ['@ CAA 0 issue "digicert.com"']);
+    await add(zone, '@', 'CAA', '0 issue "letsencrypt.org"');
+    assert.deepEqual(await blockers(), []);
 });
 
 test('a name handed to other nameservers verifies no Domain, though the zone has its platform record', async () => {

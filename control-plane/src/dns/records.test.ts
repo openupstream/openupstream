@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DnsRecordInput } from '@openupstream/sdk';
-import { type CheckedRecord, checkRecord, conflictWith, mergedRecords, relativeName } from './records.js';
+import { type CheckedRecord, certificateBlockers, checkRecord, conflictWith, mergedRecords, relativeName } from './records.js';
 
 const DOMAIN = 'example.com';
 const checked = (input: DnsRecordInput) => {
@@ -75,4 +75,27 @@ test("a subdomain's records replace what the domain had at and below its name, t
         { domain: 'app.example.com', records: [record('@', 'A', '203.0.113.9'), record('*.dev', 'A', '203.0.113.8')] },
     );
     assert.deepEqual(merged.map(({ name, value }) => `${name} ${value}`), ['@ 203.0.113.1', 'myapp 203.0.113.3', 'app 203.0.113.9', '*.dev.app 203.0.113.8']);
+});
+
+test("the closest name's CAA records decide whether Let's Encrypt may issue the certificate", () => {
+    const caa = (name: string, value: string): CheckedRecord => ({ name, type: 'CAA', ttl: 300, value });
+    const values = (name: string, ...records: CheckedRecord[]) => certificateBlockers(name, records).map((record) => record.value);
+    const other = '0 issue "digicert.com"';
+    const ours = '0 issue "letsencrypt.org"';
+    assert.deepEqual(values('www'), []);
+    assert.deepEqual(values('www', caa('@', other)), [other]);
+    assert.deepEqual(values('@', caa('@', other), caa('@', ours)), []);
+    assert.deepEqual(values('a.shop', caa('@', other), caa('shop', ours)), []);
+    assert.deepEqual(values('a.shop', caa('@', ours), caa('shop', other)), [other]);
+    assert.deepEqual(values('www', caa('shop', other), caa('w', other)), []);
+    // Nothing about issuing for a plain name, and it ends the search.
+    assert.deepEqual(values('a.shop', caa('@', other), caa('shop', '0 issuewild ";"'), caa('shop', '0 iodef "mailto:a@example.com"')), []);
+    for (const value of ['0 issue ";"', '0 issue "letsencrypt.org; validationmethods=dns-01"', '0 issue "letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/1"', '0 issue "letsencrypt.org; broken"']) {
+        assert.deepEqual(values('www', caa('@', value)), [value]);
+    }
+    assert.deepEqual(values('www', caa('@', '0 issue "letsencrypt.org;validationmethods=dns-01,http-01"')), []);
+    // A critical tag Let's Encrypt does not know stops it whatever else is there.
+    assert.deepEqual(values('www', caa('@', ours), caa('@', '128 tbs "x"'), caa('@', '0 later "x"')), ['128 tbs "x"']);
+    // Handed to other nameservers: these records are not answered there.
+    assert.deepEqual(values('x.dev', caa('@', other), { name: 'dev', type: 'NS', ttl: 300, value: 'ns1.example.org' }), []);
 });

@@ -113,7 +113,7 @@ import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSett
 import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunning } from './services.js';
 import { componentProblem, describeChange, formatBytes, formatFunctions, parseLimit, planFunctionDeploy, shortDigest } from './functions.js';
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
-import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostedAdvice, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
+import { certificateAdvice, dnsRecords, domainNamed, formatDomains, formatRoutes, hostedAdvice, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
 import { formatMailDomains, formatMailRecords, mailDomainNamed, mailDomainState } from './mail.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
@@ -1780,6 +1780,12 @@ async function domain(args: string[]): Promise<void> {
     }
     const hostname = hostnameOf(typed as string);
     const records = (claimed: Domain): string => dnsRecords(claimed, ingressOf(domains)).join('\n');
+    const warnOfCaa = (domain: Domain): void => {
+        const advice = certificateAdvice(domain);
+        if (advice !== undefined) {
+            console.log(advice);
+        }
+    };
     if (verb === 'add') {
         const problem = hostnameProblem(hostname);
         if (problem !== undefined) {
@@ -1795,6 +1801,7 @@ async function domain(args: string[]): Promise<void> {
             if (dnsRecords(created.value, undefined).length > 0) {
                 console.log(`To serve it before that, publish these records at its present DNS provider, then run: oup domain verify ${hostname}\n${records(created.value)}`);
             }
+            warnOfCaa(created.value);
             return;
         }
         console.log(`Added ${hostname} to ${project.name}. Publish these DNS records, then run: oup domain verify ${hostname}\n${records(created.value)}`);
@@ -1807,15 +1814,23 @@ async function domain(args: string[]): Promise<void> {
     }
     if (verb === 'point') {
         const pointed = await client.pointDomain(project.id, found.value.id);
-        return pointed.ok ? console.log(hostedAdvice(pointed.value) ?? `${hostname} points here.`) : fail(pointed.error.message);
+        if (!pointed.ok) {
+            return fail(pointed.error.message);
+        }
+        console.log(hostedAdvice(pointed.value) ?? `${hostname} points here.`);
+        return warnOfCaa(pointed.value);
     }
     if (verb === 'verify') {
         if (found.value.kind === 'default' || found.value.verification.state === 'verified') {
             console.log(`${hostname} is ${found.value.kind === 'default' ? "the Project's default Domain and needs no proof" : 'verified already'}.`);
-            return;
+            return warnOfCaa(found.value);
         }
         const verified = await client.verifyDomain(project.id, found.value.id);
-        return verified.ok ? console.log(`${hostname} is verified: its Routes are served.`) : fail([verified.error.message, hostedAdvice(found.value), records(found.value)].filter((part) => part !== undefined && part !== '').join('\n'));
+        if (verified.ok) {
+            console.log(`${hostname} is verified: its Routes are served.`);
+            return warnOfCaa(verified.value);
+        }
+        return fail([verified.error.message, hostedAdvice(found.value), records(found.value)].filter((part) => part !== undefined && part !== '').join('\n'));
     }
     const deleted = await client.deleteDomain(project.id, found.value.id);
     return deleted.ok ? console.log(`Deleted ${hostname} and its Routes from ${project.name}.`) : fail(deleted.error.message);

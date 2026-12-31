@@ -13,7 +13,7 @@ import type pg from 'pg';
 import { unlessUnique } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
 import { type Result, err, ok } from '../result.js';
-import { type CheckedRecord, nameIn, platformRecord, pointingOf } from './records.js';
+import { type CheckedRecord, certificateBlockers, nameIn, platformRecord, pointingOf } from './records.js';
 import { type DnsHosting, delegatedOnlyTo, insertRecords, ownNameservers, pointFreeNames, recordRows } from './store.js';
 
 /** Zones that hold the hostname: verified ones never lie below one another, so there is one at most. */
@@ -50,20 +50,20 @@ export async function domainsDns(pool: pg.Pool, hosting: DnsHosting, projectId: 
     if (zones.rows.length === 0) {
         return new Map();
     }
-    // Only what has a say: the hostnames' own records, and NS records, which may hand them away.
+    // Only what has a say: the hostnames' own records, NS records, which may hand them away, and CAA records, which hold for the names below them.
     const { rows } = await pool.query<NamedRecord & { zone_id: string }>(
         `select r.id, r.zone_id, r.name, r.type, r.ttl, r.value from dns_records r
-          where r.zone_id = any($1) and (r.type = 'NS' or r.name = any($2)) order by r.name, r.type, r.value collate "C"`,
+          where r.zone_id = any($1) and (r.type in ('NS', 'CAA') or r.name = any($2)) order by r.name, r.type, r.value collate "C"`,
         [zones.rows.map((zone) => zone.id), zones.rows.map((zone) => nameIn(zone.hostname, zone.domain))],
     );
     return new Map(
         zones.rows.map((zone) => {
-            const { pointsHere, replaced, blockedBy } = pointingOf(
-                nameIn(zone.hostname, zone.domain),
-                rows.filter((record) => record.zone_id === zone.id),
-            );
+            const name = nameIn(zone.hostname, zone.domain);
+            const records = rows.filter((record) => record.zone_id === zone.id);
+            const { pointsHere, replaced, blockedBy } = pointingOf(name, records);
+            const certificateBlockedBy = certificateBlockers(name, records).map(shown);
             const delegated = delegatedOnlyTo(zone.delegated_to ?? [], [...hosting.nameservers, ...ownNameservers(zone.token, hosting)]);
-            return [zone.hostname, { zoneId: zone.id, zone: zone.domain, delegated, pointsHere, replaced: replaced.map(shown), blockedBy: blockedBy.map(shown) }];
+            return [zone.hostname, { zoneId: zone.id, zone: zone.domain, delegated, pointsHere, replaced: replaced.map(shown), blockedBy: blockedBy.map(shown), certificateBlockedBy }];
         }),
     );
 }
