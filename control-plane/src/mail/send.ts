@@ -4,7 +4,7 @@
  * with a Message. Both answer what `sendMessage` returns.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { MAIL_LIMITS, type MailMessage, type MailPool } from '@openupstream/sdk';
+import { MAIL_LIMITS, type MailMessage } from '@openupstream/sdk';
 import type pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
 import type { KeyCaller } from '../keys/store.js';
@@ -15,6 +15,7 @@ import { type Message, buildMessage, domainOf, parseMessage, recipientsOf } from
 import { suppressedAmong } from './events.js';
 import { enqueueMessage, messageTag } from './queue.js';
 import { bounceHost } from './records.js';
+import { sendRefusal, takeFromLimit } from './standing.js';
 
 export interface MailSending {
     readonly pool: pg.Pool;
@@ -25,27 +26,21 @@ export interface MailSending {
 
 export type SendReply =
     | { readonly status: 202; readonly body: MailMessage }
-    | { readonly status: 400 | 403 | 404 | 409 | 413 | 422; readonly body: { readonly error: string; readonly issues?: readonly { readonly path: string; readonly message: string }[] } };
+    | { readonly status: 400 | 403 | 404 | 409 | 413 | 422 | 429; readonly body: { readonly error: string; readonly issues?: readonly { readonly path: string; readonly message: string }[] } };
 
-const refuse = (status: 400 | 403 | 404 | 409 | 413 | 422, error: string): SendReply => ({ status, body: { error } });
-
-/**
- * Every Account sends from the probation pool until it can be promoted
- * (Build order 20, step 6). An installation whose only sender is the main
- * pool's sends it too, since that one takes over a pool nobody asks for.
- */
-const POOL: MailPool = 'probation';
+const refuse = (status: 400 | 403 | 404 | 409 | 413 | 422 | 429, error: string): SendReply => ({ status, body: { error } });
 
 interface SendingDomain {
+    readonly accountId: string;
     readonly bounceHost: string;
 }
 
 /** Whether the Project, or a Service or Job of it, may send from the domain. */
 async function sendingDomain(sending: MailSending, projectId: string, caller: KeyCaller | undefined, domain: string): Promise<Result<SendingDomain, string>> {
-    const { rows } = await sending.pool.query<{ verified: boolean; bounce_label: string; bounce_state: string | null; granted: boolean }>(
-        `select m.verified_at is not null as verified, m.bounce_label, m.bounce_state,
+    const { rows } = await sending.pool.query<{ account_id: string; verified: boolean; bounce_label: string; bounce_state: string | null; granted: boolean }>(
+        `select p.account_id, m.verified_at is not null as verified, m.bounce_label, m.bounce_state,
                 exists (select 1 from mail_grants mg where mg.mail_domain_id = m.id and $3::uuid in (mg.service_id, mg.job_id)) as granted
-         from mail_domains m where m.project_id = $1 and m.domain = $2`,
+         from mail_domains m join projects p on p.id = m.project_id where m.project_id = $1 and m.domain = $2`,
         [projectId, domain, caller?.id ?? null],
     );
     const row = rows[0];
@@ -56,7 +51,7 @@ async function sendingDomain(sending: MailSending, projectId: string, caller: Ke
         return err(`${domain} is no Mail domain of this Project; add it first (oup mail domain add ${domain})`);
     }
     return row.verified
-        ? ok({ bounceHost: row.bounce_state === 'found' ? `${row.bounce_label}.${domain}` : bounceHost(sending.hostDomain) })
+        ? ok({ accountId: row.account_id, bounceHost: row.bounce_state === 'found' ? `${row.bounce_label}.${domain}` : bounceHost(sending.hostDomain) })
         : err(`the Mail domain ${domain} is not verified: its DKIM records are not found`);
 }
 
@@ -111,6 +106,11 @@ export async function sendMessage(sending: MailSending, projectId: string, calle
             return answerEarlier(earlier);
         }
     }
+    // Before the work of building it; what counts is asked again below.
+    const refused = await sendRefusal(sending.pool, domain.value.accountId, 1);
+    if (refused !== undefined) {
+        return refuse(refused.status, refused.error);
+    }
     const signing = await dkimSigningKey(sending.pool, sending.kek);
     if (!signing.ok) {
         throw new Error(`cannot open the DKIM key: ${signing.error.kind}`);
@@ -139,11 +139,15 @@ export async function sendMessage(sending: MailSending, projectId: string, calle
             if (left.length === 0) {
                 return refuse(422, `every recipient is on this Project's Suppression list: ${suppressed.join(', ')} (oup mail suppression list)`);
             }
+            const taken = await takeFromLimit(client, accountId, left.length);
+            if ('error' in taken) {
+                return refuse(taken.status, taken.error);
+            }
             const queued = await enqueueMessage(client, sending.kek, {
                 id,
                 accountId,
                 projectId,
-                pool: POOL,
+                pool: taken.pool,
                 bounceHost: domain.value.bounceHost,
                 from: message.from.address,
                 subject: message.subject,

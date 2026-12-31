@@ -9,6 +9,11 @@ or the run pod's 24 hours, and what happened to a Service or a Job is
 kept 30 days as events: "nothing kept once an alert clears" below no
 longer holds.
 
+Since decision 266 one thing is mailed to customers after all: an
+Account's owners are told when its sending of Mail is paused and when that
+is lifted. It is no alert of Prometheus's but the control plane's own
+e-mail, as for an expiring Account token (decision 214).
+
 Designed on 2026-11-30 with the maintainer. Decision 199 in
 `ARCHITECTURE.md` indexes it and Build order 15 builds it: steps 1
 (measuring what a gVisor pod reports), 2 (the Service and Job alerts,

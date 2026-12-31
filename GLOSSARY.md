@@ -236,6 +236,12 @@ An Account's first time sending, from the probation pool under a lower
 Send limit.
 _Avoid_: sandbox, trial
 
+**Pause**:
+What stops an Account's sending after too many bounces or complaints, or
+by an admin, until an admin lifts it. Its queued Messages wait. No Hold,
+which stops an Account from creating Resources.
+_Avoid_: suspension, block
+
 ## Routing
 
 **Domain**:

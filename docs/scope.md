@@ -127,8 +127,8 @@ deletes it all.
    list with the newest calls.
 10. **Mail** (decision 240, designed; Mail domains, sending and the sender
     are built, decisions 255, 258 and 262, and so are Delivery events, the
-    Suppression list and the webhook, decision 265; the send limit and
-    billing are not, and it is not live yet):
+    Suppression list and the webhook, decision 265, the send limit and
+    the pause, decision 266; billing is not, and it is not live yet):
     sending e-mail from
     your own domain through the API, as Amazon SES does. You add a Mail
     domain to a Project and set the DNS records it names (DKIM, and
@@ -141,7 +141,7 @@ deletes it all.
     that do not exist or complained go on the Project's Suppression list and
     are not mailed again. A new Account sends under a lower send limit from
     separate addresses until it has a clean history, and an Account with
-    too many bounces or complaints is paused. For transactional mail
+    too many bounces or complaints is paused until we have looked at it. For transactional mail
     (codes, notifications, receipts): an Account sends to at most 10,000
     recipients a day unless it asks for more. Sending only, no SMTP, and
     you send finished content: no templates.
