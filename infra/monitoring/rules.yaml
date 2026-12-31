@@ -318,16 +318,15 @@ spec:
           annotations:
             summary: "{{ $labels.destination }} refuses {{ $value | humanizePercentage }} of the {{ $labels.pool }} pool's Mail"
             description: "For our address's reputation or what the Messages say. One Account's Messages: pause it. Everyone's: look the address up with the provider's postmaster tools."
-        - alert: MailDestinationDeferring
-          expr: |
-            max by (pool, destination) (openupstream_mail_destination_deliveries{result="deferred"})
-              / on (pool, destination) sum by (pool, destination) (max by (pool, destination, result) (openupstream_mail_destination_deliveries)) >= 0.5
-              and on (pool, destination) max by (pool, destination) (openupstream_mail_destination_deliveries{result="deferred"}) >= 10
-          for: 30m
+        - alert: MailDestinationWaiting
+          # Not from the deferred ones: a destination that refuses every
+          # connection is tried with one delivery now and then.
+          expr: max by (pool, destination) (openupstream_mail_destination_waiting) >= 5
+          for: 15m
           labels: {owner: platform, severity: warning}
           annotations:
-            summary: "{{ $labels.destination }} defers {{ $value | humanizePercentage }} of the {{ $labels.pool }} pool's Mail"
-            description: "It takes our Mail later or not at all. Each delivery is tried for 72 hours. The answers say why (select response from mail_events)."
+            summary: "{{ $value }} deliveries of the {{ $labels.pool }} pool have waited over an hour for {{ $labels.destination }}"
+            description: "It takes our Mail later or not at all, or is down. Each delivery is given up after 72 hours. The sender's log and the answers say why (select last_response from mail_deliveries)."
         - alert: MailAccountPaused
           expr: max by (account, reason) (openupstream_mail_account_paused) > 0
           labels: {owner: platform, severity: warning}

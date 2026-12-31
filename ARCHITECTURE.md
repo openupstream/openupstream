@@ -1677,8 +1677,10 @@ transactional mail: codes, notifications, receipts.
   does not. Admins can pause an Account too. The owners get an e-mail
   when it is paused and when that is lifted, through the platform's own
   sender (decision 66). What an Account sent and what came of it is
-  counted per Account and hour (`mail_account_hours`, kept 8 days), so
-  deleting a Project gives back neither.
+  counted per Account and hour (`mail_account_hours`, kept 8 days), and
+  whose a Message was is kept 30 days (`mail_message_accounts`), so
+  deleting a Project gives back neither, nor escapes a complaint that
+  comes later.
 - The mail hosts live under `oupmail.net` (decision 245), a zone at
   bunny.net like the others: `out<n>.<site>.oupmail.net` as each
   address's reverse DNS and greeting name, `bounce.oupmail.net`, the
@@ -1705,8 +1707,8 @@ transactional mail: codes, notifications, receipts.
   (`MailQueueWaiting`), a pool's sender that has not asked for 5
   (`MailSenderSilent`), three deliveries in an hour turned away with a
   blocklist named (`MailAddressBlocklisted`), a destination that refuses
-  a fifth of a pool's deliveries or defers half (`MailDestinationRefusing`,
-  `MailDestinationDeferring`), and an Account paused by a threshold
+  a fifth of a pool's deliveries (`MailDestinationRefusing`) or for which
+  five have waited over an hour (`MailDestinationWaiting`), and an Account paused by a threshold
   (`MailAccountPaused`, for a day). No blocklist is asked: we learn of a
   listing from the servers that refuse us (Open question 52). The
   dashboard's admins see each Account's pool, send limit, rates and pause.

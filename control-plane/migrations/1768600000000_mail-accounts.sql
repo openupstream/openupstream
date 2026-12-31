@@ -32,7 +32,21 @@ create table mail_account_hours (
 );
 create index mail_account_hours_hour on mail_account_hours (hour);
 
+-- Whose Message it was, for as long as a complaint may come: deleting its
+-- Project deletes the Message, not this. A Message counts one complaint.
+create table mail_message_accounts (
+    message_id uuid primary key,
+    account_id uuid not null references accounts (id) on delete cascade,
+    complained boolean not null default false,
+    created_at timestamptz not null default now()
+);
+create index mail_message_accounts_created_at on mail_message_accounts (created_at);
+create index mail_message_accounts_account on mail_message_accounts (account_id);
+insert into mail_message_accounts (message_id, account_id, created_at)
+    select m.id, p.account_id, m.created_at from mail_messages m join projects p on p.id = m.project_id;
+
 -- Down Migration
 
+drop table mail_message_accounts;
 drop table mail_account_hours;
 drop table mail_accounts;

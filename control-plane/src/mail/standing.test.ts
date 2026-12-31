@@ -136,6 +136,23 @@ test('three complaints of 0.1 % pause an Account, one per Message counted', asyn
     assert.equal(await paused(), 'complaints');
 });
 
+test('complaints about the Messages of a deleted Project count too', async () => {
+    const tags: string[] = [];
+    for (const name of ['u', 'v', 'w']) {
+        const reply = await send(addresses(2, name));
+        assert.ok(reply.status === 202);
+        tags.push(messageTag(kek, reply.body.id));
+    }
+    await report(await lease(), DELIVERED);
+    // As deleting a Project does.
+    await db.pool.query('delete from mail_messages where project_id = $1', [projectId]);
+    const complain = (message: string) => recordReturn(db.pool, kek, { kind: 'complaint', message, recipients: [] });
+    assert.deepEqual([await complain(tags[0] as string), await complain(tags[0] as string), await complain(tags[1] as string)], [true, false, true]);
+    assert.equal(await paused(), undefined);
+    assert.equal(await complain(tags[2] as string), true);
+    assert.equal(await paused(), 'complaints');
+});
+
 test("a paused Account's Messages are refused, those queued wait, and go once it is lifted or end after 72 hours", async () => {
     assert.equal((await send(['a@a.example', 'b@a.example'])).status, 202);
     await changeMailAccount(db.pool, accountId, { paused: true });
@@ -188,6 +205,7 @@ test('probation ends after 14 days and 1,000 delivered, never while paused', asy
     assert.equal((await lease('main')).length, 1);
     assert.equal((await changeMailAccount(db.pool, accountId, { sendLimit: 50_000 }))?.sendLimit, 50_000);
     assert.equal((await changeMailAccount(db.pool, accountId, { sendLimit: null, pool: 'probation' }))?.sendLimit, 200);
+    assert.deepEqual(await now(), ['probation', 200], 'put there again, it stays');
 });
 
 test('owners are told once of a pause and of its end, again when nobody was reached', async () => {
@@ -211,6 +229,17 @@ test('owners are told once of a pause and of its end, again when nobody was reac
     assert.equal(mails.length, 2);
 });
 
+test('a destination that refuses every connection shows by what waits for it', async () => {
+    assert.equal((await send(addresses(6))).status, 202);
+    const [tried, ...others] = await lease();
+    await report([tried as MailLease], { result: 'deferred', code: 421, response: 'not now' });
+    await recordOutcomes(db.pool, others.map(({ deliveryId, leaseId }) => ({ deliveryId, leaseId, result: 'postponed', seconds: 60, refused: true })));
+    await db.pool.query(`update mail_deliveries set created_at = now() - interval '61 minutes'`);
+    const metrics = await readMailMetrics(db.pool);
+    assert.deepEqual([metrics.destinations, metrics.waiting], [[], [{ pool: 'probation', destination: 'a.example', count: 6 }]]);
+    assert.ok(mailMetrics(metrics).includes('openupstream_mail_destination_waiting{pool="probation",destination="a.example"} 6\n'));
+});
+
 test('the metrics say what waits, who refuses and names a blocklist, and which Account is paused', async () => {
     await sent(6, { result: 'bounced', code: 554, status: '5.7.1', response: 'blocked using zen.spamhaus.org' });
     await sent(2, DELIVERED, 'v');
@@ -222,7 +251,7 @@ test('the metrics say what waits, who refuses and names a blocklist, and which A
     assert.deepEqual(metrics.senders.map(({ pool }) => pool), ['probation']);
     const waited = metrics.due.find(({ pool }) => pool === 'probation');
     assert.ok(waited?.count === 1 && waited.waitedSeconds >= 1200 && waited.waitedSeconds < 1300);
-    assert.deepEqual(metrics.paused, []);
+    assert.deepEqual([metrics.paused, metrics.waiting], [[], []]);
 
     await sent(10, GONE, 'w');
     const text = mailMetrics(await readMailMetrics(db.pool));

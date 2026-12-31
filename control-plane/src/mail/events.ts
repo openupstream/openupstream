@@ -28,9 +28,6 @@ export interface NewMailEvent {
 
 /** Records an event, for the webhook too; a bounce for a missing address and a complaint put it on the Suppression list. Counted for the Account's standing. */
 export async function addMailEvent(client: pg.PoolClient, event: NewMailEvent): Promise<void> {
-    // One complaint per Message counts: who got one with several recipients can complain in the others' names.
-    const again =
-        event.type === 'complained' && (await client.query("select 1 from mail_events where message_id = $1 and type = 'complained' limit 1", [event.messageId])).rowCount !== 0;
     await client.query(
         `with event as (
              insert into mail_events (project_id, message_id, recipient, type, bounce, response, code, status, host, encrypted)
@@ -60,7 +57,7 @@ export async function addMailEvent(client: pg.PoolClient, event: NewMailEvent): 
     }
     if (event.type === 'bounced') {
         await countOutcome(client, event.messageId, event.bounce === 'address' ? 'no_address' : 'bounced');
-    } else if (event.type === 'delivered' || (event.type === 'complained' && !again)) {
+    } else if (event.type === 'delivered' || event.type === 'complained') {
         await countOutcome(client, event.messageId, event.type);
     }
 }

@@ -112,7 +112,7 @@ test("the runner's memory guard alerts on its first refusal, not on a Function's
 test("Mail's rules read what the control plane serves (decision 266)", () => {
     const served = readFileSync(join(here, '../../control-plane/src/mail/metrics.ts'), 'utf8');
     const mail = rules('rules.yaml').filter((rule) => rule.alert.startsWith('Mail'));
-    assert.deepEqual(mail.map((rule) => rule.alert), ['MailQueueWaiting', 'MailSenderSilent', 'MailAddressBlocklisted', 'MailDestinationRefusing', 'MailDestinationDeferring', 'MailAccountPaused']);
+    assert.deepEqual(mail.map((rule) => rule.alert), ['MailQueueWaiting', 'MailSenderSilent', 'MailAddressBlocklisted', 'MailDestinationRefusing', 'MailDestinationWaiting', 'MailAccountPaused']);
     for (const name of new Set(mail.flatMap((rule) => rule.expr.match(/openupstream_mail_\w+/g)))) {
         assert.ok(served.includes(`'${name}'`), name);
     }

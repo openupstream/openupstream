@@ -97,21 +97,29 @@ const count = (client: pg.PoolClient, accountId: string, what: Counted, by: numb
 /**
  * Counts what became of a delivery and pauses the Account that is over a
  * threshold: a rate, and a number too, since one complaint among a few
- * Messages says nothing. The caller holds the queue's lock.
+ * Messages says nothing. One complaint per Message counts: who got one with
+ * several recipients can complain in the others' names. The Message may be
+ * gone with its Project. The caller holds the queue's lock; false when
+ * nothing was counted.
  */
-export async function countOutcome(client: pg.PoolClient, messageId: string, what: Exclude<Counted, 'accepted'>): Promise<void> {
-    const { rows } = await client.query<{ account_id: string }>('select p.account_id from mail_messages m join projects p on p.id = m.project_id where m.id = $1', [messageId]);
+export async function countOutcome(client: pg.PoolClient, messageId: string, what: Exclude<Counted, 'accepted'>): Promise<boolean> {
+    const { rows } = await client.query<{ account_id: string }>(
+        what === 'complained'
+            ? 'update mail_message_accounts set complained = true where message_id = $1 and not complained returning account_id'
+            : 'select account_id from mail_message_accounts where message_id = $1',
+        [messageId],
+    );
     const accountId = rows[0]?.account_id;
     if (accountId === undefined) {
-        return;
+        return false;
     }
     await count(client, accountId, what, 1);
     if (what === 'delivered') {
         await client.query('update mail_accounts set delivered = delivered + 1 where account_id = $1', [accountId]);
-        return;
+        return true;
     }
     if (what === 'bounced') {
-        return;
+        return true;
     }
     const { pause } = MAIL_LIMITS;
     await client.query(
@@ -126,6 +134,7 @@ export async function countOutcome(client: pg.PoolClient, messageId: string, wha
          from judged where account_id = $1 and paused_at is null and judged.reason is not null`,
         [accountId, pause.complaints, pause.complaintRate, pause.bounces, pause.bounceRate],
     );
+    return true;
 }
 
 interface AccountRow extends StandingRow {
@@ -174,7 +183,13 @@ export async function changeMailAccount(pool: pg.Pool, accountId: string, input:
                 await client.query('update mail_accounts set send_limit = $2 where account_id = $1', [accountId, input.sendLimit]);
             }
             if (input.pool !== undefined) {
-                await client.query('update mail_accounts set pool = $2 where account_id = $1', [accountId, input.pool]);
+                // On probation anew, or the next pass would end it at once.
+                await client.query(
+                    `update mail_accounts set pool = $2, clean_since = case when $2 = 'probation' then now() else clean_since end,
+                         delivered = case when $2 = 'probation' then 0 else delivered end
+                     where account_id = $1 and pool <> $2`,
+                    [accountId, input.pool],
+                );
             }
             if (input.paused === true) {
                 await client.query(
@@ -243,6 +258,7 @@ export async function mailAccountsPass(deps: MailAccountsDeps): Promise<void> {
         async (client) => {
             await lockQueue(client);
             await client.query('delete from mail_account_hours where hour < now() - make_interval(days => $1)', [MAIL_LIMITS.pause.days + 1]);
+            await client.query('delete from mail_message_accounts where created_at < now() - make_interval(days => $1)', [MAIL_LIMITS.eventDays]);
             const { rows } = await client.query<{ account_id: string }>(
                 `update mail_accounts set pool = 'main'
                  where pool = 'probation' and paused_at is null and delivered >= $1 and clean_since <= now() - make_interval(days => $2) returning account_id`,

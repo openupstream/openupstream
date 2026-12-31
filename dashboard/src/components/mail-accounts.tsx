@@ -85,8 +85,9 @@ export function MailAccounts() {
             <h3>Accounts that send</h3>
             <p>
                 <small>
-                    An Account is paused by itself at {MAIL_LIMITS.pause.bounces} Messages to missing addresses that are {MAIL_LIMITS.pause.bounceRate * 100} % of its last{' '}
-                    {MAIL_LIMITS.pause.days} days, or {MAIL_LIMITS.pause.complaints} complaints that are {MAIL_LIMITS.pause.complaintRate * 100} %. Its owners get an e-mail.
+                    An Account is paused by itself when, in {MAIL_LIMITS.pause.days} days, at least {MAIL_LIMITS.pause.bounces} Messages and{' '}
+                    {MAIL_LIMITS.pause.bounceRate * 100} % went to missing addresses, or at least {MAIL_LIMITS.pause.complaints} and {MAIL_LIMITS.pause.complaintRate * 100} % were
+                    reported as spam. Its owners get an e-mail.
                 </small>
             </p>
             {problem !== undefined && <p role="alert">{problem}</p>}

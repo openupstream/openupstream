@@ -8,7 +8,7 @@ import type pg from 'pg';
 
 /** An answer that names a blocklist our address is on. JavaScript's and Postgres's syntax. */
 export const BLOCKLIST_NAMED = 'spamhaus|spamcop|barracuda|sorbs|dnsbl|(block|black|deny) ?list';
-/** Fewer deliveries of a destination that went wrong in an hour are left out: one mailbox says nothing about us. */
+/** Fewer deliveries of a destination that went wrong or wait are left out: one mailbox says nothing about us. */
 const MIN_TROUBLED = 5;
 /** Destinations served at most: a label each. */
 const MAX_DESTINATIONS = 50;
@@ -19,6 +19,12 @@ export interface MailMetrics {
     readonly senders: readonly { readonly pool: MailPool; readonly silentSeconds: number }[];
     /** Recipients in the last hour, by what their servers answered. */
     readonly destinations: readonly { readonly pool: MailPool; readonly destination: string; readonly delivered: number; readonly deferred: number; readonly refused: number }[];
+    /**
+     * Queued for over an hour. A destination that refuses every connection
+     * has few events: the sender tries it with one delivery now and then and
+     * gives the others back.
+     */
+    readonly waiting: readonly { readonly pool: MailPool; readonly destination: string; readonly count: number }[];
     /** Deliveries of the last hour whose answer named a blocklist. */
     readonly blocklisted: readonly { readonly pool: MailPool; readonly count: number }[];
     /** Paused by a threshold within the last day. */
@@ -26,7 +32,7 @@ export interface MailMetrics {
 }
 
 export async function readMailMetrics(pool: pg.Pool): Promise<MailMetrics> {
-    const [due, senders, destinations, blocklisted, paused] = await Promise.all([
+    const [due, senders, destinations, waiting, blocklisted, paused] = await Promise.all([
         pool.query<{ pool: MailPool; count: number; waited: number }>(
             `select p.pool, count(d.id)::int as count, coalesce(extract(epoch from now() - min(d.next_attempt_at)), 0)::float8 as waited
              from unnest(array['main', 'probation']) p (pool)
@@ -50,6 +56,14 @@ export async function readMailMetrics(pool: pg.Pool): Promise<MailMetrics> {
              order by count(distinct d.id) filter (where e.type = 'deferred' or e.bounce = 'refused') desc, 1, 2 limit $2`,
             [MIN_TROUBLED, MAX_DESTINATIONS],
         ),
+        pool.query<{ pool: MailPool; destination: string; count: number }>(
+            `select d.pool, lower(split_part(d.recipient, '@', 2)) as destination, count(*)::int as count
+             from mail_deliveries d
+             where d.state = 'queued' and d.created_at < now() - interval '1 hour'
+               and not exists (select 1 from mail_accounts a where a.account_id = d.account_id and a.paused_at is not null)
+             group by 1, 2 having count(*) >= $1 order by count(*) desc, 1, 2 limit $2`,
+            [MIN_TROUBLED, MAX_DESTINATIONS],
+        ),
         pool.query<{ pool: MailPool; count: number }>(
             `select p.pool, count(distinct b.id)::int as count from unnest(array['main', 'probation']) p (pool)
              left join (
@@ -68,6 +82,7 @@ export async function readMailMetrics(pool: pg.Pool): Promise<MailMetrics> {
         due: due.rows.map((row) => ({ pool: row.pool, count: row.count, waitedSeconds: row.waited })),
         senders: senders.rows.map((row) => ({ pool: row.pool, silentSeconds: row.silent })),
         destinations: destinations.rows,
+        waiting: waiting.rows,
         blocklisted: blocklisted.rows,
         paused: paused.rows,
     };
@@ -83,7 +98,7 @@ const gauge = (name: string, help: string, samples: readonly (readonly [labels: 
 ];
 
 /** In Prometheus' text format. */
-export const mailMetrics = ({ due, senders, destinations, blocklisted, paused }: MailMetrics): string =>
+export const mailMetrics = ({ due, senders, destinations, waiting, blocklisted, paused }: MailMetrics): string =>
     [
         ...gauge('openupstream_mail_due', "Deliveries that are due and not a paused Account's.", due.map((row) => [{ pool: row.pool }, row.count])),
         ...gauge('openupstream_mail_due_waited_seconds', 'How long the oldest due delivery has waited for a sender.', due.map((row) => [{ pool: row.pool }, row.waitedSeconds])),
@@ -94,6 +109,11 @@ export const mailMetrics = ({ due, senders, destinations, blocklisted, paused }:
             destinations.flatMap(({ pool, destination, ...counts }) =>
                 (['delivered', 'deferred', 'refused'] as const).map((result) => [{ pool, destination, result }, counts[result]] as const),
             ),
+        ),
+        ...gauge(
+            'openupstream_mail_destination_waiting',
+            `Deliveries queued for over an hour, for destinations with ${MIN_TROUBLED} or more.`,
+            waiting.map((row) => [{ pool: row.pool, destination: row.destination }, row.count]),
         ),
         ...gauge('openupstream_mail_blocklisted', 'Deliveries of the last hour whose answer named a blocklist.', blocklisted.map((row) => [{ pool: row.pool }, row.count])),
         ...gauge('openupstream_mail_account_paused', 'An Account whose sending was paused by a threshold within the last day.', paused.map((row) => [{ account: row.accountId, reason: row.reason }, 1])),

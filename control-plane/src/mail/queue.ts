@@ -84,6 +84,7 @@ export async function enqueueMessage(client: pg.PoolClient, kek: KeyEncryptionKe
         `insert into mail_messages (id, project_id, bounce_host, from_address, subject, size_bytes, sealed, idempotency_key, request_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [id, message.projectId, message.bounceHost, message.from, message.subject, message.content.length, sealed.value, message.idempotency?.key ?? null, message.idempotency?.hash ?? null],
     );
+    await client.query('insert into mail_message_accounts (message_id, account_id) values ($1, $2)', [id, message.accountId]);
     await client.query(`insert into mail_deliveries (message_id, account_id, pool, recipient) select $1, $2, $3, unnest($4::text[])`, [
         id,
         message.accountId,
