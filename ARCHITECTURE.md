@@ -648,7 +648,11 @@ Postgres notification that a trigger sends on every write to a table the
 rows are read from; a deploy then reaches the operator in about a second,
 and the interval's pass stays for what the long-poll misses (dev cluster,
 2026-11-29: the step fell from 18 s to under a second, a deploy from 27–43 s
-to 7–17 s; Open question 38). A new Database ran 61 s after its row was inserted on the dev
+to 7–17 s; Open question 38). A replica of the control plane that stops
+(SIGTERM, at every deploy) answers these long-polls at once, and on all its
+ports finishes the requests under way, for up to 20 s, closing each
+connection with its last answer; only then does it leave the database
+(`control-plane/src/drain.ts`). A new Database ran 61 s after its row was inserted on the dev
 cluster. Each operator's RBAC is in `operators/deploy/`; the Databases
 operator may create and patch, not delete.
 `operators/scripts/reconcile-databases.ts` runs a single pass from this
