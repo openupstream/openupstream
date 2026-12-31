@@ -80,7 +80,7 @@ deletes it all.
    `oup` and the API. The customer delegates the domain to our nameserver
    names; an apex domain then points at the platform and follows a failed
    Site like any other hostname. The queries are answered by bunny.net's
-   network.
+   network. Free; an Account may have 10 zones of up to 1,000 records.
 6. **Secrets**: encrypted key-value store injected as environment variables.
    Each Service, Job and Function names the Secrets it reads and carries
    its plain settings as Variables (decisions 170 and 216); a Secret that

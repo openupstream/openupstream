@@ -53,7 +53,16 @@ queries and is named as a subprocessor, not as a place to configure
 anything.
 
 - **DNS zone.** A Project may have DNS zones, each a domain name with its
-  records. A DNS zone is not billed for now.
+  records.
+- **Free, with a payment method.** Zones, records and queries have no
+  price. An Account needs a payment method before its first DNS zone, as
+  before its first Resource (decision 65), so that throwaway Accounts
+  cannot park or abuse domains here.
+- **Limits.** An Account may have 10 DNS zones, pending ones included,
+  and a zone 1,000 records. Both are the installation's settings, and its
+  admins raise an Account's zone limit on request. 1,000 records stay
+  under bunny.net's 5,000 per zone even if every one were a platform
+  record, which is four records there.
 - **Ownership.** A new DNS zone is pending and takes records at once, so
   it can be prepared before anything changes for the domain. The Account
   proves to the platform that the domain is its own, since every customer
@@ -120,9 +129,12 @@ anything.
   is optional for an installation: without a configured provider the API
   refuses DNS zones and the dashboard does not show them, and custom
   domains work by CNAME as before.
-- **Nameserver names of our own.** Customers delegate to names in a
-  domain of ours kept only for this, never to `kiki.bunny.net` and
-  `coco.bunny.net`. The names are the installation's configuration; their
+- **Nameserver names of our own.** Customers delegate to names in
+  domains of ours kept only for this, never to `kiki.bunny.net` and
+  `coco.bunny.net`: for the hosted service `ns1.oupdns.net` and
+  `ns2.oupdns.eu`, under two top-level domains so that one registry's
+  outage or one lost registration leaves a name that answers (both still
+  to register). The names are the installation's configuration; their
   address records and glue point at bunny.net's nameservers, and a zone
   is published with them as its NS records, or with its own names below
   them when it was proven by delegation; wildcard address records answer
@@ -194,6 +206,21 @@ Alternatives considered:
   by customers.
 - **Version 1 without DNSSEC**: less to build, but a domain that is
   signed today would stay unsigned after the move.
+- **Both nameserver names in one domain** (`oupdns.net` alone, like
+  Mail's `oupmail.net`, or `oupdns.eu` alone): one domain to protect, but
+  every hosted zone would hang on one registry and one registration.
+- **A price per zone** (AWS Route 53 charges $0.50 a month and for
+  queries): idle zones would cost their owner, but bunny.net charges us
+  nothing, Cloudflare, Vercel, Netlify and DigitalOcean host DNS free,
+  and an Account with one zone and little else would be under decision
+  209's €1.00 anyway.
+- **Free without a payment method**: the lowest barrier, but free DNS
+  attracts phishing and parked domains, whose abuse reports reach us and
+  bunny.net.
+- **50 zones per Account, or 3**: with 50, ten Accounts use up
+  bunny.net's 500 and one taken-over Account publishes 50 domains; with
+  3, a customer with a company, a product and a redirect domain has to
+  ask at once.
 
 ## Consequences
 
@@ -201,10 +228,16 @@ Alternatives considered:
   every other name in a hosted zone, not only their site. Open question 2
   (bunny.net as the single DNS provider) weighs more; our own nameserver
   names are what lets a second provider be added.
-- The domain of the nameserver names becomes critical: if it expires or
-  its registrar account is taken over, every hosted zone is. It needs
-  registry lock and automatic renewal. If bunny.net changes its
-  nameserver addresses, the address records and glue must follow.
+- The domains of the nameserver names become critical: if one expires
+  or its registrar account is taken over, half of every hosted zone's
+  delegation is the attacker's or gone. Both need registry lock and
+  automatic renewal, two sets of address records and glue are kept in
+  step, and if bunny.net changes its nameserver addresses both must
+  follow. `.eu` needs a holder in the EU, so a self-hoster elsewhere
+  picks other domains.
+- DNS hosting earns nothing by itself; it pays through the Domains it
+  brings. Nothing but the limit holds back an Account with idle zones,
+  and 50 Accounts at their limit reach bunny.net's 500 zones.
 - The scoped key can change every zone in the account, our own included,
   and customer zones count against the account's 500. A raise is asked
   for before 400 zones.
@@ -243,5 +276,6 @@ Alternatives considered:
   zone's NS records would differ from the parent's, which resolvers
   accept and checking tools report). If the shared custom names do not work, the
   nameserver names are decided again.
-- Still open (open question 53): the domain of the nameserver names,
-  whether and how DNS zones are billed, and limits per Account.
+- Still open (open question 53): the checks above, and what comes later
+  (a second DNS provider, DNS-01, Mail's records written by the
+  platform).
