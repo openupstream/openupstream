@@ -11,7 +11,8 @@ import { inTransaction } from '../db/transaction.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { bounceKind } from './bounce.js';
 import { addMailEvent, storedResponse } from './events.js';
-import { deliveryOfAddress, dropContent, lockQueue, messageOfTag } from './queue.js';
+import { lockQueue } from './lock.js';
+import { deliveryOfAddress, dropContent, messageOfTag } from './queue.js';
 
 /** Records it; false when it names no delivery of ours, or one that has it already. */
 export async function recordReturn(pool: pg.Pool, kek: KeyEncryptionKey, returned: MailReturn): Promise<boolean> {

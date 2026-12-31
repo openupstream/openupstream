@@ -514,8 +514,8 @@ production servers exist; that part is written then.
 
 ### Mail's DKIM records
 
-Only for an installation that is to offer Mail (off by default; without a
-send limit yet, Build order 20, so for Accounts you trust). Take a domain used for nothing else, ours
+Only for an installation that is to offer Mail (off by default).
+Take a domain used for nothing else, ours
 is `oupmail.net`, with its zone at bunny.net, and install with it:
 
 ```bash
@@ -565,6 +565,13 @@ bounce.oupmail.net.  TXT  "v=spf1 ip4:203.0.113.5 -all"
 From a machine outside, `nc out1.site1.oupmail.net 25` greets with
 "bounces and complaints only". Complaint feedback loops of mailbox
 providers are registered with the address `fbl@bounce.oupmail.net`.
+
+An Account with too many bounces or complaints is paused by itself
+(decision 266). You get the alert `MailAccountPaused`; the Platform page,
+under "Accounts that send", shows its rates, lifts the pause and sets a
+send limit of its own. A new Account sends to at most 200 recipients in 24
+hours until it is out of probation, your own Accounts too, so raise or
+move those you trust there. The owners' e-mails need `MAIL` (section 6).
 
 ## 6. Amazon SES: madAuth's e-mails
 

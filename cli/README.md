@@ -446,6 +446,9 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   `ada@example.com` or `"Ada Lovelace <ada@example.com>"`. It prints the
   Message's id once it is queued, and names recipients it is not sent to
   because they are on the Suppression list.
+- `oup mail status`. Whether the Project's Account may send, how many of the
+  recipients of its send limit are used in the last 24 hours, and why it is
+  paused if it is (decision 266).
 - `oup mail log [--limit <n>] [--message <id>] [--recipient <address>]
   [--type accepted|delivered|deferred|bounced|complained]`. What happened to
   the Project's Messages in the last 30 days, newest first: when, what, to

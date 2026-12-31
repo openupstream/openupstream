@@ -279,3 +279,58 @@ spec:
           annotations:
             summary: The control plane's Site checks are missing or more than five minutes old
             description: "Check that the control plane runs and may list the nodes (kubectl auth can-i list nodes --as=system:serviceaccount:project-00000000-0000-4000-8000-000000000002:control-plane)."
+    # From the control plane (control-plane/src/mail/metrics.ts, decision
+    # 266); an installation without Mail serves none of it. Every replica
+    # serves the same rows.
+    - name: mail
+      rules:
+        - alert: MailQueueWaiting
+          expr: max by (pool) (openupstream_mail_due_waited_seconds) > 600
+          for: 5m
+          labels: {owner: platform, severity: critical}
+          annotations:
+            summary: "Mail of the {{ $labels.pool }} pool has waited {{ $value | humanizeDuration }} for a sender"
+            description: "Deliveries come in faster than they are sent, or no sender takes them. Check the mail senders (kubectl -n openupstream-system logs -l app.kubernetes.io/name=mail-sender)."
+        - alert: MailSenderSilent
+          # After two minutes the other pool's sender takes over, so Mail
+          # still goes out, all of it from one address.
+          expr: max by (pool) (openupstream_mail_sender_silent_seconds) > 300
+          for: 5m
+          labels: {owner: platform, severity: warning}
+          annotations:
+            summary: "The {{ $labels.pool }} pool's mail sender has not asked for deliveries for {{ $value | humanizeDuration }}"
+            description: "The other pool's sender, if there is one, sends its Mail from its own address. Check its pod and node. Stops a week after the sender last asked."
+        - alert: MailAddressBlocklisted
+          expr: max by (pool) (openupstream_mail_blocklisted) >= 3
+          for: 1m
+          labels: {owner: platform, severity: critical}
+          annotations:
+            summary: "{{ $value }} deliveries of the {{ $labels.pool }} pool were turned away in an hour with a blocklist named"
+            description: "The answers name the list (select response from mail_events). Find what sent the spam, pause that Account on the Platform page, then ask the list to remove the address."
+        - alert: MailDestinationRefusing
+          # `refused` is for our reputation or a Message's content.
+          expr: |
+            max by (pool, destination) (openupstream_mail_destination_deliveries{result="refused"})
+              / on (pool, destination) sum by (pool, destination) (max by (pool, destination, result) (openupstream_mail_destination_deliveries)) >= 0.2
+              and on (pool, destination) max by (pool, destination) (openupstream_mail_destination_deliveries{result="refused"}) >= 5
+          for: 5m
+          labels: {owner: platform, severity: warning}
+          annotations:
+            summary: "{{ $labels.destination }} refuses {{ $value | humanizePercentage }} of the {{ $labels.pool }} pool's Mail"
+            description: "For our address's reputation or what the Messages say. One Account's Messages: pause it. Everyone's: look the address up with the provider's postmaster tools."
+        - alert: MailDestinationDeferring
+          expr: |
+            max by (pool, destination) (openupstream_mail_destination_deliveries{result="deferred"})
+              / on (pool, destination) sum by (pool, destination) (max by (pool, destination, result) (openupstream_mail_destination_deliveries)) >= 0.5
+              and on (pool, destination) max by (pool, destination) (openupstream_mail_destination_deliveries{result="deferred"}) >= 10
+          for: 30m
+          labels: {owner: platform, severity: warning}
+          annotations:
+            summary: "{{ $labels.destination }} defers {{ $value | humanizePercentage }} of the {{ $labels.pool }} pool's Mail"
+            description: "It takes our Mail later or not at all. Each delivery is tried for 72 hours. The answers say why (select response from mail_events)."
+        - alert: MailAccountPaused
+          expr: max by (account, reason) (openupstream_mail_account_paused) > 0
+          labels: {owner: platform, severity: warning}
+          annotations:
+            summary: "The Account {{ $labels.account }} was paused from sending Mail: {{ $labels.reason }}"
+            description: "Its owners were told by e-mail. The Platform page shows its rates and lifts the pause. Fires for a day."

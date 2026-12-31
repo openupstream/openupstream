@@ -1477,12 +1477,13 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262 and 265,
+Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262, 265
+and 266,
 [ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
 Built so far: Mail domains, the queue, the sender, sending, Delivery
-events, the Suppression list and the webhook (Build order 20, steps 2 to
-5). Sending only, and for transactional mail:
-codes, notifications, receipts.
+events, the Suppression list, the webhook, the send limit, the pause and
+the platform alerts (Build order 20, steps 2 to 6). Sending only, and for
+transactional mail: codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
   e-mail from, any address at it. It is no Domain of the routing table:
@@ -1595,7 +1596,7 @@ codes, notifications, receipts.
   too large (5.2.2, 5.3.4), which does not; and refused for its content
   or our reputation (5.7.x, the sender's address in 5.1.7 and 5.1.8, a
   blocklist named), which does not either and counts against the sending
-  address in a platform alert (Build order 20, step 6). The API calls them
+  address in a platform alert (below). The API calls them
   `address`, `undeliverable` and `refused`; a reason that cannot be told
   is `undeliverable`, and a delivery nobody took within 72 hours is
   `expired`, a fourth. A recipient domain that does not exist, or that
@@ -1657,16 +1658,27 @@ codes, notifications, receipts.
 - Sending pools (decision 243): the probation pool and the main pool, an
   address each to start with: the main pool's in the default Home site,
   the probation pool's in the other compute Site. A new Account sends
-  from the probation pool under a lower send limit and moves to the main
-  pool after a clean history; an Account whose bounces or complaints pass a
-  threshold is paused, its sends refused, until we lift it. Starting
-  values, to be set with real traffic: 200 recipients a day in probation,
-  promotion after 14 days and 1,000 delivered, a pause at 5% bounces or
-  0.1% complaints. While a compute Site is down, both pools send from the
-  other's address, and nothing waits for the lost node: the queue is in
-  the control plane's Database. The
-  DNS records list every address from the start, so adding one changes
+  from the probation pool to at most 200 recipients in 24 hours and moves
+  to the main pool 14 days after its first Message, once 1,000 were
+  delivered and while it is not paused; a pass does it every minute.
+  Starting values, to be set with real traffic. While a compute Site is
+  down, both pools send from the other's address, and nothing waits for
+  the lost node: the queue is in the control plane's Database. The DNS
+  records list every address from the start, so adding one changes
   nothing for customers.
+- The pause (decision 266, `src/mail/standing.ts`): an Account is paused
+  when, of its last 7 days, at least 10 deliveries and 5% of those that
+  ended were bounces for a missing address, or at least 3 complaints came
+  that are 0.1% of the delivered; a Message counts one complaint, however
+  many come. While it is paused, sends are refused with 403 and what is
+  queued waits: it goes out once the pause is lifted, or ends as a bounce
+  (`expired`) after 72 hours. Only an admin lifts a pause, on the Platform
+  page; its rates and its clean history then start anew, its send limit
+  does not. Admins can pause an Account too. The owners get an e-mail
+  when it is paused and when that is lifted, through the platform's own
+  sender (decision 66). What an Account sent and what came of it is
+  counted per Account and hour (`mail_account_hours`, kept 8 days), so
+  deleting a Project gives back neither.
 - The mail hosts live under `oupmail.net` (decision 245), a zone at
   bunny.net like the others: `out<n>.<site>.oupmail.net` as each
   address's reverse DNS and greeting name, `bounce.oupmail.net`, the
@@ -1676,18 +1688,28 @@ codes, notifications, receipts.
   (replacing decision 66).
 - The send limit (decision 251): an Account out of probation sends to at
   most 10,000 recipients in any 24 hours, raised for an Account that
-  asks, after a look at its history. One more is refused with 429. It
-  keeps Mail to transactional use and the sender within what it delivers
-  well.
+  asks, after a look at its history (an admin sets it on the Platform
+  page). One more is refused with 429, a Message whole or not at all. It
+  is counted by the hour, so a recipient counts for up to 25 hours. `GET
+  …/mail/sending`, `oup mail status` and the dashboard's Mail section show
+  what is left. It keeps Mail to transactional use and the sender within
+  what it delivers well.
 - Metering and price (decision 244): each recipient the API accepts is
   one unit, €0.25 net per 1,000, a bounced one included and one refused
   for the Suppression list or the send limit not; a Message's bytes times its
   recipients count as the Project's Egress. Hourly Usage events, as for
   Functions. No free allowance beyond decision 209's month under €1.
-- Platform alerts: an address on a blocklist, a queue that grows, a
-  destination deferring or refusing a pool, a sender not leasing, an
-  Account paused. The dashboard's admins
-  see each Account's pool, send limit, rates and pause.
+- Platform alerts (decision 266, `rules.yaml`, group `mail`), from what
+  the control plane serves on its metrics port (`src/mail/metrics.ts`,
+  read from the rows): a due delivery that waited 10 minutes
+  (`MailQueueWaiting`), a pool's sender that has not asked for 5
+  (`MailSenderSilent`), three deliveries in an hour turned away with a
+  blocklist named (`MailAddressBlocklisted`), a destination that refuses
+  a fifth of a pool's deliveries or defers half (`MailDestinationRefusing`,
+  `MailDestinationDeferring`), and an Account paused by a threshold
+  (`MailAccountPaused`, for a day). No blocklist is asked: we learn of a
+  listing from the servers that refuse us (Open question 52). The
+  dashboard's admins see each Account's pool, send limit, rates and pause.
 - A self-hosted installation has Mail off by default
   (`MAIL_HOST_DOMAIN`). It needs a domain
   for its mail hosts, the two wildcard TXT records with its DKIM keys in
@@ -2696,6 +2718,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 263 | A Hetzner dev cluster past its reserved hours (decision 261) is deleted automatically: a launchd job on the maintainer's Mac runs `infra/dev-cluster-hetzner/reaper.sh` every 10 minutes, which runs `down.sh` for each open entry of the ledger 15 minutes after its hours ended. It runs a copy of the scripts outside the checkouts, with the `hcloud` context pinned at the install | a scheduled GitHub Actions workflow, which runs while the Mac sleeps but needs the Hetzner token and the bunny.net key as secrets of a public repository; a background process started by `up.sh`, which a restart ends; servers that delete themselves, which would need the token on each; only blocking new clusters, as before | a forgotten cluster was the one way left to exceed the budget, by about €4.80 a day. Costs: a test whose hours nobody extends loses its cluster; nothing is deleted while the Mac sleeps; the copy is updated by hand |
 | 264 | How customers meet DNS hosting ([ADR-0026](docs/adr/0026-dns-hosting.md)). The dashboard keeps "Domains", the addresses a Project is served at, and gets a section "DNS" beside it for the domains whose records are kept here; each says in a line what it is for and links to the other. Neither it nor `oup` speaks of zones to the customer. `oup dns record` takes a record as `dig` prints it, name in full, then type, then value as separate words; it goes to the closest domain of the Project, and `--domain` names another. The website documents DNS hosting as part of the product | one section for both; renaming "Domains"; `<domain> <name> <type> <value>` with `@` for the domain itself (Vercel, doctl); the whole record as one quoted argument | a custom domain at another DNS provider stays the usual case, and most of a domain's records have nothing to do with a Project's addresses, so one list would mix two things. A full name can be pasted from `dig`, cannot be mistaken for a name below the domain and needs no `@` |
 | 265 | Delivery events, what comes back and the webhook (carries out decision 250). Port 25 of the mail address is led to the sender's pod by a destination translation of the mail address agent's, beside its source translation. A webhook gets every event as Standard Webhooks 1.0.0, called by the control plane itself, which connects only to an address it has checked. A webhook that fails is paused as a whole and tested by one call at a time, at most hourly; events wait up to 72 hours, and one that fails while others are taken is given up after 8 tries. A complaint is matched by the envelope sender it names before our header. A fourth kind of bounce, `expired`, is a delivery nobody took in 72 hours. A Message goes once its events have | `hostPort`, or a listener on the node's network; headers and an envelope of our own; no signature (Postmark); a worker of its own for the calls; retrying every event by itself (Resend: 8 times over 28 hours) and then disabling the webhook | `hostPort` opens port 25 on every address of the node, and NetworkPolicies do not apply on its network. Standard Webhooks has libraries in most languages, and a format cannot change once customers verify it. The control plane already calls registries customers name. A dead receiver would get 8 useless calls for each waiting event, and a disabled one is not noticed. Costs: the guard on webhook addresses is our code alone, in the process that holds the Database connection; a receiver that comes back may wait an hour for the next test; one event it cannot digest can delay the others as long when it was the only one waiting; reports arrive unencrypted (no STARTTLS on port 25); a recipient of a Message can complain in the name of another recipient of it |
+| 266 | The pause and the platform alerts of Mail (carries out decisions 243 and 251). An Account is paused at 5% bounces for missing addresses and at least 10 of them, or 0.1% complaints and at least 3, of its last 7 days; a Message counts one complaint. Its queued deliveries wait until an admin lifts the pause or 72 hours have passed. Its owners get an e-mail, an exception to decision 199. Limits and rates are counted per Account and hour, apart from the Projects. A blocklist listing is noticed from recipients' refusals. | The rates alone; only an alert, and pausing by hand; delivering what is queued, or ending it at once; telling the customer only in the API and the dashboard; looking our addresses up on blocklists every hour | By rate alone one complaint among a new Account's 200 recipients (0.5%) would pause it; an alert alone leaves an abuser sending at night. Up to 10,000 queued Messages of a spammer would still leave from our address, and ending them could not be undone for an Account paused by mistake. Mail that stops, such as sign-in codes, is urgent, and Amazon SES and Resend [send an e-mail too](https://resend.com/docs/knowledge-base/account-quotas-and-limits). Spamhaus's free lookups are for non-commercial use. Costs: up to 9 such bounces or 2 complaints pass unnoticed in a week; an innocent Account's queued Messages arrive late or not at all; every pause waits for an admin; we learn of a listing only after Mail was refused; an Account that somebody signs up fake addresses with can be paused for it |
 
 ## Open questions
 
@@ -3144,7 +3167,11 @@ Decisions table once it is settled.
     is set up): whether outbound port
     25 is open on the compute Sites' servers at Hetzner and OVH or needs
     a request; MTA-STS and DANE, by which a recipient's domain demands
-    verified TLS, which the sender does not check (decision 249); IPv6.
+    verified TLS, which the sender does not check (decision 249); IPv6;
+    whether to look our addresses up on blocklists, which would tell us
+    of a listing before Mail is refused, but Spamhaus's free lookups are
+    [for non-commercial use](https://www.spamhaus.org/blocklists/dnsbl-fair-use-policy/)
+    and its price for us is not known (decision 266).
     The probation quota, the promotion rule, the pause thresholds and
     the sender's limits per destination are starting values until real
     traffic sets them.
@@ -3915,7 +3942,8 @@ Decisions table once it is settled.
        refused or dropped, a pod could not reach that port, and a webhook
        that was down got every event once it was back.
     6. The send limit, probation, pausing, the platform alerts and the
-       admins' page.
+       admins' page. Built (decision 266), with `oup mail status` and the
+       e-mail to the owners.
     7. Metering and the price on the website's billing page.
     8. Going live: the two addresses and their reverse DNS, port 25
        opened by the providers, the zone `oupmail.net`, `abuse@` and

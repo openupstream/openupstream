@@ -8,7 +8,7 @@
  * and never blocks the queue.
  */
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { MailLease, MailOutcome, MailPool } from '@openupstream/sdk';
+import { MAIL_LIMITS, type MailLease, type MailOutcome, type MailPool } from '@openupstream/sdk';
 import type pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
 import { type Result, ok } from '../result.js';
@@ -16,12 +16,13 @@ import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { type SecretStoreError, openProjectBytes, sealProjectBytes } from '../secrets/store.js';
 import { bounceKind } from './bounce.js';
 import { type NewMailEvent, addMailEvent, storedResponse } from './events.js';
+import { lockQueue } from './lock.js';
 
 /** Minutes from an attempt to the next, the last one again and again. */
 const RETRY_MINUTES = [1, 5, 10, 20, 40, 60, 120, 240];
 const LAST_RETRY_MINUTES = 240;
 /** A delivery not made by then is a bounce. */
-const GIVE_UP_HOURS = 72;
+const GIVE_UP_HOURS = MAIL_LIMITS.giveUpHours;
 const LEASE_MINUTES = 5;
 /** A pool whose sender has not asked for this long is sent by the other. */
 const SILENT_SECONDS = 120;
@@ -29,9 +30,6 @@ const SILENT_SECONDS = 120;
 const ASKED_SECONDS = 20;
 
 const sealedAs = (messageId: string): string => `mail/message/${messageId}`;
-
-/** Leasing and reporting one at a time: they are short, and two senders may ask for the same pool. */
-export const lockQueue = (client: pg.PoolClient) => client.query("select pg_advisory_xact_lock(hashtextextended('mail-queue', 0))");
 
 const macOf = (kek: KeyEncryptionKey, text: string): string => createHmac('sha256', kek.key).update(text).digest('hex').slice(0, 24);
 const bounceMac = (kek: KeyEncryptionKey, deliveryId: string): string => macOf(kek, `openupstream/mail-bounce/v1/${deliveryId}`);
@@ -124,6 +122,9 @@ const eventOf = (row: EndedRow, what: Pick<NewMailEvent, 'type' | 'bounce'>): Ne
 /** Nobody took it in time. */
 const EXPIRED = { type: 'bounced', bounce: 'expired' } as const;
 
+/** Whether a `mail_deliveries` row is a paused Account's. */
+const PAUSED = 'exists (select 1 from mail_accounts s where s.account_id = mail_deliveries.account_id and s.paused_at is not null)';
+
 /** Deletes the bytes of those Messages none of whose deliveries is queued any more. */
 export const dropContent = (client: pg.PoolClient, messageIds: readonly string[]) =>
     client.query(
@@ -136,7 +137,8 @@ export const dropContent = (client: pg.PoolClient, messageIds: readonly string[]
 /**
  * Leases up to `limit` deliveries for a pool's sender, in turns per
  * Account: the oldest ready one of every Account before the second of any.
- * The other pool's too while that one's sender is silent.
+ * The other pool's too while that one's sender is silent. A paused
+ * Account's wait (decision 266), and are given up like any other.
  */
 export async function leaseDeliveries(pool: pg.Pool, kek: KeyEncryptionKey, asking: { readonly pool: MailPool; readonly limit: number }): Promise<MailLease[]> {
     return inTransaction(
@@ -157,8 +159,9 @@ export async function leaseDeliveries(pool: pg.Pool, kek: KeyEncryptionKey, aski
             const wanted = pools.rows.map((row) => row.pool);
             // Tried before and long past the end: only when no sender has reported on it since, so nothing is waited for.
             const expired = await client.query<EndedRow>(
-                `update mail_deliveries set state = 'bounced', ended_at = now(), lease_id = null, last_response = coalesce(last_response, 'not delivered in time')
-                 where state = 'queued' and pool = any($1) and attempts > 0 and next_attempt_at <= now()
+                `update mail_deliveries set state = 'bounced', ended_at = now(), lease_id = null,
+                     last_response = coalesce(last_response, case when ${PAUSED} then 'held while the Account''s sending was paused' else 'not delivered in time' end)
+                 where state = 'queued' and pool = any($1) and (attempts > 0 or ${PAUSED}) and next_attempt_at <= now()
                    and created_at < now() - make_interval(hours => $2)
                  returning ${ENDED}`,
                 [wanted, GIVE_UP_HOURS + 1],
@@ -180,7 +183,7 @@ export async function leaseDeliveries(pool: pg.Pool, kek: KeyEncryptionKey, aski
             }>(
                 `with turns as (
                      select d.id, row_number() over (partition by a.account_id order by d.next_attempt_at, d.id) as turn, d.next_attempt_at
-                     from (select distinct account_id from mail_deliveries where state = 'queued' and next_attempt_at <= now()) a
+                     from (select distinct account_id from mail_deliveries where state = 'queued' and next_attempt_at <= now() and not ${PAUSED}) a
                      cross join lateral (
                          select id, next_attempt_at from mail_deliveries
                          where account_id = a.account_id and state = 'queued' and next_attempt_at <= now() and pool = any($1)

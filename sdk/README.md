@@ -101,9 +101,10 @@ job that starts over does not mail twice; without one, the client still
 makes sure that its own repeated attempts are not sent twice. Errors
 come back as for Keys: `no-identity`, `unreachable`, or `status` with
 400 for a Message that is not valid, 403 without a grant or while the
-Mail domain is not verified, 409 for an idempotency key that was used
+Mail domain is not verified or the Account's sending is paused, 409 for an idempotency key that was used
 for another Message, 422 when every recipient is on the Suppression
-list, 413 above 10 MB and 429 above 20 calls a second. From outside the
+list, 413 above 10 MB and 429 above 20 calls a second or the Account's
+send limit (`client.getMailSending`, `oup mail status`). From outside the
 platform, send with `client.sendMail(projectId, message)` and an Account
 token.
 

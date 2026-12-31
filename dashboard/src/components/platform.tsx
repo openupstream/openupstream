@@ -7,6 +7,7 @@ import { api, refused } from '../lib/session';
 import { siteName } from '../lib/sites';
 import { KekTask } from './kek-task';
 import { MailHostRecords } from './mail';
+import { MailAccounts } from './mail-accounts';
 
 /** How often the page reads the platform again while it is in front, like a Project's page. */
 const REFRESH_MS = 10_000;
@@ -164,6 +165,7 @@ export function PlatformPage() {
                 </tbody>
             </table>
             <MailHostRecords />
+            <MailAccounts />
         </section>
     );
 }

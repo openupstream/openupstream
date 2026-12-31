@@ -44,8 +44,9 @@ What it does now:
   one. DNSSEC on and off, with the DS record to enter and from when
 - a Project's Mail domains (decision 255), only where the installation has
   Mail: add one, see its DNS records with what the last check found, check
-  now, delete; the installation's own DKIM records are on the admins'
-  Platform page
+  now, delete; what is left of the Account's send limit and why it is
+  paused (decision 266); the installation's own DKIM records are on the
+  admins' Platform page
 - the Account (`/account`): the caller's role, its Holds, its Members
   with their role or grants, and its Account tokens with what they reach,
   their expiry, last use and where they may be used from. An owner changes a Member's role, removes a
@@ -82,8 +83,10 @@ What it does now:
   Site of its primary and standby, and the control plane's, madAuth's and
   the dashboard's Deployments with their available replicas and the Site
   of each pod; what needs a look is named at the top; asked again every
-  10 seconds while it is in front. No buttons: admins are not Members of
-  the platform Account.
+  10 seconds while it is in front. No buttons there: admins are not Members of
+  the platform Account. Where the installation has Mail, also the Accounts
+  that send, with their rates (decision 266): pause one, lift the pause,
+  set its send limit.
 - for madAuth's admins, the task "save the key-encryption key" (decision
   180): one line on every page while it is open, and on "Platform" the
   reason, the key with its SHA-256 once asked for, and a field for the

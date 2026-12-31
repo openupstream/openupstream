@@ -11,7 +11,7 @@ import { MAIL_TOKEN_FILE_ENV, MAIL_URL_ENV } from './internal.js';
 import type { MailAttachment, MailMessage, MailMessageInput } from './model.js';
 import { type PodCallError, type PodCallOptions, type PodCallResult, podCaller } from './pod.js';
 
-/** `status`: 400 for a Message that is not valid, 403 without a verified Mail domain or a grant on it, 409 for an idempotency key used for another Message, 413 above 10 MB, 429 above the rate limit, … */
+/** `status`: 400 for a Message that is not valid, 403 without a verified Mail domain or a grant on it, or while the Account's sending is paused, 409 for an idempotency key used for another Message, 413 above 10 MB, 429 above the Account's send limit or the rate limit, … */
 export type MailError = PodCallError;
 export type MailResult<T> = PodCallResult<T>;
 export type MailOptions = PodCallOptions;

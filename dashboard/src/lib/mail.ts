@@ -1,4 +1,4 @@
-import { HOSTNAME, MAIL_LIMITS, type MailDomain, type MailDomainRecord, type MailEvent, type MailHostReport, type MailWebhook } from '@openupstream/sdk';
+import { HOSTNAME, MAIL_LIMITS, type MailAccount, type MailDomain, type MailDomainRecord, type MailEvent, type MailHostReport, type MailPauseReason, type MailWebhook } from '@openupstream/sdk';
 
 /** Whether a Mail domain is verified, in words. */
 export const mailDomainLabel = (mail: Pick<MailDomain, 'verification'>): string =>
@@ -48,3 +48,21 @@ export const webhookLabel = (webhook: Pick<MailWebhook, 'failingSince' | 'lastSu
 /** What is wrong with a webhook's URL; undefined when nothing is. */
 export const webhookProblem = (url: string): string | undefined =>
     !URL.canParse(url) || new URL(url).protocol !== 'https:' ? 'Enter an address that starts with https://, e.g. https://example.com/hooks/mail.' : undefined;
+
+export const pauseLabel: Record<MailPauseReason, string> = {
+    bounces: 'too many Messages went to addresses that do not exist',
+    complaints: 'too many recipients reported Messages as spam',
+    admin: 'paused by the platform',
+};
+
+const percent = (part: number, whole: number): string => `${whole === 0 ? 0 : Number(((part / whole) * 100).toFixed(2))} %`;
+
+/** What pauses an Account, as it stands: bounces for a missing address among all that ended, complaints among the delivered. */
+export const mailRates = ({ week }: Pick<MailAccount, 'week'>): string =>
+    `${week.noAddress} missing addresses (${percent(week.noAddress, week.delivered + week.noAddress + week.bounced)}), ${week.complained} complaints (${percent(week.complained, week.delivered)})`;
+
+/** The limit an admin typed, null for the pool's own; undefined when it is none. */
+export const typedLimit = (text: string): number | null | undefined => {
+    const typed = text.trim();
+    return typed === '' ? null : /^\d{1,8}$/.test(typed) && Number(typed) <= 10_000_000 ? Number(typed) : undefined;
+};

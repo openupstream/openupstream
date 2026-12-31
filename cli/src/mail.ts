@@ -2,7 +2,7 @@
  * `oup mail`: the domains a Project sends e-mail from, and sending
  * (ARCHITECTURE.md, "Mail"). Pure, so it is tested without an API.
  */
-import { MAIL_EVENT_TYPES, MAIL_LIMITS, type MailAttachment, type MailDomain, type MailDomainRecord, type MailEvent, type MailEventType, type MailMessageInput, type MailSuppression, type MailWebhook } from '@openupstream/sdk';
+import { MAIL_EVENT_TYPES, MAIL_LIMITS, type MailAttachment, type MailDomain, type MailDomainRecord, type MailEvent, type MailEventType, type MailMessageInput, type MailSending, type MailSuppression, type MailWebhook } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 const when = (timestamp: string): string => `${timestamp.slice(0, 16).replace('T', ' ')} UTC`;
@@ -69,6 +69,23 @@ export const formatMailEvents = (events: readonly MailEvent[]): string[] =>
 
 export const formatMailSuppressions = (entries: readonly MailSuppression[]): string[] =>
     entries.map((entry) => `${entry.address.padEnd(48)} ${entry.reason.padEnd(10)} ${when(entry.createdAt)}`);
+
+const PAUSED: Record<NonNullable<MailSending['paused']>['reason'], string> = {
+    bounces: 'too many Messages went to addresses that do not exist (oup mail log --type bounced)',
+    complaints: 'too many recipients reported Messages as spam (oup mail log --type complained)',
+    admin: 'by the platform',
+};
+
+/** Whether and how much the Account may send. */
+export const formatMailSending = (sending: MailSending, account: string): string[] => [
+    sending.paused === null
+        ? `${account} may send.`
+        : `${account} is paused since ${when(sending.paused.at)}: ${PAUSED[sending.paused.reason]}. Messages are refused, those accepted wait; contact support to have it lifted.`,
+    `  ${sending.acceptedLast24h} of ${sending.sendLimit} recipients in the last 24 hours, all of the Account's Projects together`,
+    ...(sending.probation
+        ? [`  on probation: the limit is ${MAIL_LIMITS.sendLimit} after ${MAIL_LIMITS.probation.days} days and ${MAIL_LIMITS.probation.delivered} delivered with few bounces and complaints`]
+        : []),
+];
 
 /** Where events go, and whether they arrive. */
 export const formatMailWebhook = (webhook: MailWebhook): string[] => [
