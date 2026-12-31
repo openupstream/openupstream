@@ -62,7 +62,9 @@ import { mailBudget } from './mail/budget.js';
 import { mailDns, mailDomainsPass } from './mail/check.js';
 import { ensureDkimKeys } from './mail/keys.js';
 import { leaseDeliveries, leasedContent, recordOutcomes } from './mail/queue.js';
+import { recordReturn } from './mail/returns.js';
 import { sendMessage } from './mail/send.js';
+import { webhookCalls } from './mail/webhook-call.js';
 import { type Message, sesClient, sesSend } from './mail.js';
 import { registryDeps } from './registry.js';
 import { err, ok } from './result.js';
@@ -103,6 +105,9 @@ const EVENTS_LOCK = 7_310_012;
 const MAIL_DOMAINS_LOCK = 7_310_014;
 /** How often the Mail domains whose check is due are looked for (decision 255). */
 const MAIL_DOMAINS_INTERVAL_MS = 30_000;
+const MAIL_WEBHOOKS_LOCK = 7_310_015;
+/** How often the webhook calls that are due are started (decision 265). */
+const MAIL_WEBHOOKS_INTERVAL_MS = 1_000;
 /** How often the stops of Services' and runs' containers are recorded (decision 203); Kubernetes keeps a container's last stop until its next. */
 const EVENTS_INTERVAL_MS = 30_000;
 const DNS_DELEGATIONS_LOCK = 7_310_013;
@@ -185,6 +190,7 @@ async function main(): Promise<void> {
                       lease: (asking) => leaseDeliveries(pool, config.value.kek, asking),
                       content: (messageId) => leasedContent(pool, config.value.kek, messageId),
                       record: (outcomes) => recordOutcomes(pool, outcomes),
+                      returned: (returned) => recordReturn(pool, config.value.kek, returned),
                   },
               }),
         madauthCallers: config.value.madauthCallers,
@@ -387,6 +393,7 @@ async function main(): Promise<void> {
     const interval = config.value.cleanupIntervalMs;
     const hosting = config.value.dnsHosting;
     const prometheusUrl = config.value.prometheusUrl;
+    const webhooks = webhookCalls({ pool, kek: config.value.kek, log });
     // Each loop's lock on a connection of its own, never one of `pool`'s (decision 191).
     const lockPools: pg.Pool[] = [];
     const locks = (name: string) => {
@@ -451,6 +458,7 @@ async function main(): Promise<void> {
         ...(mailHost === undefined
             ? []
             : [runExclusively('mail domains', locks('mail domains'), MAIL_DOMAINS_LOCK, () => mailDomainsPass({ pool, ...mailHost, log }), MAIL_DOMAINS_INTERVAL_MS, stop.signal, log)]),
+        ...(mailHost === undefined ? [] : [runExclusively('mail webhooks', locks('mail webhooks'), MAIL_WEBHOOKS_LOCK, webhooks.pass, MAIL_WEBHOOKS_INTERVAL_MS, stop.signal, log)]),
         runExclusively('events', locks('events'), EVENTS_LOCK, () => eventsPass({ pool, listResourcePods: resourcePodsLister(kubeConfig), log }), EVENTS_INTERVAL_MS, stop.signal, log),
         ...(hosting === undefined
             ? []
@@ -466,8 +474,8 @@ async function main(): Promise<void> {
                   ),
               ]),
     ]);
-    // The requests under way still need the pool.
-    await drained;
+    // The requests and webhook calls under way still need the pool.
+    await Promise.all([drained, webhooks.settled()]);
     // What was counted since the last minute's flush, before the pool goes.
     await limited.flush();
     await Promise.all(lockPools.map((locking) => locking.end()));

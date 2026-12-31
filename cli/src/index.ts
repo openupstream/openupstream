@@ -44,6 +44,9 @@
  *   oup dns import <domain> <file> | export <domain> | dnssec on|off|show <domain>
  *   oup mail domain list | add <domain> [--bounce <label>] | show <domain> | verify <domain> | delete <domain>
  *   oup mail grant <domain> (--service <name> | --job <name>) | revoke <domain> (--service <name> | --job <name>)
+ *   oup mail log [--limit <n>] [--message <id>] [--recipient <address>] [--type accepted|delivered|deferred|bounced|complained]
+ *   oup mail suppression list | remove <address>
+ *   oup mail webhook show | set <https url> | rotate | delete
  *   oup mail send --from <address> --to <address> --subject <text> (--text <text> | --text-file <path>) [--html-file <path>] [--attach <path>]
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | add <address> --function <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
@@ -96,6 +99,7 @@ import {
     type ServiceDetails,
     type Site,
     cliLogin,
+    MAIL_LIMITS,
     dnsZoneState,
 } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
@@ -125,8 +129,8 @@ import { componentProblem, describeChange, formatBytes, formatFunctions, parseLi
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
 import { certificateAdvice, dnsRecords, domainNamed, formatDomains, formatRoutes, hostedAdvice, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
+import { formatMailDomains, formatMailEvents, formatMailGrants, formatMailRecords, formatMailSuppressions, formatMailWebhook, mailDomainNamed, mailDomainState, mailLogQuery, mailMessage } from './mail.js';
 import { deleteWarning, dnssecReport, fullName, formatRecords, formatZones, importReport, parseTtl, recordMeant, recordPlace, recordText, recordType, recordValue, zoneAdvice, zoneNamed } from './dns.js';
-import { formatMailDomains, formatMailGrants, formatMailRecords, mailDomainNamed, mailDomainState, mailMessage } from './mail.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
 import { readSecretValue } from './stdin.js';
 import { type DesiredEnvironment, ENVIRONMENT_FLAGS, ENVIRONMENT_OPTIONS, type Environment, type EnvironmentFlags, desiredEnvironment, removedNames } from './environment.js';
@@ -255,6 +259,10 @@ const USAGE = `usage:
   oup mail domain delete <domain>
   oup mail grant <domain> (--service <name> | --job <name>)   (its containers may send from the domain)
   oup mail revoke <domain> (--service <name> | --job <name>)
+  oup mail log [--limit <n>] [--message <id>] [--recipient <address>] [--type accepted|delivered|deferred|bounced|complained]
+                                               (what happened to the Messages sent, newest first, 30 days)
+  oup mail suppression list | remove <address>   (addresses no longer sent to, after a bounce or a complaint)
+  oup mail webhook show | set <https url> | rotate | delete   (where those events are sent, signed; rotate replaces the secret)
   oup mail send --from <address> --to <address> --subject <text> (--text <text> | --text-file <path>) [--html-file <path>]
       [--cc <address>] [--bcc <address>] [--reply-to <address>] [--attach <path>]   (--to, --cc, --bcc, --reply-to and --attach may be repeated)
   oup route list
@@ -2036,7 +2044,81 @@ async function mailSend(args: string[]): Promise<void> {
     const attachments = await Promise.all((values.attach ?? []).map(async (path) => ({ filename: basename(path), content: (await read(path)).toString('base64') })));
     const { client, project } = await inProject(values.project);
     const sent = await client.sendMail(project.id, mailMessage({ ...values, from: values.from, to: values.to, subject: values.subject, replyTo: values['reply-to'], text, html, attachments }));
-    return sent.ok ? console.log(`Queued as ${sent.value.id}.`) : fail(sent.error.message);
+    if (!sent.ok) {
+        return fail(sent.error.message);
+    }
+    const suppressed = sent.value.suppressed ?? [];
+    console.log(`Queued as ${sent.value.id}; oup mail log --message ${sent.value.id} shows what becomes of it.${suppressed.length === 0 ? '' : ` Not sent to ${suppressed.join(', ')}: on the Suppression list.`}`);
+}
+
+/** `oup mail log`: the Delivery events (decision 265). */
+async function mailLog(args: string[]): Promise<void> {
+    const one = { type: 'string' } as const;
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: one, limit: one, message: one, recipient: one, type: one } });
+    if (positionals.length > 0) {
+        return fail(USAGE);
+    }
+    const query = mailLogQuery(values);
+    if (!query.ok) {
+        return fail(query.error);
+    }
+    const { client, project } = await inProject(values.project);
+    const events = await client.listMailEvents(project.id, query.value);
+    return events.ok ? console.log(formatMailEvents(events.value).join('\n') || 'No events.') : fail(events.error.message);
+}
+
+/** `oup mail suppression`: the addresses nothing is sent to any more. */
+async function mailSuppression(args: string[]): Promise<void> {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: { type: 'string' } } });
+    const [verb, address, ...extra] = positionals;
+    if (extra.length > 0 || !((verb === 'list' && address === undefined) || (verb === 'remove' && address !== undefined))) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    if (address !== undefined) {
+        const removed = await client.deleteMailSuppression(project.id, address);
+        return removed.ok
+            ? console.log(`${address} is off the Suppression list; ${project.name} can send to it again.`)
+            : fail(removed.error.status === 404 ? `${address} is not on the Suppression list of ${project.name}` : removed.error.message);
+    }
+    // Page after page: a list that ends in the middle would look complete.
+    let before: string | undefined;
+    let shown = 0;
+    for (;;) {
+        const page = await client.listMailSuppressions(project.id, { limit: MAIL_LIMITS.maxListed, ...(before === undefined ? {} : { before }) });
+        const entries = page.ok ? page.value : fail(page.error.message);
+        shown += entries.length;
+        if (entries.length > 0) {
+            console.log(formatMailSuppressions(entries).join('\n'));
+        }
+        before = entries.at(-1)?.id;
+        if (entries.length < MAIL_LIMITS.maxListed) {
+            return shown === 0 ? console.log('No address is suppressed.') : undefined;
+        }
+    }
+}
+
+/** `oup mail webhook`: where the Delivery events are sent. */
+async function mailWebhook(args: string[]): Promise<void> {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: { type: 'string' } } });
+    const [verb = '', url, ...extra] = positionals;
+    if (extra.length > 0 || !['show', 'set', 'rotate', 'delete'].includes(verb) || (verb === 'set') !== (url !== undefined)) {
+        return fail(USAGE);
+    }
+    const { client, project } = await inProject(values.project);
+    const none = `${project.name} has no webhook for Mail; oup mail webhook set <https url>`;
+    if (verb === 'delete') {
+        const deleted = await client.deleteMailWebhook(project.id);
+        return deleted.ok ? console.log(`Deleted the webhook of ${project.name}; the events stay in oup mail log.`) : fail(deleted.error.status === 404 ? none : deleted.error.message);
+    }
+    const answer = await (url !== undefined ? client.putMailWebhook(project.id, { url }) : verb === 'rotate' ? client.rotateMailWebhookSecret(project.id) : client.getMailWebhook(project.id));
+    if (!answer.ok) {
+        return fail(answer.error.status === 404 && url === undefined ? none : answer.error.message);
+    }
+    console.log(formatMailWebhook(answer.value).join('\n'));
+    if (verb === 'rotate') {
+        console.log(`  The old secret signs beside it for ${MAIL_LIMITS.webhookSecretOverlapHours} hours.`);
+    }
 }
 
 /** `oup mail grant` and `revoke`: which Services and Jobs send from a Mail domain (decision 242). */
@@ -2073,6 +2155,15 @@ async function mail(args: string[]): Promise<void> {
     const [noun, verb, ...rest] = args;
     if (noun === 'send') {
         return mailSend(args.slice(1));
+    }
+    if (noun === 'log') {
+        return mailLog(args.slice(1));
+    }
+    if (noun === 'suppression') {
+        return mailSuppression(args.slice(1));
+    }
+    if (noun === 'webhook') {
+        return mailWebhook(args.slice(1));
     }
     if (noun === 'grant' || noun === 'revoke') {
         return mailGrant(noun, args.slice(1));

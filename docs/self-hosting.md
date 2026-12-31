@@ -515,8 +515,7 @@ production servers exist; that part is written then.
 ### Mail's DKIM records
 
 Only for an installation that is to offer Mail (off by default; without a
-send limit, events or a Suppression list yet, Build order 20, so for
-Accounts you trust). Take a domain used for nothing else, ours
+send limit yet, Build order 20, so for Accounts you trust). Take a domain used for nothing else, ours
 is `oupmail.net`, with its zone at bunny.net, and install with it:
 
 ```bash
@@ -545,12 +544,27 @@ kubectl label node <node> openupstream.io/mail-pool=main openupstream.io/mail-ad
 
 A second node gets `openupstream.io/mail-pool=probation`. Run
 `platform.sh` again: it installs a sender for each labelled pool and, on
-those nodes, the agent that makes its mail leave from that address
-(decision 257). Check that the sender names the address:
+those nodes, the agent that makes its mail leave from that address and
+leads port 25 of it to the sender (decisions 257 and 265). Check that the sender names the address:
 
 ```bash
 kubectl -n openupstream-system logs deployment/mail-sender-main --tail=5
 ```
+
+Bounces and complaints come back to port 25 of the same addresses, so
+incoming port 25 must be open too, at the provider's firewall and on the
+node. In the zone of `MAIL_HOST_DOMAIN`, set for the host `bounce` an MX
+record per mail address, to its reverse DNS name, and one SPF record that
+lists them all:
+
+```text
+bounce.oupmail.net.  MX   10 out1.site1.oupmail.net.
+bounce.oupmail.net.  TXT  "v=spf1 ip4:203.0.113.5 -all"
+```
+
+From a machine outside, `nc out1.site1.oupmail.net 25` greets with
+"bounces and complaints only". Complaint feedback loops of mailbox
+providers are registered with the address `fbl@bounce.oupmail.net`.
 
 ## 6. Amazon SES: madAuth's e-mails
 

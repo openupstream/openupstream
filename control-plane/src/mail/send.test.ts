@@ -10,8 +10,8 @@ import { dkimVerifies } from '../testing/dkim.js';
 import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { deleteMailGrant, putMailGrant } from './grants.js';
 import { dkimPublicKeys, ensureDkimKeys } from './keys.js';
-import { leaseDeliveries, leasedContent } from './queue.js';
-import { type SendReply, messageTag, sendMessage } from './send.js';
+import { leaseDeliveries, leasedContent, messageTag } from './queue.js';
+import { type SendReply, sendMessage } from './send.js';
 import { createMailDomain, getMailDomain, recordCheck } from './store.js';
 
 const kek: KeyEncryptionKey = { id: 'kek-1', key: randomBytes(32) };

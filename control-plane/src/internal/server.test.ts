@@ -17,6 +17,7 @@ import {
     INTERNAL_JOBS_PATH,
     INTERNAL_MAIL_LEASES_PATH,
     INTERNAL_MAIL_OUTCOMES_PATH,
+    INTERNAL_MAIL_RETURNS_PATH,
     type MailLease,
     type MailOutcome,
     internalMailContentPath,
@@ -181,6 +182,7 @@ before(async () => {
             lease: async (asking) => [{ ...mailLease, attempt: asking.limit }],
             content: async (id) => (id === mailLease.messageId ? ok(Buffer.from([0x46, 0xff, 0x0d, 0x0a])) : id === unknownId ? ok(undefined) : err('sealed with another key')),
             record: async (outcomes) => void mailReported.push(...outcomes),
+            returned: async (returned) => returned.kind === 'bounce',
         },
         removeUser: async (subject) => void madauthCalls.push(`user ${subject}`),
         revokeApiKey: async (subject, keyId) => void madauthCalls.push(`key ${subject} ${keyId}`),
@@ -465,6 +467,13 @@ test('the sender leases deliveries, reads a leased Message and reports outcomes;
     assert.equal((await call(INTERNAL_MAIL_OUTCOMES_PATH, { outcomes })).status, 204);
     assert.deepEqual(mailReported, outcomes);
     assert.equal((await call(INTERNAL_MAIL_OUTCOMES_PATH, { outcomes: [{ deliveryId, leaseId, result: 'lost' }] })).status, 400);
+
+    const bounce = await call(INTERNAL_MAIL_RETURNS_PATH, { kind: 'bounce', address: 'b-1.2', status: '5.1.1', response: 'no such user' });
+    assert.deepEqual([bounce.status, await bounce.json()], [200, { recorded: true }]);
+    const complaint = await call(INTERNAL_MAIL_RETURNS_PATH, { kind: 'complaint', recipients: ['ada@a.example'] });
+    assert.deepEqual([complaint.status, await complaint.json()], [200, { recorded: false }]);
+    assert.equal((await call(INTERNAL_MAIL_RETURNS_PATH, { kind: 'letter' })).status, 400);
+    assert.equal((await call(INTERNAL_MAIL_RETURNS_PATH, { kind: 'complaint', recipients: [] }, operator)).status, 403);
 
     assert.equal((await call(INTERNAL_MAIL_LEASES_PATH, { pool: 'main', limit: 1 }, operator)).status, 403);
     assert.equal((await call(internalMailContentPath(mailLease.messageId), undefined, operator)).status, 403);

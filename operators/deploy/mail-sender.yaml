@@ -9,8 +9,10 @@
 #
 # The sender itself is an ordinary pod without rights, which its
 # NetworkPolicy lets reach DNS, the control plane's internal API and port 25
-# outside the cluster, nothing else. The mail address agent beside it makes
-# those connections leave from the mail address. The two Deployments, one
+# outside the cluster, nothing else, and on which only what connects to port
+# 25 of the mail address reaches its port 2525 (bounce notices and complaint
+# reports). The mail address agent beside it makes the connections leave
+# from the mail address, and leads those that come in to the pod. The two Deployments, one
 # per pool, are in mail-sender-deployment.yaml. Images are pinned by digest
 # when applied (infra/dev-cluster/platform.sh).
 apiVersion: v1
@@ -29,7 +31,26 @@ spec:
   podSelector:
     matchLabels: {app.kubernetes.io/name: mail-sender}
   policyTypes: [Ingress, Egress]
-  ingress: []
+  ingress:
+    # Anyone's mail server: the agent's rule leaves the source address as it
+    # is, so nothing inside the cluster connects here.
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - {port: 2525, protocol: TCP}
   egress:
     - to:
         - namespaceSelector:

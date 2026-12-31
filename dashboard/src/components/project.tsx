@@ -41,6 +41,7 @@ import { BucketCard, BucketForm, DomainCard, DomainForm } from './routing';
 import { Keys, LISTED_CALLS } from './keys';
 import { DnsDomainCard, DnsDomainForm } from './dns';
 import { MailDomainCard, MailDomainForm } from './mail';
+import { MailActivity } from './mail-activity';
 import { Secrets } from './secrets';
 import { useAccounts } from './accounts';
 import { ServiceCard, ServiceForm } from './services';
@@ -579,6 +580,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             </ul>
                         </Section>
                     )}
+                    {mailDomains !== undefined && section === 'mail' && <MailActivity projectId={project.id} />}
                 </div>
             </div>
         </SitesContext.Provider>

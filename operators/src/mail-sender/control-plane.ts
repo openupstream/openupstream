@@ -1,5 +1,5 @@
 /** The sender's calls to the control plane's internal API (decision 258). */
-import { INTERNAL_MAIL_LEASES_PATH, INTERNAL_MAIL_OUTCOMES_PATH, type MailLease, type MailLeaseRequest, type MailOutcome, internalMailContentPath } from '@openupstream/sdk';
+import { INTERNAL_MAIL_LEASES_PATH, INTERNAL_MAIL_OUTCOMES_PATH, INTERNAL_MAIL_RETURNS_PATH, type MailLease, type MailLeaseRequest, type MailOutcome, type MailReturn, internalMailContentPath } from '@openupstream/sdk';
 import type { FetchRowsError } from '../control-plane.js';
 import { type Result, err, ok } from '../result.js';
 
@@ -21,7 +21,10 @@ const isLease = (value: unknown): value is MailLease => {
     );
 };
 
-export function controlPlaneMail(baseUrl: string, token: () => Promise<string>): MailQueue {
+export function controlPlaneMail(baseUrl: string, token: () => Promise<string>): MailQueue & {
+    /** Hands over a bounce notice or complaint report; whether it named a delivery of ours. */
+    readonly returned: (returned: MailReturn) => Promise<Result<boolean, FetchRowsError>>;
+} {
     const describe = (error: unknown): string =>
         error instanceof Error ? (error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message) : String(error);
     /** The answer's body, read within the timeout too. */
@@ -50,6 +53,10 @@ export function controlPlaneMail(baseUrl: string, token: () => Promise<string>):
                 .then((text) => JSON.parse(text) as unknown)
                 .catch(() => undefined);
             return Array.isArray(leases) && leases.every(isLease) ? ok(leases) : err({ kind: 'malformed', message: 'expected an array of leases' });
+        },
+        returned: async (returned) => {
+            const answer = await call(INTERNAL_MAIL_RETURNS_PATH, returned);
+            return answer.ok ? ok(answer.value.toString('utf8') === '{"recorded":true}') : answer;
         },
         content: (messageId) => call(internalMailContentPath(messageId)),
         report: async (outcomes) => {

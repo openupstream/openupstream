@@ -1477,10 +1477,11 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 262,
+Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262 and 265,
 [ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-Built so far: Mail domains, the queue, the sender and sending (Build
-order 20, steps 2 to 4). Sending only, and for transactional mail:
+Built so far: Mail domains, the queue, the sender, sending, Delivery
+events, the Suppression list and the webhook (Build order 20, steps 2 to
+5). Sending only, and for transactional mail:
 codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
@@ -1535,7 +1536,8 @@ codes, notifications, receipts.
 - The control plane refuses a Message whose `from` is at no verified Mail
   domain of the Project, whose Account is paused or over its send limit,
   or that has no recipient left after those on the Suppression list are
-  taken out. It builds the MIME message, signs it with the platform's
+  taken out (422); a Message that keeps some recipients answers the others
+  as `suppressed`. It builds the MIME message, signs it with the platform's
   DKIM key and puts it in the queue, in its own Database: the Message
   with its signed bytes once, sealed with the Project's data key like a
   Secret's value and opened only when a delivery is leased, and a
@@ -1546,7 +1548,8 @@ codes, notifications, receipts.
   product: `operators/src/mail-sender`, once in each compute Site on a
   labelled node with an address used for nothing but mail. It is an
   ordinary pod (decision 257): its NetworkPolicy lets it reach DNS, the
-  internal API and port 25 at public addresses, nothing else. Its
+  internal API and port 25 at public addresses, nothing else, and lets in
+  only the internet's mail servers, to the port it listens on. Its
   connections to port 25 leave from the mail address by a rule on the
   node, which the mail address agent (`operators/src/mail-address-agent`,
   a DaemonSet on the mail nodes, on the node's network with NET_ADMIN)
@@ -1590,22 +1593,36 @@ codes, notifications, receipts.
   text: the address does not exist or is disabled (5.1.x, 5.2.1), which
   puts it on the Suppression list; the mailbox is full or the message
   too large (5.2.2, 5.3.4), which does not; and refused for its content
-  or our reputation (5.7.x, a blocklist named), which does not either
-  and counts against the sending address in a platform alert. The
-  customer gets events, never a bounce message.
+  or our reputation (5.7.x, the sender's address in 5.1.7 and 5.1.8, a
+  blocklist named), which does not either and counts against the sending
+  address in a platform alert (Build order 20, step 6). The API calls them
+  `address`, `undeliverable` and `refused`; a reason that cannot be told
+  is `undeliverable`, and a delivery nobody took within 72 hours is
+  `expired`, a fourth. A recipient domain that does not exist, or that
+  takes no mail (a null MX), is `address`. The control plane classifies,
+  the sender only says what was answered. The customer gets events, never
+  a bounce message.
 - Each sender listens on port 25 of its mail address for what comes
   back, and for nothing else: it never relays and never sends an answer
-  by mail. A delivery's envelope sender is `b-<delivery id>.<MAC>` at
+  by mail. The mail address agent leads that port to the sender's pod
+  (port 2525) by a second rule in its table, a destination translation
+  that leaves the source address as it is (decision 265). No STARTTLS
+  there. A delivery's envelope sender is `b-<delivery id>.<MAC>` at
   the bounce host or the customer's bounce subdomain, the MAC made by
   the control plane, so nobody can report a bounce for a delivery that
   was not theirs to receive. A bounce notice (RFC 3464) to such an
   address is read and reported as a bounce of its kind. A complaint
-  report (RFC 5965) to `fbl@` is matched to its Message by a header of
-  ours in the message it returns, and to the recipient by the address
-  the report names, which goes on the Suppression list. A Message is
-  signed once for all its recipients, so when a report hides the
-  address and the Message had more than one, the complaint counts
-  against the Account and suppresses nobody.
+  report (RFC 5965) to `fbl@` the bounce host is matched to its delivery by
+  the envelope sender it names, where it does. Otherwise it is matched to
+  its Message by a header of ours in the message it returns (its id with
+  a MAC, too), and to the recipient by the address the report names, or
+  because the Message had only one. The address goes on the Suppression
+  list. When a report hides the address and the Message had more than one,
+  the complaint is an event without a recipient, once per Message, counts
+  against the Account and suppresses nobody. What names no delivery of
+  ours is dropped. A delivery bounces once and complains once, also after
+  it was delivered; while the control plane cannot be reached the sender
+  answers "try later".
   At most 1 MB a message and 10 connections from one address; anything
   else is refused at `RCPT TO`.
 - Libraries, for the well-specified parts only: nodemailer (MIT-0, no
@@ -1616,9 +1633,27 @@ codes, notifications, receipts.
 - A Delivery event is what happened to a Message for one recipient:
   accepted, delivered, deferred, bounced, complained. Kept 30 days, read
   through the API and `oup mail log` and sent to a webhook the Project
-  names, signed. A hard bounce or a complaint puts the address on the
-  Project's Suppression list, which the customer may read and remove
-  from.
+  names, signed. A bounce of the kind `address` or a complaint puts the
+  address on the Project's Suppression list, which the customer may read
+  and remove from; Messages queued before that are still tried. The
+  cleanup pass deletes events after 30 days, and then the Message with its
+  recipients. The Suppression list stays until the Project goes.
+- The webhook (decision 265): one URL per Project, https only, called by
+  the control plane once per event as
+  [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks)
+  has it, with an HMAC-SHA256 signature. The secret is shown when the
+  webhook is made or the secret replaced; the old one then signs beside
+  the new for 24 hours. A call may come twice and out of order; the event's
+  id tells. Only a 2xx within 15 seconds counts. A webhook that fails is
+  offline as a whole: its events wait, and one call at a time tests it,
+  after 5 seconds, 1, 5 and 30 minutes and then every hour, each time with
+  the event tried least recently. Once one is taken, the rest follow, at
+  most 4 at once. An event that fails again although others were taken
+  since is retried by itself, 8 times. An event waits at most 72 hours; it
+  stays in the log. The URL is the customer's choice, so the address is
+  checked in the lookup the connection is made with, one that is not
+  public is refused, no redirect is followed, and of the answer only the
+  status is read and shown.
 - Sending pools (decision 243): the probation pool and the main pool, an
   address each to start with: the main pool's in the default Home site,
   the probation pool's in the other compute Site. A new Account sends
@@ -2660,6 +2695,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 262 | How a Message is sent (carries out decision 242). A Service's or Job's pods send to the mail API, a port of the control plane of its own (8086), with a projected token for an audience of its own, `openupstream-mail`, beside the key API's; what they may send from is their grants on Mail domains, read on every call. The limit of 10 MB counts the Message as it is sent, and `from` must be at the Mail domain itself, not below it. An idempotency key answers the first Message for 24 hours and refuses another one under it. The signature also covers headers that are not there, so none can be added on the way. Each control plane replica admits 24 MiB of request bodies at a time, 12 MiB of one Project, and answers 503 above that, with 4 MiB beside it for requests of at most 256 KiB; its memory limit goes from 256 to 512 MiB. Until promotion exists every Account sends from the probation pool | the key API's port and token for both; pods calling the public API; no admission, with a larger memory limit | the audience is all that keeps a leaked token of one product from being used for the other, as our pods present it directly, where AWS and Google exchange it for credentials first; a 10 MB Message takes about ten times its size on the way (two at once and those waiting took a replica to about 340 MB), and customers' containers send as many as they like. Costs: one more port, egress rule and token; under many large Messages at once callers have to try again, which the SDK does |
 | 263 | A Hetzner dev cluster past its reserved hours (decision 261) is deleted automatically: a launchd job on the maintainer's Mac runs `infra/dev-cluster-hetzner/reaper.sh` every 10 minutes, which runs `down.sh` for each open entry of the ledger 15 minutes after its hours ended. It runs a copy of the scripts outside the checkouts, with the `hcloud` context pinned at the install | a scheduled GitHub Actions workflow, which runs while the Mac sleeps but needs the Hetzner token and the bunny.net key as secrets of a public repository; a background process started by `up.sh`, which a restart ends; servers that delete themselves, which would need the token on each; only blocking new clusters, as before | a forgotten cluster was the one way left to exceed the budget, by about €4.80 a day. Costs: a test whose hours nobody extends loses its cluster; nothing is deleted while the Mac sleeps; the copy is updated by hand |
 | 264 | How customers meet DNS hosting ([ADR-0026](docs/adr/0026-dns-hosting.md)). The dashboard keeps "Domains", the addresses a Project is served at, and gets a section "DNS" beside it for the domains whose records are kept here; each says in a line what it is for and links to the other. Neither it nor `oup` speaks of zones to the customer. `oup dns record` takes a record as `dig` prints it, name in full, then type, then value as separate words; it goes to the closest domain of the Project, and `--domain` names another. The website documents DNS hosting as part of the product | one section for both; renaming "Domains"; `<domain> <name> <type> <value>` with `@` for the domain itself (Vercel, doctl); the whole record as one quoted argument | a custom domain at another DNS provider stays the usual case, and most of a domain's records have nothing to do with a Project's addresses, so one list would mix two things. A full name can be pasted from `dig`, cannot be mistaken for a name below the domain and needs no `@` |
+| 265 | Delivery events, what comes back and the webhook (carries out decision 250). Port 25 of the mail address is led to the sender's pod by a destination translation of the mail address agent's, beside its source translation. A webhook gets every event as Standard Webhooks 1.0.0, called by the control plane itself, which connects only to an address it has checked. A webhook that fails is paused as a whole and tested by one call at a time, at most hourly; events wait up to 72 hours, and one that fails while others are taken is given up after 8 tries. A complaint is matched by the envelope sender it names before our header. A fourth kind of bounce, `expired`, is a delivery nobody took in 72 hours. A Message goes once its events have | `hostPort`, or a listener on the node's network; headers and an envelope of our own; no signature (Postmark); a worker of its own for the calls; retrying every event by itself (Resend: 8 times over 28 hours) and then disabling the webhook | `hostPort` opens port 25 on every address of the node, and NetworkPolicies do not apply on its network. Standard Webhooks has libraries in most languages, and a format cannot change once customers verify it. The control plane already calls registries customers name. A dead receiver would get 8 useless calls for each waiting event, and a disabled one is not noticed. Costs: the guard on webhook addresses is our code alone, in the process that holds the Database connection; a receiver that comes back may wait an hour for the next test; one event it cannot digest can delay the others as long when it was the only one waiting; reports arrive unencrypted (no STARTTLS on port 25); a recipient of a Message can complain in the name of another recipient of it |
 
 ## Open questions
 
@@ -3828,9 +3864,9 @@ Decisions table once it is settled.
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
 
-20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 262, [ADR-0025](docs/adr/0025-mail.md),
+20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262 and 265, [ADR-0025](docs/adr/0025-mail.md),
     [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-    Steps, a pull request each; 1 to 4 are done:
+    Steps, a pull request each; 1 to 5 are done:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
        written for it, nothing kept in the repository (decision 247).
@@ -3872,7 +3908,12 @@ Decisions table once it is settled.
        ones were refused, and a control plane replica peaked at 248 MB.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
        bounce notices and complaint reports, the Suppression list, the
-       webhook, `oup mail log`.
+       webhook, `oup mail log`. Built (decision 265), with the dashboard's
+       part. Tried on a Hetzner dev cluster: bounces and complaints
+       sent from outside to port 25 reached the sender with their source
+       address and were recorded, forged ones and other mailboxes were
+       refused or dropped, a pod could not reach that port, and a webhook
+       that was down got every event once it was back.
     6. The send limit, probation, pausing, the platform alerts and the
        admins' page.
     7. Metering and the price on the website's billing page.

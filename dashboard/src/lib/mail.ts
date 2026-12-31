@@ -1,4 +1,4 @@
-import { HOSTNAME, MAIL_LIMITS, type MailDomain, type MailDomainRecord, type MailHostReport } from '@openupstream/sdk';
+import { HOSTNAME, MAIL_LIMITS, type MailDomain, type MailDomainRecord, type MailEvent, type MailHostReport, type MailWebhook } from '@openupstream/sdk';
 
 /** Whether a Mail domain is verified, in words. */
 export const mailDomainLabel = (mail: Pick<MailDomain, 'verification'>): string =>
@@ -30,3 +30,21 @@ export const mailDomainProblem = (domain: string, existing: readonly Pick<MailDo
           : existing.some((mail) => mail.domain === domain)
             ? `This Project has ${domain} already.`
             : undefined;
+
+const BOUNCED: Record<NonNullable<MailEvent['bounce']>, string> = {
+    address: 'bounced: no such address',
+    undeliverable: 'bounced',
+    refused: 'bounced: refused',
+    expired: 'bounced: not delivered in time',
+};
+
+export const mailEventLabel = (event: Pick<MailEvent, 'type' | 'bounce'>): string =>
+    event.bounce !== null ? BOUNCED[event.bounce] : { accepted: 'accepted', delivered: 'delivered', deferred: 'deferred, tried again', bounced: 'bounced', complained: 'reported as spam' }[event.type];
+
+/** Whether the webhook's calls arrive, in words. */
+export const webhookLabel = (webhook: Pick<MailWebhook, 'failingSince' | 'lastSuccessAt'>): string =>
+    webhook.failingSince !== null ? 'failing' : webhook.lastSuccessAt === null ? 'not called yet' : 'working';
+
+/** What is wrong with a webhook's URL; undefined when nothing is. */
+export const webhookProblem = (url: string): string | undefined =>
+    !URL.canParse(url) || new URL(url).protocol !== 'https:' ? 'Enter an address that starts with https://, e.g. https://example.com/hooks/mail.' : undefined;

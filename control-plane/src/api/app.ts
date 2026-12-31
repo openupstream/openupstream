@@ -47,6 +47,7 @@ import {
     isReservedServiceName,
     postgresNameFor,
     HOSTNAME,
+    MAIL_EVENT_TYPES,
     MAIL_LIMITS,
     DNS_RECORD_TYPES,
     type DnsRecordInput,
@@ -217,10 +218,12 @@ import { whileNaming } from '../environment/lock.js';
 import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
 import { type MailDns, lookUpRecords, mailHostReport } from '../mail/check.js';
 import { type MailBudget, declaredBytes, mailBudget, readWithin } from '../mail/budget.js';
+import { deleteMailSuppression, listMailEvents, listMailSuppressions } from '../mail/events.js';
 import { deleteMailGrant, putMailGrant } from '../mail/grants.js';
 import { dkimPublicKeys } from '../mail/keys.js';
 import { sendMessage } from '../mail/send.js';
 import { createMailDomain, deleteMailDomain, getMailDomain, listMailDomains, mailDomainForCheck, recordCheck } from '../mail/store.js';
+import { deleteMailWebhook, getMailWebhook, putMailWebhook, rotateMailWebhookSecret } from '../mail/webhooks.js';
 import { listKeyCalls } from '../keys/calls.js';
 import { createKey, deleteKeyGrant, getKey, listKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
 import {
@@ -571,6 +574,26 @@ const eventsQuery = z.object({
 const keyCallsQuery = z.object({
     limit: z.string().regex(/^\d{1,4}$/, 'a whole number').transform(Number).pipe(z.number().min(1).max(KEY_CALL_LIMITS.maxListed)).optional(),
     before: z.string().regex(/^\d{1,18}$/, "a call's id").optional(),
+});
+
+const mailListQuery = {
+    limit: z.string().regex(/^\d{1,4}$/, 'a whole number').transform(Number).pipe(z.number().min(1).max(MAIL_LIMITS.maxListed)).optional(),
+    before: z.string().regex(/^\d{1,18}$/, "an entry's id").optional(),
+};
+const mailEventsQuery = z.object({
+    ...mailListQuery,
+    message: z.string().regex(UUID, "a Message's id").optional(),
+    recipient: z.string().max(320).optional(),
+    type: z.enum(MAIL_EVENT_TYPES).optional(),
+});
+const mailSuppressionsQuery = z.object({ ...mailListQuery, address: z.string().max(320).optional() });
+
+const mailWebhookInput = z.strictObject({
+    url: z
+        .string()
+        .max(MAIL_LIMITS.maxWebhookUrlLength)
+        .refine((text) => URL.canParse(text) && new URL(text).protocol === 'https:', 'an https:// URL')
+        .refine((text) => !URL.canParse(text) || (new URL(text).username === '' && new URL(text).password === ''), 'no user name or password: calls are signed'),
 });
 
 const secretValueInput = z.strictObject({
@@ -2762,6 +2785,82 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         const project = await projectOf(c.get('accountIds'), projectId);
         return project === undefined || deps.mail === undefined || !UUID.test(id) ? undefined : getMailDomain(pool, deps.mail.hostDomain, project.id, id);
     };
+
+    // Delivery events, the Suppression list and the webhook (decisions 250 and 265). They are read and removed also where Mail is off.
+    app.get('/v1/projects/:projectId/mail/events', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const query = mailEventsQuery.safeParse(c.req.query());
+        if (!query.success) {
+            return c.json(invalid(query.error.issues), 400);
+        }
+        const { message, limit = MAIL_LIMITS.defaultListed, ...rest } = query.data;
+        return c.json(await listMailEvents(pool, project.id, { ...rest, limit, messageId: message }));
+    });
+
+    app.get('/v1/projects/:projectId/mail/suppressions', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const query = mailSuppressionsQuery.safeParse(c.req.query());
+        if (!query.success) {
+            return c.json(invalid(query.error.issues), 400);
+        }
+        return c.json(await listMailSuppressions(pool, project.id, { ...query.data, limit: query.data.limit ?? MAIL_LIMITS.defaultListed }));
+    });
+
+    app.delete('/v1/projects/:projectId/mail/suppressions/:address', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        const deleted = project !== undefined && (await deleteMailSuppression(pool, project.id, c.req.param('address')));
+        return deleted ? c.body(null, 204) : c.json(notFound, 404);
+    });
+
+    app.get('/v1/projects/:projectId/mail/webhook', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        const webhook = project === undefined ? undefined : await getMailWebhook(pool, project.id);
+        return webhook === undefined ? c.json(notFound, 404) : c.json(webhook);
+    });
+
+    app.put('/v1/projects/:projectId/mail/webhook', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        if (deps.mail === undefined) {
+            return c.json(mailOff, 503);
+        }
+        const input = mailWebhookInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const put = await putMailWebhook(pool, deps.kek, project.id, input.data.url);
+        if (!put.ok) {
+            throw new Error(`cannot seal a webhook secret: ${put.error.kind}`);
+        }
+        return put.value === undefined ? c.json(notFound, 404) : c.json(put.value, put.value.secret === undefined ? 200 : 201);
+    });
+
+    /** Replaces the secret; the old one signs beside the new for a day. */
+    app.post('/v1/projects/:projectId/mail/webhook/secret', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        const rotated = await rotateMailWebhookSecret(pool, deps.kek, project.id);
+        if (!rotated.ok) {
+            throw new Error(`cannot seal a webhook secret: ${rotated.error.kind}`);
+        }
+        return rotated.value === undefined ? c.json(notFound, 404) : c.json(rotated.value);
+    });
+
+    app.delete('/v1/projects/:projectId/mail/webhook', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        const deleted = project !== undefined && (await deleteMailWebhook(pool, project.id));
+        return deleted ? c.body(null, 204) : c.json(notFound, 404);
+    });
 
     // Grants on a Mail domain (decisions 242 and 262): which Services and Jobs of the Project send from it.
     app.put('/v1/projects/:projectId/mail/domains/:mailDomainId/grants/:holderId', async (c) => {

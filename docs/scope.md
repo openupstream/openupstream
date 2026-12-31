@@ -126,8 +126,9 @@ deletes it all.
    `@openupstream/sdk/keys` for containers, and the dashboard's read-only
    list with the newest calls.
 10. **Mail** (decision 240, designed; Mail domains, sending and the sender
-    are built, decisions 255, 258 and 262; Delivery events, the Suppression
-    list, the send limit and billing are not, and it is not live yet):
+    are built, decisions 255, 258 and 262, and so are Delivery events, the
+    Suppression list and the webhook, decision 265; the send limit and
+    billing are not, and it is not live yet):
     sending e-mail from
     your own domain through the API, as Amazon SES does. You add a Mail
     domain to a Project and set the DNS records it names (DKIM, and
@@ -137,7 +138,7 @@ deletes it all.
     ourselves, from servers in Germany, with no other provider in
     between. What happened to each message (delivered, deferred,
     bounced, complained) is kept 30 days and sent to a webhook; addresses
-    that bounced or complained go on the Project's Suppression list and
+    that do not exist or complained go on the Project's Suppression list and
     are not mailed again. A new Account sends under a lower send limit from
     separate addresses until it has a clean history, and an Account with
     too many bounces or complaints is paused. For transactional mail

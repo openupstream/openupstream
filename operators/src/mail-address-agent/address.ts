@@ -39,15 +39,29 @@ export const nodeAddressesOf = (json: string): ReadonlySet<string> =>
         ),
     );
 
+/** Where the sender listens for what comes back (../mail-sender/listener.ts): port 25 takes privileges it does not have. */
+export const RETURNS_PORT = 2525;
+
 const TABLE = 'ip openupstream-mail';
 
 /**
  * The whole table, replaced in one transaction: the senders' connections
  * to port 25 get the mail address as their source. Before the CNI's own
  * source translation (priority srcnat, 100): the first one to set an
- * address keeps it. Without a pod or address the table is empty.
+ * address keeps it. And what connects to port 25 of the mail address
+ * reaches `listener`, the sender that runs, with its own source address,
+ * before the CNI's and kube-proxy's rules (priority dstnat, -100). Without
+ * a pod or address the table is empty.
  */
-export function rules(podIps: readonly string[], address: string | undefined): string {
+export function rules(podIps: readonly string[], address: string | undefined, listener?: string): string {
+    const incoming =
+        address === undefined || listener === undefined
+            ? ''
+            : `    chain prerouting {
+        type nat hook prerouting priority -110; policy accept;
+        ip daddr ${address} tcp dport 25 dnat to ${listener}:${RETURNS_PORT}
+    }
+`;
     const chain =
         address === undefined || podIps.length === 0
             ? ''
@@ -56,7 +70,7 @@ export function rules(podIps: readonly string[], address: string | undefined): s
         ip saddr { ${podIps.join(', ')} } tcp dport 25 snat to ${address}
     }
 `;
-    return `table ${TABLE} {}\ndelete table ${TABLE}\ntable ${TABLE} {\n${chain}}\n`;
+    return `table ${TABLE} {}\ndelete table ${TABLE}\ntable ${TABLE} {\n${chain}${incoming}}\n`;
 }
 
 /** What the agent wrote for a sender; undefined when it is not that. */

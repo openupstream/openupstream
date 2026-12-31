@@ -56,6 +56,7 @@ field the API objected to.
 | Domains and Routes | `listDomains`, `createDomain`, `verifyDomain`, `pointDomain`, `deleteDomain`, `listRoutes`, `createRoute`, `deleteRoute` |
 | DNS | `listDnsZones`, `createDnsZone`, `getDnsZone`, `verifyDnsZone`, `deleteDnsZone`, `listDnsRecords`, `createDnsRecord`, `updateDnsRecord`, `deleteDnsRecord`, `importDnsZone`, `exportDnsZone`, `startDnssec`, `stopDnssec` |
 | Mail domains | `listMailDomains`, `createMailDomain`, `getMailDomain`, `verifyMailDomain`, `deleteMailDomain` |
+| Delivery events, the Suppression list and the webhook | `listMailEvents`, `listMailSuppressions`, `deleteMailSuppression`, `getMailWebhook`, `putMailWebhook`, `rotateMailWebhookSecret`, `deleteMailWebhook` |
 | Services | `listServices`, `createService`, `getService`, `updateService`, `deployService`, `deleteService`, `serviceLogs` |
 | Front Functions | `uploadFunctionComponent`, `listFunctions`, `createFunction`, `getFunction`, `updateFunction`, `deleteFunction`, `functionLogs` |
 | Jobs | `listJobs`, `createJob`, `getJob`, `updateJob`, `deployJob`, `deleteJob`, `startJobRun`, `listJobRuns`, `getJobRun`, `deleteJobRun`, `jobRunLogs` |
@@ -133,13 +134,41 @@ most 50 recipients, who each get the Message once. A Message has at most
 attachments are bytes or base64. `headers` adds headers of your own, such
 as `List-Unsubscribe` or `In-Reply-To`.
 
-`{ ok: true, value: { id } }` means the Message is queued, not that it has
-arrived. The same `idempotencyKey` again within 24 hours sends nothing and
-answers the first Message's id, so a job that starts over does not mail
-twice; without one, the client still makes sure that its own repeated
-attempts are not sent twice. Errors come back as for Keys: `no-identity`,
-`unreachable`, or `status` with 400 for a Message that is not valid, 403
-without a grant or while the Mail domain is not verified, 409 for an
-idempotency key that was used for another Message, 413 above 10 MB and 429
-above 20 calls a second. From outside the platform, send with
-`client.sendMail(projectId, message)` and an Account token.
+`{ ok: true, value: { id } }` means the Message is queued, not that it
+has arrived; `suppressed` beside the id names recipients it is not sent
+to, because they are on the Project's Suppression list. What becomes of
+it is in the Project's Delivery events (`client.listMailEvents`, `oup
+mail log`) and is sent to its webhook. The same `idempotencyKey` again
+within 24 hours sends nothing and answers the first Message's id, so a
+job that starts over does not mail twice; without one, the client still
+makes sure that its own repeated attempts are not sent twice. Errors
+come back as for Keys: `no-identity`, `unreachable`, or `status` with
+400 for a Message that is not valid, 403 without a grant or while the
+Mail domain is not verified, 409 for an idempotency key that was used
+for another Message, 422 when every recipient is on the Suppression
+list, 413 above 10 MB and 429 above 20 calls a second. From outside the
+platform, send with `client.sendMail(projectId, message)` and an Account
+token.
+
+### The webhook
+
+`oup mail webhook set https://shop.example/hooks/mail` has every Delivery
+event sent to your app as it happens, as
+[Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks).
+Check the signature with one of its libraries, over the body as it
+arrived:
+
+```ts
+import { Webhook } from 'standardwebhooks';
+import type { MailWebhookCall } from '@openupstream/sdk';
+
+const call = new Webhook(process.env.MAIL_WEBHOOK_SECRET).verify(rawBody, headers) as MailWebhookCall;
+if (call.type === 'mail.bounced' && call.data.bounce === 'address') {
+    // call.data.recipient does not exist: ask for another address
+}
+```
+
+Answer with a 2xx within 15 seconds and do longer work afterwards. A call
+may come twice and out of order; `webhook-id` tells one event from another.
+While your app does not answer, its events wait for up to 72 hours and one
+call at a time, at most hourly, tests whether it is back.

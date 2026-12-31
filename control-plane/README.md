@@ -217,7 +217,14 @@ what the control plane sees.
 | `DELETE /v1/projects/{id}/mail/domains/{id}` | 204 |
 | `PUT /v1/projects/{id}/mail/domains/{id}/grants/{service or job id}` | lets the Service or Job send from it through the mail API → 200 with the Mail domain, whose `grants` name them; 404 for neither in the Project |
 | `DELETE /v1/projects/{id}/mail/domains/{id}/grants/{service or job id}` | 204; its next call is refused |
-| `POST /v1/projects/{id}/mail/messages` | `{from, to, cc?, bcc?, replyTo?, subject, text?, html?, attachments?, headers?, idempotencyKey?}` → 202 with `{id}` once it is queued (decisions 242 and 262). 400 with `issues` for what is not valid; 403 when `from` is at no verified Mail domain of the Project; 409 for an idempotency key used for another Message in the last 24 hours; 413 above 12 MiB of JSON or 10 MiB as sent; 408 for a body that takes over 30 seconds; 503 with `Retry-After` while there is no room for another large one, and on an installation without Mail |
+| `POST /v1/projects/{id}/mail/messages` | `{from, to, cc?, bcc?, replyTo?, subject, text?, html?, attachments?, headers?, idempotencyKey?}` → 202 with `{id}` once it is queued (decisions 242 and 262), and `suppressed` when some recipients are on the Suppression list and are left out. 400 with `issues` for what is not valid; 403 when `from` is at no verified Mail domain of the Project; 409 for an idempotency key used for another Message in the last 24 hours; 422 when every recipient is on the Suppression list; 413 above 12 MiB of JSON or 10 MiB as sent; 408 for a body that takes over 30 seconds; 503 with `Retry-After` while there is no room for another large one, and on an installation without Mail |
+| `GET /v1/projects/{id}/mail/events?limit=&before=&message=&recipient=&type=` | the Delivery events of the last 30 days, newest first (decision 265): `{id, at, messageId, type, from, recipient, bounce, response, code, status, host, encrypted}`; `limit` 1 to 1000 (default 100), `before` an event's id. `type`: `accepted`, `delivered`, `deferred`, `bounced` (with `bounce`: `address`, `undeliverable`, `refused` or `expired`) or `complained` |
+| `GET /v1/projects/{id}/mail/suppressions?limit=&before=&address=` | the Suppression list, newest first: `{id, address, reason, createdAt}`, `reason` `bounced` or `complained` |
+| `DELETE /v1/projects/{id}/mail/suppressions/{address}` | 204; Messages are sent to it again |
+| `GET /v1/projects/{id}/mail/webhook` | where the events are sent: `{url, createdAt, lastSuccessAt, failingSince, lastError, waiting}`; 404 without one |
+| `PUT /v1/projects/{id}/mail/webhook` | `{url}` (https, no user name) → 201 with its `secret`, this once, or 200 for another URL; 503 without Mail |
+| `POST /v1/projects/{id}/mail/webhook/secret` | replaces the secret → 200 with the new `secret`, this once; the old one signs beside it for 24 hours |
+| `DELETE /v1/projects/{id}/mail/webhook` | 204; events that wait for it are not sent |
 | `GET /v1/projects/{id}/keys` | the Project's Keys (decision 167), those pending deletion included: `{id, name, version, state, deletesAt, createdAt, rotatedAt}`, never any key material |
 | `POST /v1/projects/{id}/keys` | `{name}` (a DNS label) → 201 with the Key at version 1; 409 for a name in use (a Key pending deletion keeps its name) and for more than 20 Keys in the Project; 402 for an Account with a Hold |
 | `GET /v1/projects/{id}/keys/{id}` | the Key |
@@ -322,7 +329,14 @@ in `recordCheck` (`store.ts`, decision 255).
 `queue.ts` is the queue (decision 258): a Message's signed bytes, sealed
 with its Project's data key until its last delivery ends, and a delivery
 per recipient, which the sender (`operators/src/mail-sender`) leases and
-reports on through the internal API.
+reports on through the internal API. Each thing that happens to a delivery
+is an event (`events.ts`, which also has the Suppression list and the
+purge); `bounce.ts` says which kind of bounce an answer is, and
+`returns.ts` matches bounce notices and complaint reports the sender took
+on port 25. An event is queued for the Project's webhook in the same
+statement. `webhooks.ts` decides which are due, `webhook-call.ts` makes
+the calls, at most 50 at once and 4 per webhook, on one replica at a time
+(decision 265).
 
 `send.ts` puts a Message there, for the public API and the mail API alike:
 it checks it and the caller's right to its Mail domain (`message.ts`,
@@ -348,7 +362,8 @@ purged. Each pass first records restores whose Cluster has a ready
 instance as finished (`restore_finished_at`); the operator then renders
 their Cluster without the source's ObjectStore. Each pass also marks the
 Postgres roles of expired Account tokens to be dropped, as a revocation
-does; the secrets pass deletes their Secrets. With `MAIL`, each pass e-mails the owners of
+does; the secrets pass deletes their Secrets. It deletes Delivery events
+after 30 days, and Messages that have none left. With `MAIL`, each pass e-mails the owners of
 every Account token that expires within 14 days, once per expiry, unless
 its expiry was set less than 14 days ahead (decision 214); a token none
 of whose e-mails went out is tried again by the next pass. Answered and
@@ -434,7 +449,9 @@ valid token, 403 for anyone else, 503 when the token cannot be checked.
   bytes, `message/rfc822`; 404 when none of its deliveries is leased.
   `POST /internal/v1/mail/outcomes`: `{outcomes}`, at most 100
   (`MailOutcome`: `delivered`, `bounced`, `deferred` or `postponed`) →
-  204. For `MAIL_CALLERS` only; 503 without Mail (decision 258)
+  204. `POST /internal/v1/mail/returns`: a bounce notice or complaint
+  report (`MailReturn`) → `{recorded}`, false when it names no delivery of
+  ours. For `MAIL_CALLERS` only; 503 without Mail (decisions 258 and 265)
 - `GET /internal/v1/databases`: every Database with its Project
   (`DatabaseRow` in `sdk/src/internal.ts`). For `ALLOWED_CALLERS`
   (default: the Databases operator).

@@ -22,6 +22,15 @@ test("only the senders' connections to port 25 get it, and the table is empty wi
     assert.ok(!rules(['10.42.0.7'], undefined).includes('snat'));
 });
 
+test('what connects to port 25 of the mail address reaches the sender that runs', () => {
+    const written = rules(['10.42.0.7'], mail.address, '10.42.0.7');
+    assert.match(written, /priority -110;/);
+    assert.match(written, /ip daddr 203\.0\.113\.5 tcp dport 25 dnat to 10\.42\.0\.7:2525\n/);
+    assert.ok(written.includes('snat to'));
+    assert.ok(!rules(['10.42.0.7'], mail.address).includes('dnat'), 'none runs yet');
+    assert.ok(!rules([], undefined, '10.42.0.7').includes('dnat'));
+});
+
 test('a sender reads back what the agent wrote, and nothing else', () => {
     assert.deepEqual(parseMailAddress(mailAddressFile(mail)), mail);
     assert.equal(parseMailAddress(''), undefined);

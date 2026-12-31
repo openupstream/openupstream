@@ -1765,6 +1765,16 @@ export const MAIL_LIMITS = {
     maxIdempotencyKeyLength: 255,
     /** How long a repeated idempotency key answers the first Message. */
     idempotencyHours: 24,
+    /** How long Delivery events are kept. */
+    eventDays: 30,
+    /** Delivery events or suppressed addresses one list answers. */
+    maxListed: 1000,
+    defaultListed: 100,
+    maxWebhookUrlLength: 2000,
+    /** How long an event waits for a webhook that cannot be reached; it stays readable for `eventDays`. */
+    webhookHoldHours: 72,
+    /** How long a replaced webhook secret still signs beside the new one. */
+    webhookSecretOverlapHours: 24,
 } as const;
 
 /** The label of a Mail domain's bounce subdomain unless another is given. */
@@ -1854,6 +1864,90 @@ export interface MailMessageInput {
 /** A Message that is queued for its recipients. */
 export interface MailMessage {
     id: Id;
+    /** Recipients it is not sent to, since they are on the Project's Suppression list; absent when there are none, and when an idempotency key was repeated. */
+    suppressed?: string[];
+}
+
+export const MAIL_EVENT_TYPES = ['accepted', 'delivered', 'deferred', 'bounced', 'complained'] as const;
+/**
+ * `accepted`: queued by the API. `delivered`: the recipient's server took
+ * it. `deferred`: that server cannot take it now, and it is tried again.
+ * `bounced`: given up; it may follow `delivered`, when a server finds out
+ * later. `complained`: the recipient reported it as spam.
+ */
+export type MailEventType = (typeof MAIL_EVENT_TYPES)[number];
+
+/**
+ * Why a Message bounced. `address`: it does not exist or is disabled, and
+ * is now on the Suppression list. `undeliverable`: the mailbox is full, the
+ * Message too large, or a reason that could not be told. `refused`: for its
+ * content or the sender's reputation. `expired`: nobody took it in time.
+ */
+export type MailBounceKind = 'address' | 'undeliverable' | 'refused' | 'expired';
+
+/** A Delivery event: what happened to a Message for one recipient (`GET …/mail/events`, kept MAIL_LIMITS.eventDays days). */
+export interface MailEvent {
+    id: string;
+    at: Timestamp;
+    messageId: Id;
+    type: MailEventType;
+    /** The Message's sender address. */
+    from: string;
+    /** Null for a complaint that does not say whose it is, about a Message with several recipients. */
+    recipient: string | null;
+    /** Of a `bounced` event; null for any other. */
+    bounce: MailBounceKind | null;
+    /** What the recipient's server answered, or what went wrong; null where nothing was answered. */
+    response: string | null;
+    /** Its SMTP code, e.g. 550. */
+    code: number | null;
+    /** Its enhanced status code (RFC 3463), e.g. `5.1.1`. */
+    status: string | null;
+    /** The mail server that answered. */
+    host: string | null;
+    /** Whether the connection to it was encrypted; null when unknown. */
+    encrypted: boolean | null;
+}
+
+/** An address on a Project's Suppression list: its Messages are no longer sent there. */
+export interface MailSuppression {
+    id: string;
+    /** Lowercase. */
+    address: string;
+    reason: 'bounced' | 'complained';
+    createdAt: Timestamp;
+}
+
+export interface MailWebhookInput {
+    /** `https://…`, reachable from the internet, without a user name or password. */
+    url: string;
+}
+
+/**
+ * Where a Project's Delivery events are sent, as Standard Webhooks
+ * (standardwebhooks.com): a POST of a MailWebhookCall with the headers
+ * `webhook-id`, `webhook-timestamp` and `webhook-signature`.
+ */
+export interface MailWebhook {
+    url: string;
+    createdAt: Timestamp;
+    /** The last call it answered with a 2xx. */
+    lastSuccessAt: Timestamp | null;
+    /** Since when calls fail; its events wait and one call at a time tests it. Null while they succeed. */
+    failingSince: Timestamp | null;
+    /** What went wrong last, while it fails. */
+    lastError: string | null;
+    /** Events not sent yet. */
+    waiting: number;
+    /** `whsec_…`, which calls are signed with. Only in the answer that made it: when the webhook is new and when its secret is replaced. */
+    secret?: string;
+}
+
+/** The body of a webhook call. A call may come twice and out of order: `data.id`, also in `webhook-id`, tells one event from another. */
+export interface MailWebhookCall {
+    type: `mail.${MailEventType}`;
+    timestamp: Timestamp;
+    data: MailEvent;
 }
 
 export interface MailDomainInput {

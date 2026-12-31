@@ -7,13 +7,15 @@
  * that dies, or a Message that kills it, costs that delivery an attempt
  * and never blocks the queue.
  */
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { MailLease, MailOutcome, MailPool } from '@openupstream/sdk';
 import type pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
 import { type Result, ok } from '../result.js';
 import type { KeyEncryptionKey } from '../secrets/envelope.js';
 import { type SecretStoreError, openProjectBytes, sealProjectBytes } from '../secrets/store.js';
+import { bounceKind } from './bounce.js';
+import { type NewMailEvent, addMailEvent, storedResponse } from './events.js';
 
 /** Minutes from an attempt to the next, the last one again and again. */
 const RETRY_MINUTES = [1, 5, 10, 20, 40, 60, 120, 240];
@@ -25,12 +27,28 @@ const LEASE_MINUTES = 5;
 const SILENT_SECONDS = 120;
 /** How stale `asked_at` may get, so that asking every second does not write every second. */
 const ASKED_SECONDS = 20;
-const MAX_RESPONSE_LENGTH = 1000;
 
 const sealedAs = (messageId: string): string => `mail/message/${messageId}`;
 
 /** Leasing and reporting one at a time: they are short, and two senders may ask for the same pool. */
-const lockQueue = (client: pg.PoolClient) => client.query("select pg_advisory_xact_lock(hashtextextended('mail-queue', 0))");
+export const lockQueue = (client: pg.PoolClient) => client.query("select pg_advisory_xact_lock(hashtextextended('mail-queue', 0))");
+
+const macOf = (kek: KeyEncryptionKey, text: string): string => createHmac('sha256', kek.key).update(text).digest('hex').slice(0, 24);
+const bounceMac = (kek: KeyEncryptionKey, deliveryId: string): string => macOf(kek, `openupstream/mail-bounce/v1/${deliveryId}`);
+const tagMac = (kek: KeyEncryptionKey, messageId: string): string => macOf(kek, `openupstream/mail-message/v1/${messageId}`);
+
+/** The id in `<id>.<MAC>` if the MAC is ours. */
+const verified = (kek: KeyEncryptionKey, text: string, mac: (kek: KeyEncryptionKey, id: string) => string): string | undefined => {
+    const [, id = '', given = ''] = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([0-9a-f]{24})$/.exec(text.trim().toLowerCase()) ?? [];
+    return id !== '' && timingSafeEqual(Buffer.from(given), Buffer.from(mac(kek, id))) ? id : undefined;
+};
+
+/** The delivery whose envelope sender has this local part. */
+export const deliveryOfAddress = (kek: KeyEncryptionKey, local: string): string | undefined => verified(kek, local.replace(/^b-/i, ''), bounceMac);
+
+/** The value of a Message's `X-Oup-Message` header: its id with a MAC, so that only who got the Message can name it in a complaint. */
+export const messageTag = (kek: KeyEncryptionKey, messageId: string): string => `${messageId}.${tagMac(kek, messageId)}`;
+export const messageOfTag = (kek: KeyEncryptionKey, tag: string): string | undefined => verified(kek, tag, tagMac);
 
 /**
  * The envelope sender of a delivery, where its bounce notice comes back:
@@ -38,7 +56,7 @@ const lockQueue = (client: pg.PoolClient) => client.query("select pg_advisory_xa
  * Lowercase, since some servers fold it.
  */
 export const bounceAddress = (kek: KeyEncryptionKey, deliveryId: string, host: string): string =>
-    `b-${deliveryId}.${createHmac('sha256', kek.key).update(`openupstream/mail-bounce/v1/${deliveryId}`).digest('hex').slice(0, 24)}@${host}`;
+    `b-${deliveryId}.${bounceMac(kek, deliveryId)}@${host}`;
 
 export interface QueuedMessage {
     /** A new one when not given. */
@@ -57,7 +75,7 @@ export interface QueuedMessage {
     readonly idempotency?: { readonly key: string; readonly hash: Buffer };
 }
 
-/** Puts a signed Message in the queue, a delivery per recipient; answers its id. */
+/** Puts a signed Message in the queue, a delivery and an `accepted` event per recipient; answers its id. */
 export async function enqueueMessage(client: pg.PoolClient, kek: KeyEncryptionKey, message: QueuedMessage): Promise<Result<string, SecretStoreError>> {
     const id = message.id ?? randomUUID();
     const sealed = await sealProjectBytes(client, kek, message.projectId, sealedAs(id), message.content);
@@ -74,11 +92,40 @@ export async function enqueueMessage(client: pg.PoolClient, kek: KeyEncryptionKe
         message.pool,
         [...message.recipients],
     ]);
+    for (const recipient of message.recipients) {
+        await addMailEvent(client, { messageId: id, recipient, type: 'accepted' });
+    }
     return ok(id);
 }
 
+interface EndedRow {
+    message_id: string;
+    recipient: string;
+    state: string;
+    last_code: number | null;
+    last_status: string | null;
+    last_response: string | null;
+    last_host: string | null;
+    encrypted: boolean | null;
+}
+const ENDED = 'message_id, recipient, state, last_code, last_status, last_response, last_host, encrypted';
+
+/** What happened to a delivery, with the last answer there was. */
+const eventOf = (row: EndedRow, what: Pick<NewMailEvent, 'type' | 'bounce'>): NewMailEvent => ({
+    messageId: row.message_id,
+    recipient: row.recipient,
+    ...what,
+    response: row.last_response,
+    code: row.last_code,
+    status: row.last_status,
+    host: row.last_host,
+    encrypted: row.encrypted,
+});
+/** Nobody took it in time. */
+const EXPIRED = { type: 'bounced', bounce: 'expired' } as const;
+
 /** Deletes the bytes of those Messages none of whose deliveries is queued any more. */
-const dropContent = (client: pg.PoolClient, messageIds: readonly string[]) =>
+export const dropContent = (client: pg.PoolClient, messageIds: readonly string[]) =>
     client.query(
         `update mail_messages m set sealed = null
          where m.id = any($1) and m.sealed is not null
@@ -109,14 +156,17 @@ export async function leaseDeliveries(pool: pg.Pool, kek: KeyEncryptionKey, aski
             );
             const wanted = pools.rows.map((row) => row.pool);
             // Tried before and long past the end: only when no sender has reported on it since, so nothing is waited for.
-            const expired = await client.query<{ message_id: string }>(
+            const expired = await client.query<EndedRow>(
                 `update mail_deliveries set state = 'bounced', ended_at = now(), lease_id = null, last_response = coalesce(last_response, 'not delivered in time')
                  where state = 'queued' and pool = any($1) and attempts > 0 and next_attempt_at <= now()
                    and created_at < now() - make_interval(hours => $2)
-                 returning message_id`,
+                 returning ${ENDED}`,
                 [wanted, GIVE_UP_HOURS + 1],
             );
             if (expired.rows.length > 0) {
+                for (const row of expired.rows) {
+                    await addMailEvent(client, eventOf(row, EXPIRED));
+                }
                 await dropContent(client, expired.rows.map((row) => row.message_id));
             }
             const leased = await client.query<{
@@ -203,7 +253,7 @@ export async function recordOutcomes(pool: pg.Pool, outcomes: readonly MailOutco
 async function recordOutcome(client: pg.PoolClient, outcome: MailOutcome): Promise<void> {
     if (outcome.result === 'postponed') {
         // Given back untried: no attempt. While its destination refuses us it still gives up in time.
-        await client.query(
+        const { rows } = await client.query<EndedRow>(
             `update mail_deliveries set
                  state = case when $4 and created_at < now() - make_interval(hours => $5) then 'bounced' else 'queued' end,
                  ended_at = case when $4 and created_at < now() - make_interval(hours => $5) then now() end,
@@ -211,22 +261,26 @@ async function recordOutcome(client: pg.PoolClient, outcome: MailOutcome): Promi
                  next_attempt_at = now() + make_interval(secs => $3),
                  last_response = case when $4 then coalesce(last_response, 'the destination accepts no mail from us now') else last_response end,
                  lease_id = null
-             where id = $1 and lease_id = $2 and state = 'queued'`,
+             where id = $1 and lease_id = $2 and state = 'queued'
+             returning ${ENDED}`,
             [outcome.deliveryId, outcome.leaseId, outcome.seconds, outcome.refused, GIVE_UP_HOURS],
         );
+        // Given back, nothing has happened to the Message.
+        for (const row of rows.filter((ended) => ended.state === 'bounced')) {
+            await addMailEvent(client, eventOf(row, EXPIRED));
+        }
         return;
     }
     const answer = [
         outcome.code ?? null,
         outcome.status ?? null,
-        // Postgres's text holds no NUL, which a server's answer might.
-        outcome.response.replaceAll('\0', '').slice(0, MAX_RESPONSE_LENGTH),
+        storedResponse(outcome.response),
         outcome.host ?? null,
         outcome.encrypted ?? null,
     ];
     if (outcome.result === 'deferred') {
         // The last attempt is made at the end, not after it.
-        await client.query(
+        const { rows } = await client.query<EndedRow>(
             `update mail_deliveries set
                  state = case when created_at < now() - make_interval(hours => $8) then 'bounced' else 'queued' end,
                  ended_at = case when created_at < now() - make_interval(hours => $8) then now() end,
@@ -235,16 +289,24 @@ async function recordOutcome(client: pg.PoolClient, outcome: MailOutcome): Promi
                      greatest(created_at + make_interval(hours => $8), now() + interval '1 minute')),
                  lease_id = null,
                  last_code = $3, last_status = $4, last_response = $5, last_host = $6, encrypted = $7
-             where id = $1 and lease_id = $2 and state = 'queued'`,
+             where id = $1 and lease_id = $2 and state = 'queued'
+             returning ${ENDED}`,
             [outcome.deliveryId, outcome.leaseId, ...answer, GIVE_UP_HOURS, RETRY_MINUTES, LAST_RETRY_MINUTES],
         );
+        for (const row of rows) {
+            await addMailEvent(client, eventOf(row, row.state === 'bounced' ? EXPIRED : { type: 'deferred' }));
+        }
         return;
     }
-    await client.query(
+    const { rows } = await client.query<EndedRow>(
         `update mail_deliveries set
              state = $2, ended_at = now(), lease_id = null,
              last_code = $3, last_status = $4, last_response = $5, last_host = $6, encrypted = $7
-         where id = $1 and state = 'queued'`,
+         where id = $1 and state = 'queued'
+         returning ${ENDED}`,
         [outcome.deliveryId, outcome.result, ...answer],
     );
+    for (const row of rows) {
+        await addMailEvent(client, eventOf(row, outcome.result === 'bounced' ? { type: 'bounced', bounce: bounceKind(outcome) } : { type: 'delivered' }));
+    }
 }

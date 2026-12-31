@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { parseAllDocuments } from 'yaml';
 import { CONTROL_PLANE_NAME, MAIL_POOLS, PLATFORM, projectNamespace } from '@openupstream/sdk';
 import { EGRESS_EXCEPT_V4 } from './kubernetes.js';
-import { MAIL_POOL_LABEL } from './mail-address-agent/address.js';
+import { MAIL_POOL_LABEL, RETURNS_PORT } from './mail-address-agent/address.js';
 
 // Mail's manifests copy names and ranges from the code; these tests keep them in step (decision 257).
 const read = (name: string, pool = 'main') =>
@@ -16,9 +16,10 @@ const named = (kind: string, name: string) => {
     return found;
 };
 
-test('the sender reaches DNS, the internal API and port 25 at public addresses, and nothing reaches it', () => {
+test('the sender reaches DNS, the internal API and port 25 at public addresses, and only the internet reaches it, where it listens', () => {
     const { spec } = named('NetworkPolicy', 'mail-sender');
-    assert.deepEqual([spec.policyTypes, spec.ingress], [['Ingress', 'Egress'], []]);
+    assert.deepEqual(spec.policyTypes, ['Ingress', 'Egress']);
+    assert.deepEqual(spec.ingress, [{ from: [{ ipBlock: { cidr: '0.0.0.0/0', except: EGRESS_EXCEPT_V4 } }], ports: [{ port: RETURNS_PORT, protocol: 'TCP' }] }]);
     const [dns, controlPlane, internet, ...more] = spec.egress;
     assert.deepEqual(more, []);
     assert.deepEqual(dns.ports.map((port: { port: number }) => port.port), [53, 53]);
