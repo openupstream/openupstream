@@ -171,9 +171,11 @@ what the control plane sees.
 | `DELETE /v1/projects/{id}/domains/{id}/routes/{id}` | 204; the last use of a Bucket, by a Route or a Function's origin, also stops Garage serving it |
 | `GET /v1/projects/{id}/dns-zones` | the Project's DNS zones (decision 246); this and every route below it: 503 without `DNS_NAMESERVERS` |
 | `POST /v1/projects/{id}/dns-zones` | `{domain}` → 201: a pending zone, which takes records at once, with both ways to prove the domain in `verification`: `txtRecord` and the zone's own `nameservers`; 400 for a domain of the platform's, below or above it; 402 if the Account has a Hold; 409 if the Project has it already or has a verified zone above it, or the Account is at its limit |
-| `GET /v1/projects/{id}/dns-zones/{id}` | the zone, with the `nameservers` to set once verified; then also `publication` (`{state, reason}`: `waiting`, `published` or `refused` by the DNS provider) and `delegation` (`{state, nameservers, checkedAt}` as public DNS says: `active`, `partly`, `elsewhere` or `none`; null until first asked) |
-| `POST /v1/projects/{id}/dns-zones/{id}/verify` | looks both proofs up now → 200 with the zone verified (it stays so) and `merged`, the Project's subdomain zones whose records moved into it (decision 254); 409 without a proof (with what was found), when the domain is delegated to another Project's zone, or when another Project has a zone above or below it; 503 if DNS cannot be asked |
+| `GET /v1/projects/{id}/dns-zones/{id}` | the zone, with the `nameservers` to set once verified; then also `publication` (`{state, reason}`: `waiting`, `published` or `refused` by the DNS provider) and `delegation` (`{state, nameservers, checkedAt}` as public DNS says: `active`, `partly`, `elsewhere` or `none`; null until first asked); and `dnssec` (decision 260): `signing` (`off`, `starting`, `on` or `stopping`), the `dsRecord` for the registrar with the key and `enterFrom`, the time from which to enter it, what the zone above has now (`parent`: `none`, `ours` or `other`), and `cachedUntil`, before which signing cannot stop |
+| `POST /v1/projects/{id}/dns-zones/{id}/verify` | looks both proofs up now → 200 with the zone verified (it stays so) and `merged`, the Project's subdomain zones whose records moved into it (decision 254); 409 without a proof (with what was found), when the domain is delegated to another Project's zone, when another Project has a zone above or below it, or while the DS record of a signed subdomain that would move is in use; 503 if DNS cannot be asked |
 | `DELETE /v1/projects/{id}/dns-zones/{id}` | 204: the zone and its records; 409 for a verified one without `?confirm=<domain>` |
+| `POST /v1/projects/{id}/dns-zones/{id}/dnssec` | has the zone signed → 200 with the zone, its `dnssec.dsRecord` there within a minute; 409 unless the domain is delegated to the zone's nameservers alone |
+| `DELETE /v1/projects/{id}/dns-zones/{id}/dnssec` | has signing stopped → 200 with the zone; 409 while the DS record is at the registrar, or resolvers may have it (`until`); 503 if DNS cannot be asked |
 | `GET /v1/projects/{id}/dns-zones/{id}/records` | its records, as in a zone file: by name, the domain's own (`@`) first; each with its `state` (`waiting`, `applied` or `refused`) and the provider's `reason` |
 | `POST /v1/projects/{id}/dns-zones/{id}/records` | `{name, type, value, ttl?}` → 201: A, AAAA, CNAME, MX, TXT, CAA, SRV, NS or PLATFORM, the platform record, which has no `value` to give and a TTL of 60 s (a CNAME to `ingress.<CUSTOMER_DOMAIN>` becomes one); the name relative to the domain or in full with a trailing dot, the value as in a zone file with full names (a TXT value without quotes), the TTL 60 to 604800 s, shared by the name's records of that type and by its A and AAAA records together (setting it sets all; left out: theirs, else 300); 400 for what is no such record, 409 for one that is there already, a CNAME beside other records, a platform record beside A, AAAA or CNAME or, below the domain itself, beside any, or a full zone |
 | `PUT /v1/projects/{id}/dns-zones/{id}/records/{id}` | replaces the whole record, with the same answers |
@@ -399,10 +401,11 @@ valid token, 403 for anyone else, 503 when the token cannot be checked.
   (default: the ServiceAccount `functions-operator` in
   `openupstream-system`).
 - `GET /internal/v1/dns-zones`: every verified DNS zone with its
-  nameserver names, its records and their last reported states, and the
+  nameserver names, whether it is to be signed, its records and their last
+  reported states, and the
   domains whose zone is to be deleted at the provider (`DnsZoneRow`).
   `PUT /internal/v1/dns-zones/{id}/state` reports what became of a zone
-  and its records (`DnsZoneReport`; 400 for another body), `DELETE
+  and its records, and its DNSSEC key (`DnsZoneReport`; 400 for another body), `DELETE
   /internal/v1/dns-zones/removals/{id}` that a removed one is gone; both
   answer 204, also when there is nothing left to change. For
   `DNS_CALLERS` (default: the ServiceAccount `dns-operator` in

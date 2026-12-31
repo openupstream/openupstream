@@ -254,6 +254,12 @@ customers the dashboard says "domain".
 _Avoid_: zone alone (a Site is not a zone either), hosted zone, nameserver
 domain
 
+**DS record**:
+The entry at a domain's registrar (for a subdomain: at its domain's DNS
+provider) that has resolvers accept only answers signed with the DNS
+zone's key.
+_Avoid_: DNSSEC record, delegation signer
+
 **Platform record**:
 A record of a DNS zone that points a name, the apex included, at the
 platform instead of at addresses. A Domain in a DNS zone of its Project

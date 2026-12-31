@@ -24,6 +24,8 @@ export interface ProviderZone {
     /** The names set for the zone; undefined while it still has the provider's own. */
     readonly nameservers: readonly string[] | undefined;
     readonly records: readonly ProviderRecord[];
+    /** Whether its answers are signed (DNSSEC). */
+    readonly signed: boolean;
 }
 
 /** `refused`: the same request fails again, for the reason given. `unavailable`: it may work the next time. */
@@ -42,6 +44,10 @@ export interface DnsProvider {
     /** With its records at once, so that the zone never answers without them; records it refuses may be missing. */
     readonly createZone: (domain: string, records: readonly DnsRecordContent[]) => Answer<ProviderZone>;
     readonly setNameservers: (zoneId: string, nameservers: readonly string[]) => Answer<void>;
+    /** Signs the zone, and answers its key as `flags protocol algorithm key`; for a signed one, the key it has. */
+    readonly signZone: (zoneId: string) => Answer<string>;
+    /** The key is gone for good then. */
+    readonly unsignZone: (zoneId: string) => Answer<void>;
     readonly deleteZone: (zoneId: string) => Answer<void>;
     readonly createRecord: (zoneId: string, record: DnsRecordContent) => Answer<void>;
     readonly updateRecord: (zoneId: string, recordId: string, record: DnsRecordContent) => Answer<void>;
