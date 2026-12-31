@@ -3610,8 +3610,9 @@ Decisions table once it is settled.
        complaint report sent to port 25 reported with the envelope
        sender, which carries our Message's id, and the recipient; a
        stranger's relay attempt refused; every outcome pushed to the
-       webhook with the Account and a header of ours, and kept while the
-       receiver was down; queued mail sent after a restart. A message
+       webhook with the Account and a header of ours, and tried again
+       while the receiver was down (that those arrived later was not
+       checked); queued mail sent after a restart. A message
        signed before the handover verified after SMTP, also with our
        header taken off, and failed after HTTP injection. What it left:
        Open question 52.
