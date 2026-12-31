@@ -157,6 +157,21 @@ Alternatives considered:
   attacks and DNSSEC operation for a service whose outage takes down
   every hosted domain. The provider interface and our own nameserver
   names keep this open.
+- **Cloudflare as the DNS provider**: free DNS on a larger anycast
+  network, apex flattening on every plan and DNSSEC with multi-signer
+  support. Read in its documentation on 2026-12-31: nameserver names of
+  our own need its Business or Enterprise plan, so customers would
+  delegate to Cloudflare's names and leaving it would need every customer
+  at their registrar; plain DNS records have no health checks, so
+  dropping a failed Site needs its paid Load Balancing or a watcher of
+  our own (the alternative decision 32 turned down); the nameserver
+  names it assigns are per Cloudflare account, so all customers' zones
+  in our account would share them and our own proof of ownership stays;
+  and nothing says whether an account may host its customers' zones. It
+  is a US company: DNS shows it little data, but whoever runs a zone can
+  redirect its website and mail, and decision 32 and open question 2
+  turned it down for that already. It could be a second provider behind
+  our nameserver names later, with the same limits.
 - **bunny.net as the only store of records**, with the platform keeping
   only a zone's Project, proof and platform records: a saved record would
   be served at once and nothing could differ, but a pending zone would
