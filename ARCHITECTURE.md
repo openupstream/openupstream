@@ -1619,16 +1619,21 @@ built (Build order 20). Sending only.
   reports what differs and removes there what the Database does not have.
   Every zone and record shows whether it is applied, waiting or refused
   by the provider; delegation and DS records are asked of public DNS. A
-  new zone is pending and takes records; it is published after the same
-  TXT proof as a custom domain, and active once the domain is delegated to
+  new zone is pending and takes records. The Account proves to the
+  platform that the domain is its own, in one of two ways. By the same
+  TXT proof as a custom domain, at the domain's present DNS provider: the
+  zone is published at once and active when the domain is delegated to
   the installation's nameserver names, which are names of our own that
-  resolve to the provider's nameservers. A platform record points a name,
+  resolve to the provider's nameservers. Or, for a domain with nowhere to
+  put a TXT record, by delegation: the zone has nameserver names of its
+  own below those, and is published and active once the parent zone's NS
+  records are these; nothing answers for the domain in between. A platform record points a name,
   the apex included, at the compute Sites with the ingress name's health
   checks; a hostname of a zone added as a Domain of the same Project needs
   no proof and gets its platform record by itself. A zone can be signed
-  (DNSSEC), with the DS record shown for the registrar. A later proof by
-  another Account takes a name over only from a zone the domain is not
-  delegated to. A Project with a DNS zone cannot be deleted until its
+  (DNSSEC), with the DS record shown for the registrar. A later TXT
+  proof by another Account takes a name over only from a zone the domain
+  is not delegated to; a proof by delegation takes it over from any. A Project with a DNS zone cannot be deleted until its
   zones are, and deleting an active zone asks for the domain's name.
   Without a configured provider an installation has no DNS zones. Customers whose
   DNS stays elsewhere use the CNAME as before.
@@ -2493,7 +2498,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 243 | Two sending pools. A new Account sends from the probation pool under a daily quota and moves to the main pool after a clean history; an Account over a bounce or complaint threshold is paused. One address per pool to start with: the main pool's in the default Home site, the probation pool's in the other compute Site; while a Site is down both pools send from the other's address | one shared pool; a dedicated address per customer (Open question 51); four addresses, each pool in both Sites | mailbox providers and blocklists judge the IP as well as the domain (Google: any sender on a shared IP affects all of them), so an abuser must not share an address with proven customers; two addresses warm faster on early volume than four. Costs: during an outage of the main pool's Site proven customers send from the weaker address; the thresholds are starting values |
 | 244 | Mail costs €0.25 net per 1,000 recipients the API accepts (bounced ones included, suppressed or refused ones not), and a Message's bytes times its recipients are billed as the Project's Egress. No free allowance of its own: decision 209's month under €1 covers about 4,000 recipients for an Account that uses nothing else | undercutting SES ($0.10); plans with included volume; a free 1,000 or 3,000 a month; a price per GB of attachments | Scaleway TEM, the one EU provider billing per use, asks the same, and plan-based EU providers four times it or more; a free allowance saves a customer under a euro and draws spammers, and a payment method before the first Mail domain is the best filter. Costs: no "free tier" to advertise |
 | 245 | The mail hosts live under a domain of their own, `oupmail.net` (registered 2026-12-31): the addresses' reverse DNS and greeting names, the bounce host, the DKIM keys' names, `abuse@` and `postmaster@`. A self-hosted installation names its own | `openupstream.app`; `openupstream.com` | domain blocklists list a provider's own domain too. `openupstream.app` carries customers' sites, so one phishing page could take the mail hosts with it, and `openupstream.com` carries the console and our own mail, which a customer's mail must not be able to harm. Amazon (`amazonses.com`), Postmark (`mtasv.net`), SendGrid and Mailgun do the same. Costs: one more zone, and a new domain is distrusted for its first weeks |
-| 246 | DNS hosting in version 1, served by bunny.net ([ADR-0026](docs/adr/0026-dns-hosting.md); reverses "DNS" under "Deliberately not offered" in `docs/scope.md`). A Project may have DNS zones whose records are created and shown only in the dashboard, `oup` and the API; the control plane's Database holds the desired state, an operator makes a DNS provider behind an interface match it (bunny.net first, optional for an installation), and every record shows whether it is applied, waiting or refused. A zone is published after the TXT proof of decision 85 and delegated to nameserver names of our own that resolve to bunny.net's nameservers. A platform record answers a name, the apex included, with the compute Sites' health-checked A and AAAA records. Full zones (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, zone-file import and export) with DNSSEC. Customer zones are in our existing bunny.net account, written with a scoped key. Decided 2026-12-31, not built yet (Build order 21) | leaving apex domains to the customer's DNS provider; fixed addresses for apex A records behind two fronts or anycast; nameservers of our own (PowerDNS); bunny.net as the only store; bunny.net's nameserver names; a separate bunny.net account; a flattened CNAME to the ingress name; no DNSSEC at first | apex domains are common and their record follows a failed Site only in a zone we answer for; bunny.net already health-checks our ingress, hosts 500 zones free and brings the anycast network we would otherwise run. Costs: our failure or bunny.net's then reaches a customer's e-mail too; the nameserver names' domain becomes critical; the scoped key reaches our own zones and customer zones count against the account's 500; several points of bunny.net's API are to check before building (ADR-0026) |
+| 246 | DNS hosting in version 1, served by bunny.net ([ADR-0026](docs/adr/0026-dns-hosting.md); reverses "DNS" under "Deliberately not offered" in `docs/scope.md`). A Project may have DNS zones whose records are created and shown only in the dashboard, `oup` and the API; the control plane's Database holds the desired state, an operator makes a DNS provider behind an interface match it (bunny.net first, optional for an installation), and every record shows whether it is applied, waiting or refused. A zone is published after the TXT proof of decision 85 and delegated to nameserver names of our own that resolve to bunny.net's nameservers; a domain with nowhere to put a TXT record is proven by delegating it to nameserver names of the zone's own. A platform record answers a name, the apex included, with the compute Sites' health-checked A and AAAA records. Full zones (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, zone-file import and export) with DNSSEC. Customer zones are in our existing bunny.net account, written with a scoped key. Decided 2026-12-31, not built yet (Build order 21) | leaving apex domains to the customer's DNS provider; fixed addresses for apex A records behind two fronts or anycast; nameservers of our own (PowerDNS); bunny.net as the only store; bunny.net's nameserver names; a separate bunny.net account; a flattened CNAME to the ingress name; no DNSSEC at first | apex domains are common and their record follows a failed Site only in a zone we answer for; bunny.net already health-checks our ingress, hosts 500 zones free and brings the anycast network we would otherwise run. Costs: our failure or bunny.net's then reaches a customer's e-mail too; the nameserver names' domain becomes critical; the scoped key reaches our own zones and customer zones count against the account's 500; several points of bunny.net's API are to check before building (ADR-0026) |
 
 ## Open questions
 
@@ -2961,7 +2966,9 @@ Decisions table once it is settled.
     many monitored records an account may have, and whether a flattened
     record follows its target's health checks (each platform record is
     monitored A and AAAA records per compute Site otherwise); what happens
-    when the domain is already a zone in another bunny.net account. Later:
+    when the domain is already a zone in another bunny.net account;
+    whether each zone may have custom nameserver names of its own (the
+    proof by delegation). Later:
     a second DNS provider behind the same nameserver names (open question
     2), DNS-01 with wildcard certificates for Domains in a hosted
     zone, and writing a Mail domain's DKIM and bounce records (decision
@@ -3666,7 +3673,7 @@ Decisions table once it is settled.
     [ADR-0026](docs/adr/0026-dns-hosting.md)). Not started. Steps: (1) the
     checks on a dev zone that open question 53 lists, and the nameserver
     names' domain; (2) DNS zones and records in the data model and the
-    API, with the TXT proof and the zone-file import and export; (3) the
+    API, with both proofs and the zone-file import and export; (3) the
     provider interface, bunny.net's implementation and the operator, with
     the delegation check; (4) platform records and Domains in a hosted
     zone; (5) DNSSEC; (6) the dashboard's pages, `oup dns`, the website's

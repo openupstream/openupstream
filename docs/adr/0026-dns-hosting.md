@@ -55,19 +55,37 @@ anything.
 - **DNS zone.** A Project may have DNS zones, each a domain name with its
   records. A DNS zone is not billed for now.
 - **Ownership.** A new DNS zone is pending and takes records at once, so
-  it can be prepared before anything changes for the domain. It is
-  published once the Account proves ownership as for a custom domain
-  (decision 85): the TXT record `_openupstream.<domain>` with the zone's
-  token, at the domain's present DNS provider. A pending zone reserves
-  nothing; a domain name is published for one Project at a time. After the
-  customer has changed the nameservers at their registrar, the platform
-  sees the delegation and shows the zone as active.
-- **A domain that changes hands.** The proof is checked once, so a
+  it can be prepared before anything changes for the domain. The Account
+  proves to the platform that the domain is its own, since every customer
+  delegates to the same nameservers and they answer with whatever zone is
+  published under a name: without a proof, whoever creates a zone first
+  would get the domain of whoever delegates it. Nobody else asks for the
+  proof, not bunny.net and not the registry. A pending zone reserves
+  nothing; a domain name is published for one Project at a time. There
+  are two proofs:
+  - **By TXT record**, as for a custom domain (decision 85): the record
+    `_openupstream.<domain>` with the zone's token, at the domain's
+    present DNS provider, looked up in public DNS. The zone is published
+    at once, so the nameservers already answer when the customer changes
+    them at the registrar, and the domain is never without an answer. The
+    platform then sees the delegation and shows the zone as active. This
+    is the way for a domain in use.
+  - **By delegation**, for a domain with nowhere to put a TXT record (new,
+    or its DNS provider gone). Each zone has nameserver names of its own,
+    with its token as a label below the installation's names, which
+    resolve to the same nameservers. Once the parent zone's NS records
+    are those names, ownership is proven, since only who controls the
+    registration can set them, and the zone is published with those
+    names and active. Nothing answers for the domain between the change
+    at the registrar and the operator's next run, so the dashboard
+    advises against it for a domain in use.
+- **A domain that changes hands.** A TXT proof is checked once, so a
   published zone could hold a name its Account no longer owns. A later
-  proof by another Account takes the name over from a zone the domain is
-  not delegated to, which goes back to pending. A zone the domain is
-  delegated to is given up only by its own Account or by the
-  installation's admins.
+  TXT proof by another Account takes the name over only from a zone the
+  domain is not delegated to, which goes back to pending. A proof by
+  delegation takes it over from any zone: the registry says whose the
+  domain is now. Otherwise a zone the domain is delegated to is given up
+  only by its own Account or by the installation's admins.
 - **Deleting.** Deleting an active zone stops every answer for the
   domain, e-mail included, so it asks for the domain's name. A Project
   with a DNS zone cannot be deleted until its zones are, unlike its
@@ -105,8 +123,10 @@ anything.
 - **Nameserver names of our own.** Customers delegate to names in a
   domain of ours kept only for this, never to `kiki.bunny.net` and
   `coco.bunny.net`. The names are the installation's configuration; their
-  address records and glue point at bunny.net's nameservers, and every
-  zone is published with them as its NS records. Another provider can be
+  address records and glue point at bunny.net's nameservers, and a zone
+  is published with them as its NS records, or with its own names below
+  them when it was proven by delegation; wildcard address records answer
+  for those. Another provider can be
   added or bunny.net replaced by changing those address records, without
   any customer changing a delegation.
 - **DNSSEC.** A zone can be signed. The platform shows the DS record to
@@ -203,7 +223,10 @@ Alternatives considered:
   once per monitored record, and how many monitored records an account
   may have; whether a flattened record follows its target's health
   checks; what happens when the domain is already a zone in another
-  bunny.net account. If the shared custom names do not work, the
+  bunny.net account; whether each zone may have custom nameserver names
+  of its own, which the proof by delegation publishes (without it, the
+  zone's NS records would differ from the parent's, which resolvers
+  accept and checking tools report). If the shared custom names do not work, the
   nameserver names are decided again.
 - Still open (open question 53): the domain of the nameserver names,
   whether and how DNS zones are billed, and limits per Account.
