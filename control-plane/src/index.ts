@@ -43,6 +43,7 @@ import { txtLookup } from './domains/dns.js';
 import { ensureDefaultDomains } from './domains/store.js';
 import { garageStorage } from './garage.js';
 import { listenForChanges, pgListenClient } from './db/changes.js';
+import { drainable } from './drain.js';
 import { migrate } from './db/migrate.js';
 import { tokenReviewAuthenticator } from './internal/auth.js';
 import { createInternalServer } from './internal/server.js';
@@ -112,6 +113,8 @@ const ROLE_READINESS_INTERVAL_MS = 1_000;
 const DEPLOY_TIMES_INTERVAL_MS = 3_000;
 /** How long a request or pass waits for one of the pool's connections before it fails. */
 const POOL_WAIT_MS = 10_000;
+/** How long the requests under way at SIGTERM may take, below the 30 s until Kubernetes kills the pod. */
+const DRAIN_LIMIT_MS = 20_000;
 
 /** A request for usage waits this long for Prometheus, then answers unmeasured; the passes wait longer. */
 const USAGE_PROMETHEUS_TIMEOUT_MS = 5_000;
@@ -223,6 +226,7 @@ async function main(): Promise<void> {
         stop: stop.signal,
         log,
     });
+    const internalDrain = drainable(internal);
     internal.listen(config.value.internalPort);
 
     // The key API (decision 167): a pod's token is checked by the Kubernetes API, once a minute per pod.
@@ -241,6 +245,7 @@ async function main(): Promise<void> {
         limits: { callers: rateLimiter(CALLER_LIMIT), calls: rateLimiter(CALL_LIMIT), refusals: rateLimiter(REFUSAL_LIMIT), limited: limited.note },
         log,
     });
+    const keysDrain = drainable(keys);
     keys.listen(config.value.keysPort);
 
     // The mail API (decision 262), as the key API with a token of its own; without Mail it says so.
@@ -253,6 +258,7 @@ async function main(): Promise<void> {
         limits: { callers: rateLimiter(CALL_LIMIT), refusals: rateLimiter(REFUSAL_LIMIT) },
         log,
     });
+    const mailDrain = drainable(mailApi);
     mailApi.listen(config.value.mailPort);
 
     // The control plane's own e-mails, the invitations (decision 142).
@@ -352,16 +358,25 @@ async function main(): Promise<void> {
         waitlist: waitlist === undefined ? 'off' : { websiteUrl: waitlist.websiteUrl, port: waitlist.port, mail: waitlist.mail.kind },
     });
 
-    process.once('SIGTERM', () => {
-        stop.abort();
-        server.close();
-        internal.close();
-        keys.close();
-        mailApi.close();
-        clearInterval(limitedFlush);
-        metrics.close();
-        components.close();
-        waitlistServer?.close();
+    const drains = [
+        internalDrain,
+        keysDrain,
+        mailDrain,
+        ...[server, metrics, components, ...(waitlistServer === undefined ? [] : [waitlistServer])].map(drainable),
+    ];
+    const drained = new Promise<void>((resolve) => {
+        process.once('SIGTERM', () => {
+            clearInterval(limitedFlush);
+            const ended = Promise.all(drains.map((drain) => drain.end(DRAIN_LIMIT_MS)));
+            // After the drain began, so the long-polls this answers end their connections.
+            stop.abort();
+            void ended.then((whole) => {
+                if (whole.includes(false)) {
+                    log({ msg: 'stopped with requests still under way', afterMs: DRAIN_LIMIT_MS });
+                }
+                resolve();
+            });
+        });
     });
     const defaultSite = async () => {
         const site = await sites();
@@ -451,6 +466,8 @@ async function main(): Promise<void> {
                   ),
               ]),
     ]);
+    // The requests under way still need the pool.
+    await drained;
     // What was counted since the last minute's flush, before the pool goes.
     await limited.flush();
     await Promise.all(lockPools.map((locking) => locking.end()));
