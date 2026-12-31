@@ -73,6 +73,46 @@ cannot list the servers (an expired token, another active context), it
 deletes nothing; if a later call fails, it stops there and keeps `.state/`,
 so running it again picks up where it stopped.
 
+### The daily budget
+
+`up.sh` spends at most €1 a day (decision 261), which is 4 hours of the
+default cluster. Before it creates anything it reserves the planned hours,
+2 unless `HOURS` says otherwise, at Hetzner's current price, and refuses
+when they do not fit into what is left of the day. `down.sh` replaces the
+reservation with the hours the cluster really ran, each started hour in
+full, and prints the cost.
+
+```bash
+HOURS=1 NAME=pr-212 ./up.sh
+```
+
+To see today's clusters and total, and to give this checkout's cluster
+another hour:
+
+```bash
+./budget.sh
+```
+
+```bash
+./budget.sh extend 1
+```
+
+The ledger is `~/.local/state/openupstream/hetzner-costs.csv`
+(`COST_LEDGER`), one per machine, so the sessions of all worktrees share
+it. `BUDGET_EUR=2 ./up.sh` raises the limit for one run; an agent does
+that only with the maintainer's go-ahead.
+
+- A cluster counts on the day it was created, also when it runs past
+  midnight.
+- Nothing deletes a cluster that is past its hours: it bills on, about
+  €4.80 a day. `up.sh` then refuses to create another and names it.
+  `NAME=pr-212 ./down.sh` deletes it, and closes its entry when the servers
+  are already gone.
+- The amounts are estimates from list prices. The prices of the volumes
+  and IPv4 addresses are constants in `budget.sh`. Clusters made on
+  another machine or without `up.sh` are not in the ledger; the invoice is
+  what counts.
+
 ### A cluster per branch
 
 Several clusters can exist at once, so sessions that work on different

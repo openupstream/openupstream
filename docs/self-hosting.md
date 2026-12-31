@@ -175,7 +175,9 @@ working session (#33, #52); see
 
 Three `cpx32` VMs cost about €0.20 an hour together, the two 40 GB volumes
 of the compute VMs about €0.005; `infra/dev-cluster-hetzner/down.sh` deletes
-everything `up.sh` created. A volume left behind by an interrupted run
+everything `up.sh` created. `up.sh` stops at €1 a day unless `BUDGET_EUR`
+says otherwise, and the costs are recorded on your machine
+([README](../infra/dev-cluster-hetzner/README.md#the-daily-budget)). A volume left behind by an interrupted run
 shows in `hcloud volume list --selector openupstream=dev`.
 
 ### Incus: three Sites on one machine at home

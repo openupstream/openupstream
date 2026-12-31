@@ -31,9 +31,9 @@ Check that it merged (`gh pr view <PR#> --json state`): a pull request that fail
 
 ## Testing on a cluster
 
-Being asked to work independently is the maintainer's agreement to a test session (`AGENTS.md`, "Work outside the repository"). Use a cluster only when the change cannot be checked well enough locally.
+A Hetzner dev cluster within the daily test budget needs no go-ahead (`AGENTS.md`, "Work outside the repository"); being asked to work independently is also the maintainer's agreement to a load test. Use a cluster only when the change cannot be checked well enough locally.
 
-- **A branch's own cluster:** `NAME=pr-<number> ./up.sh` in `infra/dev-cluster-hetzner` (`issue-<number>` before a pull request exists), then the install command it prints. Before creating one, list the dev clusters (`hcloud server list --selector openupstream=dev -o columns=name,age,labels`): one that is older than a day and not yours goes into the summary, and you leave it alone. Delete yours (`./down.sh`) as soon as the test is done and before the summary, also when the test failed. It bills by the hour: do not keep one longer than 4 hours without asking.
+- **A branch's own cluster:** `NAME=pr-<number> ./up.sh` in `infra/dev-cluster-hetzner` (`issue-<number>` before a pull request exists), then the install command it prints. Before creating one, list the dev clusters (`hcloud server list --selector openupstream=dev -o columns=name,age,labels`): one that is older than a day and not yours goes into the summary, and you leave it alone. Delete yours (`./down.sh`) as soon as the test is done and before the summary, also when the test failed. It bills by the hour, from the test budget of €1 a day (decision 261): reserve what the test needs (`HOURS`, 2 by default), and when `up.sh` refuses, test locally or put the cluster test in the summary as not done.
 - **A load test:** `INCUS_REMOTE=<the host's remote> ./load-test-cluster.sh up pr-<number>` in `infra/dev-cluster-incus` (its README, "Load tests", has the commands with the domains), only when the change is about performance or capacity. It stops the long-lived cluster and its apps, so keep it within the lease's 3 hours, and always finish with `down`. When the lease is held, wait with `WAIT_MINUTES` or do other work first.
 - **The Incus dev cluster itself** takes `main` only. After your pull request merged, you may update it when the change needs to be seen there ("Update" in `infra/dev-cluster-incus/README.md`): the latest `origin/main`, every setting the install was given, a snapshot first when the update has a migration. Check the platform and one app (`projectmatch-test`) afterwards.
 
@@ -43,7 +43,7 @@ Stop and ask before any of these, even in this mode:
 
 - anything in "The maintainer does it" of `AGENTS.md`: accounts, credentials, API keys, passwords, payment, accepting terms,
 - web consoles (bunny.net, the registrar, Hetzner, AWS, npm) and DNS outside what the dev cluster scripts write,
-- spending beyond a branch's test cluster, and anything on production servers,
+- spending beyond the daily test budget (a higher `BUDGET_EUR`), and anything on production servers,
 - a release: publishing a package, a version tag,
 - new issues, and comments outside this pull request (the repository is public),
 - deleting or restoring a snapshot of the Incus dev cluster, deleting that cluster, and touching another session's cluster or an unexpired lease,
@@ -57,6 +57,6 @@ Close with one message to the maintainer:
 
 1. What was built and the merged pull request(s).
 2. **Every decision you took**: question, choice, reason in one line each, with its number in the Decisions table. Overturned earlier decisions first.
-3. What ran on which cluster, that your test cluster is deleted and the host lease released (check both), and any dev cluster you found running.
+3. What ran on which cluster, what it cost (`down.sh` prints it), that your test cluster is deleted and the host lease released (check both), and any dev cluster you found running.
 4. What is not done or not verified, and the steps that need the maintainer.
 5. One concrete next step, as `AGENTS.md` asks after every task.
