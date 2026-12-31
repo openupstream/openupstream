@@ -242,6 +242,18 @@ which serves only that Service. Not one of the Project's Domains: it has no
 Routes of its own to manage, and goes with the Service.
 _Avoid_: exposed service, service URL
 
+**DNS zone**:
+A domain name whose DNS records the platform hosts for a Project, once the
+Account has proven ownership and delegated the domain to the platform's
+nameservers.
+_Avoid_: zone alone (a Site is not a zone either), hosted zone, nameserver
+domain
+
+**Platform record**:
+A record of a DNS zone that points a name, the apex included, at the
+platform instead of at addresses.
+_Avoid_: ALIAS, ANAME, flattened CNAME
+
 **Route**:
 One entry under a Domain: everything below a path prefix goes to a Bucket, a
 Service or a Function of the same Project.
