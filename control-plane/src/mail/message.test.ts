@@ -103,3 +103,12 @@ test('a long text without line breaks becomes lines SMTP takes', async () => {
     assert.ok(raw.split('\r\n').every((line) => line.length <= 998));
     assert.equal(dkimVerifies(Buffer.from(raw, 'latin1'), publicKey), true);
 });
+
+test('a file that is a message by its name goes as bytes, with its long lines', async () => {
+    const content = Buffer.from(`Subject: x\n\nGrüße ${'y'.repeat(5000)}\n`).toString('base64');
+    for (const filename of ['mail.eml', 'page.MHT']) {
+        const raw = await sent({ attachments: [{ filename, content }] });
+        assert.ok(raw.split('\r\n').every((line) => line.length <= 998), filename);
+        assert.ok(raw.replaceAll('\r\n', '').includes(content), filename);
+    }
+});

@@ -214,7 +214,7 @@ import { type EnvironmentInput, environmentProblem } from '../environment/rules.
 import { whileNaming } from '../environment/lock.js';
 import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
 import { type MailDns, lookUpRecords, mailHostReport } from '../mail/check.js';
-import { type MailBudget, declaredBytes, mailBudget } from '../mail/budget.js';
+import { type MailBudget, declaredBytes, mailBudget, readWithin } from '../mail/budget.js';
 import { deleteMailGrant, putMailGrant } from '../mail/grants.js';
 import { dkimPublicKeys } from '../mail/keys.js';
 import { sendMessage } from '../mail/send.js';
@@ -2799,12 +2799,15 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             }
             return next().finally(release);
         },
-        bodyLimit({ maxSize: MAIL_LIMITS.maxRequestBytes, onError: (c) => c.json(messageTooLarge, 413) }),
         async (c) => {
             if (deps.mail === undefined) {
                 return c.json(mailOff, 503);
             }
-            const sent = await sendMessage({ pool, kek: deps.kek, hostDomain: deps.mail.hostDomain }, c.req.param('projectId'), undefined, await body(c));
+            const read = await readWithin(c.req.raw.body, MAIL_LIMITS.maxRequestBytes);
+            if (!read.ok) {
+                return read.error === 'too-large' ? c.json(messageTooLarge, 413) : c.json({ error: 'the request took too long to arrive' }, 408);
+            }
+            const sent = await sendMessage({ pool, kek: deps.kek, hostDomain: deps.mail.hostDomain }, c.req.param('projectId'), undefined, read.value);
             return c.json(sent.body, sent.status);
         },
     );

@@ -41,10 +41,10 @@ export function mail(options: MailOptions = {}) {
          * whose answer was lost is not sent twice.
          */
         send(input: MailInput): Promise<MailResult<MailMessage>> {
-            const { attachments, ...rest } = input;
+            const { attachments, idempotencyKey, ...rest } = input;
             return call<MailMessage>('/v1/messages', {
-                idempotencyKey: randomUUID(),
                 ...rest,
+                idempotencyKey: idempotencyKey ?? randomUUID(),
                 ...(attachments === undefined
                     ? {}
                     : { attachments: attachments.map((file) => ({ ...file, content: typeof file.content === 'string' ? file.content : Buffer.from(file.content).toString('base64') })) }),

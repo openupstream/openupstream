@@ -8,6 +8,7 @@ import { buffer } from 'node:stream/consumers';
 import { HOSTNAME, MAIL_LIMITS } from '@openupstream/sdk';
 import DKIM from 'nodemailer/lib/dkim';
 import MailComposer from 'nodemailer/lib/mail-composer';
+import { detectMimeType } from 'nodemailer/lib/mime-funcs';
 import { z } from 'zod';
 import { type Result, err, ok } from '../result.js';
 import type { DkimSigningKey } from './keys.js';
@@ -141,6 +142,18 @@ const SIGNED_HEADERS = [
     'Content-Transfer-Encoding', 'In-Reply-To', 'References', 'List-Id', 'List-Unsubscribe', 'List-Unsubscribe-Post', 'X-Oup-Message',
 ].join(':');
 
+/**
+ * An attachment's type: the one given, or by its name. The composer puts
+ * what is a message by its name (`.eml`, `.mht`) in as it is, whose lines may
+ * be longer than SMTP takes, so such a file goes as bytes.
+ */
+const typeOf = (file: { readonly filename: string; readonly contentType?: string | undefined }): { readonly contentType?: string } => {
+    if (file.contentType !== undefined) {
+        return { contentType: file.contentType };
+    }
+    return /^(message|multipart)\//i.test(detectMimeType(file.filename)) ? { contentType: 'application/octet-stream' } : {};
+};
+
 /** The Message as its recipients get it. Those in `bcc` are not named in it. */
 export async function buildMessage(
     message: Message,
@@ -161,7 +174,7 @@ export async function buildMessage(
         attachments: (message.attachments ?? []).map((file) => ({
             filename: file.filename,
             content: Buffer.from(file.content, 'base64'),
-            ...(file.contentType === undefined ? {} : { contentType: file.contentType }),
+            ...typeOf(file),
             ...(file.contentId === undefined ? {} : { cid: file.contentId }),
         })),
         headers: { ...message.headers, 'X-Oup-Message': as.tag },

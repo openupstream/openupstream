@@ -50,6 +50,13 @@ test('an attempt that is repeated carries the same idempotency key, another Mess
     assert.notEqual(used[3], used[0]);
 });
 
+test('an idempotency key given as undefined is one that was not given', async () => {
+    const { client, sent } = fake([Response.json({ id: 'm1' }, { status: 202 })]);
+    // As a caller without exactOptionalPropertyTypes may.
+    await client.send({ ...message, ...({ idempotencyKey: undefined } as object) });
+    assert.equal(typeof sent[0]?.body['idempotencyKey'], 'string');
+});
+
 test('a refusal is returned at once, and without a grant nothing is called', async () => {
     const { client, sent } = fake([Response.json({ error: 'no grant' }, { status: 403 })]);
     assert.deepEqual(await client.send(message), { ok: false, error: { kind: 'status', status: 403, message: 'no grant' } });

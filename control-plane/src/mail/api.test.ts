@@ -67,7 +67,7 @@ test('a body too large, no room for it, and too many calls are refused before an
     const before = sent.length;
     assert.equal((await post('good', 'x'.repeat(MAIL_LIMITS.maxRequestBytes + 1))).status, 413);
     const release = budget.reserve(projectId, MAIL_LIMITS.maxRequestBytes);
-    assert.equal((await post('good', '{}')).status, 503);
+    assert.equal((await post('good', 'x'.repeat(300 * 1024))).status, 503);
     release?.();
     assert.equal((await post('good', 'no json')).status, 400);
     assert.equal((await post('good', '{}')).status, 429, 'the fifth call');
