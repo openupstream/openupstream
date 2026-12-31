@@ -61,8 +61,7 @@ anything.
 - **Limits.** An Account may have 10 DNS zones, pending ones included,
   and a zone 1,000 records. Both are the installation's settings, and its
   admins raise an Account's zone limit on request. 1,000 records stay
-  under bunny.net's 5,000 per zone even if every one were a platform
-  record, which is four records there.
+  under bunny.net's 5,000 per zone.
 - **Ownership.** A new DNS zone is pending and takes records at once, so
   it can be prepared before anything changes for the domain. The Account
   proves to the platform that the domain is its own, since every customer
@@ -107,8 +106,10 @@ anything.
   name's, so a failed Site leaves the answers the same way. A hostname of
   the zone that is added as a Domain of the same Project needs no TXT
   proof and gets its platform record by itself. How a provider answers a
-  platform record is its implementation's: at bunny.net, monitored A and
-  AAAA records in each zone.
+  platform record is its implementation's: at bunny.net, a CNAME to the
+  ingress name, which it flattens at the apex (see "Checks"). Apart from
+  the apex, a name with a platform record therefore has no other records,
+  as with any CNAME.
 - **The platform's database holds the desired state.** The control plane
   stores the zones and records the customer asked for. What the
   nameservers answer is the truth about the domain, and the two can
@@ -197,13 +198,12 @@ Alternatives considered:
 - **A separate bunny.net account for customer zones**: a leaked key could
   not reach `openupstream.com`, and the 500 zones would be the customers'
   alone; turned down for one account to run.
-- **A flattened CNAME to the ingress name for platform records**: one
-  place to change when a Site's address changes, but bunny.net does not
-  document health checks on flattened records. Monitored A and AAAA
-  records are what the ingress name uses and what was measured. If the
-  check on a dev zone shows that a flattened record follows the ingress
-  name's health checks, bunny.net's implementation changes to it, unseen
-  by customers.
+- **Monitored A and AAAA records in each zone for platform records**, as
+  this ADR first had it, because bunny.net does not document health checks
+  on flattened records: the operator would rewrite every zone when a
+  Site's address changes, and each platform record would be four records.
+  Replaced by the CNAME on 2026-12-31, once the checks showed that a
+  flattened record follows the ingress name's health checks.
 - **Version 1 without DNSSEC**: less to build, but a domain that is
   signed today would stay unsigned after the move.
 - **Both nameserver names in one domain** (`oupdns.net` alone, like
@@ -248,34 +248,73 @@ Alternatives considered:
   certificate request, a script that switches nameservers next) must
   wait for the record's state, and what the platform accepts must be
   what the provider accepts, or the refusal shows up only afterwards.
-- A Site's address change rewrites the platform records of every zone;
-  the operator does it from the node list.
-- Monitored records in every zone multiply bunny.net's health probes: each
-  platform record adds an A and an AAAA record per compute Site, each
-  probed from three regions every 30 s. 500 zones with an apex and a
-  `www` record each would be 4,000 monitored records and about 400
-  requests a second to port 80 of the Sites, unless bunny.net probes an
-  address once for all records that name it.
+- A Site's address change touches only the ingress name's records, no
+  customer zone.
+- A platform record at the apex follows a failed Site later than the
+  ingress name does, by up to the ingress records' TTL.
+- bunny.net answers a name below a zone it hosts from that zone alone, so
+  of two published zones where one lies below the other only the upper one
+  is served. What the platform does then is open (open question 53).
+- A domain that is a zone in another bunny.net account is refused there,
+  as far as the checks show. Its owner has to delete that zone first, and
+  the domain has no answers until the operator has published ours.
 - Customers who keep their DNS elsewhere use the CNAME, and for an apex
   their provider's flattening or the `www` redirect, as before. Both paths
   stay documented.
 - Self-hosters get the same product with a bunny.net account, nameserver
   names and a domain for them of their own; `docs/self-hosting.md`
   describes the setup when it is built.
-- To check on a dev zone before building, since bunny.net's documentation
-  does not say: whether one pair of custom nameserver names in another
-  domain serves many zones; whether DNSSEC works with custom nameserver
-  names, and its API; whether a scoped key can be limited to chosen zones
-  or to creating zones; the API's rate limits; whether its nameserver
-  addresses are meant to be stable; whether it probes an address once or
-  once per monitored record, and how many monitored records an account
-  may have; whether a flattened record follows its target's health
-  checks; what happens when the domain is already a zone in another
-  bunny.net account; whether each zone may have custom nameserver names
-  of its own, which the proof by delegation publishes (without it, the
-  zone's NS records would differ from the parent's, which resolvers
-  accept and checking tools report). If the shared custom names do not work, the
-  nameserver names are decided again.
-- Still open (open question 53): the checks above, and what comes later
-  (a second DNS provider, DNS-01, Mail's records written by the
-  platform).
+- Still open (open question 53): nested zones, what the checks could not
+  cover, and what comes later (a second DNS provider, DNS-01, Mail's
+  records written by the platform).
+
+## Checks
+
+Run on 2026-12-31 against bunny.net's API and nameservers, with throwaway
+zones and one server as the health checks' target, all deleted afterwards.
+The zones were asked at bunny.net's nameservers directly; none was reached
+through a delegation at a registrar.
+
+- **Nameserver names.** One pair of names in another domain served three
+  zones, in their NS and SOA records. A zone with names of its own
+  (`<token>.<name>`, resolved by a wildcard address record) worked the
+  same way, so both proofs stand as decided.
+- **DNSSEC** works with a zone's own nameserver names: `POST` and `DELETE
+  /dnszone/{id}/dnssec`, which answer the DS record; answers are signed,
+  flattened ones and denials included. Switching it off and on again
+  changes the DS record (documentation). Not checked: validation through a
+  DS record at a parent.
+- **Flattening.** A CNAME at the apex stood next to MX and TXT records. Its
+  target was a name with two monitored A records, TTL 15 s. When the
+  server answered 500, the target dropped its address after 13 s and the
+  flattened apex after 31 s; it came back after 11 s and 31 s. One run
+  each. The API refuses the record type "Flatten" (6), and a CNAME beside
+  another record below the apex.
+- **Probes are per address, not per record.** One monitored record got one
+  request every 30 s; 12 records with the same address in three zones, and
+  18 in six, got two.
+- **An address that was never healthy stays in the answers.** A monitored
+  record for an address that does not answer (`192.0.2.1`) kept the status
+  "unknown" for the minutes it existed and was always returned. The
+  address is a reserved one; whether a public one behaves the same was not
+  checked.
+- **Nested zones.** With a zone and one below it in the same account, names
+  in the lower one were answered from the upper one: NXDOMAIN, or a
+  referral where the upper one had NS records for it. The lower zone was
+  not served in the minute and a half it was watched, while one with no
+  zone above it answered within seconds.
+- **A name is taken once.** A second zone with the same name is refused
+  (`dnszone.name_taken`). `POST /dnszone/checkavailability` also calls
+  `bunny.net` unavailable, which is no zone of our account, so names seem
+  to be unique across accounts.
+- **Scoped keys**, read from the API's permission list, no key was made:
+  reading, changing and deleting zones can be limited to chosen zones;
+  creating them needs a key for all zones. The operator's key therefore
+  reaches our own zones too.
+- **Rate limits.** 100 reads in 1.4 s and 60 writes in 5 s, ten at a time,
+  were all accepted, and no answer names a limit.
+- **Records.** TTLs of 1 s and 604,800 s, a TXT value of 600 characters,
+  wildcards, SRV, CAA and NS records are accepted; an invalid address is
+  refused with a reason.
+- **Nameserver addresses.** bunny.net's documentation lists them for glue
+  records and does not promise that they stay.
