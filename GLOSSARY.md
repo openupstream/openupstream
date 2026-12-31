@@ -228,8 +228,8 @@ The most recipients an Account's Messages may have in any 24 hours.
 _Avoid_: quota (a Postgres server's or a pod's), rate limit
 
 **Probation**:
-An Account's first time sending, from the probation pool under a daily
-quota.
+An Account's first time sending, from the probation pool under a lower
+Send limit.
 _Avoid_: sandbox, trial
 
 ## Routing

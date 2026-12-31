@@ -156,7 +156,7 @@ on, and KumoMTA is not run.
 1. Mail is for transactional mail, with a send limit per Account of
    10,000 recipients in 24 hours unless raised (decision 251).
 2. The control plane builds and signs a Message and queues it in its
-   Database. The sender, `operators/src/mail-sender` on the mail nodes,
+   Database, its bytes sealed with the Project's data key. The sender, `operators/src/mail-sender` on the mail nodes,
    leases deliveries from the control plane's internal API and reports
    outcomes there, so it reaches neither the Database nor a DKIM key.
 3. Deliveries are leased in turns per Account, under a few fixed limits
@@ -181,8 +181,10 @@ on, and KumoMTA is not run.
   not in it. At Mail's volume that costs lateness in a burst, not loss;
   the limits are starting values.
 - A Message's bytes are in the control plane's Database from the call
-  until its last delivery ends: up to 10 MB each, in its storage, its
-  write-ahead log and its backups for that time.
+  until its last delivery ends: up to 10 MB each, sealed, in its
+  storage, its write-ahead log and its backups for that time.
+- A Message is signed once for all its recipients, so a complaint
+  report that hides the recipient cannot be tied to one of several.
 - A delivery can be sent twice when a sender dies between a recipient's
   server's answer and its report.
 - No MTA-STS, no DANE, no IPv6 at first (Open question 52).

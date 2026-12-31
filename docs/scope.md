@@ -129,7 +129,7 @@ deletes it all.
     between. What happened to each message (delivered, deferred,
     bounced, complained) is kept 30 days and sent to a webhook; addresses
     that bounced or complained go on the Project's Suppression list and
-    are not mailed again. A new Account sends under a daily quota from
+    are not mailed again. A new Account sends under a lower send limit from
     separate addresses until it has a clean history, and an Account with
     too many bounces or complaints is paused. For transactional mail
     (codes, notifications, receipts): an Account sends to at most 10,000
