@@ -11,6 +11,8 @@ import { simpleParser } from 'mailparser';
 const MAX_RESPONSE = 1000;
 const MAX_RECIPIENTS = 50;
 const MAX_ADDRESS = 64;
+/** Of a field with an address in it. */
+const MAX_FIELD = 1000;
 
 /** The local part a delivery's envelope sender has. */
 export const BOUNCE_LOCAL = /^b-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[0-9a-f]{24}$/i;
@@ -39,7 +41,11 @@ const groupsOf = (text: string): readonly Fields[] =>
 
 const first = (fields: Fields, name: string): string | undefined => fields.get(name)?.[0];
 /** `rfc822; ada@a.example` or `<ada@a.example>` as the address alone. */
-const addressIn = (value: string): string => value.replace(/^[^;<>@]*;/, '').replace(/^\s*<?|>?\s*$/g, '');
+const addressIn = (value: string): string => {
+    // Cut first, and no expression that looks for the end: anyone may send a megabyte of spaces.
+    const bare = value.slice(0, MAX_FIELD).replace(/^[^;<>@]*;/, '').trim();
+    return bare.slice(bare.startsWith('<') ? 1 : 0, bare.endsWith('>') ? -1 : undefined);
+};
 const localOf = (value: string): string => addressIn(value).split('@')[0] ?? '';
 
 /** The first recipient's group that failed for good; `delayed` and `delivered` ones are no bounce. */

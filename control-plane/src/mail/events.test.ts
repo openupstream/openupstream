@@ -280,3 +280,10 @@ test('a pass makes the calls that are due and records them; settled waits for th
     const found = await getMailWebhook(db.pool, projectId);
     assert.deepEqual([found?.waiting, found?.failingSince, typeof found?.lastSuccessAt], [0, null, 'string']);
 });
+
+test('a forged report takes nothing of the Database', async () => {
+    const closed = { connect: () => assert.fail('connected'), query: () => assert.fail('asked') } as unknown as typeof db.pool;
+    const forged = `${randomUUID()}.${'0'.repeat(24)}`;
+    assert.equal(await recordReturn(closed, kek, { kind: 'bounce', address: `b-${forged}`, response: '550 gone' }), false);
+    assert.equal(await recordReturn(closed, kek, { kind: 'complaint', address: `b-${forged}`, message: forged, recipients: ['ada@a.example'] }), false);
+});

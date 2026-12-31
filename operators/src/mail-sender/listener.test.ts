@@ -5,6 +5,7 @@ import { type AddressInfo, type Socket, connect } from 'node:net';
 import type { MailReturn } from '@openupstream/sdk';
 import { err, ok } from '../result.js';
 import { type ListenerSettings, returnsListener } from './listener.js';
+import { readReport } from './report.js';
 
 const ID = '0b7c3f1e-2d4a-4c8b-9e6f-666666666661';
 const LOCAL = `b-${ID}.${'a'.repeat(24)}`;
@@ -148,4 +149,11 @@ test('a message over the limit is refused, and so is one connection too many fro
         held[0]?.end('QUIT\r\n');
     });
     assert.deepEqual(codes(await talk(port, ['QUIT'])), ['220', '221']);
+});
+
+test('a megabyte of spaces in an address is read at once', async () => {
+    const report = ['Content-Type: multipart/report; boundary=x', '', '--x', 'Content-Type: message/feedback-report', '', 'Feedback-Type: abuse', `Original-Mail-From: a${' '.repeat(900_000)}b`, 'Original-Rcpt-To: rfc822; <ada@a.example>', '', '--x--', ''].join('\r\n');
+    const started = performance.now();
+    assert.deepEqual(await readReport('fbl', Buffer.from(report)), { kind: 'complaint', recipients: ['ada@a.example'] });
+    assert.ok(performance.now() - started < 2_000);
 });
