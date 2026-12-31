@@ -154,7 +154,8 @@ and destroy it without asking.
   refuses what does not fit; never create Hetzner servers past it with
   `hcloud`, edit its ledger, or raise `BUDGET_EUR` without the maintainer's
   go-ahead for that run. A test that needs longer takes
-  `./budget.sh extend <hours>`. When it refuses, wait for the next day or
+  `./budget.sh extend <hours>` before its hours end: 15 minutes after them a
+  job on the maintainer's Mac deletes the cluster (decision 263). When it refuses, wait for the next day or
   ask. Name the cost `down.sh` prints in your summary. Everything else that
   costs money still needs a go-ahead.
 
