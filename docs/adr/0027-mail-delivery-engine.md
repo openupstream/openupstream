@@ -75,10 +75,11 @@ documentation.
   no reading of incoming bounce notices or complaint reports and no
   classification; no MTA-STS, no DANE.
 - Comes with: the whole server (inbound, plugin system, about 10,000
-  lines of core and its packages), Redis and a native build tool as
-  required dependencies, one author for 189 of about 230 commits in
-  2026, a version 4 in alpha with releases almost daily, and a 3.6
-  changelog with many recent corrections to the outbound code.
+  lines of core and its packages), a Redis client and a native build
+  tool as required packages (a Redis server is needed only for the
+  rate-limit plugin), one author for 189 of 247 commits in 2026, a
+  version 4 in alpha with releases almost daily, and a 3.6 changelog
+  with many recent corrections to the outbound code.
 
 ### A sender of our own
 
@@ -104,7 +105,12 @@ plane. Not built; a sketch.
 - Costs: the most code of the three to write and test (an estimate: a
   few thousand lines); the lessons mature mail servers already carry
   are ours to learn; limited room for an Account of large volume;
-  MTA-STS and DANE only if we build them.
+  MTA-STS and DANE only if we build them; a Message's body, up to 10 MB,
+  sits in the control plane's Postgres until it is delivered or given
+  up, where today's design keeps no body; and the sender, on the nodes
+  with port 25 open to the internet, needs a connection to that
+  Database, so it gets a role that reads the queue and nothing else, the
+  DKIM keys least of all.
 
 ZoneMTA (Node.js, EUPL-1.2, built for mail providers) was left out: it
 needs MongoDB and Redis. Postfix was left out: outcomes come only as log
@@ -122,7 +128,7 @@ and behaviour per Account is awkward in configuration files.
 | MTA-STS, DANE | has both | neither | neither unless built |
 | Where a Message's state lives | in KumoMTA, pushed to us | in Haraka, through hooks | in our Postgres |
 | DKIM keys | on the mail nodes, or SMTP handover | on the mail nodes, or SMTP handover | stay in the control plane |
-| Another system to run and learn | yes, with Lua | yes, with Redis | no |
+| Another system to run and learn | yes, with Lua | yes, and Redis for rate limits | no |
 | Code of ours | least | plugins for every missing part | most |
 | Room for large volume | yes | little | little |
 | Evidence | run in a spike | source read, not run | none |
