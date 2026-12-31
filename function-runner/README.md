@@ -4,7 +4,7 @@ Runs the Functions of every Project ([ADR-0010](../docs/adr/0010-functions.md)):
 WebAssembly components of the `wasi:http/proxy` world (WASI 0.2), each
 request in a fresh instance with a memory limit, a CPU budget and a deadline
 of its own. Traefik sends a Function's Route here with the Function's id in
-`x-oup-function`. Rust on [wasmtime](https://wasmtime.dev/) 51.
+`x-oup-function`. Rust on [wasmtime](https://wasmtime.dev/) 52.
 
 ## Configuration
 
