@@ -75,12 +75,14 @@ deletes it all.
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
    **DNS hosting** (decision 246; built so far: the
-   API and the serving, not yet DNSSEC, the dashboard and `oup`): a Project may hold the
+   API, the serving and Domains in a hosted zone, not yet DNSSEC, the dashboard's pages and `oup dns`): a Project may hold the
    DNS zone of a domain, with all its records (A, AAAA, CNAME, MX, TXT,
    CAA, SRV, NS), zone-file import and DNSSEC, managed in the dashboard,
    `oup` and the API. The customer delegates the domain to our nameserver
    names; an apex domain then points at the platform and follows a failed
-   Site like any other hostname. The queries are answered by bunny.net's
+   Site like any other hostname, and a Domain needs neither the TXT record
+   nor a CNAME set by hand, and says so when a CAA record blocks its
+   certificate (decision 259). The queries are answered by bunny.net's
    network. A customer may bring a whole domain or just a
    subdomain; a subdomain's records move along when the domain follows
    (decision 254). Free; an Account may have 10 zones of up to 1,000

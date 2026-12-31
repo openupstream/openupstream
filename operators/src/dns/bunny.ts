@@ -3,12 +3,11 @@
  * at https://bunny.net/docs/api-reference/core/dns-zone; what that leaves
  * out, how a record's parts map to its fields, was read from its answers.
  */
-import type { DnsRecordType } from '@openupstream/sdk';
 import { type Result, err, ok } from '../result.js';
-import type { DnsProvider, DnsRecordContent, ProviderError, ProviderRecord, ProviderZone } from './provider.js';
+import type { DnsProvider, DnsRecordContent, ProviderError, ProviderRecord, ProviderRecordType, ProviderZone } from './provider.js';
 
-const TYPE_NUMBERS: Readonly<Record<DnsRecordType, number>> = { A: 0, AAAA: 1, CNAME: 2, TXT: 3, MX: 4, SRV: 8, CAA: 9, NS: 12 };
-const TYPES = new Map(Object.entries(TYPE_NUMBERS).map(([type, number]) => [number, type as DnsRecordType]));
+const TYPE_NUMBERS: Readonly<Record<ProviderRecordType, number>> = { A: 0, AAAA: 1, CNAME: 2, TXT: 3, MX: 4, SRV: 8, CAA: 9, NS: 12 };
+const TYPES = new Map(Object.entries(TYPE_NUMBERS).map(([type, number]) => [number, type as ProviderRecordType]));
 
 /** The fields of bunny.net's record that ours need, and those that would make one answer otherwise. */
 export interface BunnyRecord {
@@ -146,6 +145,8 @@ export function bunnyProvider({ apiKey, baseUrl = 'https://api.bunny.net' }: { r
     };
 
     return {
+        // At the domain itself bunny.net flattens it (decision 252).
+        platformRecord: (name, ttl, ingress) => ({ name, type: 'CNAME', ttl, value: ingress }),
         listZones: async () => {
             const zones: ProviderZone[] = [];
             for (let page = 1; ; page += 1) {

@@ -4,7 +4,7 @@ import { parseZoneFile, ttlOf, writeZoneFile } from './zone-file.js';
 
 const DOMAIN = 'example.com';
 const parsed = (text: string) => {
-    const result = parseZoneFile(text, DOMAIN);
+    const result = parseZoneFile(text, DOMAIN, 'ingress.apps.openupstream.test');
     assert.ok(result.ok, JSON.stringify(result));
     return result.value;
 };
@@ -48,7 +48,7 @@ test("bunny.net's own export: the class before a TTL with a unit, Windows line e
 
 test('every problem is named with its line, and none is guessed at', () => {
     const lines = (text: string) => {
-        const result = parseZoneFile(text, DOMAIN);
+        const result = parseZoneFile(text, DOMAIN, 'ingress.apps.openupstream.test');
         return result.ok ? [] : result.error.map(({ line }) => line);
     };
     assert.deepEqual(lines('www A 203.0.113.7\nwww A nonsense\n\nwww.example.org. A 203.0.113.7\n'), [2, 4]);

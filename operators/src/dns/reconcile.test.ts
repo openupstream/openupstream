@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 after(() => bunny.close());
 
-const record = (name: string, type: DnsRecordType, value: string, more: Partial<DnsRecordRow> = {}): DnsRecordRow => ({
+const record = <T extends DnsRecordType>(name: string, type: T, value: string, more: Partial<Omit<DnsRecordRow, 'type'>> = {}): DnsRecordRow & { type: T } => ({
     id: `${name} ${type} ${value}`,
     name,
     type,
@@ -137,6 +137,20 @@ test('what someone changed at bunny.net is put right', async () => {
     await pass([zone]);
     assert.deepEqual(served('example.com'), ['mail 300 A 203.0.113.8', 'www 300 A 203.0.113.7']);
     assert.equal(zoneOf('example.com')?.Nameserver2, 'ns2.oupdns.test');
+});
+
+test('a platform record is a CNAME to the ingress name, at the domain itself beside others, and is left alone then', async () => {
+    const INGRESS = 'ingress.apps.test';
+    const platform = (name: string) => record(name, 'PLATFORM', INGRESS, { ttl: 60 });
+    const zone = row('a.example', [platform('@'), record('@', 'MX', '10 mail.example.org'), record('www', 'A', '203.0.113.7')]);
+    await pass([zone]);
+    assert.deepEqual(served('a.example'), [`@ 300 MX 10 mail.example.org`, `@ 60 CNAME ${INGRESS}`, 'www 300 A 203.0.113.7']);
+    const pointed = row('a.example', [platform('@'), record('@', 'MX', '10 mail.example.org'), platform('www')]);
+    await pass([pointed]);
+    assert.deepEqual(reported.at(-1)?.[1].records.map(({ id, state }) => `${id} ${state}`).filter((one) => one.startsWith('www')), [`www PLATFORM ${INGRESS} applied`]);
+    bunny.writes.length = 0;
+    await pass([taken(pointed)]);
+    assert.deepEqual(bunny.writes, []);
 });
 
 test('a name goes from an address to a CNAME and back', async () => {

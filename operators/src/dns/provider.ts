@@ -3,11 +3,14 @@
  * (ARCHITECTURE.md, decisions 246 and 256; ADR-0026). bunny.net is the first
  * (bunny.ts); the reconcile knows only this.
  */
-import type { DnsRecordRow } from '@openupstream/sdk';
+import type { DnsRecordRow, DnsRecordType } from '@openupstream/sdk';
 import type { Result } from '../result.js';
 
 /** What a record says, in the control plane's form: `@` for the domain, `10 mail.example.com` for an MX. */
-export type DnsRecordContent = Pick<DnsRecordRow, 'name' | 'type' | 'ttl' | 'value'>;
+export type DnsRecordContent = Pick<DnsRecordRow, 'name' | 'ttl' | 'value'> & { readonly type: ProviderRecordType };
+
+/** Every type but the platform record, which each provider answers in its own way (`platformRecord`). */
+export type ProviderRecordType = Exclude<DnsRecordType, 'PLATFORM'>;
 
 export interface ProviderRecord {
     readonly id: string;
@@ -32,6 +35,8 @@ export interface ProviderError {
 type Answer<T> = Promise<Result<T, ProviderError>>;
 
 export interface DnsProvider {
+    /** The record that has `name` answered with the health-checked addresses of the ingress name `ingress`, as `listZones` gives it back. */
+    readonly platformRecord: (name: string, ttl: number, ingress: string) => DnsRecordContent;
     /** Every zone of the account with all its records, those that are none of the installation's included. */
     readonly listZones: () => Answer<readonly ProviderZone[]>;
     /** With its records at once, so that the zone never answers without them; records it refuses may be missing. */

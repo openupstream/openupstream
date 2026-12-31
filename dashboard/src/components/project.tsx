@@ -494,6 +494,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
                                     targets={targets}
                                     ingress={defaultHostname === undefined ? undefined : ingressOf(defaultHostname)}
                                     onVerify={() => change((client) => client.verifyDomain(project.id, domain.id))}
+                                    onPoint={() => change((client) => client.pointDomain(project.id, domain.id))}
                                     onDelete={() => change((client) => client.deleteDomain(project.id, domain.id))}
                                     onCreateRoute={(input) => change((client) => client.createRoute(project.id, domain.id, input))}
                                     onDeleteRoute={(route) => change((client) => client.deleteRoute(project.id, domain.id, route.id))}

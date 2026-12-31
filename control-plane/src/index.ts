@@ -198,7 +198,7 @@ async function main(): Promise<void> {
         listFunctionRows: () => listFunctionRows(pool),
         // Without DNS hosting nothing is published, and nothing removed either.
         listDnsZoneRows: async () => (config.value.dnsHosting === undefined ? [] : listDnsZoneRows(pool, config.value.dnsHosting)),
-        reportDnsZone: (zoneId, report) => reportDnsZone(pool, zoneId, report),
+        reportDnsZone: async (zoneId, report) => (config.value.dnsHosting === undefined ? undefined : reportDnsZone(pool, config.value.dnsHosting, zoneId, report)),
         dnsZoneRemoved: (removalId) => dnsZoneRemoved(pool, removalId),
         getAccount: (id) => getAccountRecord(pool, id),
         accountUsage: (accountId, month) => accountUsage(pool, accountId, month),

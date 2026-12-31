@@ -7,6 +7,7 @@ import type { DnsPublicationState, DnsRecordRow, DnsZoneReport, DnsZoneRow } fro
 import type pg from 'pg';
 import { inTransaction } from '../db/transaction.js';
 import type { DelegationLookup } from './delegation.js';
+import { verifyHostedDomains } from './domains.js';
 import { type DnsHosting, ownNameservers } from './store.js';
 
 /** Every verified zone with its records, and the domains whose zone is to go. Sorted, so the same rows have the same tag. */
@@ -48,9 +49,9 @@ export async function listDnsZoneRows(pool: pg.Pool, hosting: DnsHosting): Promi
     ];
 }
 
-/** Stores a report; one about a zone or a record's version that is gone changes nothing. */
-export const reportDnsZone = (pool: pg.Pool, zoneId: string, report: DnsZoneReport): Promise<void> =>
-    inTransaction(
+/** Stores a report; one about a zone or a record's version that is gone changes nothing. Domains whose platform record is served now are verified. */
+export async function reportDnsZone(pool: pg.Pool, hosting: DnsHosting, zoneId: string, report: DnsZoneReport): Promise<void> {
+    await inTransaction(
         pool,
         async (client) => {
             const zone = await client.query('update dns_zones set state = $2, state_reason = $3 where id = $1 and verified_at is not null', [zoneId, report.state, report.reason]);
@@ -72,6 +73,8 @@ export const reportDnsZone = (pool: pg.Pool, zoneId: string, report: DnsZoneRepo
         },
         () => true,
     );
+    await verifyHostedDomains(pool, hosting);
+}
 
 export async function dnsZoneRemoved(pool: pg.Pool, removalId: string): Promise<void> {
     await pool.query('delete from dns_zone_removals where id = $1', [removalId]);
@@ -84,6 +87,7 @@ const CONCURRENT_LOOKUPS = 10;
  * Asks public DNS where the verified domains are delegated to: every
  * minute for one that is not delegated to us, every ten for one that is.
  * A failed lookup leaves what was known and is tried again next time.
+ * Domains whose zone is in use now are verified.
  */
 export async function delegationsPass(deps: { readonly pool: pg.Pool; readonly hosting: DnsHosting; readonly lookupDelegation: DelegationLookup; readonly log: (entry: Record<string, unknown>) => void }): Promise<void> {
     const { rows } = await deps.pool.query<{ id: string; domain: string }>(
@@ -109,6 +113,7 @@ export async function delegationsPass(deps: { readonly pool: pg.Pool; readonly h
         }
     };
     await Promise.all(Array.from({ length: CONCURRENT_LOOKUPS }, worker));
+    await verifyHostedDomains(deps.pool, deps.hosting);
     if (failed.length > 0) {
         deps.log({ msg: 'DNS delegations not looked up', failed });
     }

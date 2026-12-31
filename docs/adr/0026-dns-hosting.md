@@ -104,13 +104,22 @@ anything.
   at the platform instead of at addresses. It is answered with the
   compute Sites' A and AAAA records, health-checked like the ingress
   name's, so a failed Site leaves the answers the same way. A hostname of
-  the zone that is added as a Domain of the same Project needs no TXT
-  proof and gets its platform record by itself. How a provider answers a
+  the zone that is added as a Domain of the same Project gets its platform
+  record by itself and needs no TXT proof once the record is served and
+  the domain is delegated to us alone (decision 259). How a provider answers a
   platform record is its implementation's: at bunny.net, a CNAME to the
   ingress name, which it flattens at the apex (see "Checks"). Apart from
   the apex, a name with a platform record therefore has no other records,
-  as with any CNAME. What happens when a Domain is added at a name that
-  has records already is open (open question 53).
+  as with any CNAME. A Domain added at a name that has records, or
+  that a wildcard's addresses answer for, leaves
+  them, and says that it does not point here; pointing it here is a step
+  of its own, which replaces A, AAAA and CNAME records and no others
+  (decision 259).
+- **Certificates.** A Domain in a hosted zone gets its certificate as any
+  other, over HTTP-01. CAA records in the zone that keep Let's Encrypt from
+  issuing it are accepted, since they may be meant, and shown at the
+  Domain (decision 259); those above a hosted subdomain are not known to
+  us. DNS-01 comes later, with what it needs first in open question 53.
 - **The platform's database holds the desired state.** The control plane
   stores the zones and records the customer asked for. What the
   nameservers answer is the truth about the domain, and the two can
@@ -275,8 +284,7 @@ Alternatives considered:
 - Self-hosters get the same product with a bunny.net account, nameserver
   names and a domain for them of their own; `docs/self-hosting.md`
   describes the setup when it is built.
-- Still open (open question 53): a Domain added at a name
-  that has records, what the checks could not cover, and what comes later (a second DNS provider, DNS-01, Mail's
+- Still open (open question 53): what the checks could not cover, and what comes later (a second DNS provider, DNS-01, Mail's
   records written by the platform).
 
 ## Checks
@@ -299,8 +307,13 @@ through a delegation at a registrar.
   target was a name with two monitored A records, TTL 15 s. When the
   server answered 500, the target dropped its address after 13 s and the
   flattened apex after 31 s; it came back after 11 s and 31 s. One run
-  each, with A records only: AAAA is to check when platform records are
-  built. The API refuses the record type "Flatten" (6), and a CNAME beside
+  each, with A records only. A second check, with AAAA records and a TTL
+  of 60 s, covered the target alone: it dropped the failed IPv6 address
+  after 28 s and had it back after 10 s. The flattened apex answered
+  nothing at all in it, neither A nor AAAA; its target was in a zone that
+  no parent delegates, so bunny.net seems to look the target up in public
+  DNS. AAAA at a flattened apex is therefore still to check, with a target
+  that public DNS knows. The API refuses the record type "Flatten" (6), and a CNAME beside
   another record below the apex.
 - **Probes are per address, not per record.** One monitored record got one
   request every 30 s; 12 records with the same address in three zones, and
@@ -342,7 +355,7 @@ through a delegation at a registrar.
     14 s), but not with its nameserver names, which take a second one. Until
     then a TXT record `_openupstream-new` marks the zone as the
     installation's, so one whose creation was cut short is finished or
-    deleted, not taken for someone else's. A
+    deleted, not taken for someone else's (both seen with the real API). A
     record it does not take is left out without an error there, so the
     operator adds it again by itself and gets the reason.
   - Reading a list of zones brings all their records (1,002 in 0.2 s).
