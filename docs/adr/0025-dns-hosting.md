@@ -62,6 +62,16 @@ anything.
   nothing; a domain name is published for one Project at a time. After the
   customer has changed the nameservers at their registrar, the platform
   sees the delegation and shows the zone as active.
+- **A domain that changes hands.** The proof is checked once, so a
+  published zone could hold a name its Account no longer owns. A later
+  proof by another Account takes the name over from a zone the domain is
+  not delegated to, which goes back to pending. A zone the domain is
+  delegated to is given up only by its own Account or by the
+  installation's admins.
+- **Deleting.** Deleting an active zone stops every answer for the
+  domain, e-mail included, so it asks for the domain's name. A Project
+  with a DNS zone cannot be deleted until its zones are, unlike its
+  Domains, which go with it.
 - **Records.** A, AAAA, CNAME, MX, TXT, CAA, SRV and NS, each with a TTL,
   and a zone file (BIND format) can be imported and exported.
 - **Platform records.** A name in the zone, the apex included, can point
@@ -69,7 +79,9 @@ anything.
   compute Sites' A and AAAA records, health-checked like the ingress
   name's, so a failed Site leaves the answers the same way. A hostname of
   the zone that is added as a Domain of the same Project needs no TXT
-  proof and gets its platform record by itself.
+  proof and gets its platform record by itself. How a provider answers a
+  platform record is its implementation's: at bunny.net, monitored A and
+  AAAA records in each zone.
 - **The platform's database is the source of truth.** The control plane
   stores zones and records. An operator applies them to the DNS provider
   and removes there what the database does not have, as the Routes
@@ -91,7 +103,11 @@ anything.
   any customer changing a delegation.
 - **DNSSEC.** A zone can be signed. The platform shows the DS record to
   enter at the registrar and whether the parent zone has it, and refuses
-  to switch signing off while the parent still does.
+  to switch signing off while the parent still does. A domain that is
+  signed at its present provider must lose its DS record before the
+  nameservers change, since our keys are others: the platform warns while
+  the parent zone still has a DS record that is not ours, and the domain
+  is signed again after the move.
 - **bunny.net account.** Customer zones are in the account that holds our
   own zones. The operator uses a scoped API key that may only manage DNS
   zones.
@@ -124,9 +140,12 @@ Alternatives considered:
 - **A flattened CNAME to the ingress name for platform records**: one
   place to change when a Site's address changes, but bunny.net does not
   document health checks on flattened records. Monitored A and AAAA
-  records are what the ingress name uses and what was measured.
-- **Version 1 without DNSSEC**: less to build, but a customer with a
-  signed domain would have to unsign it to move.
+  records are what the ingress name uses and what was measured. If the
+  check on a dev zone shows that a flattened record follows the ingress
+  name's health checks, bunny.net's implementation changes to it, unseen
+  by customers.
+- **Version 1 without DNSSEC**: less to build, but a domain that is
+  signed today would stay unsigned after the move.
 
 ## Consequences
 
@@ -145,6 +164,12 @@ Alternatives considered:
   for platform records as for the ingress name.
 - A Site's address change rewrites the platform records of every zone;
   the operator does it from the node list.
+- Monitored records in every zone multiply bunny.net's health probes: each
+  platform record adds an A and an AAAA record per compute Site, each
+  probed from three regions every 30 s. 500 zones with an apex and a
+  `www` record each would be 4,000 monitored records and about 400
+  requests a second to port 80 of the Sites, unless bunny.net probes an
+  address once for all records that name it.
 - Customers who keep their DNS elsewhere use the CNAME, and for an apex
   their provider's flattening or the `www` redirect, as before. Both paths
   stay documented.
@@ -156,7 +181,11 @@ Alternatives considered:
   domain serves many zones; whether DNSSEC works with custom nameserver
   names, and its API; whether a scoped key can be limited to chosen zones
   or to creating zones; the API's rate limits; whether its nameserver
-  addresses are meant to be stable. If the shared custom names do not
-  work, the nameserver names are decided again.
+  addresses are meant to be stable; whether it probes an address once or
+  once per monitored record, and how many monitored records an account
+  may have; whether a flattened record follows its target's health
+  checks; what happens when the domain is already a zone in another
+  bunny.net account. If the shared custom names do not work, the
+  nameserver names are decided again.
 - Still open (open question 50): the domain of the nameserver names,
   whether and how DNS zones are billed, and limits per Account.

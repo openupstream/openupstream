@@ -1536,8 +1536,11 @@ grants and their newest calls), the demo app `keys` and the guide
   the apex included, at the compute Sites with the ingress name's health
   checks; a hostname of a zone added as a Domain of the same Project needs
   no proof and gets its platform record by itself. A zone can be signed
-  (DNSSEC), with the DS record shown for the registrar. Without a
-  configured provider an installation has no DNS zones. Customers whose
+  (DNSSEC), with the DS record shown for the registrar. A later proof by
+  another Account takes a name over only from a zone the domain is not
+  delegated to. A Project with a DNS zone cannot be deleted until its
+  zones are, and deleting an active zone asks for the domain's name.
+  Without a configured provider an installation has no DNS zones. Customers whose
   DNS stays elsewhere use the CNAME as before.
 - A Route sends a path prefix (`/` or `/a/b`, no trailing slash) to a Bucket,
   optionally with SPA fallback, to a Service or to a Function (decision
@@ -2824,7 +2827,12 @@ Decisions table once it is settled.
     whether one pair of custom nameserver names in another domain serves
     many zones; DNSSEC with custom nameserver names, and its API; whether
     a scoped key can be limited to chosen zones; the API's rate limits;
-    whether bunny.net's nameserver addresses are meant to be stable. Later:
+    whether bunny.net's nameserver addresses are meant to be stable;
+    whether it probes an address once or once per monitored record, how
+    many monitored records an account may have, and whether a flattened
+    record follows its target's health checks (each platform record is
+    monitored A and AAAA records per compute Site otherwise); what happens
+    when the domain is already a zone in another bunny.net account. Later:
     a second DNS provider behind the same nameserver names (open question
     2), and DNS-01 with wildcard certificates for Domains in a hosted
     zone.
@@ -3511,7 +3519,8 @@ Decisions table once it is settled.
     provider interface, bunny.net's implementation and the operator, with
     the delegation check; (4) platform records and Domains in a hosted
     zone; (5) DNSSEC; (6) the dashboard's pages, `oup dns`, the website's
-    documentation and `docs/self-hosting.md`.
+    documentation (its "Not offered, on purpose" lists still name DNS
+    until then), the README and `docs/self-hosting.md`.
 
 ### After v1: ProjectMatch
 
