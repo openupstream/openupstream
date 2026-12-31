@@ -3909,7 +3909,11 @@ Decisions table once it is settled.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
        bounce notices and complaint reports, the Suppression list, the
        webhook, `oup mail log`. Built (decision 265), with the dashboard's
-       part.
+       part. Tried on a Hetzner dev cluster: bounces and complaints
+       sent from outside to port 25 reached the sender with their source
+       address and were recorded, forged ones and other mailboxes were
+       refused or dropped, a pod could not reach that port, and a webhook
+       that was down got every event once it was back.
     6. The send limit, probation, pausing, the platform alerts and the
        admins' page.
     7. Metering and the price on the website's billing page.
