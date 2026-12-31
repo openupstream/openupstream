@@ -1691,8 +1691,9 @@ codes, notifications, receipts.
   its Routes; the default Domain goes only with its Project.
 - DNS hosting (decision 246,
   [ADR-0026](docs/adr/0026-dns-hosting.md)): the data model, the API and
-  the operator that has bunny.net serve the zones are built; platform
-  records, DNSSEC, the dashboard and `oup` are not (Build order 21). A Project may have DNS zones: a domain name with its
+  the operator that has bunny.net serve the zones are built, and so are
+  platform records; DNSSEC, the dashboard's pages and `oup dns` are not
+  (Build order 21). A Project may have DNS zones: a domain name with its
   records (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS; zone files imported and
   exported), kept in the control plane's Database as the desired state;
   what the nameservers answer is the truth about the domain. An operator
@@ -1715,8 +1716,17 @@ codes, notifications, receipts.
   own below those, and is published and active once the parent zone's NS
   records are these; nothing answers for the domain in between. A platform record points a name,
   the apex included, at the ingress name and follows its health checks (at
-  bunny.net a CNAME, flattened at the apex: decision 252); a hostname of a zone added as a Domain of the same Project needs
-  no proof and gets its platform record by itself. A zone can be signed
+  bunny.net a CNAME, flattened at the apex: decision 252). It stands
+  beside MX, TXT and other records at the apex only, and its TTL is always
+  60 s. A hostname of a published zone added as a Domain of the same
+  Project gets its platform record by itself and needs no TXT proof
+  (decision 259): it is verified, and its Routes served, once the provider
+  has the record and public DNS delegates the zone to us alone, so its
+  certificate is never asked for before the name leads here. At a name
+  that has records already they stay and keep answering; the Domain shows
+  that it does not point here, and pointing it here (`oup domain point`, a
+  button in the dashboard) replaces its A, AAAA and CNAME records and no
+  others. A zone can be signed
   (DNSSEC), with the DS record shown for the registrar. A later TXT
   proof by another Account takes a name over only from a zone the domain
   is not delegated to; a proof by delegation takes it over from any. A
@@ -1764,7 +1774,8 @@ codes, notifications, receipts.
   dashboard's Project page does. A Route is named by its address, the
   hostname with the path, or the path alone on the default Domain (#135).
 - Traefik and cert-manager do ingress and TLS; certificates for custom
-  domains use HTTP-01, since their zones are not ours. Wildcards
+  domains use HTTP-01, since their zones are not ours (nor, for now, in a
+  zone we host: open question 53). Wildcards
   (`*.s3.openupstream.app` for the Buckets) need DNS-01, which cert-manager
   solves on bunny.net through a community webhook, pinned and reviewed
   (#69). Port 80 redirects every request to HTTPS, except the HTTP-01
@@ -1775,7 +1786,8 @@ codes, notifications, receipts.
   Ingresses (#85). A custom domain thus needs its CNAME to
   `ingress.<customer domain>` before its first Route: the Certificate is
   requested with it, and after a failed attempt cert-manager waits an hour
-  before the next. Deleting and re-adding the Route starts over.
+  before the next. Deleting and re-adding the Route starts over. A Domain
+  in a DNS zone of its Project waits by itself (decision 259).
 
 ## Project isolation
 
@@ -2608,6 +2620,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 254 | A DNS zone may be a whole domain or a subdomain, and published zones never lie below one another (settles that part of Open question 53, since bunny.net answers only from the upper one). When a Project proves `example.com` and has the published zone `app.example.com`, its records move into the new zone in the same transaction and the old zone goes; what `example.com` had at or below `app`, the NS records that delegated it included, is dropped. With `example.com` published, a zone below it is refused with a pointer to it. Between Projects, of one Account or two, the second zone to be proven is refused. Refused too: a move that would exceed the record limit, or lie below a name whose NS records lead elsewhere. DNS messages are read and written with the library `dns-packet`, zone files with a parser of ours that refuses the whole file, naming every bad line. The proof by delegation asks the parent zone's nameservers over TCP, at public addresses only, and counts only a referral (the authority section), since a zone of the domain itself could claim any nameservers; a name that is a CNAME is no parent zone, since its target's owner would answer. 2026-12-31 | only whole domains as zones (a customer who may not or does not want to move their whole domain could bring none, and telling the two apart needs the Public Suffix List); refusing the upper zone while the lower exists (the customer would have to copy records by hand, with a gap in the answers); asking a resolver for the delegation (it asks the domain's own nameservers, which know nothing before the zone is published); a zone-file library; a DNS wire-format parser of ours | customers start with a subdomain and bring the rest later, and should not need to know what a zone is. Costs: a domain owner whose subdomain another Account has published here must have that zone deleted first, by its Account or by us; a signed subdomain will need its DS record removed before it moves (Build order 21, step 5) |
 | 255 | A Mail domain's records are looked up again and again: every 5 minutes for three days after it is added or lost, then every 6 hours; hourly once verified, every 10 minutes while a verified one's DKIM records are missing. After 72 hours without them it is unverified. A failed lookup changes nothing. Claims reserve nothing: any Project may add a domain another has verified, and the claim its CNAMEs name takes it over at once. At most 20 Mail domains a Project; an Account with a Hold adds none. (254 is DNS hosting's.) | a check only when asked; unverifying at the first miss; refusing a domain that is verified elsewhere, as for custom domains (decision 85) | the customer should not have to come back and press a button, and 72 hours is what SES gives; a resolver outage or a zone moved to another provider must not stop an app's mail. The CNAMEs carry the claim's own id, so DNS already says whose the domain is, and a domain that was sold or moved to another Account needs no support case. Costs: a domain whose records went away can be sent from for up to 72 hours more |
 | 256 | How the DNS zones reach the provider ([ADR-0026](docs/adr/0026-dns-hosting.md); narrows decision 246, which had the operator remove whatever the Database does not have). The DNS operator (`OPERATOR=dns`, `operators/src/dns`) lists the verified zones from the internal API, compares them with all zones of the bunny.net account and makes records match, extra ones removed. A zone in the account is the installation's when its two nameserver names are the installation's or below them, or while a TXT record of ours marks it as just being created; no other is touched, and a domain that is there already as someone else's zone is refused. A zone is deleted only when the control plane lists it for removal: a verified zone that was deleted, moved into its parent's or released by an admin, until the domain is verified again. A zone of ours that no row knows is logged and keeps answering. One that moved into its parent's goes only once that one is complete. The operator keeps no state: it reports a zone's and its records' states when they differ from what the row says, each record with its version, so that a late report says nothing about a newer change. Records that share a TTL are kept on one by the API: those of one name and type (RFC 2181), and a name's A and AAAA records, which bunny.net keeps on one. 2026-12-31 | deleting every zone with our nameserver names that the Database does not have; marking our zones by a list in the Database or a record in the zone; the control plane calling bunny.net itself; a table of provider ids; refusing a TTL that differs instead of applying it to all | a Database restored to an earlier state, or a listing that is wrong once, would otherwise take customers' domains down, e-mail included. The nameserver names mark a zone with nothing to keep in step and work for a second installation in the same account that has other names. Costs: a zone whose removal was lost has to be deleted by hand, and counts against the account's 500 until then; every pass reads all zones with their records; a name cannot have different TTLs for IPv4 and IPv6 |
+| 259 | A Domain in a DNS zone of its Project ([ADR-0026](docs/adr/0026-dns-hosting.md); settles that part of open question 53). A platform record is a record of the type `PLATFORM` with a TTL of 60 s; a CNAME to the ingress name becomes one, and a zone file has it as that CNAME. A custom domain whose hostname lies in a verified zone of the same Project gets its platform record when it is added, or when the zone is verified after it, if nothing stands in the way. It is verified without a TXT record once the provider has that record and public DNS delegates the zone to our nameservers and no others; until then the TXT proof works as before. At a name with records the Domain is added and they keep answering, until the Account points it here, which replaces A, AAAA and CNAME records only; others, and NS records that hand the name away, must be deleted by the Account first. Deleting the Domain deletes its platform record. A subdomain zone whose own name has a platform record beside other records does not move into its domain's zone until one of them is deleted | refusing the Domain while the name has records; replacing them when the Domain is added; verifying as soon as the zone is proven, before it is in use; a certificate requested whether or not the name leads here | adding a Domain must not take a running site down, and a migration can be prepared before traffic moves. A zone proven long ago whose domain has gone elsewhere since must not claim hostnames, and a certificate asked for too early fails and waits an hour. Costs: one more state and action to understand; between the switch and the new certificate, about a minute, the name answers without a valid one, until DNS-01 (open question 53) |
 
 ## Open questions
 
@@ -3068,14 +3081,13 @@ Decisions table once it is settled.
     per Account with 1,000 records each. Checked on
     throwaway zones the same day (the ADR's "Checks"): shared and per-zone
     nameserver names, DNSSEC with them, flattening, probes and rate limits
-    (decision 252). Settled with decision 254: one zone below another.
-    Open: what happens when a Domain is
-    added at a name of a hosted zone that already has records, since its
-    platform record is a CNAME and cannot stand beside them (below the
-    apex bunny.net refuses it); a zone reached through a real
+    (decision 252). Settled with decision 254: one zone below another;
+    with decision 259: a Domain added at a name that has records.
+    Open: a zone reached through a real
     delegation and validated through its DS record, which needs
     `oupdns.net` and `oupdns.eu`; whether a flattened apex follows the
-    health checks for AAAA records too. Later:
+    health checks for AAAA records too (tried 2026-12-31 without a result:
+    the ADR's "Checks"). Later:
     a second DNS provider behind the same nameserver names (open question
     2), DNS-01 with wildcard certificates for Domains in a hosted
     zone, and writing a Mail domain's DKIM and bounce records (decision
@@ -3817,7 +3829,8 @@ Decisions table once it is settled.
     `operators/src/dns`), run against bunny.net with throwaway zones but
     not in a cluster yet. DNS hosting stays off (`DNS_NAMESERVERS` empty)
     until the two domains are registered; (4) platform records and Domains in a hosted
-    zone; (5) DNSSEC; (6) the dashboard's pages (they ask for
+    zone, done (decision 259; `control-plane/src/dns/domains.ts`), with
+    `oup domain point` and the dashboard's Domain card; (5) DNSSEC; (6) the dashboard's pages (they ask for
     a domain, not for a zone, which most users do not know), `oup dns`, the website's
     documentation (its "Not offered, on purpose" lists still name DNS
     until then), the README and `docs/self-hosting.md`.

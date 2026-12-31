@@ -1,7 +1,7 @@
 /** DNS zones through the API: what an Account may do, the two proofs, and zones that meet. */
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type DnsRecord, type DnsZone, type VerifiedDnsZone, OpenUpstreamClient } from '@openupstream/sdk';
+import { type CustomDomain, type DnsRecord, type DnsZone, type VerifiedDnsZone, OpenUpstreamClient } from '@openupstream/sdk';
 import { createApi } from '../api/app.js';
 import { err, ok } from '../result.js';
 import { parseKeyEncryptionKey } from '../secrets/envelope.js';
@@ -24,6 +24,8 @@ let other: string;
 let bobsAccount: string;
 
 const OURS = ['ns1.oupdns.test', 'ns2.oupdns.test'];
+const INGRESS = 'ingress.apps.openupstream.test';
+const hosting = { nameservers: OURS, zonesPerAccount: 6, recordsPerZone: 5, ingress: INGRESS };
 
 const call = async <T = unknown>(method: string, path: string, user = 'alice', body?: unknown, via = api) => {
     const response = await via.request(path, {
@@ -71,7 +73,7 @@ before(async () => {
         platformDomain: 'console.openupstream.test',
         lookupTxt: async (name) => (dnsDown ? err('ETIMEOUT') : ok(txt.get(name) ?? [])),
         dns: {
-            hosting: { nameservers: OURS, zonesPerAccount: 6, recordsPerZone: 5 },
+            hosting,
             lookupDelegation: async (domain) => (delegationDown ? err('timed out') : ok(delegations.get(domain) ?? [])),
         },
         authenticate: async (token) => ok({ subject: token, email: `${token}@test.test`, scopes: undefined, ...(token === 'admin' ? { roles: ['admin'] } : {}) }),
@@ -87,6 +89,7 @@ before(async () => {
 
 beforeEach(async () => {
     await db.pool.query('delete from dns_zones');
+    await db.pool.query("delete from domains where kind = 'custom'");
     await db.pool.query('delete from dns_zone_removals');
     txt.clear();
     delegations.clear();
@@ -368,7 +371,6 @@ test('the SDK speaks the same paths', async () => {
     }
 });
 
-const hosting = { nameservers: OURS, zonesPerAccount: 6, recordsPerZone: 5 };
 const rowsNow = () => listDnsZoneRows(db.pool, hosting);
 const published = async (domain: string) => {
     const row = (await rowsNow()).find((candidate) => candidate.kind === 'publish' && candidate.domain === domain);
@@ -398,7 +400,7 @@ test('the operator gets verified zones only, with the nameserver names that prov
 test('a report shows on the zone and its records; one about an older version of a record does not', async () => {
     const zone = await verified(shop, 'example.com');
     const [www, bad] = [(await add(zone, 'www', 'A', '203.0.113.7')).body, (await add(zone, 'bad', 'A', '203.0.113.8')).body];
-    await reportDnsZone(db.pool, zone.id, {
+    await reportDnsZone(db.pool, hosting, zone.id, {
         state: 'published',
         reason: null,
         records: [
@@ -411,19 +413,19 @@ test('a report shows on the zone and its records; one about an older version of 
     const path = `${zones(shop)}/${zone.id}/records/${bad.id}`;
     const changed = await call<DnsRecord>('PUT', path, 'alice', { name: 'bad', type: 'A', value: '203.0.113.9' });
     assert.deepEqual([changed.body.state, changed.body.reason], ['waiting', null]);
-    await reportDnsZone(db.pool, zone.id, { state: 'published', reason: null, records: [{ id: bad.id, version: 1, state: 'applied', reason: null }] });
+    await reportDnsZone(db.pool, hosting, zone.id, { state: 'published', reason: null, records: [{ id: bad.id, version: 1, state: 'applied', reason: null }] });
     assert.equal((await recordsNow(zone)).find(({ id }) => id === bad.id)?.state, 'waiting');
     assert.equal((await published('example.com')).records.find(({ id }) => id === bad.id)?.version, 2);
     // Another zone's record is not reached through this one.
     const other = await verified(shop, 'other.example');
-    await reportDnsZone(db.pool, other.id, { state: 'published', reason: null, records: [{ id: bad.id, version: 2, state: 'applied', reason: null }] });
+    await reportDnsZone(db.pool, hosting, other.id, { state: 'published', reason: null, records: [{ id: bad.id, version: 2, state: 'applied', reason: null }] });
     assert.equal((await recordsNow(zone)).find(({ id }) => id === bad.id)?.state, 'waiting');
 });
 
 test('records of one name and type, and its A with its AAAA, have one TTL, and those it changes are applied again', async () => {
     const zone = await verified(shop, 'example.com');
     const first = (await add(zone, 'www', 'A', '203.0.113.1', { ttl: 600 })).body;
-    await reportDnsZone(db.pool, zone.id, { state: 'published', reason: null, records: [{ id: first.id, version: 1, state: 'applied', reason: null }] });
+    await reportDnsZone(db.pool, hosting, zone.id, { state: 'published', reason: null, records: [{ id: first.id, version: 1, state: 'applied', reason: null }] });
     // Without a TTL it takes theirs, and theirs stays applied.
     assert.equal((await add(zone, 'www', 'A', '203.0.113.2')).body.ttl, 600);
     assert.equal((await recordsNow(zone))[0]?.state, 'applied');
@@ -466,7 +468,7 @@ test('what goes at the provider is what was recorded to go: deleted, merged and 
 test("a domain that changes hands is published from the new zone, and the old one's records wait again", async () => {
     const old = await verified(shop, 'example.com');
     const www = (await add(old, 'www', 'A', '203.0.113.7')).body;
-    await reportDnsZone(db.pool, old.id, { state: 'published', reason: null, records: [{ id: www.id, version: 1, state: 'applied', reason: null }] });
+    await reportDnsZone(db.pool, hosting, old.id, { state: 'published', reason: null, records: [{ id: www.id, version: 1, state: 'applied', reason: null }] });
     const next = await verified(other, 'example.com');
     assert.deepEqual([(await published('example.com')).id, await removals()], [next.id, []]);
     assert.deepEqual([(await zoneNow(old)).publication, (await recordsNow(old))[0]?.state], [null, 'waiting']);
@@ -511,4 +513,190 @@ test('the delegation is asked of public DNS and shown; a failed lookup leaves wh
     delegationDown = false;
     await look();
     assert.equal((await zoneNow(zone)).delegation?.state, 'none');
+});
+
+type Custom = CustomDomain & { error?: string };
+const domains = (project: string) => `/v1/projects/${project}/domains`;
+const addDomain = async (project: string, hostname: string): Promise<Custom> => {
+    const added = await call<Custom>('POST', domains(project), userOf(project), { hostname });
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    return added.body;
+};
+const domainNow = async (domain: Custom): Promise<Custom> =>
+    (await call<Custom[]>('GET', domains(domain.projectId), userOf(domain.projectId))).body.find(({ id }) => id === domain.id) as Custom;
+const point = (domain: Custom) => call<Custom>('POST', `${domains(domain.projectId)}/${domain.id}/point`, userOf(domain.projectId));
+/** What the operator does: every record it is given is served. */
+const serve = async () => {
+    for (const row of await listDnsZoneRows(db.pool, hosting)) {
+        if (row.kind === 'publish') {
+            await reportDnsZone(db.pool, hosting, row.id, { state: 'published', reason: null, records: row.records.map(({ id, version }) => ({ id, version, state: 'applied', reason: null })) });
+        }
+    }
+};
+const delegate = async (domain: string, nameservers = OURS) => {
+    delegations.set(domain, nameservers);
+    await db.pool.query('update dns_zones set delegation_checked_at = null');
+    await delegationsPass({ pool: db.pool, hosting, lookupDelegation: async (name) => ok(delegations.get(name) ?? []), log: () => undefined });
+};
+const PLATFORM = `PLATFORM ${INGRESS}`;
+
+test('a platform record: at the domain itself beside MX and TXT, below it alone, with a TTL of its own', async () => {
+    const zone = await create(shop, 'example.com');
+    assert.equal((await add(zone, '@', 'MX', '10 mail.example.org')).status, 201);
+    const made = await call<DnsRecord>('POST', `${zones(shop)}/${zone.id}/records`, 'alice', { name: '@', type: 'PLATFORM', ttl: 3600 });
+    assert.deepEqual([made.status, made.body.type, made.body.value, made.body.ttl], [201, 'PLATFORM', INGRESS, 60]);
+    assert.equal((await add(zone, '@', 'TXT', 'v=spf1 -all')).status, 201);
+    assert.equal((await add(zone, '@', 'A', '203.0.113.7')).status, 409);
+    // A CNAME to the ingress name is one too.
+    assert.equal((await add(zone, 'www', 'CNAME', `${INGRESS.toUpperCase()}.`)).body.type, 'PLATFORM');
+    assert.equal((await add(zone, 'www', 'TXT', 'x')).status, 409);
+    assert.equal((await add(zone, 'x', 'PLATFORM', 'other.example.org')).status, 400);
+    assert.equal((await call('POST', `${zones(shop)}/${zone.id}/records`, 'alice', { name: 'x', type: 'A' })).status, 400);
+    // Into an address and back, by what the API answers.
+    const at = `${zones(shop)}/${zone.id}/records/${made.body.id}`;
+    assert.equal((await call('PUT', at, 'alice', { name: '@', type: 'A', value: '203.0.113.7' })).status, 200);
+    assert.deepEqual((await call<DnsRecord>('PUT', at, 'alice', { name: '@', type: 'PLATFORM', value: INGRESS, ttl: 60 })).body.type, 'PLATFORM');
+    // A zone file has it as a CNAME, which an import turns back.
+    const { zoneFile } = (await call<{ zoneFile: string }>('GET', `${zones(shop)}/${zone.id}/zone-file`)).body;
+    assert.match(zoneFile, /^example\.com\.\t60\tIN\tCNAME\tingress\.apps\.openupstream\.test\.$/m);
+    const copy = await create(blog, 'example.com');
+    assert.equal((await call('POST', `${zones(blog)}/${copy.id}/import`, 'alice', { zoneFile })).status, 200);
+    assert.deepEqual(await recordsOf(copy), await recordsOf(zone));
+});
+
+test('a Domain in a zone of its Project gets its platform record, and is verified once that is served and the zone in use', async () => {
+    const zone = await verified(shop, 'example.com');
+    const www = await addDomain(shop, 'www.example.com');
+    const apex = await addDomain(shop, 'example.com');
+    assert.deepEqual(www.dns, { zoneId: zone.id, zone: 'example.com', delegated: false, pointsHere: true, replaced: [], blockedBy: [] });
+    assert.equal(www.verification.state, 'pending');
+    assert.deepEqual(await recordsOf(zone), [`@ ${PLATFORM}`, `www ${PLATFORM}`]);
+    // Served, but the domain is still elsewhere: whoever holds it now decides.
+    await serve();
+    assert.equal((await domainNow(www)).verification.state, 'pending');
+    await delegate('example.com', [...OURS, 'ns1.old.example']);
+    assert.equal((await domainNow(www)).verification.state, 'pending');
+    await delegate('example.com');
+    assert.deepEqual([(await domainNow(www)).verification.state, (await domainNow(apex)).verification.state], ['verified', 'verified']);
+    // In use already: with the operator's next report, not before.
+    const shopDomain = await addDomain(shop, 'shop.example.com');
+    const early = await call<Custom>('POST', `${domains(shop)}/${shopDomain.id}/verify`);
+    assert.equal(early.status, 409);
+    assert.match(early.body.error ?? '', /do not have the platform record/);
+    await serve();
+    assert.equal((await domainNow(shopDomain)).verification.state, 'verified');
+    // Served before there is a Domain: verified as it is added.
+    assert.equal((await add(zone, 'app', 'PLATFORM', INGRESS)).status, 201);
+    await serve();
+    assert.equal((await addDomain(shop, 'app.example.com')).verification.state, 'verified');
+});
+
+test('other Projects, other names and pending zones do nothing for a Domain', async () => {
+    await verified(shop, 'example.com');
+    await create(blog, 'example.net');
+    await delegate('example.com');
+    for (const [project, hostname] of [[blog, 'www.example.com'], [shop, 'myexample.com'], [blog, 'www.example.net']] as const) {
+        const domain = await addDomain(project, hostname);
+        await serve();
+        assert.deepEqual([(await domainNow(domain)).dns, (await domainNow(domain)).verification.state], [undefined, 'pending'], hostname);
+        assert.equal((await point(domain)).status, 409, hostname);
+    }
+});
+
+test('a Domain at a name with records leaves them; pointing it here replaces its addresses and nothing else', async () => {
+    const zone = await verified(shop, 'example.com');
+    await delegate('example.com');
+    for (const [name, type, value] of [['@', 'A', '203.0.113.7'], ['@', 'AAAA', '2001:db8::7'], ['@', 'MX', '10 mail.example.org'], ['www', 'CNAME', 'old.example.org']] as const) {
+        assert.equal((await add(zone, name, type, value)).status, 201);
+    }
+    const before = await recordsOf(zone);
+    const apex = await addDomain(shop, 'example.com');
+    const www = await addDomain(shop, 'www.example.com');
+    assert.deepEqual(await recordsOf(zone), before);
+    assert.deepEqual([apex.dns?.pointsHere, apex.dns?.replaced.map(({ type }) => type), apex.dns?.blockedBy], [false, ['A', 'AAAA'], []]);
+    await serve();
+    const refused = await call<Custom>('POST', `${domains(shop)}/${www.id}/verify`);
+    assert.match(refused.body.error ?? '', /point it here first/);
+    assert.equal((await call('POST', `${domains(shop)}/${apex.id}/point`, 'bob')).status, 404);
+    const pointed = await point(apex);
+    assert.deepEqual([pointed.status, pointed.body.dns?.pointsHere, pointed.body.verification.state], [200, true, 'pending']);
+    assert.equal((await point(apex)).status, 200);
+    await point(www);
+    assert.deepEqual(await recordsOf(zone), ['@ MX 10 mail.example.org', `@ ${PLATFORM}`, `www ${PLATFORM}`]);
+    await serve();
+    assert.equal((await domainNow(apex)).verification.state, 'verified');
+});
+
+test('records that a platform record cannot stand beside are never deleted for it', async () => {
+    const zone = await verified(shop, 'example.com');
+    await add(zone, 'www', 'A', '203.0.113.7');
+    await add(zone, 'www', 'TXT', 'keep me');
+    await add(zone, 'dev', 'NS', 'ns1.example.org');
+    const www = await addDomain(shop, 'www.example.com');
+    const below = await addDomain(shop, 'x.dev.example.com');
+    const before = await recordsOf(zone);
+    assert.deepEqual([www, below].map((domain) => domain.dns?.blockedBy.map(({ name, type }) => `${type} ${name}`)), [['TXT www'], ['NS dev']]);
+    for (const [domain, named] of [[www, /TXT at www/], [below, /NS at dev/]] as const) {
+        const refused = await point(domain);
+        assert.equal(refused.status, 409);
+        assert.match(refused.body.error ?? '', named);
+    }
+    assert.deepEqual(await recordsOf(zone), before);
+});
+
+test('a name handed to other nameservers verifies no Domain, though the zone has its platform record', async () => {
+    const zone = await verified(shop, 'example.com');
+    await delegate('example.com');
+    const domain = await addDomain(shop, 'x.dev.example.com');
+    await add(zone, 'dev', 'NS', 'ns1.example.org');
+    await serve();
+    const now = await domainNow(domain);
+    assert.deepEqual([now.verification.state, now.dns?.pointsHere], ['pending', false]);
+});
+
+test('Domains the Project had before get their platform records when the zone is verified', async () => {
+    const www = await addDomain(shop, 'www.example.com');
+    await addDomain(shop, 'old.example.com');
+    const zone = await create(shop, 'example.com');
+    await add(zone, 'old', 'A', '203.0.113.7');
+    publishTxt(zone);
+    const answer = await verify(zone);
+    assert.deepEqual([answer.status, answer.body.recordCount], [200, 2]);
+    assert.deepEqual(await recordsOf(zone), ['old A 203.0.113.7', `www ${PLATFORM}`]);
+    assert.equal((await domainNow(www)).dns?.pointsHere, true);
+});
+
+test('a full zone takes no platform record, and says so when asked', async () => {
+    const zone = await verified(shop, 'example.com');
+    for (const host of [1, 2, 3, 4, 5]) {
+        await add(zone, `h${host}`, 'A', '203.0.113.7');
+    }
+    const free = await addDomain(shop, 'www.example.com');
+    assert.equal(free.dns?.pointsHere, false);
+    assert.match((await point(free)).body.error ?? '', /at most 5 records/);
+    // In place of another record there is room.
+    assert.equal((await point(await addDomain(shop, 'h1.example.com'))).status, 200);
+});
+
+test("a deleted Domain takes its platform record with it, and no other", async () => {
+    const zone = await verified(shop, 'example.com');
+    const [www] = [await addDomain(shop, 'www.example.com'), await addDomain(shop, 'example.com')];
+    await add(zone, 'a.www', 'A', '203.0.113.7');
+    assert.equal((await call('DELETE', `${domains(shop)}/${www?.id}`)).status, 204);
+    assert.deepEqual(await recordsOf(zone), [`@ ${PLATFORM}`, 'a.www A 203.0.113.7']);
+});
+
+test('a subdomain zone moves up with its platform record, unless others stand beside it', async () => {
+    const child = await verified(shop, 'app.example.com');
+    await addDomain(shop, 'app.example.com');
+    await add(child, '@', 'TXT', 'x');
+    const zone = await create(shop, 'example.com');
+    publishTxt(zone);
+    const refused = await verify(zone);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error ?? '', /app\.example\.com.*TXT/);
+    const beside = (await call<DnsRecord[]>('GET', `${zones(shop)}/${child.id}/records`)).body.find(({ type }) => type === 'TXT');
+    await call('DELETE', `${zones(shop)}/${child.id}/records/${beside?.id}`);
+    assert.equal((await verify(zone)).status, 200);
+    assert.deepEqual(await recordsOf(zone), [`app ${PLATFORM}`]);
 });

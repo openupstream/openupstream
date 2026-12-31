@@ -3,7 +3,7 @@
  * goes to, and how Domains and Routes are printed. Pure, so it is tested
  * without an API.
  */
-import { type Bucket, type Domain, type FunctionResource, HOSTNAME, PATH_PREFIX, type Route, type RouteInput, type Service } from '@openupstream/sdk';
+import { type Bucket, type Domain, type DomainDns, type FunctionResource, HOSTNAME, PATH_PREFIX, type Route, type RouteInput, type Service, hostedDomainState } from '@openupstream/sdk';
 import { type Result, err, ok } from './result.js';
 
 /** A hostname as typed, the way the API keeps it: lowercase, without a scheme, a path or a final dot. */
@@ -99,14 +99,48 @@ export const ingressOf = (domains: readonly Domain[]): string | undefined => {
     return hostname === undefined ? undefined : `ingress.${hostname.slice(hostname.indexOf('.') + 1)}`;
 };
 
-/** Whether a Domain is served: the default one always, a custom one once verified. */
-const state = (domain: Domain): string => (domain.kind === 'default' ? 'default' : domain.verification.state === 'verified' ? 'verified' : 'not verified');
+/** Whether a Domain is served, the default one always, a custom one once verified; and whether its name leads here, where the Project's own DNS says so. */
+const state = (domain: Domain): string => {
+    const verified = domain.kind === 'default' ? 'default' : domain.verification.state === 'verified' ? 'verified' : 'not verified';
+    switch (hostedDomainState(domain)) {
+        case 'elsewhere':
+            return `${verified}, does not point here`;
+        case 'nameservers':
+            return `${verified}, waiting for its nameservers`;
+        case 'starting':
+            return `${verified}, starting`;
+        default:
+            return verified;
+    }
+};
+
+/** What a Domain in a DNS zone of the Project waits for, and what to do about it; undefined where nothing is left to do or there is no such zone. */
+export const hostedAdvice = (domain: Domain): string | undefined => {
+    const dns = domain.kind === 'custom' ? domain.dns : undefined;
+    const list = (records: DomainDns['replaced']) => records.map(({ name, type, value }) => `  ${type.padEnd(5)}  ${name}   ${value}`).join('\n');
+    switch (dns === undefined ? undefined : hostedDomainState(domain)) {
+        case 'elsewhere':
+            return dns === undefined
+                ? undefined
+                : dns.blockedBy.length > 0
+                  ? `${domain.hostname} does not point here: these records of ${dns.zone} stand in the way. Delete them, then run: oup domain point ${domain.hostname}\n${list(dns.blockedBy)}`
+                  : dns.replaced.length > 0
+                    ? `${domain.hostname} does not point here yet: these records of ${dns.zone} answer for it. To replace them, run: oup domain point ${domain.hostname}\n${list(dns.replaced)}`
+                    : `${domain.hostname} has no record in ${dns.zone}. To point it here, run: oup domain point ${domain.hostname}`;
+        case 'nameservers':
+            return `${domain.hostname} is verified by itself once ${dns?.zone} is delegated to the platform's nameservers.`;
+        case 'starting':
+            return `${domain.hostname} points here; it is verified by itself within a minute or two.`;
+        default:
+            return undefined;
+    }
+};
 
 export const formatDomains = (domains: readonly Domain[]): string[] => domains.map((domain) => `${domain.hostname.padEnd(48)} ${state(domain)}`);
 
-/** The DNS records a custom domain needs, for one that is not verified yet; nothing for the others. */
+/** The DNS records a custom domain needs at its DNS provider, for one that is not verified yet; nothing for the others, nor where the Project's own DNS zone answers for it. */
 export const dnsRecords = (domain: Domain, ingress: string | undefined): string[] =>
-    domain.kind === 'custom' && domain.verification.state === 'pending'
+    domain.kind === 'custom' && domain.verification.state === 'pending' && domain.dns?.delegated !== true
         ? [
               `TXT    ${domain.verification.txtRecord.name}   ${domain.verification.txtRecord.value}`,
               ...(ingress === undefined ? [] : [`CNAME  ${domain.hostname}   ${ingress}`]),

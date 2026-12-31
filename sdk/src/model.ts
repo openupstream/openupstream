@@ -1670,6 +1670,48 @@ export interface DefaultDomain extends DomainBase {
 export interface CustomDomain extends DomainBase {
     kind: 'custom';
     verification: DomainVerification;
+    /** Only when a verified DNS zone of the Project holds the hostname. */
+    dns?: DomainDns;
+}
+
+/**
+ * What the Project's own DNS zone says about a custom domain's hostname
+ * (decision 259). With its platform record served, in a zone that public
+ * DNS delegates to the platform alone, the Domain is verified by itself.
+ */
+export interface DomainDns {
+    zoneId: Id;
+    /** The zone's domain: the hostname or one above it. */
+    zone: string;
+    /** Whether public DNS delegates that domain to the platform's nameservers and no others. */
+    delegated: boolean;
+    /** Whether the hostname has its platform record. */
+    pointsHere: boolean;
+    /** While it has not: the A, AAAA and CNAME records that answer instead, which pointing it here replaces. */
+    replaced: DomainDnsRecord[];
+    /** Records that must be deleted before it can be pointed here: others at the hostname, or NS records that hand it to other nameservers. */
+    blockedBy: DomainDnsRecord[];
+}
+
+/** A record of the DNS zone, its name as there: relative, `@` for the domain itself. */
+export type DomainDnsRecord = Pick<DnsRecord, 'id' | 'name' | 'type' | 'value'>;
+
+/**
+ * How far a custom domain in a DNS zone of its Project is: `elsewhere`,
+ * other records answer for it; `nameservers`, its zone is not in use yet;
+ * `starting`, verified within a minute or two; `here`. Undefined without
+ * such a zone.
+ */
+export function hostedDomainState(domain: Domain): 'elsewhere' | 'nameservers' | 'starting' | 'here' | undefined {
+    return domain.kind === 'default' || domain.dns === undefined
+        ? undefined
+        : !domain.dns.pointsHere
+          ? 'elsewhere'
+          : domain.verification.state === 'verified'
+            ? 'here'
+            : domain.dns.delegated
+              ? 'starting'
+              : 'nameservers';
 }
 
 export type Domain = DefaultDomain | CustomDomain;
@@ -1691,7 +1733,8 @@ export const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a
  * (`verification.txtRecord`) is published and verified; point the hostname
  * at `ingress.<customer domain>` with a CNAME for traffic and its
  * certificate, before adding the first Route: its certificate is requested
- * then, and a failed attempt is retried only after an hour.
+ * then, and a failed attempt is retried only after an hour. In a DNS zone
+ * of the Project neither is needed (`DomainDns`).
  */
 export interface CustomDomainInput {
     hostname: string;
@@ -2006,12 +2049,19 @@ export interface UsageEvent {
     recordedAt: Timestamp;
 }
 
-/** The record types a DNS zone holds (ARCHITECTURE.md, decision 246). */
-export const DNS_RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'CAA', 'SRV', 'NS'] as const;
+/**
+ * The record types a DNS zone holds (ARCHITECTURE.md, decision 246).
+ * `PLATFORM` is the platform record: it points its name, the domain itself
+ * included, at the platform (decision 259).
+ */
+export const DNS_RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'CAA', 'SRV', 'NS', 'PLATFORM'] as const;
 export type DnsRecordType = (typeof DNS_RECORD_TYPES)[number];
 
 /** Bounds of a DNS record's TTL, in seconds, and what it is when not given. */
 export const DNS_TTL = { min: 60, max: 604_800, default: 300 } as const;
+
+/** Every platform record's TTL, whatever is asked for: a failed Site's addresses must not be kept for long. */
+export const DNS_PLATFORM_TTL = 60;
 
 /** The longest zone file an import takes, in characters. */
 export const MAX_ZONE_FILE_LENGTH = 1_000_000;
@@ -2026,15 +2076,18 @@ export interface DnsRecordInput {
     /**
      * As in a zone file, with names in full: `203.0.113.7`, `10
      * mail.example.com`, `0 issue "letsencrypt.org"`, `1 2 5060
-     * sip.example.com`. A TXT record's is its text, without quotes.
+     * sip.example.com`. A TXT record's is its text, without quotes. Left
+     * out for a `PLATFORM` record only, which has no other than the
+     * platform's ingress name; a CNAME to that name becomes one.
      */
-    value: string;
+    value?: string;
 }
 
 export interface DnsRecord extends DnsRecordInput {
     id: Id;
     /** Always relative, `@` for the domain itself. */
     name: string;
+    value: string;
     /** One for all records of a name and type, and for a name's A and AAAA records together: setting one sets all. */
     ttl: number;
     /** Whether the nameservers have it: a change is saved before it is served. */

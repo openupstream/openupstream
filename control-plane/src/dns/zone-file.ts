@@ -133,10 +133,11 @@ const allowedTtl = (ttl: number): number => Math.min(Math.max(ttl, DNS_TTL.min),
 /** A name in full with its trailing dot, taken relative to `origin` (which has one). */
 const absolute = (name: string, origin: string): string => (name === '@' ? origin : name.endsWith('.') ? name : origin === '.' ? `${name}.` : `${name}.${origin}`);
 
-const isType = (type: string): type is DnsRecordType => (DNS_RECORD_TYPES as readonly string[]).includes(type);
+/** Platform records are ours alone: in a file they are CNAMEs to the ingress name (`writtenValue`), which checkRecord turns back. */
+const isType = (type: string): type is DnsRecordType => type !== 'PLATFORM' && (DNS_RECORD_TYPES as readonly string[]).includes(type);
 
 /** Which of the value's fields is a hostname, taken relative to the origin like every name in a zone file. */
-const HOST_FIELD: Partial<Record<DnsRecordType, number>> = { CNAME: 0, NS: 0, MX: 1, SRV: 3 };
+const HOST_FIELD: Partial<Record<DnsRecordType, number>> = { CNAME: 0, PLATFORM: 0, NS: 0, MX: 1, SRV: 3 };
 
 const valueOf = (type: DnsRecordType, data: readonly Token[], origin: string): string => {
     if (type === 'TXT') {
@@ -148,8 +149,8 @@ const valueOf = (type: DnsRecordType, data: readonly Token[], origin: string): s
     return data.map((token, field) => (field === HOST_FIELD[type] ? absolute(token.text, origin) : token.text)).join(' ');
 };
 
-/** Reads a zone file for `domain`; every problem in it, not only the first, unless it cannot be split at all. */
-export function parseZoneFile(text: string, domain: string): Result<ParsedZoneFile, LineProblem[]> {
+/** Reads a zone file for `domain`; every problem in it, not only the first, unless it cannot be split at all. A CNAME to `ingress` is a platform record. */
+export function parseZoneFile(text: string, domain: string, ingress: string): Result<ParsedZoneFile, LineProblem[]> {
     const entries = entriesOf(text.replaceAll('\r\n', '\n').replace(/^\uFEFF/, ''));
     if (!entries.ok) {
         return err([entries.error]);
@@ -205,7 +206,7 @@ export function parseZoneFile(text: string, domain: string): Result<ParsedZoneFi
             skipped.push({ line, reason: `${type} records are not supported` });
             continue;
         }
-        const checked = checkRecord({ name: owner, type, ttl: allowedTtl(ttl ?? DNS_TTL.default), value: valueOf(type, data, origin) }, domain);
+        const checked = checkRecord({ name: owner, type, ttl: allowedTtl(ttl ?? DNS_TTL.default), value: valueOf(type, data, origin) }, domain, ingress);
         if (checked.ok) {
             records.push({ ...checked.value, line });
         } else {
@@ -224,6 +225,6 @@ const writtenValue = ({ type, value }: CheckedRecord): string =>
     type === 'TXT' ? quotedText(value) : type === 'CAA' ? value.replace(/\\/g, '\\\\') : HOST_FIELD[type] === undefined || value.endsWith(' .') ? value : `${value}.`;
 
 export function writeZoneFile(domain: string, records: readonly CheckedRecord[]): string {
-    const lines = records.map((record) => `${fullName(record.name, domain)}.\t${record.ttl}\tIN\t${record.type}\t${writtenValue(record)}`);
+    const lines = records.map((record) => `${fullName(record.name, domain)}.\t${record.ttl}\tIN\t${record.type === 'PLATFORM' ? 'CNAME' : record.type}\t${writtenValue(record)}`);
     return [`; ${domain}, exported from openupstream. Without SOA and NS records, which are the platform's.`, `$ORIGIN ${domain}.`, ...lines, ''].join('\n');
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Domain, Route } from '@openupstream/sdk';
-import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
+import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostedAdvice, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 
 const base = { projectId: 'p', createdAt: '2026-11-17T00:00:00Z' };
 const byDefault: Domain = { ...base, id: 'd1', kind: 'default', hostname: 'shop-k3j9x0ab.openupstream.app' };
@@ -84,6 +84,28 @@ test('Domains with their state, and the DNS records of one that is not verified'
     assert.deepEqual(dnsRecords(pending, undefined), ['TXT    _openupstream.new.example.com   tok']);
     assert.deepEqual(dnsRecords(verified, 'ingress.openupstream.app'), []);
     assert.deepEqual(dnsRecords(byDefault, 'ingress.openupstream.app'), []);
+});
+
+test("a Domain in the Project's own DNS zone says whether it points here, and what to do", () => {
+    const dns = { zoneId: 'z', zone: 'example.com', delegated: true, pointsHere: true, replaced: [], blockedBy: [] };
+    const address = { id: 'r1', name: 'new', type: 'A' as const, value: '203.0.113.7' };
+    const text = { id: 'r2', name: 'new', type: 'TXT' as const, value: 'x' };
+    const cases = [
+        [{ ...pending, dns }, 'not verified, starting', /within a minute or two/],
+        [{ ...pending, dns: { ...dns, delegated: false } }, 'not verified, waiting for its nameservers', /once example\.com is delegated/],
+        [{ ...pending, dns: { ...dns, pointsHere: false, replaced: [address] } }, 'not verified, does not point here', /To replace them, run: oup domain point new\.example\.com\n  A      new   203\.0\.113\.7/],
+        [{ ...pending, dns: { ...dns, pointsHere: false, replaced: [address], blockedBy: [text] } }, 'not verified, does not point here', /Delete them.*\n  TXT/],
+        [{ ...verified, dns: { ...dns, pointsHere: false } }, 'verified, does not point here', /has no record/],
+    ] as const;
+    for (const [domain, state, advice] of cases) {
+        assert.equal(formatDomains([domain as unknown as Domain])[0]?.replace(/ {2,}/g, ' '), `${domain.hostname} ${state}`);
+        assert.match(hostedAdvice(domain as unknown as Domain) ?? '', advice);
+    }
+    assert.equal(hostedAdvice({ ...verified, dns } as Domain), undefined);
+    assert.equal(hostedAdvice(pending), undefined);
+    // Nothing to publish elsewhere where the zone is in use; before that the present DNS provider still can.
+    assert.deepEqual(dnsRecords({ ...pending, dns } as Domain, 'ingress.openupstream.app'), []);
+    assert.equal(dnsRecords({ ...pending, dns: { ...dns, delegated: false } } as Domain, 'ingress.openupstream.app').length, 2);
 });
 
 test('Routes by address with what they go to', () => {

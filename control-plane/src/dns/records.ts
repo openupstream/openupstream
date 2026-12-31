@@ -5,7 +5,7 @@
  * pure; the store applies it with the zone's row locked.
  */
 import { isIPv4, isIPv6 } from 'node:net';
-import { DNS_TTL, type DnsRecordInput, type DnsRecordType } from '@openupstream/sdk';
+import { DNS_PLATFORM_TTL, DNS_TTL, type DnsRecordInput, type DnsRecordType } from '@openupstream/sdk';
 import { type Result, err, ok } from '../result.js';
 
 /** A record in its stored form: the name relative (`@` for the domain), names in the value in full without a trailing dot. */
@@ -70,7 +70,7 @@ const numbersAndHost = (value: string, count: number, form: string): Result<stri
 /** IPv6 in its one short form (RFC 5952), as the URL parser writes it. */
 const shortIpv6 = (value: string): string => new URL(`http://[${value}]/`).hostname.slice(1, -1);
 
-function checkedValue(type: DnsRecordType, raw: string): Result<string, string> {
+function checkedValue(type: Exclude<DnsRecordType, 'PLATFORM'>, raw: string): Result<string, string> {
     const value = type === 'TXT' ? raw : raw.trim();
     switch (type) {
         case 'A':
@@ -97,11 +97,25 @@ function checkedValue(type: DnsRecordType, raw: string): Result<string, string> 
     }
 }
 
-/** The record in its stored form, or why it is refused. */
-export function checkRecord(input: DnsRecordInput, domain: string): Result<CheckedRecord, string> {
+/** The record that points `name` at the platform, whose ingress name is `ingress`. */
+export const platformRecord = (name: string, ingress: string): CheckedRecord => ({ name, type: 'PLATFORM', ttl: DNS_PLATFORM_TTL, value: ingress });
+
+/**
+ * The record in its stored form, or why it is refused. A CNAME to the
+ * platform's `ingress` name is what a custom domain has at another DNS
+ * provider; here it becomes a platform record, the domain itself included.
+ */
+export function checkRecord(input: DnsRecordInput, domain: string, ingress: string): Result<CheckedRecord, string> {
     const name = relativeName(input.name, domain);
     if (!name.ok) {
         return name;
+    }
+    const target = input.value?.trim().toLowerCase().replace(/\.$/, '');
+    if (input.type === 'PLATFORM' || (input.type === 'CNAME' && target === ingress)) {
+        return target === undefined || target === ingress ? ok(platformRecord(name.value, ingress)) : err('a platform record has no value to choose: leave it out');
+    }
+    if (input.value === undefined) {
+        return err(`a ${input.type} record needs a value`);
     }
     const ttl = input.ttl ?? DNS_TTL.default;
     if (!Number.isInteger(ttl) || ttl < DNS_TTL.min || ttl > DNS_TTL.max) {
@@ -111,7 +125,7 @@ export function checkRecord(input: DnsRecordInput, domain: string): Result<Check
         return err(`the NS records of ${domain} itself are the platform's`);
     }
     if (name.value === '@' && input.type === 'CNAME') {
-        return err(`${domain} itself cannot be a CNAME; use A and AAAA records, or a CNAME at www`);
+        return err(`${domain} itself cannot be a CNAME; use a PLATFORM record to point it at the platform, A and AAAA records, or a CNAME at www`);
     }
     const value = checkedValue(input.type, input.value);
     return value.ok ? ok({ name: name.value, type: input.type, ttl, value: value.value }) : value;
@@ -119,16 +133,34 @@ export function checkRecord(input: DnsRecordInput, domain: string): Result<Check
 
 export const sameRecord = (a: CheckedRecord, b: CheckedRecord): boolean => a.name === b.name && a.type === b.type && a.value === b.value;
 
-/** Why `record` cannot stand beside `others`: twice the same, or a CNAME next to anything else at its name. */
+/** Types that a platform record answers instead of, at any name. */
+export const ADDRESS_TYPES: readonly DnsRecordType[] = ['A', 'AAAA', 'CNAME'];
+
+/** Below the domain itself a platform record is a CNAME at the DNS provider (decision 252), and that stands alone. */
+const standsAlone = ({ name, type }: CheckedRecord): boolean => type === 'CNAME' || (type === 'PLATFORM' && name !== '@');
+
+/** Whether two different records of one name exclude each other. */
+export const excludes = (a: CheckedRecord, b: CheckedRecord): boolean =>
+    standsAlone(a) || standsAlone(b) || (a.type === 'PLATFORM' && ADDRESS_TYPES.includes(b.type)) || (b.type === 'PLATFORM' && ADDRESS_TYPES.includes(a.type));
+
+/** Why `record` cannot stand beside `others`: twice the same, or a CNAME or platform record next to what it excludes. */
 export function conflictWith(record: CheckedRecord, others: readonly CheckedRecord[]): string | undefined {
     const atName = others.filter((other) => other.name === record.name);
     if (atName.some((other) => sameRecord(other, record))) {
         return `the zone has this ${record.type} record at ${record.name} already`;
     }
-    if (record.type === 'CNAME' && atName.length > 0) {
-        return `${record.name} has other records, and a CNAME cannot stand beside them`;
+    const excluded = atName.filter((other) => excludes(record, other));
+    if (excluded.length === 0) {
+        return undefined;
     }
-    return atName.some((other) => other.type === 'CNAME') ? `${record.name} is a CNAME, and nothing can stand beside it` : undefined;
+    if (excluded.some((other) => other.type === 'PLATFORM')) {
+        return `${record.name} points at the platform, and ${record.type} cannot stand beside its platform record`;
+    }
+    if (excluded.some((other) => other.type === 'CNAME')) {
+        return `${record.name} is a CNAME, and nothing can stand beside it`;
+    }
+    const kind = record.type === 'PLATFORM' ? 'a platform record' : 'a CNAME';
+    return `${record.name} has other records (${[...new Set(excluded.map((other) => other.type))].join(', ')}), and ${kind} cannot stand beside them`;
 }
 
 /**
@@ -147,4 +179,32 @@ export function mergedRecords(
         ...records.filter((record) => record.name !== at && !record.name.endsWith(`.${at}`)),
         ...child.records.map((record) => ({ ...record, name: record.name === '@' ? at : `${record.name}.${at}` })),
     ];
+}
+
+/** `hostname` relative to `domain`, which is the hostname or above it. */
+export const nameIn = (hostname: string, domain: string): string => (hostname === domain ? '@' : hostname.slice(0, -domain.length - 1));
+
+export interface Pointing<R> {
+    readonly pointsHere: boolean;
+    /** What a platform record would take the place of. */
+    readonly replaced: readonly R[];
+    /** What must be gone first. */
+    readonly blockedBy: readonly R[];
+}
+
+/** Whether `name` points at the platform among the zone's `records`, and what stands in the way of it if not. */
+export function pointingOf<R extends CheckedRecord>(name: string, records: readonly R[]): Pointing<R> {
+    // NS records above the name hand it to other nameservers: nothing the zone has at it is answered.
+    const handedAway = records.filter((record) => record.type === 'NS' && name.endsWith(`.${record.name}`));
+    const atName = records.filter((record) => record.name === name);
+    if (atName.some((record) => record.type === 'PLATFORM')) {
+        return { pointsHere: handedAway.length === 0, replaced: [], blockedBy: handedAway };
+    }
+    const wanted = platformRecord(name, '');
+    const excluded = atName.filter((record) => excludes(wanted, record));
+    return {
+        pointsHere: false,
+        replaced: excluded.filter((record) => ADDRESS_TYPES.includes(record.type)),
+        blockedBy: [...handedAway, ...excluded.filter((record) => !ADDRESS_TYPES.includes(record.type))],
+    };
 }

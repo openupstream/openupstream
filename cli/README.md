@@ -385,13 +385,17 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   `aws configure set default.s3.addressing_style virtual`, since a Bucket
   is reached at its own hostname only.
 - `oup domain list`, `oup domain add <hostname>`, `oup domain verify
-  <hostname>`, `oup domain delete <hostname>` (and its Routes). Every
+  <hostname>`, `oup domain point <hostname>`, `oup domain delete
+  <hostname>` (and its Routes). Every
   Project has its default Domain. `add` claims a hostname of your own and
   prints the two DNS records to publish: a TXT record that proves it is
   yours, and a CNAME that brings its traffic here. `verify` looks the TXT
   record up now. Publish the CNAME before the first Route: the Domain's
   certificate is requested then, and a failed attempt is tried again only
-  after an hour.
+  after an hour. In a DNS zone of the Project neither record is needed:
+  `add` says what the Domain waits for, and where other records answer for
+  the name, `point` replaces its A, AAAA and CNAME records with one that
+  points here.
 - `oup mail domain list`, `oup mail domain add <domain> [--bounce <label>]`,
   `oup mail domain show <domain>`, `oup mail domain verify <domain>`,
   `oup mail domain delete <domain>`. The domains the Project sends e-mail

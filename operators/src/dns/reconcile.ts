@@ -32,15 +32,21 @@ export const isOurs = (zone: ProviderZone, nameservers: readonly string[]): bool
         ? zone.records.some(({ content }) => content !== undefined && content.name === creationMarker(nameservers).name && content.type === 'TXT' && content.value === creationMarker(nameservers).value)
         : zone.nameservers.every((name) => nameservers.some((ours) => name === ours || name.endsWith(`.${ours}`)));
 
+/** A record of the control plane as the provider is to have it. */
+export type WantedRecord = Omit<DnsRecordRow, 'type'> & DnsRecordContent;
+
+const wantedOf = (provider: DnsProvider, { type, ...record }: DnsRecordRow): WantedRecord =>
+    type === 'PLATFORM' ? { ...record, ...provider.platformRecord(record.name, record.ttl, record.value) } : { ...record, type };
+
 export interface RecordChanges {
-    readonly unchanged: readonly DnsRecordRow[];
-    readonly update: readonly { readonly id: string; readonly record: DnsRecordRow }[];
-    readonly create: readonly DnsRecordRow[];
+    readonly unchanged: readonly WantedRecord[];
+    readonly update: readonly { readonly id: string; readonly record: WantedRecord }[];
+    readonly create: readonly WantedRecord[];
     readonly remove: readonly string[];
 }
 
 /** The changes from what the provider has to what is wanted: as many updates in place as there can be, so no name is without an answer meanwhile. */
-export function recordChanges(wanted: readonly DnsRecordRow[], present: readonly ProviderRecord[]): RecordChanges {
+export function recordChanges(wanted: readonly WantedRecord[], present: readonly ProviderRecord[]): RecordChanges {
     const key = ({ name, type }: DnsRecordContent) => `${type} ${name}`;
     const left = new Map<string, { id: string; content: DnsRecordContent }[]>();
     const remove: string[] = [];
@@ -52,7 +58,7 @@ export function recordChanges(wanted: readonly DnsRecordRow[], present: readonly
         }
     }
     /** Takes a present record of the same name and type that `fits`. */
-    const take = (record: DnsRecordRow, fits: (content: DnsRecordContent) => boolean): string | undefined => {
+    const take = (record: WantedRecord, fits: (content: DnsRecordContent) => boolean): string | undefined => {
         const candidates = left.get(key(record)) ?? [];
         const found = candidates.find(({ content }) => fits(content));
         left.set(key(record), candidates.filter((candidate) => candidate !== found));
@@ -61,8 +67,8 @@ export function recordChanges(wanted: readonly DnsRecordRow[], present: readonly
     const unchanged = wanted.filter((record) => take(record, (content) => same(content, record)) !== undefined);
     const changed = wanted.filter((record) => !unchanged.includes(record));
     // The same value with another TTL before any other value.
-    const update: { id: string; record: DnsRecordRow }[] = [];
-    for (const fits of [(record: DnsRecordRow) => (content: DnsRecordContent) => content.value === record.value, () => () => true]) {
+    const update: { id: string; record: WantedRecord }[] = [];
+    for (const fits of [(record: WantedRecord) => (content: DnsRecordContent) => content.value === record.value, () => () => true]) {
         for (const record of changed.filter((candidate) => !update.some((made) => made.record === candidate))) {
             const id = take(record, fits(record));
             if (id !== undefined) {
@@ -113,10 +119,11 @@ async function publish(provider: DnsProvider, row: PublishRow, present: Provider
     if (present !== undefined && !isOurs(present, nameservers)) {
         return { state: 'refused', reason: `the DNS provider has a zone ${row.domain} already that is not this installation's`, changes: 0 };
     }
+    const wanted = row.records.map((record) => wantedOf(provider, record));
     let changes = 0;
     let zone = present;
     if (zone === undefined) {
-        const created = await provider.createZone(row.domain, [...row.records, creationMarker(nameservers)]);
+        const created = await provider.createZone(row.domain, [...wanted, creationMarker(nameservers)]);
         changes += 1;
         if (!created.ok) {
             return failed(created.error, changes);
@@ -132,10 +139,10 @@ async function publish(provider: DnsProvider, row: PublishRow, present: Provider
         }
     }
     // The creation's marker is no wanted record, so it goes here.
-    const { unchanged, update, create, remove } = recordChanges(row.records, zone.records);
+    const { unchanged, update, create, remove } = recordChanges(wanted, zone.records);
     const reports: DnsRecordReport[] = unchanged.map((record) => ({ id: record.id, version: record.version, state: 'applied', reason: null }));
     const problems: string[] = [];
-    const reported = (record: DnsRecordRow, result: Result<void, ProviderError>): void => {
+    const reported = (record: WantedRecord, result: Result<void, ProviderError>): void => {
         if (!result.ok && result.error.kind === 'unavailable') {
             problems.push(result.error.reason);
         }

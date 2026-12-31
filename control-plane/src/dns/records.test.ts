@@ -5,7 +5,7 @@ import { type CheckedRecord, checkRecord, conflictWith, mergedRecords, relativeN
 
 const DOMAIN = 'example.com';
 const checked = (input: DnsRecordInput) => {
-    const record = checkRecord(input, DOMAIN);
+    const record = checkRecord(input, DOMAIN, 'ingress.apps.openupstream.test');
     return record.ok ? record.value.value : `refused: ${record.error}`;
 };
 const record = (name: string, type: CheckedRecord['type'], value: string): CheckedRecord => ({ name, type, ttl: 300, value });

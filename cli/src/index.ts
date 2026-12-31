@@ -38,7 +38,7 @@
  *   oup key revoke <name> (--service <name> | --job <name>)
  *   oup key log <name> [--limit <n>] [--json]   who encrypted and decrypted, kept 30 days
  *   oup bucket list | create <name> | show <name> | show-access-key <name> | export-env <name> [--file <path>] | delete <name>
- *   oup domain list | add <hostname> | verify <hostname> | delete <hostname>
+ *   oup domain list | add <hostname> | verify <hostname> | point <hostname> | delete <hostname>
  *   oup mail domain list | add <domain> [--bounce <label>] | show <domain> | verify <domain> | delete <domain>
  *   oup route list | add <address> --bucket <name> [--spa] | add <address> --service <name> | add <address> --function <name> | delete <address>
  *   oup usage [--instances] [--json]   what the Project's Resources use now
@@ -113,7 +113,7 @@ import { DATABASE_DEFAULTS, formatDatabases, formatServers, growthOf, growthSett
 import { type DesiredService, formatServices, planServiceDeploy, waitUntilRunning } from './services.js';
 import { componentProblem, describeChange, formatBytes, formatFunctions, parseLimit, planFunctionDeploy, shortDigest } from './functions.js';
 import { LISTEN_HOST, connectionUrl, listen, parseAccess, parsePort, portFree, prepareRole, serveTunnel } from './proxy.js';
-import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
+import { dnsRecords, domainNamed, formatDomains, formatRoutes, hostedAdvice, hostnameOf, hostnameProblem, ingressOf, parseAddress, routeInput, routeRefusal } from './routes.js';
 import { apiAccess } from './session.js';
 import { formatMailDomains, formatMailRecords, mailDomainNamed, mailDomainState } from './mail.js';
 import { deletionNotice, formatKey, formatKeyCalls, formatKeys, grantHolder, parseCallLimit, parseKeyAccess } from './keys.js';
@@ -221,6 +221,7 @@ const USAGE = `usage:
   oup domain list
   oup domain add <hostname>                    (a custom domain; prints the DNS records to publish)
   oup domain verify <hostname>
+  oup domain point <hostname>                  (in the Project's own DNS zone, in place of the records it has there)
   oup domain delete <hostname>                 (and its Routes)
   oup mail domain list
   oup mail domain add <domain> [--bounce <label>]   (a domain to send e-mail from; prints the DNS records to publish)
@@ -1767,7 +1768,7 @@ async function domain(args: string[]): Promise<void> {
     const [verb, ...rest] = args;
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { project: { type: 'string' } } });
     const [typed] = positionals;
-    if (verb === undefined || !['list', 'add', 'verify', 'delete'].includes(verb) || (verb !== 'list' && typed === undefined)) {
+    if (verb === undefined || !['list', 'add', 'verify', 'point', 'delete'].includes(verb) || (verb !== 'list' && typed === undefined)) {
         return fail(USAGE);
     }
     const { client, project } = await inProject(values.project);
@@ -1788,6 +1789,14 @@ async function domain(args: string[]): Promise<void> {
         if (!created.ok) {
             return fail(created.error.message);
         }
+        const advice = hostedAdvice(created.value);
+        if (advice !== undefined || dnsRecords(created.value, undefined).length === 0) {
+            console.log(`Added ${hostname} to ${project.name}.${advice === undefined ? ' It is verified.' : `\n${advice}`}`);
+            if (dnsRecords(created.value, undefined).length > 0) {
+                console.log(`To serve it before that, publish these records at its present DNS provider, then run: oup domain verify ${hostname}\n${records(created.value)}`);
+            }
+            return;
+        }
         console.log(`Added ${hostname} to ${project.name}. Publish these DNS records, then run: oup domain verify ${hostname}\n${records(created.value)}`);
         console.log('The TXT record proves the domain is yours; the CNAME brings its traffic here. Publish the CNAME before the first Route: the certificate is requested then.');
         return;
@@ -1796,13 +1805,17 @@ async function domain(args: string[]): Promise<void> {
     if (!found.ok) {
         return fail(found.error);
     }
+    if (verb === 'point') {
+        const pointed = await client.pointDomain(project.id, found.value.id);
+        return pointed.ok ? console.log(hostedAdvice(pointed.value) ?? `${hostname} points here.`) : fail(pointed.error.message);
+    }
     if (verb === 'verify') {
         if (found.value.kind === 'default' || found.value.verification.state === 'verified') {
             console.log(`${hostname} is ${found.value.kind === 'default' ? "the Project's default Domain and needs no proof" : 'verified already'}.`);
             return;
         }
         const verified = await client.verifyDomain(project.id, found.value.id);
-        return verified.ok ? console.log(`${hostname} is verified: its Routes are served.`) : fail(`${verified.error.message}\n${records(found.value)}`);
+        return verified.ok ? console.log(`${hostname} is verified: its Routes are served.`) : fail([verified.error.message, hostedAdvice(found.value), records(found.value)].filter((part) => part !== undefined && part !== '').join('\n'));
     }
     const deleted = await client.deleteDomain(project.id, found.value.id);
     return deleted.ok ? console.log(`Deleted ${hostname} and its Routes from ${project.name}.`) : fail(deleted.error.message);
@@ -1920,7 +1933,7 @@ async function route(args: string[]): Promise<void> {
             return fail(routeRefusal(created.error.message, values));
         }
         const pending = at.kind === 'custom' && at.verification.state === 'pending';
-        console.log(pending ? `Added the Route ${where}. It is served once the Domain is verified: oup domain verify ${at.hostname}` : `Added the Route: https://${where} is served within a minute.`);
+        console.log(pending ? `Added the Route ${where}. It is served once the Domain is verified${hostedAdvice(at) === undefined ? `: oup domain verify ${at.hostname}` : `.\n${hostedAdvice(at)}`}` : `Added the Route: https://${where} is served within a minute.`);
         return;
     }
     const existing = (await routesOf(at.id)).find((candidate) => candidate.pathPrefix === pathPrefix);

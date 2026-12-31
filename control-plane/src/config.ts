@@ -230,7 +230,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
     if (mailHostDomain !== '' && !domainName.test(mailHostDomain)) {
         problems.push('MAIL_HOST_DOMAIN must be a domain name, e.g. oupmail.net');
     }
-    const dnsHosting = dnsHostingFrom(env, domainName, problems);
+    const dnsHosting = dnsHostingFrom(env, customerDomain, domainName, problems);
     const publicPort = port(env['PORT'], 8080);
     const internalPort = port(env['INTERNAL_PORT'], 8081);
     const metricsPort = port(env['METRICS_PORT'], 8083);
@@ -317,7 +317,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
 }
 
 /** DNS hosting's settings; off without DNS_NAMESERVERS. Problems are added to `problems`. */
-function dnsHostingFrom(env: Env, domainName: RegExp, problems: string[]): DnsHosting | undefined {
+function dnsHostingFrom(env: Env, customerDomain: string, domainName: RegExp, problems: string[]): DnsHosting | undefined {
     const nameservers = list(env['DNS_NAMESERVERS']);
     if (nameservers.length === 0) {
         return undefined;
@@ -332,7 +332,7 @@ function dnsHostingFrom(env: Env, domainName: RegExp, problems: string[]): DnsHo
         }
         return value;
     };
-    return { nameservers, zonesPerAccount: count('DNS_ZONES_PER_ACCOUNT', 10, 10_000), recordsPerZone: count('DNS_RECORDS_PER_ZONE', 1_000, 5_000) };
+    return { nameservers, zonesPerAccount: count('DNS_ZONES_PER_ACCOUNT', 10, 10_000), recordsPerZone: count('DNS_RECORDS_PER_ZONE', 1_000, 5_000), ingress: `ingress.${customerDomain}` };
 }
 
 /** An http(s) URL without its trailing slashes, or undefined when it is none. */
