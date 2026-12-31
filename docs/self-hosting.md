@@ -1028,7 +1028,9 @@ Not run yet: servers at three providers, and swap on a partition.
    `ssh <user>@<address>` once per server, which also records its host key:
    compare it with the one the provider's console shows. The script switches
    password logins off. A user other than root needs `sudo` without a
-   password.
+   password. Ubuntu's installer also makes an unencrypted swap file, which
+   the script refuses: `sudo swapoff /swap.img`, take its line out of
+   `/etc/fstab` and delete the file.
 4. Give each server a hostname of its own (`hostnamectl set-hostname`): it
    becomes the node's name.
 5. **Settings.** Copy the example out of the repository and fill it in;

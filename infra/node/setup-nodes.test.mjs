@@ -46,9 +46,9 @@ stub('systemctl', 'echo "systemctl $*" >>"$STUB_LOG"\n[[ $1 != is-active || ${RU
 stub('systemd-run', 'echo "systemd-run $*" >>"$STUB_LOG"\n');
 
 const facts = {
-    FACTS_a: 'x86_64 ubuntu node-a 203.0.113.1 no none',
-    FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 no none',
-    FACTS_c: 'x86_64 debian node-c 203.0.113.3 no none',
+    FACTS_a: 'x86_64 ubuntu node-a 203.0.113.1 no none none',
+    FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 no none none',
+    FACTS_c: 'x86_64 debian node-c 203.0.113.3 no none none',
 };
 const setup = (env = {}) => {
     const dir = mkdtempSync(join(tmpdir(), 'setup-nodes-'));
@@ -127,9 +127,9 @@ test('API_FROM opens the API and the kubeconfig goes straight to it; partitions 
 
 test('run again, it installs k3s on no node that has it', () => {
     const { status, stderr, k3s } = setup({
-        FACTS_a: 'x86_64 ubuntu node-a 203.0.113.1 running none',
-        FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 running none',
-        FACTS_c: 'x86_64 debian node-c 203.0.113.3 running none',
+        FACTS_a: 'x86_64 ubuntu node-a 203.0.113.1 running none none',
+        FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 running none none',
+        FACTS_c: 'x86_64 debian node-c 203.0.113.3 running none none',
     });
     assert.equal(status, 0, stderr);
     assert.equal(k3s.length, 0);
@@ -137,8 +137,8 @@ test('run again, it installs k3s on no node that has it', () => {
 
 test('a new first server joins the cluster the others run', () => {
     const { status, stderr, k3s } = setup({
-        FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 running none',
-        FACTS_c: 'x86_64 debian node-c 203.0.113.3 running none',
+        FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 running none none',
+        FACTS_c: 'x86_64 debian node-c 203.0.113.3 running none none',
     });
     assert.equal(status, 0, stderr);
     assert.equal(k3s.length, 1);
@@ -148,13 +148,14 @@ test('a new first server joins the cluster the others run', () => {
 });
 
 for (const [what, env, message] of [
-    ['an ARM server', { FACTS_a: 'aarch64 ubuntu node-a 203.0.113.1 no none' }, /x86_64/],
-    ['another distribution', { FACTS_c: 'x86_64 almalinux node-c 203.0.113.3 no none' }, /use Ubuntu or Debian/],
-    ['a private address', { FACTS_b: 'x86_64 ubuntu node-b 172.20.0.4 no none' }, /no public IPv4/],
-    ['the same hostname twice', { FACTS_b: 'x86_64 ubuntu node-a 203.0.113.2 no none' }, /different hostnames/],
-    ['the same server twice', { FACTS_b: 'x86_64 ubuntu node-b 203.0.113.1 no none' }, /same server twice/],
-    ['an active ufw', { FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 no ufw' }, /ufw is active/],
-    ['a cluster that is down', { FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 stopped none' }, /second cluster/],
+    ['an ARM server', { FACTS_a: 'aarch64 ubuntu node-a 203.0.113.1 no none none' }, /x86_64/],
+    ['another distribution', { FACTS_c: 'x86_64 almalinux node-c 203.0.113.3 no none none' }, /use Ubuntu or Debian/],
+    ['a private address', { FACTS_b: 'x86_64 ubuntu node-b 172.20.0.4 no none none' }, /no public IPv4/],
+    ['the same hostname twice', { FACTS_b: 'x86_64 ubuntu node-a 203.0.113.2 no none none' }, /different hostnames/],
+    ['the same server twice', { FACTS_b: 'x86_64 ubuntu node-b 203.0.113.1 no none none' }, /same server twice/],
+    ['an active ufw', { FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 no ufw none' }, /ufw is active/],
+    ['swap that is not encrypted', { FACTS_a: 'x86_64 ubuntu node-a 203.0.113.1 no none /swap.img' }, /swaps to \/swap\.img/],
+    ['a cluster that is down', { FACTS_b: 'x86_64 ubuntu node-b 203.0.113.2 stopped none none' }, /second cluster/],
     ['a server it cannot log in to', { FACTS_c: '' }, /cannot run commands as root on root@c/],
     ['no volume device', { VOLUME_DEVICES: '/dev/vda4' }, /VOLUME_DEVICES/],
     ['the same Site twice', { SITES: 'x x y' }, /three different ids/],

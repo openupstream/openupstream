@@ -96,7 +96,8 @@ on() { # node's index, arguments… < script
 
 # 1. The three servers, read only. One line each: arch, distribution,
 # hostname, IPv4 address, whether k3s is installed and runs, another
-# firewall in the way.
+# firewall in the way, swap that is not encrypted (Ubuntu's installer makes
+# /swap.img; ours is a dm-crypt device).
 echo "checking the servers"
 ADDRESSES=() NAMES=() K3S=()
 for i in 0 1 2; do
@@ -110,10 +111,11 @@ k3s=no
 other=none
 ! { command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; } || other=ufw
 ! systemctl is-active --quiet firewalld || other=firewalld
-echo "$(uname -m) $(. /etc/os-release && echo "$ID") $(hostname) ${address:-none} $k3s $other"
+swap=$(awk 'NR > 1 && $1 !~ "^/dev/(dm-|mapper/)" {print $1; exit}' /proc/swaps)
+echo "$(uname -m) $(. /etc/os-release && echo "$ID") $(hostname) ${address:-none} $k3s $other ${swap:-none}"
 REMOTE
   ) || fail "cannot run commands as root on ${NODE_LIST[$i]}: log in once with your key (ssh ${NODE_LIST[$i]}); a user other than root needs passwordless sudo"
-  read -r arch distribution name address k3s other <<<"$facts"
+  read -r arch distribution name address k3s other swap <<<"$facts"
   [[ $arch == x86_64 ]] || fail "${NODE_LIST[$i]} is $arch; the platform's images and gVisor need x86_64"
   [[ $distribution == ubuntu || $distribution == debian ]] || fail "${NODE_LIST[$i]} runs $distribution; use Ubuntu or Debian"
   # A Kubernetes node name.
@@ -124,6 +126,7 @@ REMOTE
       fail "${NODE_LIST[$i]} has no public IPv4 address of its own ($address): the nodes reach each other, and DNS points, at it" ;;
   esac
   [[ $other == none ]] || fail "$other is active on ${NODE_LIST[$i]} and would block the cluster: switch it off (for ufw: ufw disable), this script sets up a firewall of its own"
+  [[ $swap == none ]] || fail "${NODE_LIST[$i]} swaps to $swap, which is not encrypted, and customers' memory would end up there: swapoff $swap, take its line out of /etc/fstab and delete the file"
   echo "  ${SITE_LIST[$i]}: $name, $address, k3s: $k3s"
   ADDRESSES+=("$address") NAMES+=("$name") K3S+=("$k3s")
 done
