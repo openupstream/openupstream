@@ -48,7 +48,6 @@ const generate = async (file: string): Promise<{ kind: string; module: string }>
         bannerComment: banner(file, crd, stored.name),
         // Kubernetes schemas list every allowed field; unknown ones are typos.
         additionalProperties: false,
-        format: false,
         strictIndexSignatures: true,
     });
     const module = basename(file, '.yaml');
