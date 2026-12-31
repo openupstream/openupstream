@@ -24,6 +24,8 @@ import {
     type JobDetails,
     type JobRun,
     type LogEntry,
+    type MailDomain,
+    type MailHostReport,
     type Member,
     type Invitation,
     type CapacityReport,
@@ -61,6 +63,7 @@ import { createComponentsApp } from '../functions/components.js';
 import { type Allocation, type ClusterStatus, type ControlPlaneKube, type CronJobStatus, type DeploymentStatus, type KubeJob, type NodeFree, type PodInfo, type RecoveryWindow, type SecretManifest } from '../kube.js';
 import type { RegistryDeps } from '../registry.js';
 import { listServiceRows } from '../services/store.js';
+import { ensureDkimKeys } from '../mail/keys.js';
 import { seedPlatform } from '../platform.js';
 import { listJobRows } from '../jobs/store.js';
 import { parseKeyEncryptionKey } from '../secrets/envelope.js';
@@ -109,7 +112,16 @@ let dnsDown = false;
 let prometheusAnswers: PrometheusQuery = async () => ok([]);
 /** What the fake Prometheus's alerts API answers. */
 let prometheusAlerts: PrometheusAlerts = async () => ok([]);
+/** Published CNAMEs by name, as the fake resolver answers them for Mail domains. */
+const cnames = new Map<string, string[]>();
 const domainDeps = {
+    mail: {
+        hostDomain: 'mailhost.test',
+        dns: {
+            cname: async (name: string) => (dnsDown ? err('ETIMEOUT') : ok(cnames.get(name) ?? [])),
+            txt: async (name: string) => (dnsDown ? err('ETIMEOUT') : ok(txt.get(name) ?? [])),
+        },
+    },
     customerDomain: 'openupstream.test',
     platformDomain: 'platform.test',
     lookupTxt: async (name: string) => (dnsDown ? err('ETIMEOUT') : ok(txt.get(name) ?? [])),
@@ -2650,6 +2662,89 @@ describe('Custom domains', () => {
             (d) => d.hostname === 'www.shop.example',
         );
         assert.equal((await call('POST', domains(otherProjectId, `/${theirs?.id}/verify`), 'bob')).status, 200);
+    });
+});
+
+describe('Mail domains', () => {
+    let projectId: string;
+    const path = (rest = '') => `/v1/projects/${projectId}/mail/domains${rest}`;
+    const mailDomain = async (response: Response) => (await response.json()) as MailDomain;
+
+    before(async () => {
+        projectId = ((await (await call('POST', '/v1/projects', 'alice', { accountId: accountA, name: 'mail-tests' })).json()) as Project).id;
+    });
+
+    test('created pending with the records to set; the domain is normalized and checked', async () => {
+        const response = await call('POST', path(), 'alice', { domain: 'Letters.Example.', bounceLabel: 'returns' });
+        assert.equal(response.status, 201);
+        const mail = await mailDomain(response);
+        assert.equal(response.headers.get('location'), path(`/${mail.id}`));
+        assert.equal(mail.domain, 'letters.example');
+        assert.deepEqual(mail.verification, { state: 'pending', lostAt: null });
+        assert.deepEqual(
+            mail.records.map((record) => [record.name, record.value, record.state]),
+            [
+                ['oup1._domainkey.letters.example', `${mail.id}.oup1.dkim.mailhost.test`, 'unchecked'],
+                ['oup2._domainkey.letters.example', `${mail.id}.oup2.dkim.mailhost.test`, 'unchecked'],
+                ['returns.letters.example', 'bounce.mailhost.test', 'unchecked'],
+                ['_dmarc.letters.example', 'v=DMARC1; p=none', 'unchecked'],
+            ],
+        );
+        assert.deepEqual(await (await call('GET', path(), 'alice')).json(), [mail]);
+        assert.deepEqual(await (await call('GET', path(`/${mail.id}`), 'alice')).json(), mail);
+        for (const domain of ['localhost', 'a_b.example', 'x.openupstream.test', 'platform.test', 'bounce.mailhost.test', `${`${'a'.repeat(60)}.`.repeat(4)}example`]) {
+            assert.equal((await call('POST', path(), 'alice', { domain })).status, 400, domain);
+        }
+        assert.equal((await call('POST', path(), 'alice', { domain: 'b.example', bounceLabel: 'a.b' })).status, 400);
+        assert.equal((await call('POST', path(), 'alice', { domain: 'letters.example' })).status, 409);
+    });
+
+    test('verify looks the records up now and answers what it found', async () => {
+        const [mail] = (await (await call('GET', path(), 'alice')).json()) as [MailDomain];
+        const verify = () => call('POST', path(`/${mail.id}/verify`), 'alice');
+        const missing = await verify();
+        assert.equal(missing.status, 200);
+        assert.deepEqual((await mailDomain(missing)).records.map((record) => record.state), ['missing', 'missing', 'missing', 'missing']);
+        for (const record of mail.records.filter((candidate) => candidate.required)) {
+            cnames.set(record.name, [record.value]);
+        }
+        dnsDown = true;
+        assert.equal((await verify()).status, 503);
+        dnsDown = false;
+        const verified = await mailDomain(await verify());
+        assert.equal(verified.verification.state, 'verified');
+        assert.notEqual(verified.checkedAt, null);
+    });
+
+    test("only the Project's Account reaches them; deleting is for good", async () => {
+        const [mail] = (await (await call('GET', path(), 'alice')).json()) as [MailDomain];
+        assert.equal((await call('GET', path(), 'bob')).status, 404);
+        assert.equal((await call('POST', path(`/${mail.id}/verify`), 'bob')).status, 404);
+        assert.equal((await call('DELETE', path(`/${mail.id}`), 'bob')).status, 404);
+        assert.equal((await call('GET', path('/nope'), 'alice')).status, 404);
+        assert.equal((await call('DELETE', path(`/${mail.id}`), 'alice')).status, 204);
+        assert.equal((await call('DELETE', path(`/${mail.id}`), 'alice')).status, 404);
+    });
+
+    test('an installation without Mail answers 503', async () => {
+        const { mail: _, ...withoutMail } = apiDeps;
+        const plain = createApi(withoutMail);
+        const headers = { authorization: `Bearer ${await token('alice')}` };
+        assert.equal((await plain.request(path(), { headers })).status, 503);
+        assert.equal((await plain.request(path(), { method: 'POST', headers, body: '{"domain":"c.example"}' })).status, 503);
+    });
+
+    test("the installation's records are the admins'", async () => {
+        await ensureDkimKeys(db.pool, domainDeps.kek);
+        assert.equal((await call('GET', '/v1/admin/mail', 'alice')).status, 403);
+        const response = await api.request('/v1/admin/mail', { headers: { authorization: `Bearer ${await token('alice', { roles: ['admin'] })}` } });
+        assert.equal(response.status, 200);
+        const report = (await response.json()) as MailHostReport;
+        assert.deepEqual(report.records.map((record) => [record.name, record.state]), [
+            ['*.oup1.dkim.mailhost.test', 'missing'],
+            ['*.oup2.dkim.mailhost.test', 'missing'],
+        ]);
+        assert.match(report.records[0]?.value ?? '', /^v=DKIM1; k=rsa; p=MIIB[A-Za-z0-9+/=]+$/);
     });
 });
 

@@ -463,6 +463,22 @@ The production zones (`openupstream.com` for our own services, #67, and the
 customer domain `openupstream.app`, #68) move to bunny.net entirely when the
 production servers exist; that part is written then.
 
+### Mail's DKIM records
+
+Only for an installation that is to offer Mail (off by default; sending is
+not built yet, Build order 20). Take a domain used for nothing else, ours
+is `oupmail.net`, with its zone at bunny.net, and install with it:
+
+```bash
+MAIL_HOST_DOMAIN=oupmail.net ./platform.sh
+```
+
+The control plane then makes its two DKIM keys and shows their records to
+madAuth's admins on the dashboard's Platform page, under "Mail": two TXT
+records, `*.oup1.dkim` and `*.oup2.dkim`. Add both to the zone, and check
+that the page says "found". Later installs need `MAIL_HOST_DOMAIN` again:
+without it Mail is off, and what is there stays.
+
 ## 6. Amazon SES: madAuth's e-mails
 
 madAuth's e-mails (address confirmation, password reset, sign-in link) go out through

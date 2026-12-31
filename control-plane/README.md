@@ -63,7 +63,9 @@ ServiceAccount, whose sidecar passes on deleted users and revoked API
 keys and asks whether an address is invited; `MAIL` for the invitations'
 e-mails (decision 142): `ses` with `MAIL_FROM`, `SES_REGION` and the
 send-only key in `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, or `log`;
-without it inviting answers 503; `SIGNUP` and `WEBSITE_URL` for the
+without it inviting answers 503; `MAIL_HOST_DOMAIN`, the domain Mail's
+hosts and DKIM keys live under (decision 245), without which the
+installation has no Mail; `SIGNUP` and `WEBSITE_URL` for the
 waitlist, see below). At startup it applies pending migrations, seeds the
 platform's own Account, Project and Database rows (`src/platform.ts`) and
 gives every Project without one its default Domain, then listens on `PORT`
@@ -112,6 +114,7 @@ what the control plane sees.
 | `GET /v1/signup` | no token needed, any origin: `{signup: 'open' \| 'closed'}`, SIGNUP as madAuth has it; the website offers the waitlist or sign-up from it (decision 215) |
 | `GET /v1/login` | no token needed: `{issuer, clientId}`, where `oup login` signs in with the device grant; 404 without `CLI_CLIENT_ID` |
 | `GET /v1/admin/capacity` | how full the nodes are and who fills them (decision 183): `{measuredAt, measured, nodes, namespaces, largestDatabase, sites}`; each node with `ready`, `cpuMillicores` and `memoryBytes` as `{allocatable, requested, used}` (`used`: the whole machine, from node-exporter), each namespace (every live Project, each deleted one that still has pods, then the platform's) with its `project` (`{id, name, accountId, accountName, deletedAt}`, `deletedAt` set for a deleted Project, decision 188; or null), `platform`, `pods` and `{requested, used}` (its pods: the CPU agent, cAdvisor where the agent does not run, and the working set); `largestDatabase` counts the Ready compute nodes only; `used` is null where Prometheus has nothing or does not answer (`measured: false`). Only madAuth's role `admin`, signed in; 503 when the nodes or pods cannot be read |
+| `GET /v1/admin/mail` | the two wildcard TXT records with the installation's DKIM keys (decision 253) and whether DNS answers them now: `{hostDomain, records: [{type, name, value, state}]}`; admins only, 503 without Mail |
 | `PUT /v1/admin/accounts/{id}/dns-zone-limit` | `{limit}` (0 to 10000): how many DNS zones the Account may have; null for the installation's setting again |
 | `GET /v1/admin/platform` | the platform Account's Project, read-only (decision 164): `{account, project, databases, components, sites}`; each Database with its `state`, `failedOver` and `instances` (`{name, site, running, primary}`), the Deployments `control-plane`, `madauth`, `dashboard` with `state`, `replicas`, `availableReplicas` and `instances`, all read live from Kubernetes. Only madAuth's role `admin`, signed in: 403 for anyone else, an API key or an Account token; 503 when the nodes cannot be read |
 | `GET /v1/admin/key-encryption-key` | the task "save the key-encryption key" (decision 180): `{id, saved}`, `saved` null while nobody confirmed this key id, else `{by, at}`; never the key. Only for madAuth's `admin` role, signed in |
@@ -202,6 +205,11 @@ what the control plane sees.
 | `GET /v1/projects/{id}/secrets` | the Project's Secrets, names and times only, each with `usedBy`: the Services and Jobs whose definition names it (`{kind, id, name}`); empty for one that reaches no container |
 | `PUT /v1/projects/{id}/secrets/{name}` | `{value}` → 201 for a new Secret, 200 for a new value; written into the Kubernetes Secret of each Service and Job that names it right after the answer (or by the next secrets pass, before the Project has a namespace), which then rolls those Services. The name is an environment variable name; 400 for a value over 64 KiB, or if the values a Service or Job that names it names together would pass 512 KiB; 409 for more than 1000 Secrets in the Project |
 | `DELETE /v1/projects/{id}/secrets/{name}` | 204; 409 with `usedBy` while a Service or Job names it |
+| `GET /v1/projects/{id}/mail/domains` | the Project's Mail domains (decisions 241 and 255): `{id, projectId, domain, verification, records, checkedAt, createdAt}`; `records` are the DNS records to set, each `{purpose, required, type, name, value, state}` with what the last check found (`unchecked`, `found`, `missing`, `different`). 503 on an installation without Mail, as for the next three |
+| `POST /v1/projects/{id}/mail/domains` | `{domain, bounceLabel?}` → 201, pending; 400 for a name under `CUSTOMER_DOMAIN`, `PLATFORM_DOMAIN` or `MAIL_HOST_DOMAIN`; 409 for one the Project has and for more than 20; 402 for an Account with a Hold. Another Project's claim, verified or not, does not stand in the way |
+| `GET /v1/projects/{id}/mail/domains/{id}` | the Mail domain |
+| `POST /v1/projects/{id}/mail/domains/{id}/verify` | looks the records up now → 200 with the Mail domain as it is then, verified or not; 503 when DNS does not answer |
+| `DELETE /v1/projects/{id}/mail/domains/{id}` | 204 |
 | `GET /v1/projects/{id}/keys` | the Project's Keys (decision 167), those pending deletion included: `{id, name, version, state, deletesAt, createdAt, rotatedAt}`, never any key material |
 | `POST /v1/projects/{id}/keys` | `{name}` (a DNS label) → 201 with the Key at version 1; 409 for a name in use (a Key pending deletion keeps its name) and for more than 20 Keys in the Project; 402 for an Account with a Hold |
 | `GET /v1/projects/{id}/keys/{id}` | the Key |
@@ -293,6 +301,15 @@ pool its pass and the API use: a lock from that pool would hold one of its
 connections for the whole pass, and with as many loops as connections the
 passes would wait for each other forever (decision 191). The shared pool waits
 at most 10 s for a connection, then the request or pass fails.
+
+## Mail domains
+
+`src/mail/` (ARCHITECTURE.md, "Mail"). With `MAIL_HOST_DOMAIN` set the
+control plane makes the platform's two DKIM keys at its first start
+(`mail_dkim_keys`, the private halves sealed with the key-encryption key;
+`keys.ts`), and a pass every 30 s looks up the Mail domains whose check is
+due (`check.ts`), through the cluster's resolver. What a check changes is
+in `recordCheck` (`store.ts`, decision 255). Nothing sends yet.
 
 ## Cleanup
 

@@ -119,6 +119,18 @@ name.
 | `POST /v1/projects/{id}/domains/{id}/routes` | `{pathPrefix, bucketId, spaFallback?}`, `{pathPrefix, serviceId}` or `{pathPrefix, functionId}` |
 | `DELETE /v1/projects/{id}/domains/{id}/routes/{id}` | deletes the Route |
 
+### Mail domains
+
+Sending e-mail is not available yet; you can set up your domains.
+
+| Route | |
+| --- | --- |
+| `GET /v1/projects/{id}/mail/domains` | the Mail domains, each with the DNS records to set and what was found of them |
+| `POST /v1/projects/{id}/mail/domains` | `{domain, bounceLabel?}`: a domain to send e-mail from; it is verified by itself once its two DKIM records are found |
+| `GET /v1/projects/{id}/mail/domains/{id}` | one Mail domain |
+| `POST /v1/projects/{id}/mail/domains/{id}/verify` | looks the records up now |
+| `DELETE /v1/projects/{id}/mail/domains/{id}` | deletes it |
+
 ### Services and Jobs
 
 | Route | |

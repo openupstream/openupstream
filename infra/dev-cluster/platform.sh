@@ -123,6 +123,12 @@ esac
 [[ -z $WEBSITE_URL || $WEBSITE_URL =~ ^https?://[^/]+/?$ ]] ||
   { echo "WEBSITE_URL must be the website's address, e.g. https://openupstream.com" >&2; exit 1; }
 WEBSITE_URL=${WEBSITE_URL%/}
+# Mail, e-mail for customers (ARCHITECTURE.md, decision 240), is off
+# without MAIL_HOST_DOMAIN: the domain its hosts and DKIM keys live under,
+# whose two DKIM records the Platform page shows (docs/self-hosting.md).
+MAIL_HOST_DOMAIN=${MAIL_HOST_DOMAIN:-}
+[[ -z $MAIL_HOST_DOMAIN || $MAIL_HOST_DOMAIN =~ ^([a-z0-9-]+\.)+[a-z]{2,}$ ]] ||
+  { echo "MAIL_HOST_DOMAIN must be a domain name, e.g. oupmail.net" >&2; exit 1; }
 # INITIAL_ADMIN_EMAIL makes that user madAuth's first admin once they sign
 # in; an admin registers the CLI (infra/madauth/register-cli.sh), whose
 # client ID then goes into CLI_CLIENT_ID for `oup login` (decision 87).
@@ -273,6 +279,7 @@ kubectl -n "$PLATFORM_NS" create configmap control-plane-config --dry-run=client
   --from-literal=DATABASE_VOLUMES="$DATABASE_VOLUMES" \
   --from-literal=SIGNUP="$SIGNUP" \
   --from-literal=WEBSITE_URL="$WEBSITE_URL" \
+  --from-literal=MAIL_HOST_DOMAIN="$MAIL_HOST_DOMAIN" \
   --from-literal=MAIL="$MAIL" \
   --from-literal=MAIL_FROM="$MAIL_FROM" \
   --from-literal=SES_REGION="${SES_REGION:-eu-central-1}" | kubectl apply -f - >/dev/null

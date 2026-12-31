@@ -37,6 +37,10 @@ What it does now:
   the counts and without create, and a Project's page with only the
   Databases their grants name, each with its level and the `oup pg proxy`
   command to reach it
+- a Project's Mail domains (decision 255), only where the installation has
+  Mail: add one, see its DNS records with what the last check found, check
+  now, delete; the installation's own DKIM records are on the admins'
+  Platform page
 - the Account (`/account`): the caller's role, its Holds, its Members
   with their role or grants, and its Account tokens with what they reach,
   their expiry, last use and where they may be used from. An owner changes a Member's role, removes a
