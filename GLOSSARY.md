@@ -73,7 +73,7 @@ _Avoid_: tenant, environment, resource group, namespace
 
 **Resource**:
 Anything billable that a Project contains: a Postgres server (holding
-Databases), a Bucket, a Service or a Job. A Key is one too, though not billed yet.
+Databases), a Bucket, a Service, a Job or a Mail domain. A Key is one too, though not billed yet.
 
 ## Products
 
@@ -193,6 +193,41 @@ Strings given with a value when it is encrypted with a Key, such as a user
 id, that must be given again to decrypt it. Not secret.
 _Avoid_: encryption context, associated data
 
+**Mail**:
+The product that sends e-mail for a Project from its Mail domains.
+Sending only.
+_Avoid_: e-mail service, SES, transactional mail
+
+**Mail domain**:
+A domain of the customer's that a Project sends e-mail from, once its DNS
+records are verified. Not a Domain: it has no Routes, and the same name
+may be both.
+_Avoid_: identity, sender domain, sending domain
+
+**Message**:
+One e-mail a Project hands to Mail, with one or more recipients.
+_Avoid_: mail (the product), e-mail (anything sent, ours included)
+
+**Delivery event**:
+What happened to a Message for one recipient: accepted, delivered,
+deferred, bounced or complained. Kept 30 days.
+_Avoid_: event (a Service's or Job's), notification, status
+
+**Suppression list**:
+The addresses a Project's Messages are no longer sent to, because one
+bounced for good or its recipient complained.
+_Avoid_: blocklist (a third party's list of IPs or domains), blacklist
+
+**Sending pool**:
+The addresses a set of Accounts' Messages leave from: the probation pool
+for new Accounts, the main pool for those with a clean history.
+_Avoid_: IP pool, tier
+
+**Probation**:
+An Account's first time sending, from the probation pool under a daily
+quota.
+_Avoid_: sandbox, trial
+
 ## Routing
 
 **Domain**:
@@ -278,5 +313,5 @@ over a time interval.
 
 **Egress**:
 Bytes the platform sends to the internet in HTTP responses for a Project's
-Domains and Buckets. Traffic inside the platform and connections a Service
-opens to the internet are not Egress.
+Domains and Buckets, and in the Messages it delivers. Traffic inside the
+platform and connections a Service opens to the internet are not Egress.

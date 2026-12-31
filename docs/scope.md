@@ -112,12 +112,27 @@ deletes it all.
    security module. Built (decisions 167 to 169): `oup key`, the SDK's
    `@openupstream/sdk/keys` for containers, and the dashboard's read-only
    list with the newest calls.
+10. **Mail** (decision 240, designed, not built): sending e-mail from
+    your own domain through the API, as Amazon SES does. You add a Mail
+    domain to a Project and set the DNS records it names (DKIM, and
+    optionally a bounce subdomain for SPF); once they resolve, the
+    Project sends from any address at it: an API call with an Account
+    token, or from a Service or Job without a secret. We deliver it
+    ourselves, from servers in Germany, with no other provider in
+    between. What happened to each message (delivered, deferred,
+    bounced, complained) is kept 30 days and sent to a webhook; addresses
+    that bounced or complained go on the Project's Suppression list and
+    are not mailed again. A new Account sends under a daily quota from
+    separate addresses until it has a clean history, and an Account with
+    too many bounces or complaints is paused. Sending only, no SMTP, and
+    you send finished content: no templates.
 
 Billed by memory GB-h (configured limit), CPU-hours of Services and Jobs
 (configured CPU, at a price for each CPU burst: 1×, 2× or 4×; what a
 pod uses beyond it is not counted), storage GB-h and egress GB (HTTP
 responses served to the internet), and a Function's requests and CPU
-time (decision 211). A Postgres server's memory and
+time (decision 211), and Mail by recipients (€0.25 net per 1,000, a
+message's bytes counting as egress; decision 244). A Postgres server's memory and
 storage have prices of their own, for production and for development
 servers (decisions 200 and 201): its standby, CPU and backups are in
 them. Copies in other Sites are
@@ -159,8 +174,11 @@ e-mail 14 days before a token expires.
 - **Queues.** Use `SELECT … FOR UPDATE SKIP LOCKED` on your Postgres; pg-boss
   and Graphile Worker package the pattern. You get transactional enqueue for
   free and one service less to depend on.
-- **Transactional mail.** Deliverability is a reputation business. Use SES,
-  Resend, Scaleway TEM or similar.
+- **Receiving mail.** Mail sends only; the bounces and complaint reports
+  it takes in are its own. Mailboxes and inbound routing are another
+  product: use your mail provider.
+- **Mail templates.** You send finished content; the platform stores no
+  templates and fills none in.
 - **DNS, CDN.** Point your DNS at us; put Cloudflare in front if you want a
   global edge. Our ingress is in Germany and says so.
 - **Logs and alerting as a product.** A live log stream only, nothing stored.
