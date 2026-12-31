@@ -26,6 +26,6 @@ test('a new Mail domain is checked before it is sent', () => {
 });
 
 test('the Mail section shows only where the installation has Mail', () => {
-    assert.ok(shownSections(true).some((section) => section.id === 'mail'));
-    assert.ok(!shownSections(false).some((section) => section.id === 'mail'));
+    assert.ok(shownSections({ dns: false, mail: true }).some((section) => section.id === 'mail'));
+    assert.ok(!shownSections({ dns: true, mail: false }).some((section) => section.id === 'mail'));
 });

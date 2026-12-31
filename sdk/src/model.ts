@@ -2178,6 +2178,26 @@ export interface DnsZone {
     createdAt: Timestamp;
 }
 
+/**
+ * How far a DNS zone is on its way into use: `pending`, the domain is not
+ * proven; `publishing`, the nameservers get it within a minute; `refused`
+ * by the DNS provider; `nameservers`, it is ready and the domain still
+ * delegated elsewhere; `partly`, others answer beside ours; `active`.
+ */
+export type DnsZoneState = 'pending' | 'publishing' | 'refused' | 'nameservers' | 'partly' | 'active';
+
+export function dnsZoneState(zone: Pick<DnsZone, 'verification' | 'publication' | 'delegation'>): DnsZoneState {
+    return zone.verification.state === 'pending'
+        ? 'pending'
+        : zone.publication?.state === 'refused'
+          ? 'refused'
+          : zone.publication?.state !== 'published'
+            ? 'publishing'
+            : zone.delegation?.state === 'active' || zone.delegation?.state === 'partly'
+              ? zone.delegation.state
+              : 'nameservers';
+}
+
 export interface DnsZoneInput {
     domain: string;
 }

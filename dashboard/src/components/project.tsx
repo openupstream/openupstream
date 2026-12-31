@@ -8,6 +8,7 @@ import {
     type FunctionResource,
     type JobDetails,
     type Key,
+    type DnsZone,
     type MailDomain,
     type OpenUpstreamClient,
     type Project,
@@ -31,12 +32,14 @@ import { api, refused } from '../lib/session';
 import { TIER_CHOICES, VERSION_CHOICES, databaseNameProblem, upgradeChoices, versionLabel, databaseSizes, databaseStorageOf, databaseUrlVariable, formatBytes, groupByServer, placementOf, resizeOf } from '../lib/usage';
 import { grantedDatabases } from '../lib/projects';
 import { servedAt, ingressOf } from '../lib/routing';
+import { zoneLabel } from '../lib/dns';
 import { mailDomainLabel } from '../lib/mail';
 import { type SectionCounts, type SectionId, sectionOf, shownSections } from '../lib/sections';
 import { scheduleLabel } from '../lib/jobs';
 import { JobCard, JobForm } from './jobs';
 import { BucketCard, BucketForm, DomainCard, DomainForm } from './routing';
 import { Keys, LISTED_CALLS } from './keys';
+import { DnsDomainCard, DnsDomainForm } from './dns';
 import { MailDomainCard, MailDomainForm } from './mail';
 import { Secrets } from './secrets';
 import { useAccounts } from './accounts';
@@ -73,6 +76,8 @@ type Loaded = {
     readonly keys: readonly Key[];
     readonly buckets: readonly Bucket[];
     readonly domains: readonly Domain[];
+    /** The domains whose DNS records are kept here; undefined on an installation without DNS hosting. */
+    readonly dnsZones: readonly DnsZone[] | undefined;
     /** Undefined on an installation without Mail. */
     readonly mailDomains: readonly MailDomain[] | undefined;
     readonly routes: Readonly<Record<string, readonly Route[]>>;
@@ -117,6 +122,7 @@ const loadGranted = async (client: OpenUpstreamClient, project: Project): Promis
             keys: [],
             buckets: [],
             domains: [],
+            dnsZones: undefined,
             mailDomains: undefined,
             routes: {},
             usage: undefined,
@@ -132,7 +138,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (reached.ok && accounts.ok && accounts.value.find((account) => account.id === reached.value.accountId)?.role === null) {
         return loadGranted(client, reached.value);
     }
-    const [project, databases, servers, services, jobs, functions, secrets, keys, buckets, domains, mailDomains, usage, sites, alerts, events] = await Promise.all([
+    const [project, databases, servers, services, jobs, functions, secrets, keys, buckets, domains, dnsZones, mailDomains, usage, sites, alerts, events] = await Promise.all([
         client.getProject(id),
         client.listDatabases(id),
         client.listPostgresServers(id),
@@ -143,6 +149,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
         client.listKeys(id),
         client.listBuckets(id),
         client.listDomains(id),
+        client.listDnsZones(id),
         client.listMailDomains(id),
         client.getUsage(id),
         client.listSites(),
@@ -182,6 +189,10 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
     if (!domains.ok) {
         return domains;
     }
+    // A 503 is an installation without DNS hosting, a 404 a control plane from before it.
+    if (!dnsZones.ok && dnsZones.error.status !== 404 && dnsZones.error.status !== 503) {
+        return dnsZones;
+    }
     // A 503 is an installation without Mail, a 404 a control plane from before it.
     if (!mailDomains.ok && mailDomains.error.status !== 404 && mailDomains.error.status !== 503) {
         return mailDomains;
@@ -205,6 +216,7 @@ const load = async (client: OpenUpstreamClient, id: string): Promise<ApiResult<L
                   keys: keys.ok ? keys.value : [],
                   buckets: buckets.value,
                   domains: domains.value,
+                  dnsZones: dnsZones.ok ? dnsZones.value : undefined,
                   mailDomains: mailDomains.ok ? mailDomains.value : undefined,
                   routes: Object.fromEntries(domains.value.map((domain, index) => [domain.id, routes[index]?.ok ? routes[index].value : []])),
                   usage: usage.ok ? usage.value : undefined,
@@ -279,7 +291,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
     if (loaded.granted !== undefined) {
         return <GrantedProject project={loaded.project} granted={loaded.granted} problem={problem} />;
     }
-    const { project, databases, serverNames, failedUpgrades, services, jobs, functions, secrets, keys, buckets, domains, mailDomains, routes, usage, alerts, events, sites } = loaded;
+    const { project, databases, serverNames, failedUpgrades, services, jobs, functions, secrets, keys, buckets, domains, dnsZones, mailDomains, routes, usage, alerts, events, sites } = loaded;
     const secretNames = secrets.map((secret) => secret.name);
     const databaseNames = databases.map((database) => database.name);
     const defaultHostname = domains.find((domain) => domain.kind === 'default')?.hostname;
@@ -298,6 +310,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
         keys: keys.length,
         buckets: buckets.length,
         domains: domains.length,
+        dns: dnsZones?.length ?? 0,
         mail: mailDomains?.length ?? 0,
     };
     return (
@@ -315,7 +328,7 @@ export function ProjectPage({ id }: { readonly id: string }) {
 
             <div className="project">
                 <nav className="sections" aria-label="Project">
-                    {shownSections(mailDomains !== undefined).map(({ id: sectionId, label }) => (
+                    {shownSections({ dns: dnsZones !== undefined, mail: mailDomains !== undefined }).map(({ id: sectionId, label }) => (
                         <a key={sectionId} href={`#${sectionId}`} aria-current={sectionId === section ? 'page' : undefined}>
                             {label}
                             {sectionId !== 'overview' && <small className={sectionId === 'alerts' && firing > 0 ? 'firing' : undefined}>{counts[sectionId]}</small>}
@@ -484,6 +497,17 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             form: (done) => <DomainForm existing={domains} onCreate={(input) => done(change((client) => client.createDomain(project.id, input)))} />,
                         }}
                     >
+                        <p>
+                            <small>
+                                The addresses this Project is served at.
+                                {dnsZones !== undefined && (
+                                    <>
+                                        {' '}
+                                        Their DNS records stay with your DNS provider, or come here too, under <a href="#dns">DNS</a>.
+                                    </>
+                                )}
+                            </small>
+                        </p>
                         <ul className="resources">
                             {domains.map((domain) => (
                                 <DomainCard
@@ -502,6 +526,37 @@ export function ProjectPage({ id }: { readonly id: string }) {
                             ))}
                         </ul>
                     </Section>
+                    {dnsZones !== undefined && (
+                        <Section
+                            hidden={section !== 'dns'}
+                            title="DNS"
+                            none={dnsZones.length === 0 ? 'No domains yet. Bring a domain you own, and all its DNS records are kept and answered here, those for its e-mail too.' : undefined}
+                            create={{
+                                label: 'Bring a domain',
+                                form: (done) => <DnsDomainForm existing={dnsZones} onCreate={(input) => done(change((client) => client.createDnsZone(project.id, input)))} />,
+                            }}
+                        >
+                            {dnsZones.length > 0 && (
+                                <p>
+                                    <small>
+                                        The DNS records of your domains. What this Project serves at a name is set under <a href="#domains">Domains</a>; a name added there gets its record here by itself.
+                                    </small>
+                                </p>
+                            )}
+                            <ul className="resources">
+                                {dnsZones.map((zone) => (
+                                    <DnsDomainCard
+                                        key={zone.id}
+                                        zone={zone}
+                                        onVerify={() => change((client) => client.verifyDnsZone(project.id, zone.id))}
+                                        onDelete={(confirm) => change((client) => client.deleteDnsZone(project.id, zone.id, confirm))}
+                                        onSwitchDnssec={(on) => change((client) => (on ? client.startDnssec(project.id, zone.id) : client.stopDnssec(project.id, zone.id)))}
+                                        onChanged={() => void refresh()}
+                                    />
+                                ))}
+                            </ul>
+                        </Section>
+                    )}
                     {mailDomains !== undefined && (
                         <Section
                             hidden={section !== 'mail'}
@@ -604,7 +659,7 @@ function Overview({
     readonly defaultHostname: string | undefined;
     readonly onDelete: () => Promise<string | undefined>;
 }) {
-    const { project, databases, serverNames, services, jobs, functions, secrets, keys, buckets, domains, mailDomains, alerts } = loaded;
+    const { project, databases, serverNames, services, jobs, functions, secrets, keys, buckets, domains, dnsZones, mailDomains, alerts } = loaded;
     const [refusal, setRefusal] = useState<string | undefined>(undefined);
     const firing = alertCounts(alerts?.alerts ?? []);
     const [deleting, setDeleting] = useState(false);
@@ -672,12 +727,13 @@ function Overview({
                     detail: domain.kind === 'default' ? 'default' : domain.verification.state === 'pending' ? 'not verified yet' : 'verified',
                 }))}
             />
+            {dnsZones !== undefined && <Kind section="dns" title="DNS" rows={dnsZones.map((zone) => ({ id: zone.id, name: zone.domain, detail: zoneLabel(zone) }))} />}
             {mailDomains !== undefined && (
                 <Kind section="mail" title="Mail" rows={mailDomains.map((mail) => ({ id: mail.id, name: mail.domain, detail: mailDomainLabel(mail) }))} />
             )}
             <h2>Delete this Project</h2>
             <p>
-                <small>Deletes {project.name} with everything in it: its Databases and their data, Services, Jobs, Functions, Secrets, Keys, Buckets, Domains and Mail domains. This cannot be undone.</small>
+                <small>Deletes {project.name} with everything in it: its Databases and their data, Services, Jobs, Functions, Secrets, Keys, Buckets, Domains and Mail domains. This cannot be undone.{dnsZones !== undefined && dnsZones.length > 0 && ' Its domains under DNS come first: delete each of them there.'}</small>
             </p>
             {refusal !== undefined && <p role="alert">{refusal}</p>}
             <button

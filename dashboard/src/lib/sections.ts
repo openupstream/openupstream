@@ -12,6 +12,7 @@ export const SECTIONS = [
     { id: 'keys', label: 'Keys' },
     { id: 'buckets', label: 'Buckets' },
     { id: 'domains', label: 'Domains' },
+    { id: 'dns', label: 'DNS' },
     { id: 'mail', label: 'Mail' },
 ] as const;
 
@@ -20,8 +21,9 @@ export type SectionId = (typeof SECTIONS)[number]['id'];
 /** The sections that list Resources, each with how many the Project has. */
 export type SectionCounts = Readonly<Record<Exclude<SectionId, 'overview'>, number>>;
 
-/** The sections of a Project's menu: Mail only where the installation has it. */
-export const shownSections = (hasMail: boolean): readonly (typeof SECTIONS)[number][] => SECTIONS.filter((section) => section.id !== 'mail' || hasMail);
+/** The sections of a Project's menu: DNS and Mail only where the installation has them. */
+export const shownSections = (has: { readonly dns: boolean; readonly mail: boolean }): readonly (typeof SECTIONS)[number][] =>
+    SECTIONS.filter((section) => (section.id !== 'mail' && section.id !== 'dns') || has[section.id]);
 
 /**
  * The section an address's fragment names (`#services`); the overview for
