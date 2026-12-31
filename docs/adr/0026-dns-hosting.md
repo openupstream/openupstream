@@ -1,4 +1,4 @@
-# ADR-0025: DNS hosting, served by bunny.net
+# ADR-0026: DNS hosting, served by bunny.net
 
 Date: 2026-12-31
 Status: accepted
@@ -187,5 +187,5 @@ Alternatives considered:
   checks; what happens when the domain is already a zone in another
   bunny.net account. If the shared custom names do not work, the
   nameserver names are decided again.
-- Still open (open question 50): the domain of the nameserver names,
+- Still open (open question 53): the domain of the nameserver names,
   whether and how DNS zones are billed, and limits per Account.

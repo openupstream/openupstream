@@ -134,7 +134,7 @@ A dash means we did not compare it.
 
 ## Not offered, on purpose
 
-Queues, transactional mail, DNS, a CDN, stored logs, image builds and
+Queues, DNS, a CDN, stored logs, image builds and
 databases that scale to zero are left out of version 1. The
 [overview of the docs](/docs/#not-offered-on-purpose) says what to use in
 their place.

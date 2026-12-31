@@ -28,7 +28,7 @@ defined in [GLOSSARY.md](GLOSSARY.md).
 - Synchronous multi-site writes (RPO 0). Replication is asynchronous; RPO is
   seconds, RTO is the failover time of CloudNativePG (measured: writes back
   88 s after a whole Site went dark, see Postgres).
-- Queues, mail, CDN, log analytics. See `docs/scope.md`.
+- Queues, receiving mail, CDN, log analytics. See `docs/scope.md`.
 - Own hardware. Everything runs on rented servers (Hetzner, OVHcloud, netcup).
 - Building images on the platform. Customers bring a built image, or build
   it in their own CI with our GitHub Action (decision 229).
@@ -191,7 +191,7 @@ whose nodes do not match it.
   A/AAAA records copied into the customer's zone would never drop a failed
   Site, so apex domains need CNAME flattening (ALIAS/ANAME) at the customer's
   DNS provider, or a `www` Domain with the apex redirecting to it. Decided,
-  not built yet (decision 240): a domain whose DNS zone the platform hosts
+  not built yet (decision 246): a domain whose DNS zone the platform hosts
   gets its apex answered with the compute Sites' health-checked records
   (see Routing and domains).
 - bunny.net DNS health-checks both Sites over HTTP every 30 s from three
@@ -1465,6 +1465,92 @@ grants and their newest calls), the demo app `keys` and the guide
   record with their number and the time of the first (decision 232).
   Calls above the limit are counted per minute as well.
 
+### Mail
+
+Designed (decisions 240 to 245, [ADR-0025](docs/adr/0025-mail.md)), not
+built (Build order 20). Sending only.
+
+- A Mail domain is a domain of the customer's that a Project sends
+  e-mail from, any address at it. It is no Domain of the routing table:
+  the same name may be both. Adding one (`POST …/mail/domains`, `oup mail
+  domain add`, the dashboard) answers the DNS records to set (decision
+  241):
+  - DKIM, required: two CNAMEs, `<selector>._domainkey.<domain>` to
+    `<selector>.<mail domain id>.dkim.oupmail.net`, where the control
+    plane publishes the public keys (2048-bit RSA), so it can rotate them
+    without the customer. The private keys are stored like a Secret's
+    value, under the Project's data key. A pass resolves the CNAMEs: both
+    right makes the Mail domain verified, which is also the proof of
+    ownership, and a verified one whose records disappear is unverified
+    again after a grace period and refuses sends.
+  - Bounce subdomain, optional: a CNAME `bounce.<domain>` (the label is
+    the customer's choice) to `bounce.oupmail.net`, which has the MX and
+    SPF records. With it the envelope sender is at the customer's domain
+    and SPF aligns; without it the envelope sender is at
+    `bounce.oupmail.net` and DMARC passes by DKIM alone.
+  - DMARC: recommended and shown as present or missing, not required.
+- Sending (decision 242): `POST /v1/projects/{id}/mail/messages` with
+  `from`, `to`, `cc`, `bcc`, `replyTo`, `subject`, `text`, `html`,
+  `attachments`, `headers` and an optional idempotency key, answered 202
+  with the Message's id. At most 50 recipients and 10 MB a Message. A
+  Member or an Account token with the developer role may send; a Service
+  or Job sends without a secret through `@openupstream/sdk/mail`, by a
+  grant on the Mail domain and its pod's projected token, as with Keys.
+  No SMTP submission (Open question 50), no templates: the customer
+  sends finished content.
+- The control plane refuses a Message whose `from` is at no verified Mail
+  domain of the Project, whose Account is paused or over its quota, or
+  that has no recipient left after those on the Suppression list are
+  taken out. It builds the MIME message, signs it with the Mail domain's
+  DKIM key, so no private key leaves the control plane, and injects it
+  into KumoMTA over HTTP inside the cluster. It keeps a Message's
+  envelope, subject and size, not its body.
+- KumoMTA (Apache-2.0) only delivers: queues per Account and destination,
+  throttling per mailbox provider, retries for up to 72 hours. It runs
+  once in each compute Site on a labelled node, with host networking and
+  an address of the node's used for nothing but mail, its spool on a
+  local volume, and takes injections from the control plane's pods only.
+  It pushes each outcome to the control plane's internal API, and
+  receives on port 25 of the mail addresses only bounces and complaint
+  reports (the bounce host's MX), which it classifies. Nothing of this
+  passes Traefik.
+- A Delivery event is what happened to a Message for one recipient:
+  accepted, delivered, deferred, bounced, complained. Kept 30 days, read
+  through the API and `oup mail log` and sent to a webhook the Project
+  names, signed. A hard bounce or a complaint puts the address on the
+  Project's Suppression list, which the customer may read and remove
+  from.
+- Sending pools (decision 243): the probation pool and the main pool, an
+  address each to start with: the main pool's in the default Home site,
+  the probation pool's in the other compute Site. A new Account sends
+  from the probation pool under a daily quota and moves to the main pool
+  after a clean history; an Account whose bounces or complaints pass a
+  threshold is paused, its sends refused, until we lift it. Starting
+  values, to be set with real traffic: 200 recipients a day in probation,
+  promotion after 14 days and 1,000 delivered, a pause at 5% bounces or
+  0.1% complaints. While a compute Site is down, both pools send from the
+  other's address; what was queued on the lost node waits for it. The
+  DNS records list every address from the start, so adding one changes
+  nothing for customers.
+- The mail hosts live under `oupmail.net` (decision 245), a zone at
+  bunny.net like the others: `out<n>.<site>.oupmail.net` as each
+  address's reverse DNS and greeting name, `bounce.oupmail.net`, the
+  DKIM keys' names, and the mailboxes `abuse@` and `postmaster@`. Our
+  own e-mails keep `@openupstream.com` and are sent as a customer's are,
+  from a Mail domain of the platform Project, once Mail is live
+  (replacing decision 66).
+- Metering and price (decision 244): each recipient the API accepts is
+  one unit, €0.25 net per 1,000, a bounced one included and one refused
+  for the Suppression list or the quota not; a Message's bytes times its
+  recipients count as the Project's Egress. Hourly Usage events, as for
+  Functions. No free allowance beyond decision 209's month under €1.
+- Platform alerts: an address on a blocklist, a queue that grows, a
+  provider deferring a pool, an Account paused. The dashboard's admins
+  see each Account's pool, quota, rates and pause.
+- A self-hosted installation has Mail off by default. It needs a domain
+  for its mail hosts and addresses with port 25 open both ways and
+  reverse DNS.
+
 ## Routing and domains
 
 - The routing table lives in the control plane: `Domain → [(path prefix →
@@ -1522,9 +1608,9 @@ grants and their newest calls), the demo app `keys` and the guide
   Hostnames under the customer domain and our own domain cannot be claimed,
   nor one another Project has verified. Deleting a custom domain deletes
   its Routes; the default Domain goes only with its Project.
-- DNS hosting (decision 240,
-  [ADR-0025](docs/adr/0025-dns-hosting.md)), decided and not built yet
-  (Build order 20). A Project may have DNS zones: a domain name with its
+- DNS hosting (decision 246,
+  [ADR-0026](docs/adr/0026-dns-hosting.md)), decided and not built yet
+  (Build order 21). A Project may have DNS zones: a domain name with its
   records (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS; zone files imported and
   exported), kept in the control plane's Database, which is the source of
   truth. An operator applies them to a DNS provider behind an interface,
@@ -2223,7 +2309,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 63 | madAuth runs as its published image on a Postgres Database of the platform Project, two replicas; a sidecar from the control plane's image serves it the API key scopes and receives its webhooks on 127.0.0.1 | embedding madAuth in an own Node service; the image with SQLite (one replica); in-cluster TLS; changing madAuth to allow in-cluster http | no madAuth code in openupstream to build and patch; the users are in a Database with failover and backups like any other; madAuth only calls https or localhost, and the sidecar ships with the API it describes |
 | 64 | (Since decision 141 a key also never does more than its Member's role or grants allow, and never manages the Account.) madAuth session tokens (ES256, `typ: madauth-session+jwt`, no audience) verified against its JWKS; API keys checked with madAuth (`/auth/api-keys/verify`), cached for a minute; scopes `openupstream:read` (GET) and `openupstream:write` (everything) | per-resource scopes; one full-access scope | madAuth has no audience and no OAuth flows; its API keys are opaque; two scopes allow read-only keys now and finer scopes later without breaking existing keys |
 | 65 | Anyone may sign up; an Account needs a payment method (card or SEPA, and PayPal since #75; a Mollie mandate since #74, first decided as Stripe) before it creates its first Resource; enforced with a Hold since #78 | an allow-list or invitations; free limits per Account until billing exists | no hand-picking of customers, and no unpaid resources: memory is reserved from the first Database on. Self-hosted installations will need other rules (Open question 16). "Anyone may sign up" is suspended on the hosted service until it can invoice (#86) |
-| 66 | madAuth's e-mails (sign-up, password reset) are sent through Amazon SES in an EU region, by the madAuth sidecar | an EU provider (Scaleway TEM, Brevo) | the maintainer already has it set up; the addresses stay in the EU region; AWS becomes a subprocessor. This is a US company, which decision 34 avoided for ingress: there Cloudflare would see every customer's traffic, here SES sees only a Member's address and the sign-in e-mails we send, never a Project's data; an EU provider remains a drop-in replacement in the sidecar |
+| 66 | (To be replaced by Mail once it is live, decision 240.) madAuth's e-mails (sign-up, password reset) are sent through Amazon SES in an EU region, by the madAuth sidecar | an EU provider (Scaleway TEM, Brevo) | the maintainer already has it set up; the addresses stay in the EU region; AWS becomes a subprocessor. This is a US company, which decision 34 avoided for ingress: there Cloudflare would see every customer's traffic, here SES sees only a Member's address and the sign-in e-mails we send, never a Project's data; an EU provider remains a drop-in replacement in the sidecar |
 | 67 | (The hosted service's host is `console.openupstream.com` since decision 123; `openupstream.com` is the welcome page.) Our own hostnames: dashboard and madAuth at `openupstream.com` (madAuth under `/auth/*` and `/.well-known/*`), the API at `api.openupstream.com` (under `/api` of the same host since #120) | dashboard at `app.openupstream.com`; everything on one host | madAuth must be on the same site as the dashboard; the API on its own host keeps its routes and limits apart, and the session cookie (Domain `openupstream.com`) reaches both |
 | 68 | The customer domain is `openupstream.app`: Projects' default hostnames and `<bucket>.s3.openupstream.app`, on the Public Suffix List | `openupstream.dev`; deciding later | short and clearly ours; `.app` is HTTPS-only (HSTS preloaded), like everything we serve |
 | 69 | cert-manager solves DNS-01 on bunny.net with a community webhook (`aardbol/cert-manager-webhook-bunny`, chart 1.4.2, image v1.4.1 by digest, reviewed 2026-10-18; it may read one Secret); HTTP-01 for custom domains | an own webhook; delegating `_acme-challenge` to acme-dns | wildcards (Buckets) need DNS-01; the webhook exists, so no code of ours; the bunny.net API key it needs is a Secret in cert-manager's namespace only |
@@ -2397,7 +2483,13 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 237 | A dev cluster may run smaller Functions runner replicas: `FUNCTION_RUNNER_MEMORY_MB` for `infra/dev-cluster/platform.sh` (MiB, default 2048, at least 1024) is each replica's memory request and limit, and all but 512 MiB of it its pool (`MEMORY_POOL_MB`, decision 227); the script rewrites the manifest's three values when applying it and records the size in the ConfigMap `function-runner/function-runner-settings`, which later runs keep until it is set again, as decision 190 does for monitoring. Production and the Incus dev cluster keep 2 GiB. The install command `infra/dev-cluster-hetzner/up.sh` prints sets 1536 (a pool of 1024 MB) | running less monitoring on branch clusters (`GRAFANA=off PLATFORM_LOGS=off`, decision 190); platform Databases at 256 MB (constants of the SDK shared by the bootstrap, the control plane's seed and the recovery script, and production's control-plane Database has no memory to give); larger compute VMs (two `cpx42`: about €0.31 an hour instead of €0.19, and 20 shared cores where the account already refused 24); requesting less than the limit (the node would not hold the pool, which decision 227 wants held) | since decision 227 a replica requests 2 GiB where it requested 128 Mi, and on three `cpx32` (8 GB, about 7.6 GiB allocatable) the compute nodes are then at 76% and 88% of their memory requested: the second replica, which must be in the other Site, missed by about 0.25 GiB, `platform.sh` timed out at its rollout and the Functions operator after it was never applied (`pr-250`, `pr-263`, two installs on 2026-12-09). 512 MiB less per replica fits, and keeps the monitoring a branch's test may need. The Incus dev cluster's compute VMs (10 GiB, 63% and 66% requested with both replicas) are not affected. Costs: on a branch cluster two requests of 512 MB fill a replica, not three, so decision 227's recorded numbers (3 answers and 9 times 503 of 12) do not reproduce there without `FUNCTION_RUNNER_MEMORY_MB=2048` and room made for it; the default Site's node is then at 97% of its memory requested (about 0.2 GiB free) and the other compute node at 83%, little for a test's own Services, which need `GRAFANA=off` or `PLATFORM_LOGS=off` as well; a `sed` over the manifest that fails when its three lines change form. Run on a branch cluster (2026-12-13, `pr-264`, three `cpx32`): the printed install command ended with exit 0 and all 67 pods running, a replica in each compute Site with 1536Mi and a pool of 1024, and a second `platform.sh` without the setting kept the recorded size |
 | 238 | Security updates merge and are released without a person. Dependabot opens them for GitHub Actions, cargo and npm (npm: security updates only), and `.github/workflows/security-updates.yml` runs `scripts/security-updates/run.mjs` on `main` every hour. It merges, through the queue (decision 184), an update that GitHub links to an alert or that is in the group `security`, when every commit is Dependabot's own and verified, every check passed and every version change stays inside a caret range (so 0.3 to 0.4 does not); anything else, majors above all, stays open for a maintainer. When a merged npm update is of a runtime dependency of the CLI or the SDK, it releases that package: a version on `main` that has no tag yet is tagged as it is, otherwise a pull request raises the patch version first and the tag follows its merge; the SDK goes first when the CLI needs a version npm does not have. It acts as a GitHub App whose key is in the GitHub Environment `security-updates`, which only `main` may use. Changes decision 80: the Environment `npm-release` has no required reviewers any more, for releases by hand too, and the App is in the bypass list of the tag rulesets. Images are built on every push to `main` as before; clusters are still updated by hand | auto-merging majors too (what the tests miss reaches customers); keeping the approval (a fix waits while the maintainer is away); images only; a workflow on the pull request's event (`pull_request_target` next to a key that can write to `main`); the workflow's own `GITHUB_TOKEN` (cannot read alerts, and what it merges or tags starts no workflow); personal access tokens (one per owner, they expire, and act as a person) | a known hole is closed within hours, not when someone looks. Costs: a compromised patch release of a dependency that passes CI reaches `main` and, for a runtime dependency, npm, unseen; whoever can change a workflow on `main` can publish; a release ships everything on `main`, so unreleased features go out with it; GitHub turns a schedule off after 60 days without activity in the repository |
 | 239 | A Service takes an optional `command` and `args`, as a Job does (decision 95), instead of its image's entrypoint and command: `oup service deploy … -- <command>`, `--no-command` for the image's again; the dashboard shows them. With that, a Cloudflare Worker reaches a Database through Hyperdrive and a Cloudflare Tunnel the customer runs: the official `cloudflare/cloudflared` image as a Service without a port that names the Database, logging in with the Postgres role of an Account token granted that Database. Documented in a guide, not a feature of its own. Run end to end on 2026-12-30 on a three-Site Hetzner dev cluster: writes, transactions and prepared statements from a Worker; Hyperdrive's connections to PgBouncer on TLS 1.3, refused with its default certificate check; 100 requests, 50 at once, and the loss of one `cloudflared` replica without a failed request; the Worker locked out about 4 s after its token was deleted | the guide alone, with an image of the customer's own that sets the command; a managed connection that runs `cloudflared` for the customer; a public Postgres endpoint (Open question 13) | the official image prints its version and exits without a command, and every ready-made image that needs arguments has the same problem; Render's Docker Command and Fly's `--entrypoint` override it too; nothing new faces the internet (ADR-0005), and Cloudflare recommends the tunnel for private databases. Costs: the customer pays for and updates the `cloudflared` Service; Cloudflare cannot verify PgBouncer's certificate, whose CA is the Cluster's own and is not handed out, so that check is off inside the tunnel; the role ends with the token, at most 365 days unless rolled; Hyperdrive shares PgBouncer's 100 client connections per pod with the Project's Services |
-| 240 | DNS hosting in version 1, served by bunny.net ([ADR-0025](docs/adr/0025-dns-hosting.md); reverses "DNS" under "Deliberately not offered" in `docs/scope.md`). A Project may have DNS zones whose records are created and shown only in the dashboard, `oup` and the API; the control plane's Database is the source of truth and an operator applies it to a DNS provider behind an interface, bunny.net first, optional for an installation. A zone is published after the TXT proof of decision 85 and delegated to nameserver names of our own that resolve to bunny.net's nameservers. A platform record answers a name, the apex included, with the compute Sites' health-checked A and AAAA records. Full zones (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, zone-file import and export) with DNSSEC. Customer zones are in our existing bunny.net account, written with a scoped key. Decided 2026-12-31, not built yet (Build order 20) | leaving apex domains to the customer's DNS provider; fixed addresses for apex A records behind two fronts or anycast; nameservers of our own (PowerDNS); bunny.net as the only store; bunny.net's nameserver names; a separate bunny.net account; a flattened CNAME to the ingress name; no DNSSEC at first | apex domains are common and their record follows a failed Site only in a zone we answer for; bunny.net already health-checks our ingress, hosts 500 zones free and brings the anycast network we would otherwise run. Costs: our failure or bunny.net's then reaches a customer's e-mail too; the nameserver names' domain becomes critical; the scoped key reaches our own zones and customer zones count against the account's 500; several points of bunny.net's API are to check before building (ADR-0025) |
+| 240 | Mail is a product ([ADR-0025](docs/adr/0025-mail.md)): a Project sends e-mail from its verified Mail domains through the API, and we deliver it ourselves with KumoMTA on addresses of our own. This reverses `docs/scope.md`, which excluded transactional mail. KumoMTA only delivers; Mail domains, the send API, the Suppression list, Delivery events, quotas and metering are the control plane's. Sending only: receiving mail and templates are not offered. Our own e-mails move to it once it is live, replacing decision 66. Designed, not built | not offering it (until now); relaying through Amazon SES or Scaleway TEM behind our API; Postal; Hyvor Relay | the maintainer wants one platform and one bill for an app's mail, with nobody else seeing it. A relay would be a subprocessor for every customer's mail and something a self-hosted installation must buy; Postal and Hyvor Relay bring tenants and an API of their own beside the control plane's. Costs: deliverability is our work for good (warm-up, blocklists, complaints, an abuse desk), which strains "operable by one person"; outbound port 25 must be opened at both compute Sites' providers |
+| 241 | A Mail domain is verified by its DKIM records: two CNAMEs at the customer's domain to keys the control plane holds and publishes under `dkim.oupmail.net`, so keys rotate without the customer. A CNAME for a bounce subdomain to `bounce.oupmail.net` is optional and aligns SPF; without it the envelope sender is at our bounce host. DMARC is checked and recommended, not required. The control plane signs, so private keys never reach KumoMTA | a TXT record for ownership plus DKIM keys as TXT at the customer's domain; requiring the bounce subdomain; KumoMTA signing | what SES's Easy DKIM and custom MAIL FROM do: one set of records proves ownership and carries the keys; a key the customer pasted could not be rotated. Costs: the control plane writes DNS records in a zone of ours as Mail domains come and go (how, on bunny.net and for a self-hosted installation: Open question 52) |
+| 242 | Mail is sent through the HTTP API only: `POST …/mail/messages`, by a Member, an Account token, or a Service or Job with a grant on the Mail domain and its pod's token (`@openupstream/sdk/mail`), as with Keys (decision 168). At most 50 recipients and 10 MB a Message | SMTP submission as well (Open question 50) | an API is the focus; SMTP means a new public port in every Site, a server to secure and raw MIME to parse, about double the first build. Costs: apps that only speak SMTP cannot use it yet |
+| 243 | Two sending pools. A new Account sends from the probation pool under a daily quota and moves to the main pool after a clean history; an Account over a bounce or complaint threshold is paused. One address per pool to start with: the main pool's in the default Home site, the probation pool's in the other compute Site; while a Site is down both pools send from the other's address | one shared pool; a dedicated address per customer (Open question 51); four addresses, each pool in both Sites | mailbox providers and blocklists judge the IP as well as the domain (Google: any sender on a shared IP affects all of them), so an abuser must not share an address with proven customers; two addresses warm faster on early volume than four. Costs: during an outage of the main pool's Site proven customers send from the weaker address; the thresholds are starting values |
+| 244 | Mail costs €0.25 net per 1,000 recipients the API accepts (bounced ones included, suppressed or refused ones not), and a Message's bytes times its recipients are billed as the Project's Egress. No free allowance of its own: decision 209's month under €1 covers about 4,000 recipients for an Account that uses nothing else | undercutting SES ($0.10); plans with included volume; a free 1,000 or 3,000 a month; a price per GB of attachments | Scaleway TEM, the one EU provider billing per use, asks the same, and plan-based EU providers four times it or more; a free allowance saves a customer under a euro and draws spammers, and a payment method before the first Mail domain is the best filter. Costs: no "free tier" to advertise |
+| 245 | The mail hosts live under a domain of their own, `oupmail.net` (registered 2026-12-31): the addresses' reverse DNS and greeting names, the bounce host, the DKIM keys' names, `abuse@` and `postmaster@`. A self-hosted installation names its own | `openupstream.app`; `openupstream.com` | domain blocklists list a provider's own domain too. `openupstream.app` carries customers' sites, so one phishing page could take the mail hosts with it, and `openupstream.com` carries the console and our own mail, which a customer's mail must not be able to harm. Amazon (`amazonses.com`), Postmark (`mtasv.net`), SendGrid and Mailgun do the same. Costs: one more zone, and a new domain is distrusted for its first weeks |
+| 246 | DNS hosting in version 1, served by bunny.net ([ADR-0026](docs/adr/0026-dns-hosting.md); reverses "DNS" under "Deliberately not offered" in `docs/scope.md`). A Project may have DNS zones whose records are created and shown only in the dashboard, `oup` and the API; the control plane's Database is the source of truth and an operator applies it to a DNS provider behind an interface, bunny.net first, optional for an installation. A zone is published after the TXT proof of decision 85 and delegated to nameserver names of our own that resolve to bunny.net's nameservers. A platform record answers a name, the apex included, with the compute Sites' health-checked A and AAAA records. Full zones (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, zone-file import and export) with DNSSEC. Customer zones are in our existing bunny.net account, written with a scoped key. Decided 2026-12-31, not built yet (Build order 21) | leaving apex domains to the customer's DNS provider; fixed addresses for apex A records behind two fronts or anycast; nameservers of our own (PowerDNS); bunny.net as the only store; bunny.net's nameserver names; a separate bunny.net account; a flattened CNAME to the ingress name; no DNSSEC at first | apex domains are common and their record follows a failed Site only in a zone we answer for; bunny.net already health-checks our ingress, hosts 500 zones free and brings the anycast network we would otherwise run. Costs: our failure or bunny.net's then reaches a customer's e-mail too; the nameserver names' domain becomes critical; the scoped key reaches our own zones and customer zones count against the account's 500; several points of bunny.net's API are to check before building (ADR-0026) |
 
 ## Open questions
 
@@ -2527,7 +2619,7 @@ Decisions table once it is settled.
     delegating `_acme-challenge` to such a zone. Read in bunny.net's
     documentation on 2026-12-31, not tried: API keys can now be scoped to
     products, permissions, chosen resources and source addresses, which
-    DNS hosting's operator will use (decision 240); whether a key can be
+    DNS hosting's operator will use (decision 246); whether a key can be
     limited to single zones is to check, and would settle this.
 18. **Billing rules with Mollie and lexoffice** (in the billing service,
     decision 77).
@@ -2817,8 +2909,41 @@ Decisions table once it is settled.
     for the GitHub Marketplace; a GitLab CI component; the commit a Service runs shown
     on the dashboard, from the image's `org.opencontainers.image.revision`
     label.
-50. **DNS hosting: what decision 240 left open**
-    ([ADR-0025](docs/adr/0025-dns-hosting.md)). The domain of the
+50. **SMTP submission for Mail** (decision 242). Apps that only speak
+    SMTP (WordPress, many frameworks' default mailers) cannot send
+    through the API. An endpoint on 587 with credentials per Project
+    would take them unchanged. Costs: a public TCP port through the
+    ingress in every Site, an SMTP server to run and secure, raw MIME to
+    parse and check. An option for later; the API is the focus.
+
+51. **A dedicated address per sender** (decision 243), as SES sells for
+    $24.95 a month: full isolation from other customers, for a flat
+    monthly price of about €20. It only suits large senders: the address
+    must be warmed up, and a small sender delivers worse on its own than
+    on a busy shared one.
+    Addresses of our own instead of the providers' (a /24 bought or
+    leased, announced by whoever hosts the mail nodes) would keep their
+    reputation when a mail node moves to another provider. Costs: several
+    thousand euros and an AS number or a sponsoring registry, and by
+    third-party accounts Hetzner's ordinary servers take only Hetzner's
+    addresses, so the mail nodes would move to a host that announces
+    foreign blocks, or sit behind a tunnel from one. Not needed for two
+    addresses.
+
+52. **What Mail's spike must settle** (Build order 20, step 1) before
+    anything is built on it: that KumoMTA takes injections, pools,
+    throttling per destination and pushed delivery logs as its
+    documentation says, and delivers a message the control plane signed
+    unchanged; how the DKIM public keys are published in a zone of ours
+    at runtime (bunny.net's API, as cert-manager's webhook uses it, or a
+    small authoritative server for `dkim.<mail host domain>`), and what a
+    self-hosted installation without either does; whether outbound port
+    25 is open on the compute Sites' servers at Hetzner and OVH or needs
+    a request; whether a second address on a node can be the source for
+    mail alone. The probation quota, the promotion rule and the pause
+    thresholds are starting values until real traffic sets them.
+53. **DNS hosting: what decision 246 left open**
+    ([ADR-0026](docs/adr/0026-dns-hosting.md)). The domain of the
     nameserver names (one kept only for this, better two names under
     different top-level domains). Whether and how a DNS zone is billed;
     bunny.net charges us nothing for up to 500 zones. How many zones an
@@ -2834,8 +2959,9 @@ Decisions table once it is settled.
     monitored A and AAAA records per compute Site otherwise); what happens
     when the domain is already a zone in another bunny.net account. Later:
     a second DNS provider behind the same nameserver names (open question
-    2), and DNS-01 with wildcard certificates for Domains in a hosted
-    zone.
+    2), DNS-01 with wildcard certificates for Domains in a hosted
+    zone, and writing a Mail domain's DKIM and bounce records (decision
+    241) into a hosted zone by itself.
 
 ## Build order
 
@@ -3511,9 +3637,30 @@ Decisions table once it is settled.
     before each call and deployed a Service; this branch's `oup` exchanged
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
-20. DNS hosting (decision 240,
-    [ADR-0025](docs/adr/0025-dns-hosting.md)). Not started. Steps: (1) the
-    checks on a dev zone that open question 50 lists, and the nameserver
+20. Mail (decisions 240 to 245, [ADR-0025](docs/adr/0025-mail.md)).
+    Designed, nothing built. Steps, a pull request each:
+    1. A spike: KumoMTA against a mail sink, and the other points of
+       Open question 52.
+    2. Mail domains: the API, the DKIM keys and their records, the
+       verification pass, `oup mail domain`, the dashboard.
+    3. KumoMTA in the cluster: `infra/mail`, its policy, the pools, the
+       NetworkPolicies, the spool.
+    4. Sending: `POST …/mail/messages`, grants, `@openupstream/sdk/mail`,
+       `oup mail send`.
+    5. Delivery events, bounces and complaints, the Suppression list,
+       the webhook, `oup mail log`.
+    6. Quotas, probation, pausing, the platform alerts and the admins'
+       page.
+    7. Metering and the price on the website's billing page.
+    8. Going live: the two addresses and their reverse DNS, port 25
+       opened by the providers, the zone `oupmail.net`, `abuse@` and
+       `postmaster@`, registration with Google Postmaster Tools,
+       Microsoft SNDS and JMRP and Yahoo's complaint feedback loop; then
+       our own e-mails through it for some weeks (replacing decision
+       66) before a customer's, ProjectMatch's first.
+21. DNS hosting (decision 246,
+    [ADR-0026](docs/adr/0026-dns-hosting.md)). Not started. Steps: (1) the
+    checks on a dev zone that open question 53 lists, and the nameserver
     names' domain; (2) DNS zones and records in the data model and the
     API, with the TXT proof and the zone-file import and export; (3) the
     provider interface, bunny.net's implementation and the operator, with
@@ -3540,8 +3687,9 @@ one CloudFront distribution, SSM/Secrets Manager, KMS. The mapping:
   (`examples/functions/site-router`, decision 159), its data (app routes,
   published pages, hubs) a JSON value written at deploy.
 - SSM and Secrets Manager become Secrets, plain settings Variables, each
-  named by the Service or Job that reads it (decision 170). SES stays
-  external. CloudWatch is dropped.
+  named by the Service or Job that reads it (decision 170). SES becomes
+  Mail (decision 240) once that is live and stays external until then.
+  CloudWatch is dropped.
 - The KMS key for the listing-site passwords becomes a Key (decision 167):
   the API's Service is granted `encrypt`, the apply worker `decrypt`.
 
