@@ -131,7 +131,9 @@ deletes it all.
     that bounced or complained go on the Project's Suppression list and
     are not mailed again. A new Account sends under a daily quota from
     separate addresses until it has a clean history, and an Account with
-    too many bounces or complaints is paused. Sending only, no SMTP, and
+    too many bounces or complaints is paused. For transactional mail
+    (codes, notifications, receipts): an Account sends to at most 10,000
+    recipients a day unless it asks for more. Sending only, no SMTP, and
     you send finished content: no templates.
 
 Billed by memory GB-h (configured limit), CPU-hours of Services and Jobs

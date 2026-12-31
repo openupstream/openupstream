@@ -1,7 +1,7 @@
 # ADR-0027: What delivers Mail: KumoMTA, Haraka or a sender of our own
 
 Date: 2026-12-31
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -12,13 +12,13 @@ message generator, which expands templates and rebuilds every message, so
 either KumoMTA signs and holds every Mail domain's DKIM key, or the
 control plane signs and hands Messages over by SMTP (decision 247). That
 reopened the choice of the engine itself. This ADR records the three
-candidates as they were compared; nothing is decided by it yet (Open
-question 54).
+candidates as they were compared, and the choice (decision 248, which
+settled Open question 54).
 
 What Mail is for narrows the choice: transactional mail, one finished
 Message per API call, such as a code that proves an address or a
 notification of a new match. No templates, no lists, no campaigns
-(`docs/scope.md`). Volume per Account is modest and capped.
+(`docs/scope.md`). Volume per Account is modest, and capped by a send limit (decision 251).
 
 Delivery has three parts of unequal difficulty:
 
@@ -84,7 +84,8 @@ documentation.
 ### A sender of our own
 
 A service of ours on the mail nodes, in TypeScript like the control
-plane. Not built; a sketch.
+plane. Not built; a sketch, as it stood when the three were compared.
+The design that followed is in `ARCHITECTURE.md`, "Mail".
 
 - A queue table in the control plane's Postgres (`SKIP LOCKED`), taken
   in turns per Account, so one Account's backlog does not hold up
@@ -107,10 +108,10 @@ plane. Not built; a sketch.
   are ours to learn; limited room for an Account of large volume;
   MTA-STS and DANE only if we build them; a Message's body, up to 10 MB,
   sits in the control plane's Postgres until it is delivered or given
-  up, where today's design keeps no body; and the sender, on the nodes
-  with port 25 open to the internet, needs a connection to that
-  Database, so it gets a role that reads the queue and nothing else, the
-  DKIM keys least of all.
+  up, where the first design kept no body; and the sender, on the nodes
+  with port 25 open to the internet, needs the queue: either a
+  connection to that Database with a role that reads the queue and
+  nothing else, or the internal API.
 
 ZoneMTA (Node.js, EUPL-1.2, built for mail providers) was left out: it
 needs MongoDB and Redis. Postfix was left out: outcomes come only as log
@@ -149,22 +150,41 @@ reputation comes from complaints, bounces and correct authentication.
 
 ## Decision
 
-None yet. Where the comparison stands:
+A sender of our own delivers Mail (decision 248). Haraka is not built
+on, and KumoMTA is not run.
 
-- Haraka is not built on.
-- Between KumoMTA and a sender of our own, the lean is to our own, on
-  two conditions: Mail stays transactional with a send limit per
-  Account, and the boundary stays clean (a queue goes in, outcomes come
-  out), so that the delivery part can be replaced by KumoMTA if an
-  Account ever needs the volume.
+1. Mail is for transactional mail, with a send limit per Account of
+   10,000 recipients in 24 hours unless raised (decision 251).
+2. The control plane builds and signs a Message and queues it in its
+   Database. The sender, `operators/src/mail-sender` on the mail nodes,
+   leases deliveries from the control plane's internal API and reports
+   outcomes there, so it reaches neither the Database nor a DKIM key.
+3. Deliveries are leased in turns per Account, under a few fixed limits
+   per destination, and retried for 72 hours (decision 249).
+4. The sender reads the bounce notices and complaint reports that come
+   back to port 25, and bounces are of three kinds, of which only a
+   missing or disabled address is suppressed (decision 250).
+5. The boundary stays what it is in this design: a queue goes in,
+   outcomes come out. If an Account ever needs volume the simple rules
+   do not carry, KumoMTA can take the delivery behind that boundary;
+   the spike is the record of what it brings.
 
 ## Consequences
 
-If KumoMTA: decision 247 stands or is replaced by HTTP injection with
-KumoMTA signing; Build order 20 goes on as written.
-
-If a sender of our own: decisions 240 and 247 change (no KumoMTA, no
-handover), the Mail section and Build order 20 are rewritten around the
-queue table and the sender, a send limit per Account becomes part of the
-product, and the spike's findings stay as the record of what KumoMTA
-would bring if it is needed later.
+- Decision 240's choice of KumoMTA and decision 247's handover are
+  replaced. The spike's findings stay in Build order 20, step 1.
+- The most code of the three candidates is ours to write, test and keep
+  right: the queue, the turns, the limits, the retries, the reading of
+  bounce notices. Libraries cover the SMTP client, the SMTP server and
+  the parsing.
+- What mature mail servers have learned about each provider's ways is
+  not in it. At Mail's volume that costs lateness in a burst, not loss;
+  the limits are starting values.
+- A Message's bytes are in the control plane's Database from the call
+  until its last delivery ends: up to 10 MB each, in its storage, its
+  write-ahead log and its backups for that time.
+- A delivery can be sent twice when a sender dies between a recipient's
+  server's answer and its report.
+- No MTA-STS, no DANE, no IPv6 at first (Open question 52).
+- No second system to run, no Lua, no Redis; a Message's state is rows
+  we can query, and the DKIM keys never leave the control plane.

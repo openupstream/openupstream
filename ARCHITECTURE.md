@@ -1467,8 +1467,10 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245 and 247, [ADR-0025](docs/adr/0025-mail.md)),
-not built (Build order 20). Sending only.
+Designed (decisions 240 to 245 and 248 to 251,
+[ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)),
+not built (Build order 20). Sending only, and for transactional mail:
+codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
   e-mail from, any address at it. It is no Domain of the routing table:
@@ -1499,26 +1501,73 @@ not built (Build order 20). Sending only.
   No SMTP submission (Open question 50), no templates: the customer
   sends finished content.
 - The control plane refuses a Message whose `from` is at no verified Mail
-  domain of the Project, whose Account is paused or over its quota, or
-  that has no recipient left after those on the Suppression list are
+  domain of the Project, whose Account is paused or over its send limit,
+  or that has no recipient left after those on the Suppression list are
   taken out. It builds the MIME message, signs it with the Mail domain's
-  DKIM key, so no private key leaves the control plane, and hands it to
-  KumoMTA by SMTP inside the cluster (decision 247), the Account and its
-  pool in a header that KumoMTA takes off again. Not by KumoMTA's HTTP
-  injection: that parses and rewrites every message, which breaks the
-  signature. It keeps a Message's envelope, subject and size, not its
-  body.
-- KumoMTA (Apache-2.0) only delivers: queues per Account and destination,
-  throttling per mailbox provider, retries for up to 72 hours. It runs
-  once in each compute Site on a labelled node, with host networking and
-  an address of the node's used for nothing but mail, its spool on a
-  local volume, and relays only what the control plane's pods hand it,
-  on a listener of its own that nothing else reaches.
-  It pushes each outcome to the control plane's internal API, and
-  receives on port 25 of the mail addresses only bounces and complaint
-  reports (the bounce host's MX), which it classifies, and relays nothing
-  from there. Nothing of this
-  passes Traefik.
+  DKIM key and puts it in the queue, in its own Database: the Message
+  with its signed bytes once, and a delivery for each recipient. The
+  bytes are deleted when the Message's last delivery has ended; its
+  envelope, subject and size stay.
+- The sender is ours (decision 248,
+  [ADR-0027](docs/adr/0027-mail-delivery-engine.md)), no mail server
+  product: `operators/src/mail-sender`, once in each compute Site on a
+  labelled node, with host networking and an address of the node's used
+  for nothing but mail. It reaches neither the control plane's Database
+  nor a DKIM key: it leases deliveries from the internal API with its
+  ServiceAccount token, as the operators fetch their rows, and reports
+  each outcome there. A lease lasts 5 minutes; a delivery whose lease
+  ran out is leased again, so after a crash between a recipient's
+  server's answer and the report a delivery can be sent twice. Each
+  sender leases for its Site's pool, and for the other's too once that
+  Site's sender has not asked for 2 minutes. Nothing of this passes
+  Traefik.
+- Turns and limits (decision 249). Deliveries are leased in turns per
+  Account: the oldest ready one of every Account before the second of
+  any, so one Account's backlog holds up nobody else's. A destination is
+  whoever runs the recipient domain's mail servers, read from the
+  registrable domain of its first MX host, so every domain hosted at one
+  provider counts as that provider. Per destination a sender holds at
+  most 2 connections and sends at most 5 messages a second, up to 20 on
+  one connection. No tuning per provider: at Mail's volume these limits
+  are seldom reached, and when they are, mail is late, not lost.
+  Starting values.
+- Retries (decision 249). A "try later" answer (4xx), a timeout or a
+  failed connection is tried again after 1, 5, 10, 20 and 40 minutes, 1,
+  2 and 4 hours and then every 4 hours, and given up as a bounce after
+  72 hours. When a destination defers at connection or sender level, the
+  sender opens no new connection to it for a minute, doubling up to 30
+  minutes. The recipient domain's MX records are used, its address
+  record without them, and a null MX is a bounce. A mail server whose
+  name resolves to a private, loopback or link-local address is refused,
+  as for a Service's egress, so no recipient domain points the sender
+  into the cluster. IPv4 only. STARTTLS where offered, TLS 1.2 or
+  newer, the certificate not verified, as between mail servers; whether
+  a delivery was encrypted is in its event. MTA-STS and DANE: Open
+  question 52.
+- Outcomes (decision 250). A 250 is delivered. A 5xx is a bounce of one
+  of three kinds, by its enhanced status code and, without one, its
+  text: the address does not exist or is disabled (5.1.x, 5.2.1), which
+  puts it on the Suppression list; the mailbox is full or the message
+  too large (5.2.2, 5.3.4), which does not; and refused for its content
+  or our reputation (5.7.x, a blocklist named), which does not either
+  and counts against the sending address in a platform alert. The
+  customer gets events, never a bounce message.
+- Each sender listens on port 25 of its mail address for what comes
+  back, and for nothing else: it never relays and never sends an answer
+  by mail. A delivery's envelope sender is `b-<delivery id>.<MAC>` at
+  the bounce host or the customer's bounce subdomain, the MAC made by
+  the control plane, so nobody can report a bounce for a delivery that
+  was not theirs to receive. A bounce notice (RFC 3464) to such an
+  address is read and reported as a bounce of its kind; a complaint
+  report (RFC 5965) to `fbl@` is matched by a header of ours in the
+  message it returns, and puts the address on the Suppression list.
+  At most 1 MB a message and 10 connections from one address; anything
+  else is refused at `RCPT TO`.
+- Libraries, for the well-specified parts only: nodemailer (MIT-0, no
+  dependencies) for the SMTP client in the sender and for building and
+  signing the message in the control plane, smtp-server (MIT-0) and
+  mailparser (MIT) for what comes back. The queue, the turns, the limits
+  and the retries are ours.
 - A Delivery event is what happened to a Message for one recipient:
   accepted, delivered, deferred, bounced, complained. Kept 30 days, read
   through the API and `oup mail log` and sent to a webhook the Project
@@ -1534,7 +1583,8 @@ not built (Build order 20). Sending only.
   values, to be set with real traffic: 200 recipients a day in probation,
   promotion after 14 days and 1,000 delivered, a pause at 5% bounces or
   0.1% complaints. While a compute Site is down, both pools send from the
-  other's address; what was queued on the lost node waits for it. The
+  other's address, and nothing waits for the lost node: the queue is in
+  the control plane's Database. The
   DNS records list every address from the start, so adding one changes
   nothing for customers.
 - The mail hosts live under `oupmail.net` (decision 245), a zone at
@@ -1544,13 +1594,19 @@ not built (Build order 20). Sending only.
   own e-mails keep `@openupstream.com` and are sent as a customer's are,
   from a Mail domain of the platform Project, once Mail is live
   (replacing decision 66).
+- The send limit (decision 251): an Account out of probation sends to at
+  most 10,000 recipients in any 24 hours, raised for an Account that
+  asks, after a look at its history. One more is refused with 429. It
+  keeps Mail to transactional use and the sender within what it delivers
+  well.
 - Metering and price (decision 244): each recipient the API accepts is
   one unit, €0.25 net per 1,000, a bounced one included and one refused
   for the Suppression list or the quota not; a Message's bytes times its
   recipients count as the Project's Egress. Hourly Usage events, as for
   Functions. No free allowance beyond decision 209's month under €1.
 - Platform alerts: an address on a blocklist, a queue that grows, a
-  provider deferring a pool, an Account paused. The dashboard's admins
+  destination deferring or refusing a pool, a sender not leasing, an
+  Account paused. The dashboard's admins
   see each Account's pool, quota, rates and pause.
 - A self-hosted installation has Mail off by default. It needs a domain
   for its mail hosts and addresses with port 25 open both ways and
@@ -2503,14 +2559,18 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 237 | A dev cluster may run smaller Functions runner replicas: `FUNCTION_RUNNER_MEMORY_MB` for `infra/dev-cluster/platform.sh` (MiB, default 2048, at least 1024) is each replica's memory request and limit, and all but 512 MiB of it its pool (`MEMORY_POOL_MB`, decision 227); the script rewrites the manifest's three values when applying it and records the size in the ConfigMap `function-runner/function-runner-settings`, which later runs keep until it is set again, as decision 190 does for monitoring. Production and the Incus dev cluster keep 2 GiB. The install command `infra/dev-cluster-hetzner/up.sh` prints sets 1536 (a pool of 1024 MB) | running less monitoring on branch clusters (`GRAFANA=off PLATFORM_LOGS=off`, decision 190); platform Databases at 256 MB (constants of the SDK shared by the bootstrap, the control plane's seed and the recovery script, and production's control-plane Database has no memory to give); larger compute VMs (two `cpx42`: about €0.31 an hour instead of €0.19, and 20 shared cores where the account already refused 24); requesting less than the limit (the node would not hold the pool, which decision 227 wants held) | since decision 227 a replica requests 2 GiB where it requested 128 Mi, and on three `cpx32` (8 GB, about 7.6 GiB allocatable) the compute nodes are then at 76% and 88% of their memory requested: the second replica, which must be in the other Site, missed by about 0.25 GiB, `platform.sh` timed out at its rollout and the Functions operator after it was never applied (`pr-250`, `pr-263`, two installs on 2026-12-09). 512 MiB less per replica fits, and keeps the monitoring a branch's test may need. The Incus dev cluster's compute VMs (10 GiB, 63% and 66% requested with both replicas) are not affected. Costs: on a branch cluster two requests of 512 MB fill a replica, not three, so decision 227's recorded numbers (3 answers and 9 times 503 of 12) do not reproduce there without `FUNCTION_RUNNER_MEMORY_MB=2048` and room made for it; the default Site's node is then at 97% of its memory requested (about 0.2 GiB free) and the other compute node at 83%, little for a test's own Services, which need `GRAFANA=off` or `PLATFORM_LOGS=off` as well; a `sed` over the manifest that fails when its three lines change form. Run on a branch cluster (2026-12-13, `pr-264`, three `cpx32`): the printed install command ended with exit 0 and all 67 pods running, a replica in each compute Site with 1536Mi and a pool of 1024, and a second `platform.sh` without the setting kept the recorded size |
 | 238 | Security updates merge and are released without a person. Dependabot opens them for GitHub Actions, cargo and npm (npm: security updates only), and `.github/workflows/security-updates.yml` runs `scripts/security-updates/run.mjs` on `main` every hour. It merges, through the queue (decision 184), an update that GitHub links to an alert or that is in the group `security`, when every commit is Dependabot's own and verified, every check passed and every version change stays inside a caret range (so 0.3 to 0.4 does not); anything else, majors above all, stays open for a maintainer. When a merged npm update is of a runtime dependency of the CLI or the SDK, it releases that package: a version on `main` that has no tag yet is tagged as it is, otherwise a pull request raises the patch version first and the tag follows its merge; the SDK goes first when the CLI needs a version npm does not have. It acts as a GitHub App whose key is in the GitHub Environment `security-updates`, which only `main` may use. Changes decision 80: the Environment `npm-release` has no required reviewers any more, for releases by hand too, and the App is in the bypass list of the tag rulesets. Images are built on every push to `main` as before; clusters are still updated by hand | auto-merging majors too (what the tests miss reaches customers); keeping the approval (a fix waits while the maintainer is away); images only; a workflow on the pull request's event (`pull_request_target` next to a key that can write to `main`); the workflow's own `GITHUB_TOKEN` (cannot read alerts, and what it merges or tags starts no workflow); personal access tokens (one per owner, they expire, and act as a person) | a known hole is closed within hours, not when someone looks. Costs: a compromised patch release of a dependency that passes CI reaches `main` and, for a runtime dependency, npm, unseen; whoever can change a workflow on `main` can publish; a release ships everything on `main`, so unreleased features go out with it; GitHub turns a schedule off after 60 days without activity in the repository |
 | 239 | A Service takes an optional `command` and `args`, as a Job does (decision 95), instead of its image's entrypoint and command: `oup service deploy … -- <command>`, `--no-command` for the image's again; the dashboard shows them. With that, a Cloudflare Worker reaches a Database through Hyperdrive and a Cloudflare Tunnel the customer runs: the official `cloudflare/cloudflared` image as a Service without a port that names the Database, logging in with the Postgres role of an Account token granted that Database. Documented in a guide, not a feature of its own. Run end to end on 2026-12-30 on a three-Site Hetzner dev cluster: writes, transactions and prepared statements from a Worker; Hyperdrive's connections to PgBouncer on TLS 1.3, refused with its default certificate check; 100 requests, 50 at once, and the loss of one `cloudflared` replica without a failed request; the Worker locked out about 4 s after its token was deleted | the guide alone, with an image of the customer's own that sets the command; a managed connection that runs `cloudflared` for the customer; a public Postgres endpoint (Open question 13) | the official image prints its version and exits without a command, and every ready-made image that needs arguments has the same problem; Render's Docker Command and Fly's `--entrypoint` override it too; nothing new faces the internet (ADR-0005), and Cloudflare recommends the tunnel for private databases. Costs: the customer pays for and updates the `cloudflared` Service; Cloudflare cannot verify PgBouncer's certificate, whose CA is the Cluster's own and is not handed out, so that check is off inside the tunnel; the role ends with the token, at most 365 days unless rolled; Hyperdrive shares PgBouncer's 100 client connections per pod with the Project's Services |
-| 240 | Mail is a product ([ADR-0025](docs/adr/0025-mail.md)): a Project sends e-mail from its verified Mail domains through the API, and we deliver it ourselves with KumoMTA on addresses of our own. This reverses `docs/scope.md`, which excluded transactional mail. KumoMTA only delivers; Mail domains, the send API, the Suppression list, Delivery events, quotas and metering are the control plane's. Sending only: receiving mail and templates are not offered. Our own e-mails move to it once it is live, replacing decision 66. Designed, not built | not offering it (until now); relaying through Amazon SES or Scaleway TEM behind our API; Postal; Hyvor Relay | the maintainer wants one platform and one bill for an app's mail, with nobody else seeing it. A relay would be a subprocessor for every customer's mail and something a self-hosted installation must buy; Postal and Hyvor Relay bring tenants and an API of their own beside the control plane's. Costs: deliverability is our work for good (warm-up, blocklists, complaints, an abuse desk), which strains "operable by one person"; outbound port 25 must be opened at both compute Sites' providers |
+| 240 | (KumoMTA is replaced by a sender of our own: decision 248.) Mail is a product ([ADR-0025](docs/adr/0025-mail.md)): a Project sends e-mail from its verified Mail domains through the API, and we deliver it ourselves with KumoMTA on addresses of our own. This reverses `docs/scope.md`, which excluded transactional mail. KumoMTA only delivers; Mail domains, the send API, the Suppression list, Delivery events, quotas and metering are the control plane's. Sending only: receiving mail and templates are not offered. Our own e-mails move to it once it is live, replacing decision 66. Designed, not built | not offering it (until now); relaying through Amazon SES or Scaleway TEM behind our API; Postal; Hyvor Relay | the maintainer wants one platform and one bill for an app's mail, with nobody else seeing it. A relay would be a subprocessor for every customer's mail and something a self-hosted installation must buy; Postal and Hyvor Relay bring tenants and an API of their own beside the control plane's. Costs: deliverability is our work for good (warm-up, blocklists, complaints, an abuse desk), which strains "operable by one person"; outbound port 25 must be opened at both compute Sites' providers |
 | 241 | A Mail domain is verified by its DKIM records: two CNAMEs at the customer's domain to keys the control plane holds and publishes under `dkim.oupmail.net`, so keys rotate without the customer. A CNAME for a bounce subdomain to `bounce.oupmail.net` is optional and aligns SPF; without it the envelope sender is at our bounce host. DMARC is checked and recommended, not required. The control plane signs, so private keys never reach KumoMTA | a TXT record for ownership plus DKIM keys as TXT at the customer's domain; requiring the bounce subdomain; KumoMTA signing | what SES's Easy DKIM and custom MAIL FROM do: one set of records proves ownership and carries the keys; a key the customer pasted could not be rotated. Costs: the control plane writes DNS records in a zone of ours as Mail domains come and go (how, on bunny.net and for a self-hosted installation: Open question 52) |
 | 242 | Mail is sent through the HTTP API only: `POST …/mail/messages`, by a Member, an Account token, or a Service or Job with a grant on the Mail domain and its pod's token (`@openupstream/sdk/mail`), as with Keys (decision 168). At most 50 recipients and 10 MB a Message | SMTP submission as well (Open question 50) | an API is the focus; SMTP means a new public port in every Site, a server to secure and raw MIME to parse, about double the first build. Costs: apps that only speak SMTP cannot use it yet |
 | 243 | Two sending pools. A new Account sends from the probation pool under a daily quota and moves to the main pool after a clean history; an Account over a bounce or complaint threshold is paused. One address per pool to start with: the main pool's in the default Home site, the probation pool's in the other compute Site; while a Site is down both pools send from the other's address | one shared pool; a dedicated address per customer (Open question 51); four addresses, each pool in both Sites | mailbox providers and blocklists judge the IP as well as the domain (Google: any sender on a shared IP affects all of them), so an abuser must not share an address with proven customers; two addresses warm faster on early volume than four. Costs: during an outage of the main pool's Site proven customers send from the weaker address; the thresholds are starting values |
 | 244 | Mail costs €0.25 net per 1,000 recipients the API accepts (bounced ones included, suppressed or refused ones not), and a Message's bytes times its recipients are billed as the Project's Egress. No free allowance of its own: decision 209's month under €1 covers about 4,000 recipients for an Account that uses nothing else | undercutting SES ($0.10); plans with included volume; a free 1,000 or 3,000 a month; a price per GB of attachments | Scaleway TEM, the one EU provider billing per use, asks the same, and plan-based EU providers four times it or more; a free allowance saves a customer under a euro and draws spammers, and a payment method before the first Mail domain is the best filter. Costs: no "free tier" to advertise |
 | 245 | The mail hosts live under a domain of their own, `oupmail.net` (registered 2026-12-31): the addresses' reverse DNS and greeting names, the bounce host, the DKIM keys' names, `abuse@` and `postmaster@`. A self-hosted installation names its own | `openupstream.app`; `openupstream.com` | domain blocklists list a provider's own domain too. `openupstream.app` carries customers' sites, so one phishing page could take the mail hosts with it, and `openupstream.com` carries the console and our own mail, which a customer's mail must not be able to harm. Amazon (`amazonses.com`), Postmark (`mtasv.net`), SendGrid and Mailgun do the same. Costs: one more zone, and a new domain is distrusted for its first weeks |
 | 246 | DNS hosting in version 1, served by bunny.net ([ADR-0026](docs/adr/0026-dns-hosting.md); reverses "DNS" under "Deliberately not offered" in `docs/scope.md`). A Project may have DNS zones whose records are created and shown only in the dashboard, `oup` and the API; the control plane's Database holds the desired state, an operator makes a DNS provider behind an interface match it (bunny.net first, optional for an installation), and every record shows whether it is applied, waiting or refused. A zone is published after the TXT proof of decision 85 and delegated to nameserver names of our own that resolve to bunny.net's nameservers; a domain with nowhere to put a TXT record is proven by delegating it to nameserver names of the zone's own. A platform record answers a name, the apex included, with the compute Sites' health-checked A and AAAA records. Full zones (A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, zone-file import and export) with DNSSEC. Customer zones are in our existing bunny.net account, written with a scoped key. The hosted service's nameserver names are `ns1.oupdns.net` and `ns2.oupdns.eu` (still to register). No price, but a payment method before the first zone (decision 65); 10 zones per Account and 1,000 records per zone, raised by the installation's admins. Decided 2026-12-31, not built yet (Build order 21) | leaving apex domains to the customer's DNS provider; fixed addresses for apex A records behind two fronts or anycast; nameservers of our own (PowerDNS); Cloudflare as the DNS provider (own nameserver names only on its Business or Enterprise plan, no health checks on plain records, a US company in control of customers' zones); bunny.net as the only store; bunny.net's nameserver names; a separate bunny.net account; a flattened CNAME to the ingress name; no DNSSEC at first; both nameserver names in one domain; a price per zone as AWS Route 53 has; free without a payment method; 50 or 3 zones per Account | apex domains are common and their record follows a failed Site only in a zone we answer for; bunny.net already health-checks our ingress, hosts 500 zones free and brings the anycast network we would otherwise run. Costs: our failure or bunny.net's then reaches a customer's e-mail too; the nameserver names' two domains become critical; DNS hosting earns nothing by itself; the scoped key reaches our own zones and customer zones count against the account's 500; several points of bunny.net's API are to check before building (ADR-0026) |
-| 247 | (Under review with the choice of KumoMTA itself: Open question 54.) The control plane hands a signed Message to KumoMTA by SMTP inside the cluster, not through KumoMTA's HTTP injection (settles the first part of Open question 52). The Account and its pool travel in a header that KumoMTA takes off. KumoMTA has a listener that only the control plane's pods reach and that relays; the one on port 25 of the mail addresses takes bounces and complaint reports and relays nothing. Found in the spike of 2026-12-31 (KumoMTA 2026.12.14; Build order 20, step 1) | HTTP injection with KumoMTA signing (tested: it verifies) | KumoMTA's HTTP API is a message generator: it expands templates per recipient and then parses and rebuilds each message (a base64 body left as quoted-printable, `To` rewritten, headers reordered), unconditionally in its source, so a signature made before it fails. We send one finished Message as the customer gave it and generate nothing, and signing in KumoMTA would put every Mail domain's private key on the nodes that face the internet on port 25 (against decision 241). SMTP delivered the same message byte for byte. Costs: an SMTP client in the control plane; KumoMTA's batching of recipients over HTTP is not used; with templating on, `{{` in a customer's text would be expanded, which this avoids altogether |
+| 247 | (Replaced by decision 248: no KumoMTA, so no handover. Kept as what the spike found.) The control plane hands a signed Message to KumoMTA by SMTP inside the cluster, not through KumoMTA's HTTP injection (settles the first part of Open question 52). The Account and its pool travel in a header that KumoMTA takes off. KumoMTA has a listener that only the control plane's pods reach and that relays; the one on port 25 of the mail addresses takes bounces and complaint reports and relays nothing. Found in the spike of 2026-12-31 (KumoMTA 2026.12.14; Build order 20, step 1) | HTTP injection with KumoMTA signing (tested: it verifies) | KumoMTA's HTTP API is a message generator: it expands templates per recipient and then parses and rebuilds each message (a base64 body left as quoted-printable, `To` rewritten, headers reordered), unconditionally in its source, so a signature made before it fails. We send one finished Message as the customer gave it and generate nothing, and signing in KumoMTA would put every Mail domain's private key on the nodes that face the internet on port 25 (against decision 241). SMTP delivered the same message byte for byte. Costs: an SMTP client in the control plane; KumoMTA's batching of recipients over HTTP is not used; with templating on, `{{` in a customer's text would be expanded, which this avoids altogether |
+| 248 | Mail is delivered by a sender of our own, not by KumoMTA ([ADR-0027](docs/adr/0027-mail-delivery-engine.md); replaces that part of decision 240, and decision 247; settles Open question 54). The control plane signs a Message and queues it in its Database; `operators/src/mail-sender`, one per compute Site on a mail node, leases deliveries from the internal API, delivers by SMTP from its Site's address and reports the outcome. It reaches no Database and no DKIM key. Libraries for the SMTP client, the SMTP server and parsing (nodemailer, smtp-server, mailparser); the queue and its rules are ours | KumoMTA (run in a spike: it works, and brings limits tuned per provider, bounce handling, MTA-STS and DANE); Haraka (read, not run: it lacks limits per destination without Redis, fairness between Accounts and bounce parsing); the sender reading the queue from Postgres itself | Mail is transactional, one finished Message per call at modest volume, where tuning per provider is hardly used; KumoMTA's HTTP injection is a message generator that rewrites messages, and it is a second system with state and Lua of its own. Ours keeps a Message's state and the keys in the control plane, in the language and Database we run, and the internal API keeps the nodes with port 25 open away from the Database. Costs: the most code to write and test, the lessons mail servers already carry are ours to learn, little room for an Account of large volume, a delivery can in rare cases be sent twice, and Message bodies sit in the control plane's Database until delivered. The boundary (a queue in, outcomes out) is kept so that KumoMTA can take the delivery if an Account ever needs it |
+| 249 | The sender's rules. Deliveries are leased in turns per Account. A destination is the registrable domain of the recipient domain's first MX host; per destination and sender at most 2 connections, 5 messages a second and 20 messages a connection. A 4xx, a timeout or a failed connection is retried after 1, 5, 10, 20, 40 minutes, 1, 2, 4 hours and then every 4 hours, for 72 hours; a destination that defers at connection or sender level gets no new connection for a minute, doubling up to 30. Mail servers at non-public addresses are refused. IPv4 only; STARTTLS where offered, certificates not verified | one queue in order of arrival; limits per recipient domain; limits tuned per provider (KumoMTA's shaping data); a first retry after 5 minutes | turns keep one Account's 10,000 notifications from delaying another's sign-in code; the provider, not the domain, is who limits us, and most domains are hosted at a few; a code that was deferred should not wait 5 minutes for its second try. Costs: starting values from general practice, since the providers publish no limits; no MTA-STS or DANE (Open question 52) |
+| 250 | Outcomes. A 5xx is one of three kinds of bounce, by its enhanced status code or else its text: the address does not exist or is disabled (suppressed), the mailbox is full or the message too large (not suppressed), refused for content or our reputation (not suppressed, a platform alert). What comes back to port 25 is read by the sender: bounce notices (RFC 3464) addressed to a delivery's envelope sender, which carries the delivery's id and a MAC of the control plane's, and complaint reports (RFC 5965) to `fbl@`, matched by a header of ours. The sender relays nothing and sends no mail in answer; the customer gets events, never a bounce message | suppressing on every 5xx; KumoMTA's classifier rules; envelope senders without a MAC | suppressing an address because a provider refused our address or the message's content would silence good recipients for a fault of ours; without the MAC anyone could put a customer's recipients on its Suppression list by forging bounce notices. Costs: bounce texts without codes are matched by a short list of our own that will miss some, which then count as the second kind |
+| 251 | The send limit: an Account out of probation sends to at most 10,000 recipients in any 24 hours, more for an Account that asks, after a look at its history; over it the API answers 429. Mail is for transactional mail | 50,000, as Amazon SES gives a new production account; 2,000; no limit | it keeps Mail to codes and notifications, which is what the sender is built for, and limits what one Account can do to an address's reputation in a day. Costs: a larger customer has to ask, and we have to answer |
 
 ## Open questions
 
@@ -2951,18 +3011,18 @@ Decisions table once it is settled.
     foreign blocks, or sit behind a tunnel from one. Not needed for two
     addresses.
 
-52. **What Mail's spike left open** (Build order 20, step 1; the rest
-    is settled by decision 247): how the DKIM public keys are published
-    in a zone of ours at runtime (bunny.net's API, as cert-manager's
-    webhook uses it, or a small authoritative server for
-    `dkim.<mail host domain>`), and what a self-hosted installation
-    without either does; whether outbound port 25 is open on the compute
-    Sites' servers at Hetzner and OVH or needs a request; KumoMTA's
-    traffic shaping automation (its `tsa-daemon`, which lowers a
-    destination's rate when it defers), not run in the spike; sending
-    from the other Site's address while a Site is down, which needs two
-    instances. The probation quota, the promotion rule and the pause
-    thresholds are starting values until real traffic sets them.
+52. **What Mail's design leaves open**: how the DKIM public keys are
+    published in a zone of ours at runtime (through bunny.net's API,
+    which decision 246's DNS hosting writes to as well, or a small
+    authoritative server for `dkim.<mail host domain>`), and what a
+    self-hosted installation without either does; whether outbound port
+    25 is open on the compute Sites' servers at Hetzner and OVH or needs
+    a request; MTA-STS and DANE, by which a recipient's domain demands
+    verified TLS, which the sender does not check (decision 249); IPv6.
+    The probation quota, the promotion rule, the pause thresholds and
+    the sender's limits per destination are starting values until real
+    traffic sets them.
+
 53. **DNS hosting: what decision 246 left open**
     ([ADR-0026](docs/adr/0026-dns-hosting.md)). Settled 2026-12-31 and
     part of decision 246 now: the nameserver names (`ns1.oupdns.net` and
@@ -2985,20 +3045,10 @@ Decisions table once it is settled.
     zone, and writing a Mail domain's DKIM and bounce records (decision
     241) into a hosted zone by itself.
 
-54. **What delivers Mail: KumoMTA or a sender of our own**
-    ([ADR-0027](docs/adr/0027-mail-delivery-engine.md), proposed; 53 is
-    taken by an open pull request). The spike showed that KumoMTA does
-    what decision 240 chose it for, and that its HTTP injection is a
-    message generator that does not fit one finished Message per call
-    (decision 247). For transactional mail at modest volume the part of
-    KumoMTA that is hardest to replace, limits tuned per mailbox
-    provider, is hardly used, and a sender of our own on a queue in
-    Postgres would keep a Message's state and the DKIM keys in the
-    control plane and add no second system. Costs of our own: the most
-    code to write, its lessons ours to learn, little room for an Account
-    of large volume. Haraka was read and set aside. Until this is
-    settled, decisions 240 and 247 stand as written and Build order 20
-    does not go past its step 1.
+54. ~~**What delivers Mail: KumoMTA or a sender of our own**~~ Settled
+    by decision 248 ([ADR-0027](docs/adr/0027-mail-delivery-engine.md)):
+    a sender of our own. 53 was taken by a pull request open at the
+    time.
 
 ## Build order
 
@@ -3675,7 +3725,8 @@ Decisions table once it is settled.
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
 
-20. Mail (decisions 240 to 245 and 247, [ADR-0025](docs/adr/0025-mail.md)).
+20. Mail (decisions 240 to 245 and 248 to 251, [ADR-0025](docs/adr/0025-mail.md),
+    [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
     Designed, nothing built. Steps, a pull request each:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
@@ -3692,18 +3743,21 @@ Decisions table once it is settled.
        while the receiver was down (that those arrived later was not
        checked); queued mail sent after a restart. A message
        signed before the handover verified after SMTP, also with our
-       header taken off, and failed after HTTP injection. What it left:
-       Open question 52.
+       header taken off, and failed after HTTP injection. After it
+       KumoMTA was replaced by a sender of our own (decision 248).
     2. Mail domains: the API, the DKIM keys and their records, the
        verification pass, `oup mail domain`, the dashboard.
-    3. KumoMTA in the cluster: `infra/mail`, its policy, the pools, the
-       NetworkPolicies, the spool.
+    3. The queue and the sender: the tables, the lease and outcome
+       routes of the internal API, `operators/src/mail-sender` with its
+       turns, limits and retries, tested against a mail sink; its
+       manifests and NetworkPolicies.
     4. Sending: `POST …/mail/messages`, grants, `@openupstream/sdk/mail`,
        `oup mail send`.
-    5. Delivery events, bounces and complaints, the Suppression list,
-       the webhook, `oup mail log`.
-    6. Quotas, probation, pausing, the platform alerts and the admins'
-       page.
+    5. Delivery events, the kinds of bounce, the sender's port 25 for
+       bounce notices and complaint reports, the Suppression list, the
+       webhook, `oup mail log`.
+    6. The send limit, probation, pausing, the platform alerts and the
+       admins' page.
     7. Metering and the price on the website's billing page.
     8. Going live: the two addresses and their reverse DNS, port 25
        opened by the providers, the zone `oupmail.net`, `abuse@` and
