@@ -7,9 +7,9 @@ publish = false
 description = "Runs the Functions of every Project: wasi:http components in front of a Route's Bucket or Service (ADR-0010)"
 
 [dependencies]
-wasmtime = "51"
-wasmtime-wasi = "51"
-wasmtime-wasi-http = "51"
+wasmtime = "52"
+wasmtime-wasi = "52"
+wasmtime-wasi-http = "52"
 hyper = { version = "1", features = ["server", "client", "http1"] }
 http = "1"
 http-body-util = "0.1"

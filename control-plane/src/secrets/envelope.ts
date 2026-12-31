@@ -113,6 +113,23 @@ export function decryptSecretValue(
     return opened.ok ? ok(opened.value.toString('utf8')) : opened;
 }
 
+/** Seals a value of the platform's own, such as a DKIM key, with the key-encryption key itself; `name` binds it to what it is. */
+export const sealPlatformValue = (kek: KeyEncryptionKey, name: string, value: string): WrappedDataKey => ({
+    kekId: kek.id,
+    wrapped: seal(kek.key, Buffer.from(value, 'utf8'), platformAad(name)),
+});
+
+/** Opens what sealPlatformValue sealed under the same name. */
+export function openPlatformValue(kek: KeyEncryptionKey, name: string, sealed: WrappedDataKey): Result<string, EnvelopeError> {
+    if (sealed.kekId !== kek.id) {
+        return err({ kind: 'kek-mismatch', expected: sealed.kekId, actual: kek.id });
+    }
+    const opened = open(kek.key, sealed.wrapped, platformAad(name));
+    return opened.ok ? ok(opened.value.toString('utf8')) : opened;
+}
+
+const platformAad = (name: string): Buffer => Buffer.from(`openupstream/platform/v1/${name}`, 'utf8');
+
 const dataKeyAad = (projectId: string): Buffer => Buffer.from(`openupstream/data-key/v1/${projectId}`, 'utf8');
 
 const secretAad = ({ projectId, name }: SecretLocation): Buffer =>

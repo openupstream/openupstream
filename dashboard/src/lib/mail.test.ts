@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { lostFrom, mailDomainLabel, mailDomainProblem, purposeLabel } from './mail';
+import { shownSections } from './sections';
+
+const at = '2026-12-31T09:00:00.000Z';
+
+test('a Mail domain is named by its verification', () => {
+    assert.equal(mailDomainLabel({ verification: { state: 'pending', lostAt: null } }), 'not verified yet');
+    assert.equal(mailDomainLabel({ verification: { state: 'pending', lostAt: at } }), 'no longer verified');
+    assert.equal(mailDomainLabel({ verification: { state: 'verified', verifiedAt: at, failingSince: null } }), 'verified');
+    assert.equal(mailDomainLabel({ verification: { state: 'verified', verifiedAt: at, failingSince: at } }), 'verified, records missing');
+});
+
+test('a verified one without its records is lost after the grace period', () => {
+    assert.equal(lostFrom({ verification: { state: 'verified', verifiedAt: at, failingSince: at } })?.toISOString(), '2027-01-03T09:00:00.000Z');
+    assert.equal(lostFrom({ verification: { state: 'verified', verifiedAt: at, failingSince: null } }), undefined);
+});
+
+test('a new Mail domain is checked before it is sent', () => {
+    assert.equal(mailDomainProblem('example.com', []), undefined);
+    assert.equal(mailDomainProblem('', []), 'Enter a domain.');
+    assert.match(mailDomainProblem('localhost', []) ?? '', /at least one dot/);
+    assert.match(mailDomainProblem('example.com', [{ domain: 'example.com' }]) ?? '', /already/);
+    assert.equal(purposeLabel({ purpose: 'dkim', required: true }), 'DKIM, required');
+});
+
+test('the Mail section shows only where the installation has Mail', () => {
+    assert.ok(shownSections(true).some((section) => section.id === 'mail'));
+    assert.ok(!shownSections(false).some((section) => section.id === 'mail'));
+});

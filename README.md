@@ -60,8 +60,8 @@ Dockerfile in your own CI, pushes the image to your registry (GHCR by
 default) and deploys it to your Services and Jobs, pinned by digest.
 
 Not offered, on purpose: queues (use `SELECT … FOR UPDATE SKIP LOCKED` on your
-Postgres), receiving mail, CDN. Sending mail is designed, not built
-yet. The full list and the reasons are
+Postgres), receiving mail, CDN. Sending mail is being
+built ([ADR-0025](docs/adr/0025-mail.md)). The full list and the reasons are
 in [docs/scope.md](docs/scope.md). DNS hosting is being built and not
 ready to use ([ADR-0026](docs/adr/0026-dns-hosting.md)); until then, point your
 DNS at openupstream from your own provider.

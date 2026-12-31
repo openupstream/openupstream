@@ -104,7 +104,7 @@ export async function createProject(
 
 /**
  * Marks the Project and its live Databases, Postgres servers and Buckets deleted and deletes
- * its Domains with their Routes, so nothing of it is served any more;
+ * its Domains with their Routes and its Mail domains, so nothing of it is served or sent any more;
  * `not-found` when there was no such live Project. One with DNS zones is
  * not deleted (`dns-zones`): a whole domain, e-mail included, would stop
  * being answered (decision 246).
@@ -140,6 +140,8 @@ async function deleteLockedProject(client: pg.PoolClient, accountIds: readonly s
              from project where b.project_id = project.id and b.deleted_at is null
          ), domains as (
              delete from domains d using project where d.project_id = project.id
+         ), mail_domains as (
+             delete from mail_domains m using project where m.project_id = project.id
          )
          select id from project`,
         [id, accountIds],

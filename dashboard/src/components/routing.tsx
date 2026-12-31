@@ -12,7 +12,7 @@ type Change = Promise<string | undefined>;
 type Problem = { readonly text: string; readonly about: string } | undefined;
 
 /** One text field with a button; shows what `onSubmit` returns, until the text changes. Empties itself when it was done. */
-function OneFieldForm(props: {
+export function OneFieldForm(props: {
     readonly label: string;
     readonly placeholder: string;
     readonly submit: string;

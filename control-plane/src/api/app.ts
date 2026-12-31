@@ -40,12 +40,14 @@ import {
     type PostgresVersion,
     isPostgresVersion,
     DATABASE_NAME_MAX_LENGTH,
+    DEFAULT_BOUNCE_LABEL,
     DNS_LABEL,
     RESERVED_SERVICE_NAMES,
     RESERVED_SERVICE_NAME_PREFIXES,
     isReservedServiceName,
     postgresNameFor,
     HOSTNAME,
+    MAIL_LIMITS,
     DNS_RECORD_TYPES,
     MAX_ZONE_FILE_LENGTH,
     JOB_LIMITS,
@@ -210,6 +212,9 @@ import { type Definition, syncDefinitionRoles } from '../databases/definition-ro
 import { type EnvironmentInput, environmentProblem } from '../environment/rules.js';
 import { whileNaming } from '../environment/lock.js';
 import { deleteSecret, listSecrets, namedSecretsBytes, openProjectValue, putSecret, sealProjectValue, unknownSecrets } from '../secrets/store.js';
+import { type MailDns, lookUpRecords, mailHostReport } from '../mail/check.js';
+import { dkimPublicKeys } from '../mail/keys.js';
+import { createMailDomain, deleteMailDomain, getMailDomain, listMailDomains, mailDomainForCheck, recordCheck } from '../mail/store.js';
 import { listKeyCalls } from '../keys/calls.js';
 import { createKey, deleteKeyGrant, getKey, listKeys, putKeyGrant, restoreKey, rotateKey, scheduleKeyDeletion } from '../keys/store.js';
 import {
@@ -249,6 +254,8 @@ export interface ApiDeps {
     readonly databaseVolumes?: 'dedicated' | 'shared';
     /** Where custom domains' TXT ownership proofs are looked up. */
     readonly lookupTxt: TxtLookup;
+    /** Mail (decision 240): the domain its hosts live under and how records are looked up; undefined: the installation has none, and its routes answer 503. */
+    readonly mail?: { readonly hostDomain: string; readonly dns: MailDns };
     /** DNS hosting (decision 246): its settings and where delegations are looked up; without it the API refuses DNS zones. */
     readonly dns?: { readonly hosting: DnsHosting; readonly lookupDelegation: DelegationLookup };
     /** Where `oup login` signs in (decision 87); without it, `GET /v1/login` answers 404. */
@@ -503,6 +510,21 @@ const domainInput = z.strictObject({
         .transform((hostname) => hostname.toLowerCase().replace(/\.$/, ''))
         .pipe(z.string().regex(HOSTNAME, 'a hostname such as www.example.com: lowercase labels of letters, digits and hyphens')),
 });
+
+const mailDomainInput = z
+    .strictObject({
+        domain: z
+            .string()
+            .transform((domain) => domain.trim().toLowerCase().replace(/\.$/, ''))
+            .pipe(
+                z
+                    .string()
+                    .regex(HOSTNAME, 'a domain such as example.com: lowercase labels of letters, digits and hyphens')
+                    .max(MAIL_LIMITS.maxDomainLength, `at most ${MAIL_LIMITS.maxDomainLength} characters`),
+            ),
+        bounceLabel: z.string().regex(DNS_LABEL, 'a DNS label: lowercase letters, digits and hyphens').optional(),
+    })
+    .refine((input) => (input.bounceLabel ?? DEFAULT_BOUNCE_LABEL).length + 1 + input.domain.length <= 253, { message: 'too long in front of the domain', path: ['bounceLabel'] });
 
 const dnsZoneInput = z.strictObject({
     domain: z
@@ -1223,6 +1245,17 @@ export function createApi(deps: ApiDeps): Hono<Env> {
      * no backup, so the installation's admins are asked to copy it out until
      * one confirms. Whether it is saved, never the key.
      */
+    /** The DNS records the installation itself needs for Mail (decision 253), looked up now. */
+    app.get('/v1/admin/mail', async (c) => {
+        const refused = notAdmin(c, 'see the installation\'s mail records');
+        if (refused !== undefined) {
+            return refused;
+        }
+        return deps.mail === undefined
+            ? c.json({ error: 'this installation has no Mail' }, 503)
+            : c.json(await mailHostReport(deps.mail.dns, deps.mail.hostDomain, await dkimPublicKeys(pool)));
+    });
+
     app.get('/v1/admin/key-encryption-key', async (c) => {
         const refused = notAdmin(c, 'see the key-encryption key task');
         return refused ?? c.json(await kekTask(pool, deps.kek));
@@ -2592,6 +2625,91 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             deps.log?.({ msg: 'cannot stop serving a Bucket that has no Route left', domain: domain.id, error });
         }
         return c.body(null, 204);
+    });
+
+    // Mail domains (decisions 241, 253 and 255): Members with a role and Account tokens with one, as for Domains.
+    const mailOff = { error: 'this installation has no Mail' };
+
+    app.get('/v1/projects/:projectId/mail/domains', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        return deps.mail === undefined ? c.json(mailOff, 503) : c.json(await listMailDomains(pool, deps.mail.hostDomain, project.id));
+    });
+
+    app.post('/v1/projects/:projectId/mail/domains', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        if (project === undefined) {
+            return c.json(notFound, 404);
+        }
+        if (deps.mail === undefined) {
+            return c.json(mailOff, 503);
+        }
+        const input = mailDomainInput.safeParse(await body(c));
+        if (!input.success) {
+            return c.json(invalid(input.error.issues), 400);
+        }
+        const { domain, bounceLabel = DEFAULT_BOUNCE_LABEL } = input.data;
+        const { hostDomain } = deps.mail;
+        if (isReserved(domain, [deps.customerDomain, deps.platformDomain, hostDomain])) {
+            return c.json({ error: `names under ${deps.customerDomain}, ${deps.platformDomain} and ${hostDomain} are the platform's` }, 400);
+        }
+        const created = await createMailDomain(pool, hostDomain, project.id, { domain, bounceLabel });
+        if (!created.ok) {
+            switch (created.error.kind) {
+                case 'not-found':
+                    return c.json(notFound, 404);
+                case 'claimed':
+                    return c.json({ error: `this Project has the Mail domain ${domain} already` }, 409);
+                case 'too-many':
+                    return c.json({ error: `a Project has at most ${created.error.limit} Mail domains` }, 409);
+                case 'held':
+                    return held(c, await holdsOf(pool, project.accountId));
+            }
+        }
+        c.header('location', `/v1/projects/${project.id}/mail/domains/${created.value.id}`);
+        return c.json(created.value, 201);
+    });
+
+    app.get('/v1/projects/:projectId/mail/domains/:mailDomainId', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        const id = c.req.param('mailDomainId');
+        if (project !== undefined && deps.mail === undefined) {
+            return c.json(mailOff, 503);
+        }
+        const mail = project === undefined || deps.mail === undefined || !UUID.test(id) ? undefined : await getMailDomain(pool, deps.mail.hostDomain, project.id, id);
+        return mail === undefined ? c.json(notFound, 404) : c.json(mail);
+    });
+
+    /** Looks the records up now: 200 with the Mail domain as it is then, whether they were found or not. */
+    app.post('/v1/projects/:projectId/mail/domains/:mailDomainId/verify', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        const id = c.req.param('mailDomainId');
+        if (project !== undefined && deps.mail === undefined) {
+            return c.json(mailOff, 503);
+        }
+        const claim = project === undefined || !UUID.test(id) ? undefined : await mailDomainForCheck(pool, project.id, id);
+        if (project === undefined || deps.mail === undefined || claim === undefined) {
+            return c.json(notFound, 404);
+        }
+        const { hostDomain, dns } = deps.mail;
+        const found = await lookUpRecords(dns, hostDomain, claim);
+        if (!found.ok) {
+            deps.log?.({ msg: 'cannot look up a Mail domain\'s records', mailDomain: claim.id, error: found.error });
+            return c.json({ error: 'cannot look up the DNS records now' }, 503);
+        }
+        await recordCheck(pool, claim.id, found.value);
+        const mail = await getMailDomain(pool, hostDomain, project.id, claim.id);
+        return mail === undefined ? c.json(notFound, 404) : c.json(mail);
+    });
+
+    /** Also on an installation that has turned Mail off: what is there can go. */
+    app.delete('/v1/projects/:projectId/mail/domains/:mailDomainId', async (c) => {
+        const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
+        const id = c.req.param('mailDomainId');
+        const deleted = project !== undefined && UUID.test(id) && (await deleteMailDomain(pool, project.id, id));
+        return deleted ? c.body(null, 204) : c.json(notFound, 404);
     });
 
     // DNS zones (decisions 246 and 254): what the Accounts want; nothing serves them yet.

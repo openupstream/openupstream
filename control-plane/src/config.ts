@@ -94,6 +94,8 @@ export interface Config {
     readonly waitlist?: WaitlistConfig;
     /** How the control plane's own e-mails, the invitations (decision 142), go out; undefined: none, inviting is refused. */
     readonly mail?: MailConfig;
+    /** MAIL_HOST_DOMAIN: the domain Mail's hosts and DKIM keys live under (decision 245), e.g. `oupmail.net`; undefined: the installation has no Mail. */
+    readonly mailHostDomain?: string;
 }
 
 /** SES as `from` in `region`, with the send-only key in AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or the log (dev cluster, tests). */
@@ -224,6 +226,10 @@ export function configFrom(env: Env): Result<Config, string[]> {
     if (platformDomain !== '' && !domainName.test(platformDomain)) {
         problems.push('PLATFORM_DOMAIN must be a domain name, e.g. console.openupstream.com');
     }
+    const mailHostDomain = env['MAIL_HOST_DOMAIN'] ?? '';
+    if (mailHostDomain !== '' && !domainName.test(mailHostDomain)) {
+        problems.push('MAIL_HOST_DOMAIN must be a domain name, e.g. oupmail.net');
+    }
     const dnsHosting = dnsHostingFrom(env, domainName, problems);
     const publicPort = port(env['PORT'], 8080);
     const internalPort = port(env['INTERNAL_PORT'], 8081);
@@ -306,6 +312,7 @@ export function configFrom(env: Env): Result<Config, string[]> {
         ...(websiteUrl === undefined ? {} : { websiteUrl }),
         ...(waitlist === undefined ? {} : { waitlist }),
         ...(mail === undefined ? {} : { mail }),
+        ...(mailHostDomain === '' ? {} : { mailHostDomain }),
     });
 }
 
