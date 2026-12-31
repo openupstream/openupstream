@@ -1,6 +1,6 @@
 /**
  * Delivery events and the Suppression list (ARCHITECTURE.md, "Mail";
- * decisions 250 and 263): what is recorded, listed and purged. An event of
+ * decisions 250 and 265): what is recorded, listed and purged. An event of
  * a Project with a webhook is queued for it in the same statement.
  */
 import { MAIL_LIMITS, type MailBounceKind, type MailEvent, type MailEventType, type MailSuppression } from '@openupstream/sdk';

@@ -244,6 +244,11 @@ noticing (decisions 160–163):
 - PodDisruptionBudgets (decision 160) keep a drain from stopping two pods
   of one group at once: it waits until the first one's replacement is
   ready.
+- A replica of the control plane, the dashboard or madAuth that stops
+  keeps accepting connections for 5 s, as a Service's does (a `preStop`
+  sleep, decision 146), so its callers have stopped choosing it before it
+  closes its ports; the control plane then finishes the requests under way
+  (`control-plane/src/drain.ts`).
 - What still means downtime: a Postgres major upgrade, minutes at a time
   the customer picks (decision 162); a Service set to stop first, seconds
   per deploy (decision 161); every k3s restart on a single-node
@@ -648,7 +653,11 @@ Postgres notification that a trigger sends on every write to a table the
 rows are read from; a deploy then reaches the operator in about a second,
 and the interval's pass stays for what the long-poll misses (dev cluster,
 2026-11-29: the step fell from 18 s to under a second, a deploy from 27–43 s
-to 7–17 s; Open question 38). A new Database ran 61 s after its row was inserted on the dev
+to 7–17 s; Open question 38). A replica of the control plane that stops
+(SIGTERM, at every deploy) answers these long-polls at once, and on all its
+ports finishes the requests under way, for up to 20 s, closing each
+connection with its last answer; only then does it leave the database
+(`control-plane/src/drain.ts`). A new Database ran 61 s after its row was inserted on the dev
 cluster. Each operator's RBAC is in `operators/deploy/`; the Databases
 operator may create and patch, not delete.
 `operators/scripts/reconcile-databases.ts` runs a single pass from this
@@ -1468,10 +1477,11 @@ grants and their newest calls), the demo app `keys` and the guide
 
 ### Mail
 
-Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 262,
+Designed (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262 and 265,
 [ADR-0025](docs/adr/0025-mail.md), [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-Built so far: Mail domains, the queue, the sender and sending (Build
-order 20, steps 2 to 4). Sending only, and for transactional mail:
+Built so far: Mail domains, the queue, the sender, sending, Delivery
+events, the Suppression list and the webhook (Build order 20, steps 2 to
+5). Sending only, and for transactional mail:
 codes, notifications, receipts.
 
 - A Mail domain is a domain of the customer's that a Project sends
@@ -1526,7 +1536,8 @@ codes, notifications, receipts.
 - The control plane refuses a Message whose `from` is at no verified Mail
   domain of the Project, whose Account is paused or over its send limit,
   or that has no recipient left after those on the Suppression list are
-  taken out. It builds the MIME message, signs it with the platform's
+  taken out (422); a Message that keeps some recipients answers the others
+  as `suppressed`. It builds the MIME message, signs it with the platform's
   DKIM key and puts it in the queue, in its own Database: the Message
   with its signed bytes once, sealed with the Project's data key like a
   Secret's value and opened only when a delivery is leased, and a
@@ -1537,7 +1548,8 @@ codes, notifications, receipts.
   product: `operators/src/mail-sender`, once in each compute Site on a
   labelled node with an address used for nothing but mail. It is an
   ordinary pod (decision 257): its NetworkPolicy lets it reach DNS, the
-  internal API and port 25 at public addresses, nothing else. Its
+  internal API and port 25 at public addresses, nothing else, and lets in
+  only the internet's mail servers, to the port it listens on. Its
   connections to port 25 leave from the mail address by a rule on the
   node, which the mail address agent (`operators/src/mail-address-agent`,
   a DaemonSet on the mail nodes, on the node's network with NET_ADMIN)
@@ -1581,22 +1593,36 @@ codes, notifications, receipts.
   text: the address does not exist or is disabled (5.1.x, 5.2.1), which
   puts it on the Suppression list; the mailbox is full or the message
   too large (5.2.2, 5.3.4), which does not; and refused for its content
-  or our reputation (5.7.x, a blocklist named), which does not either
-  and counts against the sending address in a platform alert. The
-  customer gets events, never a bounce message.
+  or our reputation (5.7.x, the sender's address in 5.1.7 and 5.1.8, a
+  blocklist named), which does not either and counts against the sending
+  address in a platform alert (Build order 20, step 6). The API calls them
+  `address`, `undeliverable` and `refused`; a reason that cannot be told
+  is `undeliverable`, and a delivery nobody took within 72 hours is
+  `expired`, a fourth. A recipient domain that does not exist, or that
+  takes no mail (a null MX), is `address`. The control plane classifies,
+  the sender only says what was answered. The customer gets events, never
+  a bounce message.
 - Each sender listens on port 25 of its mail address for what comes
   back, and for nothing else: it never relays and never sends an answer
-  by mail. A delivery's envelope sender is `b-<delivery id>.<MAC>` at
+  by mail. The mail address agent leads that port to the sender's pod
+  (port 2525) by a second rule in its table, a destination translation
+  that leaves the source address as it is (decision 265). No STARTTLS
+  there. A delivery's envelope sender is `b-<delivery id>.<MAC>` at
   the bounce host or the customer's bounce subdomain, the MAC made by
   the control plane, so nobody can report a bounce for a delivery that
   was not theirs to receive. A bounce notice (RFC 3464) to such an
   address is read and reported as a bounce of its kind. A complaint
-  report (RFC 5965) to `fbl@` is matched to its Message by a header of
-  ours in the message it returns, and to the recipient by the address
-  the report names, which goes on the Suppression list. A Message is
-  signed once for all its recipients, so when a report hides the
-  address and the Message had more than one, the complaint counts
-  against the Account and suppresses nobody.
+  report (RFC 5965) to `fbl@` the bounce host is matched to its delivery by
+  the envelope sender it names, where it does. Otherwise it is matched to
+  its Message by a header of ours in the message it returns (its id with
+  a MAC, too), and to the recipient by the address the report names, or
+  because the Message had only one. The address goes on the Suppression
+  list. When a report hides the address and the Message had more than one,
+  the complaint is an event without a recipient, once per Message, counts
+  against the Account and suppresses nobody. What names no delivery of
+  ours is dropped. A delivery bounces once and complains once, also after
+  it was delivered; while the control plane cannot be reached the sender
+  answers "try later".
   At most 1 MB a message and 10 connections from one address; anything
   else is refused at `RCPT TO`.
 - Libraries, for the well-specified parts only: nodemailer (MIT-0, no
@@ -1607,9 +1633,27 @@ codes, notifications, receipts.
 - A Delivery event is what happened to a Message for one recipient:
   accepted, delivered, deferred, bounced, complained. Kept 30 days, read
   through the API and `oup mail log` and sent to a webhook the Project
-  names, signed. A hard bounce or a complaint puts the address on the
-  Project's Suppression list, which the customer may read and remove
-  from.
+  names, signed. A bounce of the kind `address` or a complaint puts the
+  address on the Project's Suppression list, which the customer may read
+  and remove from; Messages queued before that are still tried. The
+  cleanup pass deletes events after 30 days, and then the Message with its
+  recipients. The Suppression list stays until the Project goes.
+- The webhook (decision 265): one URL per Project, https only, called by
+  the control plane once per event as
+  [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks)
+  has it, with an HMAC-SHA256 signature. The secret is shown when the
+  webhook is made or the secret replaced; the old one then signs beside
+  the new for 24 hours. A call may come twice and out of order; the event's
+  id tells. Only a 2xx within 15 seconds counts. A webhook that fails is
+  offline as a whole: its events wait, and one call at a time tests it,
+  after 5 seconds, 1, 5 and 30 minutes and then every hour, each time with
+  the event tried least recently. Once one is taken, the rest follow, at
+  most 4 at once. An event that fails again although others were taken
+  since is retried by itself, 8 times. An event waits at most 72 hours; it
+  stays in the log. The URL is the customer's choice, so the address is
+  checked in the lookup the connection is made with, one that is not
+  public is refused, no redirect is followed, and of the answer only the
+  status is read and shown.
 - Sending pools (decision 243): the probation pool and the main pool, an
   address each to start with: the main pool's in the default Home site,
   the probation pool's in the other compute Site. A new Account sends
@@ -2533,7 +2577,7 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 143 | Built 2026-11-17, grants 2026-11-27, madAuth's events 2026-11-24; run on the Hetzner dev cluster 2026-11-18, the events not yet ([ADR-0006](docs/adr/0006-invitations-roles-account-tokens.md)): owners remove Members and change their roles and grants; any Member may leave. The Postgres roles a Member, or one of their API keys, may no longer use are dropped at once: the control plane marks the rows and deletes their Secrets, the Databases operator renders them `ensure: absent` in `managed.roles` for as long as the Database lives (CloudNativePG leaves a role alone once it is not listed); a removal also deletes the database tunnel's pod in each Project where the Member had an `owner` role (retried by the secrets pass within the hour), since that session acts as `app` and outlives its role. The sidecar passes madAuth's `user.deleted` (removes the user's Members everywhere) and `user.api_key_revoked` (drops the key's roles, records the key so no new role is created for it in the minute the API may still accept it) to the control plane's internal API, retrying for up to an hour in memory since madAuth sends an event once | leaving roles in place until the Database goes (ADR-0005 for revoked keys); dropping only on removal, not on a lower role; passing an event on once (lost whenever the control plane restarts); refusing every request of a revoked key at once (a query per API-key request for a minute's gain) | a removed Member keeps no database login, and a revoked key's roles no longer wait for their Database. Cost: the sidecar calls the internal API, so its ServiceAccount is listed for those routes; a user who was the last owner and deletes their madAuth user leaves an Account without an owner (that removal alone skips the last-owner rule), fixed by the operator by hand; an event is lost if the sidecar restarts while it retries. Marked role rows do not count as the caller's role, so a level given back meanwhile gets a new role |
 | 144 | Built 2026-11-27, source ranges and the expiry warning 2026-12-01 (decision 214), tested against Postgres in Docker, not yet on a cluster ([ADR-0006](docs/adr/0006-invitations-roles-account-tokens.md); the API and `oup token`, decision 148): an Account token is a named secret owned by the Account, for CI, BI tools and scripts outside the platform, with the developer role or grants, never owner, and attached to nothing: whoever holds it uses it. The secret (`oup_tok_…`) is shown once by `oup token create` or the API, never the dashboard; the control plane keeps its hash and checks it on every request. Expiry required, at most a year, owners warned 14 days before; optional source IP ranges, taken from Traefik; rolling replaces the secret with a 24-hour overlap and keeps name, rights and Postgres roles of its own (decision 126). Owners manage tokens, developers list them. Built without waiting for invitations | restricting a Member's madAuth key with an allow-list by its id; service accounts holding several keys; the names service account, robot, integration, bot, API token | madAuth keys belong to a person and carry global scopes only; a token survives the person who made it leaving and reaches exactly what the tool needs. One named token is simpler than a holder with keys, and a roll keeps a BI tool's saved connection. "Service account" reads as something of a Service; "API token" next to "API key" invites mix-ups. Cost: our own token store, a second kind of caller in every check |
 | 145 | (Built as decision 234, [ADR-0024](docs/adr/0024-trust-rules-for-ci.md): tokens with trust rules have no secret and no expiry, GitHub Actions and GitLab.com only, GitHub owners pinned by id.) Designed, built after decision 144 ([ADR-0006](docs/adr/0006-invitations-roles-account-tokens.md)): an Account token may carry trust rules, an OIDC issuer (GitHub Actions, GitLab CI) and the claims a run's ID token must have (repository, branch or environment); `oup` exchanges such a run's ID token for a credential of the token's rights valid 15 minutes, so CI stores no secret | static tokens only; building it together with the static tokens | the way AWS and GCP workload identity federation and npm's and PyPI's trusted publishing take long-lived secrets out of CI; static tokens come first since BI tools and scripts need them anyway |
-| 146 | A Service's pods get `terminationGracePeriodSeconds: 120`; one with a port also a `preStop` `sleep` of 5 s (the kubelet's sleep action, GA since Kubernetes 1.34) | the defaults (30 s, no preStop); an exec `sleep` in the image; a grace period per Service in the API, as Render's shutdown delay; blue/green Deployments | SIGTERM and the removal from the endpoints happen at once, and Traefik learns of the removal a moment later: without the sleep a POST that reaches an old pod in that moment is a 502 (only GET and HEAD are retried, decision 93), and an app that exits at once drops its requests. The kubelet's sleep needs no `sleep` binary, so it works in distroless images and under gVisor. 120 s gives a worker time to finish its job and an app time to drain on SIGTERM; Traefik's `readTimeout` (60 s) limits only how long the request takes to arrive, not how long the answer takes. An idle app exits at once. Measured on the dev cluster (2026-11-24, 2 replicas, 20 concurrent POSTs through a Route, an app that drains on SIGTERM): with the defaults every rollout lost 116 to 240 POSTs (502 and 504) within 1.5 s, with these settings none in three rollouts; a 50 s request during a rollout was a 502 after 42 s with the defaults, and a 100 s one finished with these. An upload that took over 60 s was cut (499) with or without a rollout. Costs: an old pod is billed until it stops, holds its node's memory meanwhile, and a node drain waits for it; every existing Service rolls once when this operator ships. Blue/green gives no mixed versions and instant rollback, but doubles the pods of every deploy and still needs the sleep |
+| 146 | A Service's pods get `terminationGracePeriodSeconds: 120`; one with a port also a `preStop` `sleep` of 5 s (the kubelet's sleep action, GA since Kubernetes 1.34); since 2026-12-31 the platform's own replicas that serve HTTP, the control plane, the dashboard and madAuth with its sidecar, have the same sleep (the Functions runner had it already), and the control plane 40 s to stop | the defaults (30 s, no preStop); an exec `sleep` in the image; a grace period per Service in the API, as Render's shutdown delay; blue/green Deployments | SIGTERM and the removal from the endpoints happen at once, and Traefik learns of the removal a moment later: without the sleep a POST that reaches an old pod in that moment is a 502 (only GET and HEAD are retried, decision 93), and an app that exits at once drops its requests. The kubelet's sleep needs no `sleep` binary, so it works in distroless images and under gVisor. 120 s gives a worker time to finish its job and an app time to drain on SIGTERM; Traefik's `readTimeout` (60 s) limits only how long the request takes to arrive, not how long the answer takes. An idle app exits at once. Measured on the dev cluster (2026-11-24, 2 replicas, 20 concurrent POSTs through a Route, an app that drains on SIGTERM): with the defaults every rollout lost 116 to 240 POSTs (502 and 504) within 1.5 s, with these settings none in three rollouts; a 50 s request during a rollout was a 502 after 42 s with the defaults, and a 100 s one finished with these. An upload that took over 60 s was cut (499) with or without a rollout. Costs: an old pod is billed until it stops, holds its node's memory meanwhile, and a node drain waits for it; every existing Service rolls once when this operator ships. Blue/green gives no mixed versions and instant rollback, but doubles the pods of every deploy and still needs the sleep |
 | 147 | Grants are managed one per call: `PUT /v1/accounts/{id}/members/{id}/grants/{database id}` with `{access}` (201 new, 200 changed) and `DELETE` the same, owners only, never with an API key; Members are listed with their grants (Database and Project with names), and `PATCH …/members/{id}` takes `role: null`. `oup member grant <email> read\|write\|owner --database <name> [--project]`, `oup member revoke <email> --database <name>`, `oup member role <email> none`; `oup member list` shows grants as `project/database:level`. A grant kept while the Member has a role changes nothing until the role goes | the whole set of grants on the Member in one `PATCH` (atomic with the role, as Google Cloud IAM's `setIamPolicy`); `oup pg grant`/`revoke` from the Database's side (like SQL `GRANT` and `heroku access:add`) | one row per call never loses another owner's concurrent change without an etag, and Account tokens get the same path under `/account-tokens/{id}/grants`; one noun for access keeps roles and grants together (decision 135), and `--database` leaves room for Buckets. Cost: a role and grants change in separate calls; the CLI's order (grant first, then the role) keeps access from lapsing, an API client's need not |
 | 148 | Account tokens are managed at `/v1/accounts/{id}/account-tokens`: `GET` (owners and developers, also with an API key), `POST {name, role?, expiresAt}` → 201 with the `secret`, `PATCH {name?, role?}`, `POST …/{id}/roll {expiresAt}` → the new `secret` and `previousSecretValidUntil`, `DELETE` (revoke), and grants at `…/{id}/grants/{database id}` as for a Member (decision 147); changes by owners with a session or `oup login` only. `expiresAt` is required, in the future and at most 365 days away, also in `oup`. Only the SHA-256 of each secret is kept, one row per secret, so a roll keeps the old one for 24 hours (never past its expiry) and also brings back an expired token. A revoked token's row stays, marked; the cleanup pass marks the Postgres roles of expired tokens. A token gets its own Account from `GET /v1/accounts`, with its role. `oup token list`, `create <name> --expires <90d\|date> [--developer]`, `role <name> developer\|none`, `grant`/`revoke <name> … --database <name>`, `roll <name> --expires …`, `delete <name>`; `create` and `roll` print the secret alone on stdout, the rest on stderr | deleting a revoked token's row; an optional expiry with a default (GitHub's 30 days, Fly.io's 20 years); a hash with a salt or a slow KDF; printing the secret in a sentence; managing tokens on the dashboard now | a deleted row would take its Postgres roles' rows along by the foreign key, and CloudNativePG leaves a role alone once it is no longer listed, so the roles would stay in Postgres for good; a required expiry makes every token's end a choice, as the design asks; a secret of 32 random bytes cannot be guessed from its hash, so a fast hash suffices and keeps the lookup per request cheap; a secret alone on stdout pipes into `gh secret set` or a password manager without passing the screen; the dashboard has no Members page either, and its JavaScript would never show a secret anyway (decisions 127 to 129). Cost: revoked rows and their names are kept (the name is free again for a new token); expiring needs the cleanup pass to drop roles, up to 30 s late, while the tunnel already refuses the token |
 | 149 | Every install generates a cluster id once (`<date>-<random>`, or `CLUSTER_ID`, e.g. `production`), recorded next to the layout in `openupstream-system/cluster-layout`; every Database's backups go to `s3://<bucket>/<cluster id>/project-<id>/db-<id>/` (`backup.prefix` in the DatabaseConfig, `BACKUP_PREFIX` for the control plane, whose cleanup deletes only inside it, plus the same path without it, where a Database deleted before still keeps its archive; ids are UUIDs, so that path is never another cluster's). A cluster installed before gets an id when an install step next runs. Rolled out on the Incus dev cluster 2026-11-27 (id `20261127-7d3198`): both platform Databases archive WAL again and an on-demand base backup of each completed | a bucket per cluster; emptying the platform Databases' folders on install; leaving it documented as a dev-cluster limitation | the platform Project's Databases have fixed ids, so every cluster and every reinstall archived them to the same folder and Barman refused with `Expected empty archive`: their backups never worked on a dev cluster, a failed-over old primary could not rejoin, and production sharing the bucket would have met the dev clusters' archives. A prefix per install fixes all of it without new buckets or credentials and keeps the control plane's cleanup inside its own cluster. Cost: an existing cluster's Databases start a new, empty archive (no point-in-time recovery into the time before; a base backup from the next scheduled one); the path no longer says which cluster it is unless `CLUSTER_ID` was chosen; restoring a Database from another cluster's backups needs that cluster's id |
@@ -2648,8 +2692,10 @@ Short form here; longer ADRs go in `docs/adr/` and are linked from their row.
 | 258 | How the queue is built. `mail_messages` holds a Message's sealed bytes once, `mail_deliveries` a row per recipient, `mail_senders` when each pool's sender last asked. The sender has three routes of the internal API, for its ServiceAccount only (`MAIL_CALLERS`): lease deliveries, read a leased Message's bytes, report outcomes. A lease counts as an attempt when it is given and sets the next attempt itself, no earlier than its own end. `delivered` and `bounced` are recorded whoever holds the lease by then, a deferral only from the lease that holds it. What the sender gives back untried (its destination busy or refusing us) costs no attempt. The control plane decides when to try again and when to give up; the sender only says what happened. Leasing and reporting take turns through one advisory lock | counting an attempt when its outcome is reported; `SELECT … FOR UPDATE SKIP LOCKED` without the lock; retry times decided by the sender | a Message that kills the sender uses up its attempts instead of being leased first forever; a late "delivered" is still true and must not be sent again; turns per Account need one look at the whole queue. Costs: leasing is serial, which is far above Mail's volume; a crash of the sender delays what it held by five minutes or more |
 | 259 | A Domain in a DNS zone of its Project ([ADR-0026](docs/adr/0026-dns-hosting.md); settles that part of open question 53). A platform record is a record of the type `PLATFORM` with a TTL of 60 s; a CNAME to the ingress name becomes one, and a zone file has it as that CNAME. A custom domain whose hostname lies in a verified zone of the same Project gets its platform record when it is added, or when the zone is verified after it, if nothing stands in the way. It is verified without a TXT record once the provider has that record and public DNS delegates the zone to our nameservers and no others; until then the TXT proof works as before. At a name with records, or one that a wildcard's addresses answer for, the Domain is added and they keep answering, until the Account points it here, which replaces the name's A, AAAA and CNAME records only and leaves the wildcard; others, and NS records that hand the name away, must be deleted by the Account first. Deleting the Domain deletes its platform record. A subdomain zone whose own name has a platform record beside other records does not move into its domain's zone until one of them is deleted. CAA records of the zone that keep Let's Encrypt from issuing a Domain's certificate (no `issue` for it, one bound to other methods than HTTP-01 or to an ACME account, an unknown critical tag) are shown at the Domain, in `oup` and in the dashboard, not refused | refusing such CAA records; refusing the Domain while the name has records; replacing them when the Domain is added; verifying as soon as the zone is proven, before it is in use; a certificate requested whether or not the name leads here | adding a Domain must not take a running site down, and a migration can be prepared before traffic moves. A zone proven long ago whose domain has gone elsewhere since must not claim hostnames, and a certificate asked for too early fails and waits an hour. Costs: one more state and action to understand; between the switch and the new certificate, about a minute, the name answers without a valid one, until DNS-01 (open question 53) |
 | 260 | DNSSEC of a DNS zone ([ADR-0026](docs/adr/0026-dns-hosting.md); makes "refuses to switch signing off while the parent has the DS record" stricter). The Account switches it on, once the domain is delegated to our nameservers alone. The operator has the provider sign and reports the public key; the control plane makes the DS record of it and shows it with the time from which to enter it, two days after the delegation. Which DS records the zone above has is asked of its nameservers with the delegation, for every verified zone, so one left from an earlier provider shows; a signed zone every minute until its DS record was seen. Signing stops only when ours is gone there and its TTL has passed since a look first found it gone (while the key is not reported yet, any DS record counts as ours); so does moving a signed subdomain into its domain's zone, unless the domain is delegated to us already. A zone that is signed at the provider though nobody asked for it here, after a takeover or a restored Database, stays signed and is shown so | signing every zone by itself; refusing only while the DS record is there, with a warning about caches; the DS record as the provider words it; switching off whatever the Database does not ask for | a DS record that outlives its key makes a domain unreachable for everyone behind a validating resolver, for up to a day, and nothing undoes it, since a new key needs a new DS record. Costs: switching off, and moving a signed subdomain, takes about a day at most registries; a deleted zone's DS record is still the customer's to remove |
-| 261 | Agents may spend up to €1 a day on Hetzner dev clusters without asking (changes the maintainer's go-ahead per test session). `infra/dev-cluster-hetzner/up.sh` reserves a cluster's planned hours (`HOURS`, 2 by default) at Hetzner's current price before it creates anything and refuses what exceeds the day's budget (`BUDGET_EUR`); `down.sh` replaces the reservation with the started hours. The ledger is one CSV per machine, outside the checkouts. While a cluster is past its reserved hours, no other is created | asking each time, as before; the rule in `AGENTS.md` alone, which nothing enforces and which sessions in parallel would exceed without noticing; the ledger in `.state/`, which is each checkout's own and deleted by `down.sh`; the ledger in the repository, which is public and would need a commit per test | a test costs cents and the question held up work. Estimates from list prices are enough at this size. Costs: a forgotten cluster still bills until someone deletes it, since Hetzner Cloud servers do not expire; the block on new ones makes it noticed |
+| 261 | (Since decision 263 a job deletes a cluster past its hours.) Agents may spend up to €1 a day on Hetzner dev clusters without asking (changes the maintainer's go-ahead per test session). `infra/dev-cluster-hetzner/up.sh` reserves a cluster's planned hours (`HOURS`, 2 by default) at Hetzner's current price before it creates anything and refuses what exceeds the day's budget (`BUDGET_EUR`); `down.sh` replaces the reservation with the started hours. The ledger is one CSV per machine, outside the checkouts. While a cluster is past its reserved hours, no other is created | asking each time, as before; the rule in `AGENTS.md` alone, which nothing enforces and which sessions in parallel would exceed without noticing; the ledger in `.state/`, which is each checkout's own and deleted by `down.sh`; the ledger in the repository, which is public and would need a commit per test | a test costs cents and the question held up work. Estimates from list prices are enough at this size. Costs: a forgotten cluster still bills until someone deletes it, since Hetzner Cloud servers do not expire; the block on new ones makes it noticed |
 | 262 | How a Message is sent (carries out decision 242). A Service's or Job's pods send to the mail API, a port of the control plane of its own (8086), with a projected token for an audience of its own, `openupstream-mail`, beside the key API's; what they may send from is their grants on Mail domains, read on every call. The limit of 10 MB counts the Message as it is sent, and `from` must be at the Mail domain itself, not below it. An idempotency key answers the first Message for 24 hours and refuses another one under it. The signature also covers headers that are not there, so none can be added on the way. Each control plane replica admits 24 MiB of request bodies at a time, 12 MiB of one Project, and answers 503 above that, with 4 MiB beside it for requests of at most 256 KiB; its memory limit goes from 256 to 512 MiB. Until promotion exists every Account sends from the probation pool | the key API's port and token for both; pods calling the public API; no admission, with a larger memory limit | the audience is all that keeps a leaked token of one product from being used for the other, as our pods present it directly, where AWS and Google exchange it for credentials first; a 10 MB Message takes about ten times its size on the way (two at once and those waiting took a replica to about 340 MB), and customers' containers send as many as they like. Costs: one more port, egress rule and token; under many large Messages at once callers have to try again, which the SDK does |
+| 263 | A Hetzner dev cluster past its reserved hours (decision 261) is deleted automatically: a launchd job on the maintainer's Mac runs `infra/dev-cluster-hetzner/reaper.sh` every 10 minutes, which runs `down.sh` for each open entry of the ledger 15 minutes after its hours ended. It runs a copy of the scripts outside the checkouts, with the `hcloud` context pinned at the install | a scheduled GitHub Actions workflow, which runs while the Mac sleeps but needs the Hetzner token and the bunny.net key as secrets of a public repository; a background process started by `up.sh`, which a restart ends; servers that delete themselves, which would need the token on each; only blocking new clusters, as before | a forgotten cluster was the one way left to exceed the budget, by about €4.80 a day. Costs: a test whose hours nobody extends loses its cluster; nothing is deleted while the Mac sleeps; the copy is updated by hand |
+| 265 | Delivery events, what comes back and the webhook (carries out decision 250). Port 25 of the mail address is led to the sender's pod by a destination translation of the mail address agent's, beside its source translation. A webhook gets every event as Standard Webhooks 1.0.0, called by the control plane itself, which connects only to an address it has checked. A webhook that fails is paused as a whole and tested by one call at a time, at most hourly; events wait up to 72 hours, and one that fails while others are taken is given up after 8 tries. A complaint is matched by the envelope sender it names before our header. A fourth kind of bounce, `expired`, is a delivery nobody took in 72 hours. A Message goes once its events have | `hostPort`, or a listener on the node's network; headers and an envelope of our own; no signature (Postmark); a worker of its own for the calls; retrying every event by itself (Resend: 8 times over 28 hours) and then disabling the webhook | `hostPort` opens port 25 on every address of the node, and NetworkPolicies do not apply on its network. Standard Webhooks has libraries in most languages, and a format cannot change once customers verify it. The control plane already calls registries customers name. A dead receiver would get 8 useless calls for each waiting event, and a disabled one is not noticed. Costs: the guard on webhook addresses is our code alone, in the process that holds the Database connection; a receiver that comes back may wait an hour for the next test; one event it cannot digest can delay the others as long when it was the only one waiting; reports arrive unencrypted (no STARTTLS on port 25); a recipient of a Message can complain in the name of another recipient of it |
 
 ## Open questions
 
@@ -3818,9 +3864,9 @@ Decisions table once it is settled.
     by itself; a token trusting `main` refused the run (`no trust rule …
     branch oidc-trust-rules`); no secret appeared in the run's log.
 
-20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258 and 262, [ADR-0025](docs/adr/0025-mail.md),
+20. Mail (decisions 240 to 245, 248 to 251, 253, 255, 257, 258, 262 and 265, [ADR-0025](docs/adr/0025-mail.md),
     [ADR-0027](docs/adr/0027-mail-delivery-engine.md)).
-    Steps, a pull request each; 1 to 4 are done:
+    Steps, a pull request each; 1 to 5 are done:
     1. A spike: KumoMTA against a mail sink. Done 2026-12-31 with
        KumoMTA 2026.12.14 in a container, a sink and a webhook receiver
        written for it, nothing kept in the repository (decision 247).
@@ -3862,7 +3908,8 @@ Decisions table once it is settled.
        ones were refused, and a control plane replica peaked at 248 MB.
     5. Delivery events, the kinds of bounce, the sender's port 25 for
        bounce notices and complaint reports, the Suppression list, the
-       webhook, `oup mail log`.
+       webhook, `oup mail log`. Built (decision 265), with the dashboard's
+       part.
     6. The send limit, probation, pausing, the platform alerts and the
        admins' page.
     7. Metering and the price on the website's billing page.

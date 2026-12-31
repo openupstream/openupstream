@@ -1885,7 +1885,7 @@ async function mailSend(args: string[]): Promise<void> {
     console.log(`Queued as ${sent.value.id}; oup mail log --message ${sent.value.id} shows what becomes of it.${suppressed.length === 0 ? '' : ` Not sent to ${suppressed.join(', ')}: on the Suppression list.`}`);
 }
 
-/** `oup mail log`: the Delivery events (decision 263). */
+/** `oup mail log`: the Delivery events (decision 265). */
 async function mailLog(args: string[]): Promise<void> {
     const one = { type: 'string' } as const;
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: one, limit: one, message: one, recipient: one, type: one } });

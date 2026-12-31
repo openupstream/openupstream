@@ -1,5 +1,5 @@
 /**
- * Calling a Project's webhook (ARCHITECTURE.md, "Mail"; decision 263), as
+ * Calling a Project's webhook (ARCHITECTURE.md, "Mail"; decision 265), as
  * Standard Webhooks 1.0.0 has it. The URL is the customer's choice, so a
  * call never reaches an address inside the cluster or a private network:
  * the connection is made to an address checked in the same lookup, and no

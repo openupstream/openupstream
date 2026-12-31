@@ -1,6 +1,6 @@
 /**
  * The sender's own mail server (ARCHITECTURE.md, "Mail"; decisions 250 and
- * 263): port 25 of the mail address, which the mail address agent leads to
+ * 265): port 25 of the mail address, which the mail address agent leads to
  * this pod. It takes bounce notices to a delivery's envelope sender and
  * complaint reports to `fbl@`, at any domain, since customers' bounce
  * subdomains point here; it relays nothing and never answers by mail.

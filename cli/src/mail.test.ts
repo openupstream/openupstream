@@ -58,7 +58,7 @@ test('the log says what happened to whom, with nothing a terminal would obey', (
         '2026-12-31 09:30:05  complained (recipient not named)            m-1',
     ]);
     const [bounced = ''] = formatMailEvents([event({ type: 'bounced', bounce: 'address', response: '550 \u001b[31mno\r\nsuch user' })]);
-    assert.ok(bounced.endsWith('no such address, now on the Suppression list: 550 [31mno such user'), bounced);
+    assert.ok(bounced.endsWith('no such address, now on the Suppression list: 550  [31mno such user'), bounced);
     assert.match(formatMailEvents([event({ encrypted: false })])[0] ?? '', /not encrypted/);
 });
 

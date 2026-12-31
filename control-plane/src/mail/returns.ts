@@ -1,6 +1,6 @@
 /**
  * What comes back to the sender's port 25 (ARCHITECTURE.md, "Mail";
- * decisions 250 and 263): bounce notices and complaint reports, which the
+ * decisions 250 and 265): bounce notices and complaint reports, which the
  * sender has read and the control plane matches to a delivery. Whoever
  * writes to that port may claim anything, so nothing is recorded without a
  * MAC of ours, which only who got the Message can know.

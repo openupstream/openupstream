@@ -1,6 +1,6 @@
 /**
  * A Project's webhook for Delivery events (ARCHITECTURE.md, "Mail";
- * decision 263): its settings, and which event is sent to it when.
+ * decision 265): its settings, and which event is sent to it when.
  *
  * A webhook that fails is offline as a whole: its events wait and one call
  * at a time tests it, after 5 seconds, 1, 5 and 30 minutes and then every

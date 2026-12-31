@@ -1,7 +1,7 @@
 -- Up Migration
 
 -- Delivery events, the Suppression list and the webhook (ARCHITECTURE.md,
--- "Mail", decisions 250 and 263).
+-- "Mail", decisions 250 and 265).
 create table mail_events (
     id bigint generated always as identity primary key,
     project_id uuid not null references projects (id) on delete cascade,

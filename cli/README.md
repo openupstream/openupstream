@@ -413,7 +413,23 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   Mail domain of the Project, to at most 50 recipients and with at most
   10 MB, where an attachment is a third larger than its file. An address is
   `ada@example.com` or `"Ada Lovelace <ada@example.com>"`. It prints the
-  Message's id once it is queued.
+  Message's id once it is queued, and names recipients it is not sent to
+  because they are on the Suppression list.
+- `oup mail log [--limit <n>] [--message <id>] [--recipient <address>]
+  [--type accepted|delivered|deferred|bounced|complained]`. What happened to
+  the Project's Messages in the last 30 days, newest first: when, what, to
+  whom, the Message and what the recipient's server answered. 100 events
+  unless `--limit` says otherwise, 1000 at most.
+- `oup mail suppression list`, `oup mail suppression remove <address>`. The
+  addresses nothing is sent to any more, because they do not exist or their
+  owner reported a Message as spam; `remove` sends to one again.
+- `oup mail webhook show`, `oup mail webhook set <https url>`, `oup mail
+  webhook rotate`, `oup mail webhook delete`. The address of your app each
+  of these events is sent to, signed as
+  [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks).
+  `set` prints the secret of a new webhook and `rotate` a new secret, this
+  once; the old one keeps signing beside it for 24 hours. `show` says
+  whether calls arrive.
 - `oup mail grant <domain> --service <service>` (or `--job <job>`), `oup
   mail revoke <domain> --service <service>`. Lets the containers of a
   Service or Job send from the Mail domain with `@openupstream/sdk/mail`,

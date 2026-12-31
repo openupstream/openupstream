@@ -104,14 +104,44 @@ that only with the maintainer's go-ahead.
 
 - A cluster counts on the day it was created, also when it runs past
   midnight.
-- Nothing deletes a cluster that is past its hours: it bills on, about
-  €4.80 a day. `up.sh` then refuses to create another and names it.
-  `NAME=pr-212 ./down.sh` deletes it, and closes its entry when the servers
-  are already gone.
+- A cluster that is past its hours bills on, about €4.80 a day, until it is
+  deleted: by the job below, or with `NAME=pr-212 ./down.sh`, which also
+  closes its entry when the servers are already gone. Until then `up.sh`
+  refuses to create another and names it.
 - The amounts are estimates from list prices. The prices of the volumes
   and IPv4 addresses are constants in `budget.sh`. Clusters made on
   another machine or without `up.sh` are not in the ledger; the invoice is
   what counts.
+
+### Deleting overdue clusters
+
+On the maintainer's Mac a launchd job runs `reaper.sh` every 10 minutes
+(decision 263). It deletes a cluster with `down.sh` 15 minutes after its
+reserved hours ended, also while a test still runs on it: extend the hours
+in time (`./budget.sh extend 1`). Install it once, and again from `main`
+after a change to the scripts it copies (`up.sh` prints a note then):
+
+```bash
+./reaper.sh install
+```
+
+`./reaper.sh check` says whether it runs, `./reaper.sh uninstall` removes
+it. It works on a copy of the scripts in
+`~/.local/share/openupstream/dev-cluster-reaper`, with the `hcloud`
+context that was active at the install, and logs to
+`~/.local/state/openupstream/dev-cluster-reaper.log`.
+
+- It deletes only clusters in the ledger; one made without `up.sh` or on
+  another machine it does not know. One made in another `hcloud` context
+  stays, with its entry open and a line in the log.
+- The 15 minutes start another billed hour, about €0.20 more than was
+  reserved, so a day can end slightly above the budget.
+- It does not remove the DNS records of a cluster made with a `PREFIX` of
+  its own, whose domains it does not know.
+- While the Mac sleeps or is off, nothing is deleted; the job runs again
+  when it wakes.
+- The checkout that made the cluster keeps its `.state/`; `./down.sh`
+  there removes it.
 
 ### A cluster per branch
 

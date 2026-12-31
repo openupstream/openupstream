@@ -75,6 +75,12 @@ spec:
           readinessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 5
+          # Traefik and the control plane keep connecting to a pod for a moment
+          # after it is told to stop. madAuth 0.7.9 ignores SIGTERM and serves
+          # until it is killed; this is for a version that stops on it.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           resources:
             # Password hashing needs about 32 MB per sign-in in flight.
             requests: {cpu: 50m, memory: 192Mi}
@@ -121,6 +127,11 @@ spec:
             - secretRef: {name: madauth-ses, optional: true}
           volumeMounts:
             - {name: control-plane-token, mountPath: /var/run/secrets/openupstream/control-plane, readOnly: true}
+          # It exits at once on SIGTERM, and without it madAuth, still taking
+          # requests, could sign nobody up and send no e-mail.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           resources:
             requests: {cpu: 10m, memory: 64Mi}
             limits: {memory: 128Mi}

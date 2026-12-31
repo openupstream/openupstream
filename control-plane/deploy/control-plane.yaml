@@ -186,6 +186,9 @@ spec:
           matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels: {app.kubernetes.io/name: control-plane}
+      # The preStop pause, then up to 20 s for the requests under way
+      # (DRAIN_LIMIT_MS in src/index.ts) and the rest of the shutdown.
+      terminationGracePeriodSeconds: 40
       securityContext:
         runAsNonRoot: true
       containers:
@@ -212,6 +215,11 @@ spec:
           readinessProbe:
             httpGet: {path: /v1/health, port: http}
             periodSeconds: 5
+          # Traefik and the other callers keep connecting to a pod for a moment
+          # after it is told to stop; it stops accepting only after this.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           resources:
             requests: {cpu: 50m, memory: 128Mi}
             limits: {memory: 512Mi}

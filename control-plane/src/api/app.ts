@@ -2786,7 +2786,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return project === undefined || deps.mail === undefined || !UUID.test(id) ? undefined : getMailDomain(pool, deps.mail.hostDomain, project.id, id);
     };
 
-    // Delivery events, the Suppression list and the webhook (decisions 250 and 263). They are read and removed also where Mail is off.
+    // Delivery events, the Suppression list and the webhook (decisions 250 and 265). They are read and removed also where Mail is off.
     app.get('/v1/projects/:projectId/mail/events', async (c) => {
         const project = await projectOf(c.get('accountIds'), c.req.param('projectId'));
         if (project === undefined) {

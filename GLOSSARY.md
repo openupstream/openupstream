@@ -215,8 +215,12 @@ _Avoid_: event (a Service's or Job's), notification, status
 
 **Suppression list**:
 The addresses a Project's Messages are no longer sent to, because one
-bounced for good or its recipient complained.
+does not exist or its recipient complained.
 _Avoid_: blocklist (a third party's list of IPs or domains), blacklist
+
+**Webhook**:
+The URL a Project names for its Delivery events to be sent to.
+_Avoid_: callback, notification URL, endpoint
 
 **Sending pool**:
 The addresses a set of Accounts' Messages leave from: the probation pool
