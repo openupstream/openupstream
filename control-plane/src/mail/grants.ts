@@ -1,4 +1,4 @@
-/** Grants on Mail domains (ARCHITECTURE.md, "Mail"; decisions 242 and 260): which Services and Jobs send from them. */
+/** Grants on Mail domains (ARCHITECTURE.md, "Mail"; decisions 242 and 261): which Services and Jobs send from them. */
 import type { Db } from '../secrets/store.js';
 
 /**

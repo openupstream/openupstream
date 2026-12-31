@@ -196,7 +196,7 @@ const TOKEN_VOLUME = 'openupstream-token';
 
 /**
  * What the pods of a Service or Job with a grant on a Key or a Mail domain
- * get (decisions 168 and 260): a ServiceAccount of their own, bound to no
+ * get (decisions 168 and 261): a ServiceAccount of their own, bound to no
  * role, and a token for each API they have a grant for, that the kubelet
  * renews and only that API accepts. `automountServiceAccountToken` stays
  * false on the pod, so it still holds no token the Kubernetes API accepts.
@@ -522,7 +522,7 @@ export const customerEgressPolicy = (
                 to: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': INGRESS_NAMESPACE } }, podSelector: { matchLabels: { ...INGRESS_POD_LABELS } } }],
                 ports: INGRESS_POD_PORTS.map((port) => ({ port, protocol: 'TCP' })),
             },
-            // The key API and the mail API (decisions 168 and 260): the control plane's pods, on those ports only.
+            // The key API and the mail API (decisions 168 and 261): the control plane's pods, on those ports only.
             {
                 to: [
                     {

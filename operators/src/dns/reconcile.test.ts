@@ -45,7 +45,7 @@ const record = <T extends DnsRecordType>(name: string, type: T, value: string, m
     reason: null,
     ...more,
 });
-const row = (domain: string, records: DnsRecordRow[] = [], more: Partial<PublishRow> = {}): PublishRow => ({ kind: 'publish', id: domain, domain, nameservers: NAMES, state: 'waiting', reason: null, records, ...more });
+const row = (domain: string, records: DnsRecordRow[] = [], more: Partial<PublishRow> = {}): PublishRow => ({ kind: 'publish', id: domain, domain, nameservers: NAMES, state: 'waiting', reason: null, signing: null, dnskey: null, records, ...more });
 const removal = (domain: string): DnsZoneRow => ({ kind: 'remove', id: `gone ${domain}`, domain });
 const pass = async (rows: DnsZoneRow[]) => {
     const result = await reconcileDns(rows, bunnyProvider({ apiKey: 'test-key', baseUrl: bunny.url }), reports, NAMES);
@@ -65,6 +65,7 @@ const taken = (zone: PublishRow): PublishRow => {
         ...zone,
         state: report?.state ?? zone.state,
         reason: report?.reason ?? null,
+        dnskey: report?.dnskey === undefined ? zone.dnskey : report.dnskey,
         records: zone.records.map((one) => ({ ...one, ...report?.records.find((other) => other.id === one.id) })),
     };
 };
@@ -280,4 +281,48 @@ test('DNS_NAMESERVERS is two host names and nothing else', () => {
     for (const value of ['', ',', 'ns1.oupdns.net', 'ns1.oupdns.net,', 'ns1.oupdns.net,net', 'a.b,a.b', 'a.b,c.d,e.f', 'a.b,.d', 'a.b,c.d.']) {
         assert.equal(parseNameservers(value), undefined, value);
     }
+});
+
+test('a zone is signed when asked for, its key reported once, and left alone then', async () => {
+    const zone = row('example.com', [], { signing: 'on' });
+    await pass([zone]);
+    const key = reported.at(-1)?.[1].dnskey;
+    assert.match(key ?? '', /^257 3 13 [A-Za-z0-9+/=]+$/);
+    assert.equal(zoneOf('example.com')?.DnsSecEnabled, true);
+    [bunny.writes.length, reported.length] = [0, 0];
+    await pass([{ ...zone, state: 'published', dnskey: key ?? null }]);
+    assert.deepEqual([bunny.writes, reported], [[], []]);
+    // The report was lost: asked again, it is the same key.
+    await pass([{ ...zone, state: 'published' }]);
+    assert.equal(reported.at(-1)?.[1].dnskey, key);
+    // Made anew at the provider, it has another.
+    bunny.zones.clear();
+    await pass([{ ...zone, state: 'published', dnskey: key ?? null }]);
+    assert.notEqual(reported.at(-1)?.[1].dnskey, key);
+});
+
+test('signing stops when asked for, and that is told also when it had stopped before', async () => {
+    const zone = row('example.com', [], { signing: 'on' });
+    await pass([zone]);
+    const off = { ...taken(zone), signing: 'off' as const };
+    await pass([off]);
+    assert.deepEqual([zoneOf('example.com')?.DnsSecEnabled, reported.at(-1)?.[1].dnskey], [false, null]);
+    [bunny.writes.length, reported.length] = [0, 0];
+    await pass([{ ...off, dnskey: null }]);
+    assert.deepEqual([bunny.writes, reported[0]?.[1].dnskey], [[], null]);
+});
+
+test('a signed zone that nobody asked about stays signed, and its key is told', async () => {
+    bunny.add('example.com', [], OURS).DnsSecEnabled = true;
+    const zone = row('example.com', [], { state: 'published' });
+    await pass([zone]);
+    assert.equal(zoneOf('example.com')?.DnsSecEnabled, true);
+    assert.match(reported[0]?.[1].dnskey ?? '', /^257 3 13 /);
+});
+
+test('signing that fails is tried again, and says nothing about the key', async () => {
+    bunny.failing.match = /dnssec/;
+    const result = await pass([row('example.com', [], { signing: 'on' })]);
+    assert.match(result.failed[0] ?? '', /^example\.com: DNSSEC: bunny\.net answered 503/);
+    assert.deepEqual(['dnskey' in (reported[0]?.[1] ?? {}), reported[0]?.[1].state], [false, 'published']);
 });

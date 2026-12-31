@@ -75,7 +75,7 @@ deletes it all.
    added after a TXT-record ownership check and CNAME to the platform's
    ingress hostname, which gets them a certificate of their own.
    **DNS hosting** (decision 246; built so far: the
-   API, the serving and Domains in a hosted zone, not yet DNSSEC, the dashboard's pages and `oup dns`): a Project may hold the
+   API, the serving and Domains in a hosted zone, DNSSEC in the API, not yet the dashboard's pages and `oup dns`): a Project may hold the
    DNS zone of a domain, with all its records (A, AAAA, CNAME, MX, TXT,
    CAA, SRV, NS), zone-file import and DNSSEC, managed in the dashboard,
    `oup` and the API. The customer delegates the domain to our nameserver
@@ -126,7 +126,7 @@ deletes it all.
    `@openupstream/sdk/keys` for containers, and the dashboard's read-only
    list with the newest calls.
 10. **Mail** (decision 240, designed; Mail domains, sending and the sender
-    are built, decisions 255, 258 and 260; Delivery events, the Suppression
+    are built, decisions 255, 258 and 261; Delivery events, the Suppression
     list, the send limit and billing are not, and it is not live yet):
     sending e-mail from
     your own domain through the API, as Amazon SES does. You add a Mail

@@ -134,7 +134,7 @@ const placement = (row: ServiceRow, podLabels: Record<string, string>) =>
 
 const deployment = (row: ServiceRow): KubeObject => {
     const { project, service } = row;
-    // With a grant on a Key or a Mail domain the pods can tell those APIs which Service they are (decisions 168 and 260).
+    // With a grant on a Key or a Mail domain the pods can tell those APIs which Service they are (decisions 168 and 261).
     const identity = podIdentity(serviceObjectName(service), row);
     const environment = containerEnvironment(row, serviceEnvSecret(service), [
         ...(row.databases.length === 0 ? [] : databaseEnv(row.project.id, row.databases)),

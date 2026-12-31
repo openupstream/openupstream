@@ -50,6 +50,7 @@ import {
     MAIL_LIMITS,
     DNS_RECORD_TYPES,
     type DnsRecordInput,
+    type DnsZone,
     MAX_ZONE_FILE_LENGTH,
     JOB_LIMITS,
     CPU_BURSTS,
@@ -166,7 +167,8 @@ import { forgetDroppedRoles, roleFor, roleSecretManifest } from '../databases/ro
 import { sealBootstrapOwnerPassword, sealNewAppPassword } from '../databases/credentials.js';
 import { type RestoreSourceRecord, addDatabase, createDatabase, deleteDatabase, getDatabase, getRestoreSource, listDatabases, updateServer, upgradeServer } from '../databases/store.js';
 import { databasesAt, deleteServer, getRestoreSourceServer, getServer, listServers, postgresNames, restoreServer } from '../databases/servers.js';
-import type { DelegationLookup } from '../dns/delegation.js';
+import type { DelegationLookup, DsLookup } from '../dns/delegation.js';
+import { type SigningError, startSigning, stopSigning } from '../dns/signing.js';
 import {
     type DnsHosting,
     type RecordError,
@@ -261,7 +263,7 @@ export interface ApiDeps {
     /** Mail (decision 240): the domain its hosts live under and how records are looked up; undefined: the installation has none, and its routes answer 503. */
     readonly mail?: { readonly hostDomain: string; readonly dns: MailDns; /** Shared with the mail API; one of its own when absent. */ readonly budget?: MailBudget };
     /** DNS hosting (decision 246): its settings and where delegations are looked up; without it the API refuses DNS zones. */
-    readonly dns?: { readonly hosting: DnsHosting; readonly lookupDelegation: DelegationLookup };
+    readonly dns?: { readonly hosting: DnsHosting; readonly lookupDelegation: DelegationLookup; readonly lookupDs: DsLookup };
     /** Where `oup login` signs in (decision 87); without it, `GET /v1/login` answers 404. */
     readonly cliLogin?: { readonly issuer: string; readonly clientId: string };
     /** The website with the privacy notice and the Impressum (WEBSITE_URL, no trailing slash), for `GET /v1/legal` (decision 226). */
@@ -547,6 +549,11 @@ const dnsRecordInput = z.strictObject({
 const recordOf = ({ ttl, value, ...record }: z.output<typeof dnsRecordInput>): DnsRecordInput => ({ ...record, ...(ttl === undefined ? {} : { ttl }), ...(value === undefined ? {} : { value }) });
 const dnsZoneFileInput = z.strictObject({ zoneFile: z.string().max(MAX_ZONE_FILE_LENGTH) });
 const dnsZoneLimitInput = z.strictObject({ limit: z.int().min(0).max(10_000).nullable() });
+/** Why a domain must stay signed, and what to do. */
+const dsInUse = (domain: string, until: Date | null): string =>
+    until === null
+        ? `its DS record is still at its registrar (for a subdomain: at its domain's DNS provider), so resolvers would refuse unsigned answers. Delete the DS record of ${domain} there, then wait until resolvers have forgotten it`
+        : `its DS record is deleted, but resolvers may keep it until ${until.toISOString()}. Try again after that`;
 /** How many of a zone file's problems an answer lists. */
 const MAX_LISTED_PROBLEMS = 50;
 
@@ -2756,7 +2763,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
         return project === undefined || deps.mail === undefined || !UUID.test(id) ? undefined : getMailDomain(pool, deps.mail.hostDomain, project.id, id);
     };
 
-    // Grants on a Mail domain (decisions 242 and 260): which Services and Jobs of the Project send from it.
+    // Grants on a Mail domain (decisions 242 and 261): which Services and Jobs of the Project send from it.
     app.put('/v1/projects/:projectId/mail/domains/:mailDomainId/grants/:holderId', async (c) => {
         const mail = await mailDomainOf(c, c.req.param('projectId'), c.req.param('mailDomainId'));
         const holderId = c.req.param('holderId');
@@ -2902,7 +2909,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
             if (zone === undefined) {
                 return c.json(notFound, 404);
             }
-            const verified = await verifyZone(pool, hosting, { lookupTxt: deps.lookupTxt, lookupDelegation: dns.lookupDelegation }, zone.projectId, zone.id);
+            const verified = await verifyZone(pool, hosting, { lookupTxt: deps.lookupTxt, lookupDelegation: dns.lookupDelegation, lookupDs: dns.lookupDs }, zone.projectId, zone.id);
             if (!verified.ok) {
                 const { error } = verified;
                 switch (error.kind) {
@@ -2946,12 +2953,46 @@ export function createApi(deps: ApiDeps): Hono<Env> {
                             },
                             409,
                         );
+                    case 'child-signed':
+                        return c.json({ error: `the records of ${error.child} would move into ${zone.domain}, but ${error.child} is signed: ${dsInUse(error.child, error.until)}` }, 409);
                     case 'unavailable':
                         deps.log?.({ msg: 'DNS zone proof lookup failed', zone: zone.id, error: error.reason });
                         return c.json({ error: 'cannot look up the proofs now' }, 503);
                 }
             }
             return c.json(verified.value);
+        });
+
+        const signingRefused = (c: Context<Env>, zone: DnsZone, error: SigningError) => {
+            switch (error.kind) {
+                case 'not-found':
+                    return c.json(notFound, 404);
+                case 'not-in-use':
+                    return c.json({ error: `${zone.domain} is not delegated to ${zone.nameservers.join(' and ')} alone yet; a zone is signed after that` }, 409);
+                case 'ds-in-use':
+                    return c.json({ error: `signing ${zone.domain} cannot stop now: ${dsInUse(zone.domain, error.until)}`, until: error.until?.toISOString() ?? null }, 409);
+                case 'unavailable':
+                    deps.log?.({ msg: 'DS record lookup failed', zone: zone.id, error: error.reason });
+                    return c.json({ error: 'cannot look up the DS record now' }, 503);
+            }
+        };
+
+        app.post('/v1/projects/:projectId/dns-zones/:zoneId/dnssec', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            if (zone === undefined) {
+                return c.json(notFound, 404);
+            }
+            const started = await startSigning(pool, hosting, zone.projectId, zone.id);
+            return started.ok ? c.json(started.value) : signingRefused(c, zone, started.error);
+        });
+
+        app.delete('/v1/projects/:projectId/dns-zones/:zoneId/dnssec', async (c) => {
+            const zone = await zoneOf(c, c.req.param('projectId'), c.req.param('zoneId'));
+            if (zone === undefined) {
+                return c.json(notFound, 404);
+            }
+            const stopped = await stopSigning(pool, hosting, dns.lookupDs, zone.projectId, zone.id);
+            return stopped.ok ? c.json(stopped.value) : signingRefused(c, zone, stopped.error);
         });
 
         app.delete('/v1/projects/:projectId/dns-zones/:zoneId', async (c) => {

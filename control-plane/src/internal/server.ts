@@ -40,6 +40,7 @@ import {
 } from '@openupstream/sdk';
 import { z } from 'zod';
 import type { Authenticate } from './auth.js';
+import { DNSKEY } from '../dns/dnssec.js';
 import type { Changes } from '../db/changes.js';
 import { type Result, ok } from '../result.js';
 
@@ -220,6 +221,7 @@ const dnsZoneReport = z.object({
     state: z.enum(['waiting', 'published', 'refused']),
     reason,
     records: z.array(z.object({ id: z.string().regex(UUID), version: z.int(), state: z.enum(['waiting', 'applied', 'refused']), reason })),
+    dnskey: z.string().max(1000).regex(DNSKEY).nullable().optional(),
 });
 /** Above a report on 5000 refused records with a reason each. */
 const MAX_BODY_BYTES = 8_000_000;
@@ -356,7 +358,8 @@ function routeFor(api: InternalApi, path: string, query: URLSearchParams): Route
                 if (!report.success) {
                     return { status: 400, body: { error: 'expected { state, reason, records }' } };
                 }
-                await api.reportDnsZone(id, report.data);
+                const { dnskey, ...rest } = report.data;
+                await api.reportDnsZone(id, { ...rest, ...(dnskey === undefined ? {} : { dnskey }) });
                 return { status: 204 };
             },
         };

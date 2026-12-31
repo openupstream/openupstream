@@ -2185,6 +2185,40 @@ export type DnsZoneVerification =
     | { state: 'pending'; txtRecord: TxtRecord; nameservers: string[] }
     | { state: 'verified'; verifiedAt: Timestamp; by: 'txt' | 'delegation' };
 
+/** What to enter at the domain's registrar once its zone is signed: most ask for the DS record, some for the key. */
+export interface DnssecDsRecord {
+    keyTag: number;
+    algorithm: number;
+    digestType: number;
+    /** Hexadecimal, uppercase. */
+    digest: string;
+    flags: number;
+    /** Base64. */
+    publicKey: string;
+    /**
+     * Not before then: resolvers may still ask the nameservers the domain
+     * had before, whose answers this key did not sign. Null while the
+     * domain is not delegated to the platform's nameservers alone.
+     */
+    enterFrom: Timestamp | null;
+}
+
+/** A DNS zone's signing (DNSSEC, decision 260). */
+export interface Dnssec {
+    signing: 'off' | 'starting' | 'on' | 'stopping';
+    /** Null while the zone is not signed. */
+    dsRecord: DnssecDsRecord | null;
+    /**
+     * The DS records of the zone above, as public DNS says; null until it
+     * was asked. `other`: only of keys that are not this zone's. The domain
+     * does not resolve for validating resolvers then, once it is delegated
+     * to the platform's nameservers: delete them at the registrar first.
+     */
+    parent: { state: 'none' | 'ours' | 'other'; records: string[]; checkedAt: Timestamp } | null;
+    /** Our DS record is gone from the zone above, but resolvers may keep it until then: signing cannot be switched off before. */
+    cachedUntil: Timestamp | null;
+}
+
 /** A domain whose DNS records the platform holds for a Project (decision 246). */
 export interface DnsZone {
     id: Id;
@@ -2201,6 +2235,8 @@ export interface DnsZone {
     publication: { state: DnsPublicationState; reason: string | null } | null;
     /** Null while the zone is pending or public DNS was not asked yet. */
     delegation: DnsDelegation | null;
+    /** Null while the zone is pending. */
+    dnssec: Dnssec | null;
     recordCount: number;
     createdAt: Timestamp;
 }

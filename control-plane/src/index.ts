@@ -38,7 +38,7 @@ import { accountUsage } from './usage/store.js';
 import { type MailConfig, configFrom } from './config.js';
 import { listDatabaseRows } from './databases/rows.js';
 import { delegationsPass, dnsZoneRemoved, listDnsZoneRows, reportDnsZone } from './dns/serving.js';
-import { delegationDeps, delegationLookup } from './dns/delegation.js';
+import { delegationDeps, delegationLookup, dsLookup } from './dns/delegation.js';
 import { txtLookup } from './domains/dns.js';
 import { ensureDefaultDomains } from './domains/store.js';
 import { garageStorage } from './garage.js';
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
     });
     keys.listen(config.value.keysPort);
 
-    // The mail API (decision 260), as the key API with a token of its own; without Mail it says so.
+    // The mail API (decision 261), as the key API with a token of its own; without Mail it says so.
     const mailApi = createMailApiServer({
         authenticate: rememberingAuthenticator(tokenReviewAuthenticator(kubeConfig, MAIL_AUDIENCE)),
         ...(mailHost === undefined
@@ -287,7 +287,7 @@ async function main(): Promise<void> {
         signup: config.value.signup,
         lookupTxt: txtLookup(),
         ...(mailHost === undefined ? {} : { mail: mailHost }),
-        ...(config.value.dnsHosting === undefined ? {} : { dns: { hosting: config.value.dnsHosting, lookupDelegation: delegationLookup(delegationDeps()) } }),
+        ...(config.value.dnsHosting === undefined ? {} : { dns: { hosting: config.value.dnsHosting, lookupDelegation: delegationLookup(delegationDeps()), lookupDs: dsLookup(delegationDeps()) } }),
         newAccountHolds: config.value.newAccountHolds,
         ...(auth.cliClientId === undefined ? {} : { cliLogin: { issuer: auth.issuer, clientId: auth.cliClientId } }),
         ...(config.value.websiteUrl === undefined ? {} : { websiteUrl: config.value.websiteUrl }),
@@ -444,7 +444,7 @@ async function main(): Promise<void> {
                       'DNS delegations',
                       locks('DNS delegations'),
                       DNS_DELEGATIONS_LOCK,
-                      () => delegationsPass({ pool, hosting, lookupDelegation: delegationLookup(delegationDeps()), log }),
+                      () => delegationsPass({ pool, hosting, lookupDelegation: delegationLookup(delegationDeps()), lookupDs: dsLookup(delegationDeps()), log }),
                       DNS_DELEGATIONS_INTERVAL_MS,
                       stop.signal,
                       log,

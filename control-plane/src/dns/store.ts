@@ -10,13 +10,14 @@
  * and has `app.example.com`, the records of the latter move into it.
  */
 import { randomBytes } from 'node:crypto';
-import { type DnsDelegation, type DnsPublicationState, type DnsRecord, type DnsRecordInput, type DnsRecordState, type DnsRecordType, type DnsZone, type DnsZoneImport, type ReleasedDnsZone, type TxtRecord, type VerifiedDnsZone, txtRecordName } from '@openupstream/sdk';
+import { type DnsDelegation, type DnsPublicationState, type DnsRecord, type DnsRecordInput, type DnsRecordState, type DnsRecordType, type DnsZone, type Dnssec, type DnsZoneImport, type ReleasedDnsZone, type TxtRecord, type VerifiedDnsZone, txtRecordName } from '@openupstream/sdk';
 import type pg from 'pg';
 import { ACCOUNT_HELD, UNIQUE_VIOLATION, unlessCodes } from '../db/errors.js';
 import { inTransaction } from '../db/transaction.js';
 import type { TxtLookup } from '../domains/dns.js';
 import { type Result, err, ok } from '../result.js';
-import type { DelegationLookup } from './delegation.js';
+import type { DelegationLookup, DsLookup } from './delegation.js';
+import { dsRecordOf, hasOurDs, keyNeeded, recordParentDs } from './dnssec.js';
 import { type CheckedRecord, checkRecord, conflictWith, fullName, mergedRecords, nameIn, platformRecord, pointingOf, sameRecord } from './records.js';
 import { type LineProblem, parseZoneFile, writeZoneFile } from './zone-file.js';
 
@@ -33,6 +34,7 @@ export interface DnsHosting {
 export interface DnsProofs {
     readonly lookupTxt: TxtLookup;
     readonly lookupDelegation: DelegationLookup;
+    readonly lookupDs: DsLookup;
 }
 
 interface ZoneRow {
@@ -48,6 +50,12 @@ interface ZoneRow {
     state_reason: string | null;
     delegated_to: string[] | null;
     delegation_checked_at: Date | null;
+    delegated_since: Date | null;
+    signing: 'on' | 'off' | null;
+    dnskey: string | null;
+    parent_ds: string[] | null;
+    parent_ds_checked_at: Date | null;
+    ds_cached_until: Date | null;
 }
 
 interface RecordRow {
@@ -62,7 +70,7 @@ interface RecordRow {
 }
 
 const ZONE_COLUMNS =
-    'z.id, z.project_id, z.domain, z.token, z.verified_at, z.verified_by, z.created_at, z.state, z.state_reason, z.delegated_to, z.delegation_checked_at, (select count(*)::int from dns_records r where r.zone_id = z.id) as record_count';
+    'z.id, z.project_id, z.domain, z.token, z.verified_at, z.verified_by, z.created_at, z.state, z.state_reason, z.delegated_to, z.delegation_checked_at, z.delegated_since, z.signing, z.dnskey, z.parent_ds, z.parent_ds_checked_at, z.ds_cached_until, (select count(*)::int from dns_records r where r.zone_id = z.id) as record_count';
 const RECORD_COLUMNS = 'id, name, type, ttl, value, created_at, state, state_reason';
 
 /** The zone's own nameserver names, which resolve to the same nameservers. */
@@ -81,6 +89,30 @@ const delegationOf = (row: ZoneRow, hosting: DnsHosting): DnsDelegation | null =
     };
 };
 
+/** Resolvers keep a delegation as long as its TTL says, which is two days at .com and .net and no longer elsewhere. */
+const DELEGATION_CACHED_MS = 2 * 86_400_000;
+
+const dnssecOf = (row: ZoneRow): Dnssec | null => {
+    if (row.verified_at === null) {
+        return null;
+    }
+    const ds = row.dnskey === null ? undefined : dsRecordOf(row.domain, row.dnskey);
+    const enterFrom = row.delegated_since === null ? null : new Date(row.delegated_since.getTime() + DELEGATION_CACHED_MS).toISOString();
+    return {
+        signing: row.signing === null ? 'off' : row.signing === 'off' ? 'stopping' : row.dnskey === null ? 'starting' : 'on',
+        dsRecord: ds === undefined || row.signing !== 'on' ? null : { ...ds, enterFrom },
+        parent:
+            row.parent_ds === null || row.parent_ds_checked_at === null
+                ? null
+                : {
+                      state: row.parent_ds.length === 0 ? 'none' : hasOurDs(row.domain, row.dnskey, row.parent_ds) ? 'ours' : 'other',
+                      records: row.parent_ds,
+                      checkedAt: row.parent_ds_checked_at.toISOString(),
+                  },
+        cachedUntil: keyNeeded(row, new Date())?.until?.toISOString() ?? null,
+    };
+};
+
 const toZone = (row: ZoneRow, hosting: DnsHosting): DnsZone => {
     const own = ownNameservers(row.token, hosting);
     return {
@@ -94,6 +126,7 @@ const toZone = (row: ZoneRow, hosting: DnsHosting): DnsZone => {
         nameservers: row.verified_by === 'delegation' ? own : [...hosting.nameservers],
         publication: row.verified_at === null ? null : { state: row.state, reason: row.state_reason },
         delegation: delegationOf(row, hosting),
+        dnssec: dnssecOf(row),
         recordCount: row.record_count,
         createdAt: row.created_at.toISOString(),
     };
@@ -189,6 +222,8 @@ export type VerifyZoneError =
     | { readonly kind: 'delegated-away'; readonly name: string; readonly child: string }
     /** The subdomain zone has a platform record beside others at its own name, which only a zone's own domain can have. */
     | { readonly kind: 'platform-beside'; readonly child: string; readonly types: readonly DnsRecordType[] }
+    /** The subdomain zone is signed and its DS record in use, or in resolvers' caches until then: its records would be taken for forged in a zone with another key. */
+    | { readonly kind: 'child-signed'; readonly child: string; readonly until: Date | null }
     | { readonly kind: 'unavailable'; readonly reason: string };
 
 /** Serializes verifications: that no two verified zones overlap is checked, not constrained. */
@@ -229,12 +264,28 @@ export async function verifyZone(
             : err({ kind: 'not-proven', txtRecord, found: txt.ok ? txt.value : [], nameservers: own, delegatedTo });
     }
     const by = byDelegation ? 'delegation' : 'txt';
+    // Delegated here already, nothing answers for the domain until this zone does: no wait for a subdomain's DS record then.
+    const signed = byDelegation
+        ? []
+        : (
+              await pool.query<{ id: string; domain: string; dnskey: string | null; parent_ds: string[] | null }>(
+                  `select id, domain, dnskey, parent_ds from dns_zones where project_id = $1 and verified_at is not null and right(domain, length($2) + 1) = '.' || $2`,
+                  [projectId, zone.domain],
+              )
+          ).rows;
+    for (const child of signed) {
+        const found = await proofs.lookupDs(child.domain);
+        if (!found.ok) {
+            return err({ kind: 'unavailable', reason: found.error });
+        }
+        await recordParentDs(pool, child, found.value);
+    }
     return inTransaction(
         pool,
         async (client): Promise<Result<VerifiedDnsZone, VerifyZoneError>> => {
             await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [VERIFY_LOCK]);
-            const related = await client.query<{ id: string; project_id: string; domain: string; token: string }>(
-                `select id, project_id, domain, token from dns_zones
+            const related = await client.query<{ id: string; project_id: string; domain: string; token: string; dnskey: string | null; parent_ds: string[] | null; ds_cached_until: Date | null }>(
+                `select id, project_id, domain, token, dnskey, parent_ds, ds_cached_until from dns_zones
                  where verified_at is not null and (domain = $1 or right($1, length(domain) + 1) = '.' || domain or right(domain, length($1) + 1) = '.' || $1)
                  order by id for update`,
                 [zone.domain],
@@ -258,6 +309,12 @@ export async function verifyZone(
             const blocking = related.rows.find((other) => zone.domain.endsWith(`.${other.domain}`)) ?? children.find((child) => child.project_id !== projectId);
             if (blocking !== undefined) {
                 return err({ kind: 'overlaps', domain: blocking.domain, ownProject: blocking.project_id === projectId });
+            }
+            for (const child of byDelegation ? [] : children) {
+                const needed = keyNeeded(child, new Date());
+                if (needed !== undefined) {
+                    return err({ kind: 'child-signed', child: child.domain, until: needed.until });
+                }
             }
             const locked = await client.query('select 1 from dns_zones where id = $1 for update', [id]);
             if (locked.rowCount !== 1) {
@@ -299,8 +356,9 @@ export async function verifyZone(
                 await unverify(client, holder.id);
             }
             await client.query(
-                `update dns_zones set verified_at = now(), verified_by = $2, delegated_to = $3, delegation_checked_at = case when $3::text[] is null then null else now() end where id = $1`,
-                [id, by, delegation.ok ? delegation.value : null],
+                `update dns_zones set verified_at = now(), verified_by = $2, delegated_to = $3, delegation_checked_at = case when $3::text[] is null then null else now() end,
+                        delegated_since = case when $4 then now() end where id = $1`,
+                [id, by, delegation.ok ? delegation.value : null, delegation.ok && delegatedOnlyTo(delegation.value, [...hosting.nameservers, ...own])],
             );
             await client.query('delete from dns_zone_removals where domain = $1', [zone.domain]);
             // Domains the Project had before the zone: without their records they would be gone once it is delegated.
@@ -322,7 +380,9 @@ const recordRemovals = (client: pg.PoolClient, domains: readonly string[]) =>
 /** Back to pending, with a new token: the old proofs prove nothing any more. */
 async function unverify(client: pg.PoolClient, id: string): Promise<void> {
     await client.query(
-        `update dns_zones set verified_at = null, verified_by = null, token = $2, state = 'waiting', state_reason = null, delegated_to = null, delegation_checked_at = null where id = $1`,
+        `update dns_zones set verified_at = null, verified_by = null, token = $2, state = 'waiting', state_reason = null, delegated_to = null, delegation_checked_at = null,
+                delegated_since = null, signing = null, dnskey = null, parent_ds = null, parent_ds_checked_at = null, parent_ds_ttl = null, ds_cached_until = null
+          where id = $1`,
         [id, newToken()],
     );
     await client.query(`update dns_records set state = 'waiting', state_reason = null where zone_id = $1`, [id]);
