@@ -329,3 +329,16 @@ test("a Service's private address is its name and port; a worker and a name the 
         assert.ok(!isReservedServiceName(name), name);
     }
 });
+
+test('what became of Messages is asked for with only what was given, and an address is escaped', async (t) => {
+    const fetched = mock.method(globalThis, 'fetch', async () => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+    t.after(() => fetched.mock.restore());
+    const client = new OpenUpstreamClient({ baseUrl: 'https://api.test', token: 'x' });
+    await client.listMailEvents('p');
+    await client.listMailEvents('p', { limit: 5, messageId: 'm', recipient: 'a+b@c.example', type: 'bounced' });
+    await client.deleteMailSuppression('p', 'a/b@c.example');
+    assert.deepEqual(
+        fetched.mock.calls.map((call) => String(call.arguments[0])),
+        ['https://api.test/v1/projects/p/mail/events', 'https://api.test/v1/projects/p/mail/events?limit=5&message=m&recipient=a%2Bb%40c.example&type=bounced', 'https://api.test/v1/projects/p/mail/suppressions/a%2Fb%40c.example'],
+    );
+});

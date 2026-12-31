@@ -133,19 +133,21 @@ most 50 recipients, who each get the Message once. A Message has at most
 attachments are bytes or base64. `headers` adds headers of your own, such
 as `List-Unsubscribe` or `In-Reply-To`.
 
-`{ ok: true, value: { id } }` means the Message is queued, not that it has
-arrived; `suppressed` beside the id names recipients it is not sent to,
-because they are on the Project's Suppression list. What becomes of it is
-in the Project's Delivery events (`client.listMailEvents`, `oup mail log`)
-and is sent to its webhook. The same `idempotencyKey` again within 24 hours sends nothing and
-answers the first Message's id, so a job that starts over does not mail
-twice; without one, the client still makes sure that its own repeated
-attempts are not sent twice. Errors come back as for Keys: `no-identity`,
-`unreachable`, or `status` with 400 for a Message that is not valid, 403
-without a grant or while the Mail domain is not verified, 409 for an
-idempotency key that was used for another Message, 422 when every recipient
-is on the Suppression list, 413 above 10 MB and 429 above 20 calls a second. From outside the platform, send with
-`client.sendMail(projectId, message)` and an Account token.
+`{ ok: true, value: { id } }` means the Message is queued, not that it
+has arrived; `suppressed` beside the id names recipients it is not sent
+to, because they are on the Project's Suppression list. What becomes of
+it is in the Project's Delivery events (`client.listMailEvents`, `oup
+mail log`) and is sent to its webhook. The same `idempotencyKey` again
+within 24 hours sends nothing and answers the first Message's id, so a
+job that starts over does not mail twice; without one, the client still
+makes sure that its own repeated attempts are not sent twice. Errors
+come back as for Keys: `no-identity`, `unreachable`, or `status` with
+400 for a Message that is not valid, 403 without a grant or while the
+Mail domain is not verified, 409 for an idempotency key that was used
+for another Message, 422 when every recipient is on the Suppression
+list, 413 above 10 MB and 429 above 20 calls a second. From outside the
+platform, send with `client.sendMail(projectId, message)` and an Account
+token.
 
 ### The webhook
 

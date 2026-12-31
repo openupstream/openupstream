@@ -10,6 +10,7 @@ import { type TestDatabase, createTestDatabase } from '../testing/postgres.js';
 import { deleteMailSuppression, listMailEvents, listMailSuppressions, purgeOldMail, suppressedAmong } from './events.js';
 import { enqueueMessage, leaseDeliveries, leasedContent, messageTag, recordOutcomes } from './queue.js';
 import { recordReturn } from './returns.js';
+import { webhookCalls } from './webhook-call.js';
 import { deleteMailWebhook, getMailWebhook, putMailWebhook, recordWebhookCall, rotateMailWebhookSecret, takeWebhookCalls } from './webhooks.js';
 
 const kek: KeyEncryptionKey = { id: 'kek-1', key: randomBytes(32) };
@@ -253,4 +254,29 @@ test('a new secret signs beside the old one for a day; a new URL is tried at onc
     assert.equal(await deleteMailWebhook(db.pool, projectId), true);
     assert.equal(await getMailWebhook(db.pool, projectId), undefined);
     assert.deepEqual(await take(), []);
+});
+
+test('a pass makes the calls that are due and records them; settled waits for those under way', async () => {
+    await webhook();
+    await enqueue('a@a.example', 'b@a.example');
+    const called: string[] = [];
+    let answer = (): void => undefined;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const calls = webhookCalls({
+        pool: db.pool,
+        kek,
+        log: () => undefined,
+        call: async (call) => {
+            called.push(call.event.recipient ?? '');
+            await answered;
+            return ok(undefined);
+        },
+    });
+    await calls.pass();
+    await calls.pass();
+    assert.deepEqual(called.sort(), ['a@a.example', 'b@a.example'], 'each once, though the calls are under way');
+    answer();
+    await calls.settled();
+    const found = await getMailWebhook(db.pool, projectId);
+    assert.deepEqual([found?.waiting, found?.failingSince, typeof found?.lastSuccessAt], [0, null, 'string']);
 });

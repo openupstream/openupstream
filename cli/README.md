@@ -425,9 +425,8 @@ oup function deploy router target/wasm32-wasip2/release/router.wasm --origin my-
   owner reported a Message as spam; `remove` sends to one again.
 - `oup mail webhook show`, `oup mail webhook set <https url>`, `oup mail
   webhook rotate`, `oup mail webhook delete`. The address of your app each
-  of these events is sent to, signed as
-  [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks).
-  `set` prints the secret of a new webhook and `rotate` a new secret, this
+  of these events is sent to, signed as Standard Webhooks has it
+  (standardwebhooks.com lists libraries that check it). `set` prints the secret of a new webhook and `rotate` a new secret, this
   once; the old one keeps signing beside it for 24 hours. `show` says
   whether calls arrive.
 - `oup mail grant <domain> --service <service>` (or `--job <job>`), `oup
